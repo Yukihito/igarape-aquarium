@@ -1,3 +1,4 @@
+mod behaviour;
 mod face;
 
 use crate::{
@@ -18,9 +19,10 @@ struct Fish {
     offset: V,
     scale: f32,
     phase: f32,
-    lag: f32,
+    boldness: f32,
 }
 pub struct Shoal {
+    tetras: behaviour::Tetras,
     fish: Vec<Fish>,
     groups: [std::ops::Range<usize>; 3],
 }
@@ -166,39 +168,15 @@ impl Fish {
             );
         }
     }
-    fn path(self, t: f32) -> V {
-        let a = t - self.lag + 0.22 * (t * 0.76 + self.phase).sin();
-        let o = self.offset;
-        let flutter = (t * 0.85 + self.phase).sin() * 0.030;
-        match self.kind {
-            Species::Cardinal => {
-                let p = a * 0.185 + 0.12;
-                V(
-                    3.52 * p.sin() + o.0,
-                    1.83 + o.1 + 0.31 * (p * 2.).sin() + flutter,
-                    0.75 + o.2
-                        + 0.89 * p.cos()
-                        + 0.16 * (p * 3.).sin()
-                        + 0.19 * (t * 0.72 + self.phase).sin(),
-                )
-            }
-            Species::Rummy => {
-                let p = a * 0.145 + 2.73;
-                V(
-                    3.64 * p.sin() + o.0,
-                    2.64 + o.1 + 0.28 * (p * 2. + 0.2).cos() + flutter,
-                    -0.60 + o.2 + 0.98 * p.cos() + 0.17 * (t * 0.65 + self.phase).sin(),
-                )
-            }
-            Species::Angel => {
-                let p = a * 0.105 + self.phase;
-                V(
-                    2.55 * p.sin() + o.0,
-                    2.01 + o.1 + 0.34 * (p * 1.9 + 0.2).sin() + flutter * 0.5,
-                    1.35 + o.2 + 0.82 * p.cos(),
-                )
-            }
-        }
+    fn angel_path(self, t: f32) -> V {
+        let a = t + 0.22 * (t * 0.76 + self.phase).sin();
+        let p = a * 0.105 + self.phase;
+        let flutter = (t * 0.85 + self.phase).sin() * 0.015;
+        V(
+            2.55 * p.sin() + self.offset.0,
+            2.01 + self.offset.1 + 0.34 * (p * 1.9 + 0.2).sin() + flutter,
+            1.35 + self.offset.2 + 0.82 * p.cos(),
+        )
     }
     fn breathing(self, t: f32) -> [f32; 4] {
         // Animation rates in cycles per second. The two valves follow one
@@ -219,29 +197,15 @@ impl Fish {
         ]
     }
 
-    fn pose(self, t: f32) -> Pose {
-        let p = self.path(t);
-        let d = (self.path(t + 0.07) - self.path(t - 0.07)).unit();
+    fn angel_pose(self, t: f32) -> Pose {
+        let p = self.angel_path(t);
+        let d = (self.angel_path(t + 0.07) - self.angel_path(t - 0.07)).unit();
         let yaw = d.2.atan2(d.0);
         let pitch = d.1.clamp(-0.48, 0.48).asin();
         Pose {
             center: [p.0, p.1, p.2, self.scale],
             breathing: self.breathing(t),
-            attitude: [
-                yaw,
-                pitch,
-                self.phase
-                    + t * if self.kind == Species::Angel {
-                        4.0
-                    } else {
-                        9.7
-                    },
-                if self.kind == Species::Angel {
-                    0.58
-                } else {
-                    1.
-                },
-            ],
+            attitude: [yaw, pitch, self.phase + t * 4., 0.58],
         }
     }
 }
@@ -293,27 +257,31 @@ impl Shoal {
                     } else {
                         rng.f() * TAU
                     },
-                    lag: if angel {
-                        0.
-                    } else {
-                        (i as f32 / n as f32 - 0.5) * 6.7 + rng.range(-0.5, 0.5)
-                    },
+                    boldness: if angel { 0. } else { rng.f() },
                 };
                 f.model(mesh, fish.len());
                 fish.push(f);
             }
             first..fish.len()
         });
-        Self { fish, groups }
+        let tetras = behaviour::Tetras::new(&fish[groups[0].clone()], &fish[groups[1].clone()]);
+        Self {
+            fish,
+            groups,
+            tetras,
+        }
     }
-    pub fn poses(&self, t: f32) -> Vec<Pose> {
+    pub fn poses(&mut self, t: f64) -> Vec<Pose> {
         let mut poses = vec![Pose::default(); self.fish.len()];
         self.update(t, &mut poses);
         poses
     }
-    pub fn update(&self, t: f32, out: &mut [Pose]) {
-        for (o, f) in out.iter_mut().zip(&self.fish) {
-            *o = f.pose(t);
+    pub fn update(&mut self, t: f64, out: &mut [Pose]) {
+        let angels = self.group(Species::Angel);
+        self.tetras
+            .sample(t, &self.fish[..angels.start], &mut out[..angels.start]);
+        for (pose, f) in out[angels.clone()].iter_mut().zip(&self.fish[angels]) {
+            *pose = f.angel_pose(t as f32);
         }
         // Short-range separation leaves the school free to compress during a turn.
         for i in 1..out.len() {

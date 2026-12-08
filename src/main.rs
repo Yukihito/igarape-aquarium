@@ -99,7 +99,7 @@ impl State {
         let t = self.time as f32;
         let first_shrimp = self.poses.len() - shrimp::COUNT;
         let (fish, shrimp) = self.poses.split_at_mut(first_shrimp);
-        self.shoal.update(t, fish);
+        self.shoal.update(self.time, fish);
         shrimp::update(t, shrimp);
         let (look, yaw, distance) = match self.view {
             View::Tank => (V(0., 1.80, -0.18), self.yaw, self.distance),
@@ -262,8 +262,8 @@ fn main() -> ExitCode {
     }
     let mut mesh = Mesh::default();
     habitat::build(&mut mesh);
-    let shoal = Shoal::new(&mut mesh);
-    let mut poses = shoal.poses(time as f32);
+    let mut shoal = Shoal::new(&mut mesh);
+    let mut poses = shoal.poses(time);
     shrimp::build(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT, Pose::default());
     let mut state = State {
@@ -318,7 +318,7 @@ mod tests {
     use super::*;
     #[test]
     fn fish_camera_tracks_each_individual_and_wraps_within_its_species() {
-        let shoal = Shoal::new(&mut Mesh::default());
+        let mut shoal = Shoal::new(&mut Mesh::default());
         let mut poses = shoal.poses(0.);
         poses.resize(poses.len() + shrimp::COUNT, Pose::default());
         let mut state = State {
@@ -380,7 +380,7 @@ mod tests {
         assert_eq!(size_of::<Frame>(), 112);
         let mut mesh = Mesh::default();
         habitat::build(&mut mesh);
-        let shoal = Shoal::new(&mut mesh);
+        let mut shoal = Shoal::new(&mut mesh);
         let fish_count = shoal.poses(0.).len();
         shrimp::build(&mut mesh, fish_count);
         assert!(
