@@ -1,0 +1,10 @@
+[package]
+name = "igarape"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

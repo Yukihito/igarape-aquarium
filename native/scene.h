@@ -1,0 +1,18 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+typedef struct {
+    void *state;
+    const void *vertices;
+    size_t vertexBytes;
+    const uint32_t *indices;
+    size_t indexCount;
+    size_t poseCount;
+    const char *shader;
+} AquaScene;
+typedef struct { float values[28]; } AquaFrame;
+const void *aqua_frame(void *state, double dt, float aspect, AquaFrame *out);
+void aqua_camera(void *state, float dx, float dy, float zoom, bool reset);
+int aquarium_run(const AquaScene *scene, const char *snapshot, bool smoke);

@@ -1,0 +1,282 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct Vertex {
+    packed_float3 position, normal;
+    packed_float2 uv;
+    float material, fish;
+    packed_float3 tint;
+    float motion;
+};
+struct Frame {
+    float4 eyeTime, rightAspect, upTan, forward;
+    float4 light, lightRight, lightUp;
+};
+struct Pose { float4 center, attitude; };
+struct Surface {
+    float4 position [[position]];
+    float3 world, normal, tint;
+    float2 uv;
+    float material [[flat]];
+};
+
+float hash3(float3 p) {
+    p=fract(p*float3(.1031,.1030,.0973));
+    p+=dot(p,p.yxz+33.33);
+    return fract((p.x+p.y)*p.z);
+}
+float noise3(float3 p) {
+    float3 i=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(mix(hash3(i),hash3(i+float3(1,0,0)),f.x),
+                   mix(hash3(i+float3(0,1,0)),hash3(i+float3(1,1,0)),f.x),f.y),
+               mix(mix(hash3(i+float3(0,0,1)),hash3(i+float3(1,0,1)),f.x),
+                   mix(hash3(i+float3(0,1,1)),hash3(i+float3(1,1,1)),f.x),f.y),f.z);
+}
+float fbm(float3 p) { return .55*noise3(p)+.28*noise3(2.07*p+5.1)+.17*noise3(4.3*p+2.7); }
+float3 turn(float3 p,float4 a) {
+    float s=sin(a.y),c=cos(a.y);
+    float x=p.x*c-p.y*s;
+    return float3(x*cos(a.x)-p.z*sin(a.x),p.x*s+p.y*c,x*sin(a.x)+p.z*cos(a.x));
+}
+void deform(Vertex v,constant Frame& f,device const Pose* fish,thread float3& p,thread float3& n) {
+    p=float3(v.position); n=float3(v.normal);
+    if(v.fish>=0.) {
+        Pose animal=fish[int(v.fish)];
+        float a=animal.attitude.z, tail=saturate((.28-p.x)/1.05);
+        float wave=a+4.1*p.x;
+        float k=.155*animal.attitude.w;
+        p.z+=k*tail*tail*sin(wave);
+        float dz=k*(4.1*tail*tail*cos(wave)-1.905*tail*sin(wave));
+        n.x-=dz*n.z;
+        if(v.material==8. && v.tint.y>1.5) {
+            p.z+=sign(p.z)*v.uv.y*.065*sin(a*1.47);
+        }
+        p=turn(p*animal.center.w,animal.attitude)+animal.center.xyz;
+        n=turn(n,animal.attitude);
+    } else if(v.motion>0.) {
+        float angle=f.eyeTime.w*.83+p.x*.92+p.z*.78;
+        p.x+=v.motion*(.056*sin(angle)+.025*sin(angle*1.61));
+        p.z+=v.motion*.045*cos(angle*.91);
+        n.x-=.065*v.motion*cos(angle);
+    }
+}
+float4 cameraClip(float3 p,constant Frame& f) {
+    float3 v=p-f.eyeTime.xyz;
+    float z=dot(v,f.forward.xyz);
+    return float4(dot(v,f.rightAspect.xyz)/(f.rightAspect.w*f.upTan.w),
+                  dot(v,f.upTan.xyz)/f.upTan.w,(z-.07)*(50./(50.-.07)),z);
+}
+float3 lightClip(float3 p,constant Frame& f) {
+    float3 q=p-float3(0.,1.,-1.);
+    return float3(dot(q,f.lightRight.xyz)/12.,dot(q,f.lightUp.xyz)/10.,.50-dot(q,f.light.xyz)/28.);
+}
+vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer(0)]],
+        constant Frame& f [[buffer(1)]],device const Pose* fish [[buffer(2)]]) {
+    float3 p,n; deform(v[id],f,fish,p,n);
+    return float4(lightClip(p,f),1.);
+}
+vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
+        constant Frame& f [[buffer(1)]],device const Pose* fish [[buffer(2)]]) {
+    Vertex v=vs[id]; Surface o; deform(v,f,fish,o.world,o.normal);
+    o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material;o.tint=float3(v.tint);
+    return o;
+}
+float shadowAt(float3 p,float ndl,constant Frame& f,depth2d<float> shadow) {
+    float3 q=lightClip(p,f);
+    float2 uv=q.xy*float2(.5,-.5)+.5;
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float depth=q.z-(.00024+.00055*(1.-saturate(ndl)));
+    float2 px=1.25/float2(shadow.get_width(),shadow.get_height());
+    return .25*(shadow.sample_compare(s,uv+px*float2(-.8,-.45),depth)+shadow.sample_compare(s,uv+px*float2(.5,-.8),depth)
+        +shadow.sample_compare(s,uv+px*float2(.8,.55),depth)+shadow.sample_compare(s,uv+px*float2(-.5,.8),depth));
+}
+// Refracted light concentrates along moving, intersecting wave fronts.
+float caustic(float3 p,float t) {
+    float2 q=p.xz+.36*p.y;
+    q+=float2(.22*sin(q.y*2.2+t*.59),.24*cos(q.x*1.7-t*.48));
+    float a=sin(q.x*5.2+q.y*1.4+t*.55)+.66*sin(q.y*6.0-q.x*2.3-t*.72);
+    float b=sin(q.y*4.4+q.x*2.3-t*.52)+.71*cos(q.x*6.3-q.y*1.5+t*.39);
+    return pow(saturate(1.-abs(a*b)*2.4),4.);
+}
+float beams(float3 p,float t) {
+    float2 q=p.xz+float2(.39,-.24)*p.y;
+    float b=noise3(float3(q*.82,t*.055))+0.28*noise3(float3(q*2.45,t*.088));
+    return smoothstep(.53,.98,b);
+}
+float3 waterTint(float h) {
+    return mix(float3(.025,.107,.10),float3(.27,.435,.365),smoothstep(-.8,6.3,h));
+}
+float3 haze(float3 rgb,float3 p,constant Frame& f) {
+    float dist=length(p-f.eyeTime.xyz);
+    float fog=1.-exp(-max(dist-3.,0.)*.049);
+    float3 water=waterTint(p.y)+float3(.12,.13,.075)*beams(p,f.eyeTime.w);
+    float3 delta=p-f.eyeTime.xyz;
+    // Sample a vertically extruded light field along the sightline through the water.
+    float shafts=beams(f.eyeTime.xyz+.39*delta,f.eyeTime.w)*.42+
+                 beams(f.eyeTime.xyz+.73*delta,f.eyeTime.w)*.58;
+    return mix(rgb,water,fog)+float3(.12,.14,.095)*shafts*fog;
+}
+fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
+                               depth2d<float> shadow [[texture(0)]]) {
+    float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
+    float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
+    int m=int(in.material+.5);
+    float2 uv=in.uv;
+    float t=f.eyeTime.w;
+    float3 base;
+    float gloss=0.,shine=24., ambientOcclusion=1.;
+    bool leaf=m==3||m==4||m==12, fin=m==8;
+    if((leaf||fin)&&dot(n,view)<0.)n=-n;
+    
+    if(m==0 || m==10) {
+        float patch=fbm(p*1.64);
+        float g=noise3(p*123.);
+        base=m==0?mix(float3(.45,.405,.296),float3(.81,.754,.59),patch):
+                   mix(float3(.27,.267,.201),float3(.67,.608,.458),patch);
+        base*=.80+.30*g+.10*smoothstep(.78,.92,g);
+        base*=in.tint;
+        float banks=min(length(p.xz-float2(-3.4,.1)),length(p.xz-float2(3.8,.16)));
+        ambientOcclusion=mix(.59,1.,smoothstep(.63,2.8,banks));
+    } else if(m==1) {
+        float crag=fbm(p*6.8);
+        float layer=p.y*12.+p.x*5.3-p.z*1.5+3.8*noise3(p*2.6);
+        float seam=pow(.5+.5*sin(layer),10.);
+        float grit=noise3(p*77.);
+        float moss=smoothstep(.57,.83,crag*.55+n.y*.42+noise3(p*2.)*.23);
+        base=mix(float3(.235,.263,.241),float3(.54,.535,.455),crag);
+        base+=seam*(.20+crag)*float3(.09,.085,.072);
+        base=mix(base,float3(.265,.337,.173),moss*.73);
+        float fracture=noise3(float3(p.x*17.+p.y*13.,p.y*39.,p.z*20.));
+        base*=in.tint*(.60+.50*crag+.32*grit)*(.85+.20*fracture);
+        base+=float3(.12,.111,.096)*pow(saturate(1.-abs(layer+1.4*crag-round(layer+1.4*crag))*7.),4.);
+        ambientOcclusion=.74+.26*smoothstep(-.12,.68,p.y);
+        n=normalize(n+float3(dfdx(crag),0.,dfdy(crag))*.75);
+        gloss=.055;
+    } else if(m==2) {
+        float grain=fbm(float3(uv.x*68.,uv.y*5.7,p.y*.95));
+        float splits=pow(.5+.5*sin(uv.x*203.+grain*7.+uv.y*4.),4.);
+        base=mix(float3(.135,.097,.069),float3(.49,.326,.195),grain);
+        base*=.80+.30*splits+.12*noise3(p*78.);
+        base=mix(base,float3(.255,.31,.174),smoothstep(.63,.89,grain+.13*n.y)*.6);
+        gloss=.055;
+    } else if(leaf) {
+        float u=uv.x*2.-1.,v=uv.y;
+        float mid=exp(-abs(u)*28.);
+        float rib=pow(.5+.5*cos((v-.26*abs(u))*75.),7.)*exp(-abs(u)*.7);
+        float age=noise3(p*9.);
+        base=m==4?mix(float3(.064,.202,.109),float3(.34,.50,.193),v*.42+age*.43):
+                  mix(float3(.087,.242,.134),float3(.49,.63,.255),v*.68+age*.23);
+        if(m==12)base=mix(float3(.145,.255,.096),float3(.43,.69,.251),.25*v+.65*age);
+        base*=in.tint*(.68+.19*(1.-abs(u))+.18*v);
+        ambientOcclusion=.66+.34*smoothstep(-.15,1.35,p.y);
+        base+=float3(.105,.13,.060)*(mid+rib*.27);
+        gloss=.085;shine=31.;
+    } else if(m==11){base=float3(.29,.36,.17)*in.tint;
+    } else if(m==5||m==6||m==7) {
+        float x=uv.x,y=uv.y;
+        float scaleRows=m==7?24.:16.;
+        float2 cell=float2(x*scaleRows,y*(m==7?16.:8.));
+        cell.x+=.5*fmod(floor(cell.y),2.);
+        float scales=pow(saturate(1.-abs(length((fract(cell)-.5)*float2(1.,1.3))-.47)*5.),2.);
+        float back=smoothstep(.57,.99,y);
+        base=mix(float3(.85,.80,.66),float3(.51,.57,.47),y);
+        if(m==5) {
+            base=mix(base,float3(.16,.26,.18),back);
+            float red=(1.-smoothstep(.57,.71,x))*(1.-smoothstep(.43,.54,y))*smoothstep(.06,.21,y);
+            base=mix(base,float3(.83,.112,.075),red);
+            float stripe=smoothstep(.485,.53,y)*(1.-smoothstep(.64,.705,y))*smoothstep(.015,.15,x)*(1.-smoothstep(.81,.93,x));
+            base=mix(base,mix(float3(.025,.73,.84),float3(.21,.66,.98),abs(n.y)),stripe);
+        } else if(m==6) {
+            base=mix(base,float3(.285,.375,.255),back*.87);
+            base=mix(base,float3(.85,.226,.14),smoothstep(.64,.85,x)*(.71+.29*y));
+            base+=float3(.17,.175,.12)*exp(-abs(y-.52)*19.);
+        } else {
+            float band=0.;
+            for(int i=0;i<4;i++){
+                float cx=.14+.208*i+.046*(y-.52)+.017*sin(y*6.+float(i)*2.);
+                band=max(band,exp(-pow((x-cx)/(.028+.017*sin(y*3.14)),2.)));
+            }
+            base=mix(float3(.86,.83,.70),float3(.75,.67,.42),back);
+            base=mix(base,float3(.155,.177,.15),band*(.78+.16*y));
+            base=mix(base,float3(.88,.60,.245),smoothstep(.72,.98,y)*smoothstep(.34,.75,x)*.72);
+            float gill=abs(x-(.755-.075*pow(2.*y-1.,2.)));
+            base*=1.-exp(-gill*100.)*.40;
+            base+=float3(.14,.13,.074)*exp(-abs(x-(.77-.075*pow(2.*y-1.,2.)))*91.);
+            // An oblique lower jaw, lip crease and nacre on the operculum.
+            float mouth=.414+.047*saturate((x-.85)/.14);
+            base*=1.-.69*exp(-abs(y-mouth)*68.)*smoothstep(.86,.968,x);
+            base+=float3(.19,.14,.09)*exp(-abs(y-mouth+.043)*44.)*smoothstep(.91,.99,x);
+            float cheek=smoothstep(.72,.86,x)*(1.-smoothstep(.89,.98,x))*smoothstep(.18,.30,y)*(1.-smoothstep(.50,.64,y));
+            base+=cheek*float3(.055,.092,.086)*(scales+.21);
+        }
+        base*=in.tint*(.94+.08*scales);
+        gloss=m==5?.30:.22;shine=21.;
+    } else if(fin) {
+        float rays=pow(.5+.5*cos(uv.x*100.),6.);
+        float species=in.tint.x;
+        base=mix(float3(.48,.50,.386),float3(.71,.68,.48),rays);
+        if(species==7.) {
+            base=mix(float3(.295,.323,.268),float3(.69,.62,.425),rays*.48+uv.y*.41);
+            base+=.042*pow(.5+.5*cos(uv.y*25.+uv.x*4.),4.);
+        } else if(species==6. && in.tint.y==1.) {
+            base=mix(float3(.79,.80,.66),float3(.101,.126,.105),smoothstep(.15,.65,cos(uv.x*22.)));
+        }
+        gloss=.09;
+    } else { base=in.tint; gloss=.18; }
+    float ndl=dot(n,l);
+    float visibility=shadowAt(p,ndl,f,shadow);
+    float diffuse=leaf||fin?.30+.70*abs(ndl):max(ndl,0.);
+    float amb=.44+.16*n.y;
+    if(leaf)amb=.43+.08*n.y;
+    amb*=ambientOcclusion;
+    float ca=caustic(p,t)*(.35+.65*beams(p,t));
+    float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
+    rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
+    if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
+    float alpha=fin?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):1.;
+    return float4(haze(rgb,p,f),alpha);
+}
+
+struct Sky {float4 position [[position]]; float2 uv;};
+vertex Sky skyVertex(uint i [[vertex_id]]) {
+    float2 p=float2((i<<1)&2,i&2)*2.-1.;
+    return {float4(p,.99999,1.),p};
+}
+fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]) {
+    float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
+    float3 p=f.eyeTime.xyz+dir*17.;
+    float sun=beams(p,f.eyeTime.w);
+    float3 bg=waterTint(p.y)+sun*float3(.19,.207,.135)*smoothstep(-2.,6.,p.y);
+    float farBank=fbm(float3(p.x*.54,p.y*.6,p.z*.42));
+    bg*=.68+.32*smoothstep(.33,.78,farBank+.052*p.y);
+    // At a grazing angle the underside of the surface reflects the deeper water.
+    if(dir.y>.045){
+        float hit=(5.14-f.eyeTime.y)/dir.y;
+        if(hit>0. && hit<23.){
+            float2 q=(f.eyeTime.xyz+hit*dir).xz;
+            float wave=sin(q.y*7.2+2.9*sin(q.x*1.2)+f.eyeTime.w*.85)
+                      +.54*sin(q.y*11.+q.x*1.7-f.eyeTime.w*.65);
+            float ripple=pow(saturate(1.-abs(wave)),3.);
+            float3 surface=mix(float3(.125,.26,.218),float3(.53,.63,.46),
+                               .32+.32*noise3(float3(q*.72,f.eyeTime.w*.08))+.34*ripple);
+            bg=mix(bg,surface,.53*(1.-smoothstep(11.,23.,hit)));
+        }
+    }
+    return float4(bg,1.);
+}
+
+struct Mote {float4 position [[position]]; float2 uv;float opacity;};
+vertex Mote particleVertex(uint i [[vertex_id]], uint instance [[instance_id]],constant Frame& f [[buffer(1)]]) {
+    const float2 corners[6]={float2(-1,-1),float2(1,-1),float2(-1,1),float2(1,-1),float2(1,1),float2(-1,1)};
+    float s=float(instance)+1., t=f.eyeTime.w;
+    float3 p=float3(hash3(float3(s,1,1))*15.-7.5, .2+hash3(float3(s,2,1))*5., hash3(float3(s,3,1))*9.-5.);
+    p+=float3(.15*sin(t*.22+s),.13*sin(t*.21+s*2.),.2*cos(t*.16+s));
+    float r=.004+.007*hash3(float3(s,4,1));
+    float2 uv=corners[i];p+=r*(f.rightAspect.xyz*uv.x+f.upTan.xyz*uv.y);
+    return {cameraClip(p,f),uv,.13+.18*hash3(float3(s,5,1))};
+}
+fragment float4 particleFragment(Mote in [[stage_in]]) {
+    float a=saturate(1.-dot(in.uv,in.uv));
+    return float4(.76,.83,.67,a*in.opacity);
+}
