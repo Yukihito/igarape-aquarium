@@ -1,3 +1,5 @@
+mod face;
+
 use crate::{
     math::{Rng, V},
     mesh::{Mesh, Pose, Skin},
@@ -61,18 +63,7 @@ impl Fish {
             animal: id as i16,
             tint: V(0.94 + 0.07 * self.phase.sin(), 1., 1.),
         };
-        mesh.patch(36, 24, |u, v| {
-            let (h, w, mid) = flank(u, self.kind);
-            let (s, c) = (v * TAU).sin_cos();
-            let p = V(u - 0.51, mid + h * s, w * c);
-            let (h0, w0, m0) = flank((u - 0.001).max(0.), self.kind);
-            let (h1, w1, m1) = flank((u + 0.001).min(1.), self.kind);
-            let longitudinal = V(0.002, m1 - m0 + (h1 - h0) * s, (w1 - w0) * c);
-            let n = longitudinal
-                .cross(V(0., h.max(0.002) * c, -w.max(0.002) * s))
-                .unit();
-            skin.v(p, n, u, 0.5 + 0.5 * s, 0.)
-        });
+        face::body_and_eyes(mesh, self.kind, skin);
         // Fin family and body species share an ID in the tint's first channel.
         let fs = Skin {
             mat: 8,
@@ -157,46 +148,6 @@ impl Fish {
             );
         }
         for side in [-1., 1.] {
-            let eye_station = 0.828;
-            let (h, w, m) = flank(eye_station, self.kind);
-            let y = m + h * 0.32;
-            let z = side * w * 0.95;
-            let size = if angel { 0.051 } else { 0.044 };
-            let c = V(eye_station - 0.51, y, z);
-            mesh.ellipsoid(
-                c,
-                V(size, size * 0.96, size * 0.45),
-                Skin {
-                    mat: 9,
-                    tint: if angel {
-                        V(0.91, 0.52, 0.17)
-                    } else {
-                        V(0.89, 0.78, 0.52)
-                    },
-                    ..skin
-                },
-                16,
-            );
-            mesh.ellipsoid(
-                c + V(0.003, 0., side * size * 0.35),
-                V(size * 0.62, size * 0.67, size * 0.24),
-                Skin {
-                    mat: 9,
-                    tint: V(0.038, 0.048, 0.045),
-                    ..skin
-                },
-                14,
-            );
-            mesh.ellipsoid(
-                c + V(0.012, size * 0.25, side * size * 0.56),
-                V(size * 0.16, size * 0.17, size * 0.10),
-                Skin {
-                    mat: 9,
-                    tint: V(0.93, 0.98, 0.89),
-                    ..skin
-                },
-                8,
-            );
             let (h, w, m) = flank(0.65, self.kind);
             let root = V(0.14, m - h * 0.21, side * w * 0.98);
             fin(

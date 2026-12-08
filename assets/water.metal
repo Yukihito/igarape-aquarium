@@ -18,6 +18,7 @@ struct Surface {
     float3 world, normal, tint;
     float2 uv;
     float material [[flat]];
+    float mouthDistance;
 };
 
 float hash3(float3 p) {
@@ -60,6 +61,13 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
                 p.x+=weight*.026*sin(phase*1.57);
             }
         } else {
+            if(v.material>=5. && v.material<=7.) {
+                // Optical curvature is steeper than the exposed cap of the
+                // cornea. Rotate it with the head before evaluating reflections.
+                float2 eye=float2(v.tint.y,v.tint.z);
+                float cornea=1.-smoothstep(.62,1.04,length(eye));
+                n=normalize(n+float3(.55*eye.x,.64*eye.y,0.)*cornea);
+            }
             float a=animal.attitude.z, tail=saturate((.28-p.x)/1.05);
             float wave=a+4.1*p.x;
             float k=.155*animal.attitude.w;
@@ -97,7 +105,7 @@ vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer
 vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
     Vertex v=vs[id]; Surface o; deform(v,f,poses,o.world,o.normal);
-    o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material;o.tint=float3(v.tint);
+    o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.mouthDistance=v.motion;o.tint=float3(v.tint);
     return o;
 }
 float shadowAt(float3 p,float ndl,constant Frame& f,depth2d<float> shadow) {
@@ -218,18 +226,51 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
             base=mix(float3(.86,.83,.70),float3(.75,.67,.42),back);
             base=mix(base,float3(.155,.177,.15),band*(.78+.16*y));
             base=mix(base,float3(.88,.60,.245),smoothstep(.72,.98,y)*smoothstep(.34,.75,x)*.72);
-            float gill=abs(x-(.755-.075*pow(2.*y-1.,2.)));
-            base*=1.-exp(-gill*100.)*.40;
-            base+=float3(.14,.13,.074)*exp(-abs(x-(.77-.075*pow(2.*y-1.,2.)))*91.);
-            // An oblique lower jaw, lip crease and nacre on the operculum.
-            float mouth=.414+.047*saturate((x-.85)/.14);
-            base*=1.-.69*exp(-abs(y-mouth)*68.)*smoothstep(.86,.968,x);
-            base+=float3(.19,.14,.09)*exp(-abs(y-mouth+.043)*44.)*smoothstep(.91,.99,x);
-            float cheek=smoothstep(.72,.86,x)*(1.-smoothstep(.89,.98,x))*smoothstep(.18,.30,y)*(1.-smoothstep(.50,.64,y));
-            base+=cheek*float3(.055,.092,.086)*(scales+.21);
         }
-        base*=in.tint*(.94+.08*scales);
-        gloss=m==5?.30:.22;shine=21.;
+
+        // The operculum catches light along its posterior edge. Fade the
+        // repeating flank scales into fine, irregular pigmentation on the head.
+        float s=2.*y-1.;
+        float face=smoothstep(.665,.79,x);
+        float cover=.710+.027*s-.075*s*s;
+        float gill=x-cover;
+        float extent=smoothstep(.04,.22,y)*(1.-smoothstep(.78,.97,y));
+        base*=1.-.29*exp(-abs(gill)*199.)*extent;
+        base+=float3(.11,.115,.092)*exp(-abs(gill-.008)*155.)*extent;
+        float flecks=noise3(float3(x*139.,y*27.,in.tint.x*16.));
+        float nacre=smoothstep(.69,.76,x)*(1.-smoothstep(.84,.92,x))*
+                    smoothstep(.10,.24,y)*(1.-smoothstep(.46,.65,y));
+        base+=float3(.075,.105,.099)*nacre*(.32+.65*flecks);
+        base*=float3(in.tint.x,1.,1.)*mix(.94+.08*scales,.957+.060*flecks,face);
+
+        float width=m==7?.0045:.0028;
+        float lip=smoothstep(.88,.967,x);
+        float distance=in.mouthDistance;
+        base=mix(base,float3(.23,.19,.15),.76*exp(-abs(distance)/width)*lip);
+        base+=float3(.115,.092,.077)*exp(-abs(distance+width*1.8)/(width*1.3))*lip;
+        float2 pore=(float2(x,y)-float2(.923,.642))/float2(.0065,.028);
+        base*=1.-.33*exp(-dot(pore,pore));
+        gloss=mix(m==5?.30:.22,.12,face);shine=25.;
+
+        float2 eye=in.tint.yz;
+        float radius=length(eye);
+        if(radius<1.14){
+            float pupil=smoothstep(.53,.62,radius);
+            float angle=atan2(eye.y,eye.x);
+            float fibers=cos(27.*angle+2.1*sin(7.*angle)+8.*radius);
+            float3 iris=m==5?float3(.48,.61,.55):m==6?float3(.66,.46,.32):float3(.78,.41,.19);
+            iris*=.86+.17*eye.y+.047*fibers;
+            iris+=float3(.13,.115,.076)*exp(-abs(radius-.63)*19.);
+            float3 ocular=mix(float3(.030,.045,.046),iris,pupil);
+            float3 reflected=reflect(-view,n);
+            ocular+=float3(.075,.103,.112)*smoothstep(.16,.77,reflected.y);
+            float lidReflection=exp(-pow((reflected.y-.76)/.115,2.));
+            ocular+=float3(.23,.25,.24)*lidReflection*smoothstep(-.4,.48,reflected.x);
+            float blend=1.-smoothstep(.88,1.10,radius);
+            base=mix(base,ocular,blend);
+            gloss=mix(gloss,.53,blend);
+            shine=mix(shine,76.,blend);
+        }
     } else if(m==13) {
         // Pigment follows the shell, independently of the world-space light.
         float x=uv.x, height=sin(uv.y*6.2831853);
