@@ -281,6 +281,8 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
         }
     } else if(m==9) {
         base=in.tint; gloss=.018;
+    } else if(m==20) {
+        base=mix(float3(.56,.22,.065),float3(.96,.62,.23),noise3(float3(uv*19.,.5)))*in.tint;
     } else if(m==13) {
         // Pigment follows the shell, independently of the world-space light.
         float x=uv.x, height=sin(uv.y*6.2831853);

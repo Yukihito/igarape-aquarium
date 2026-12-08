@@ -1,11 +1,13 @@
 //! Angelfish alternate open-water glides with visits to particular branches and plants.
+use super::behaviour::Tetras;
 use super::{
     Fish, Pose,
-    behaviour::{Body, DT, closing_excess, shortest},
+    behaviour::{Body, DT, closing_excess},
 };
+use crate::food::{Eater, Food};
 use crate::{
     habitat,
-    math::{Rng, V},
+    math::{Rng, V, shortest},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +50,11 @@ const INDIVIDUALS: [Temperament; 3] = [
 ];
 
 struct Angel {
+    meal: Option<usize>,
+    chew: f32,
+    chase: f32,
+    chase_cooldown: f32,
+    intruder: V,
     body: Body,
     traits: Temperament,
     activity: Activity,
@@ -102,25 +109,43 @@ impl Angel {
         self.time_left = 35.;
     }
 
-    fn step(&mut self, sites: &[V; 4], claimed: &[bool; 4], avoid: V, scale: f32) {
-        self.time_left -= DT;
-        let distance = (self.goal - self.body.p).len();
-        match self.activity {
-            Activity::Cruise if self.time_left <= 0. || distance < 0.26 => {
-                self.inspect(sites, claimed, scale)
+    fn step(
+        &mut self,
+        sites: &[V; 4],
+        claimed: &[bool; 4],
+        avoid: V,
+        scale: f32,
+        feeding: Option<V>,
+    ) {
+        // Once it has left its station for food, swim back normally instead
+        // of applying a station-keeping correction from across the tank.
+        if feeding.is_some() && matches!(self.activity, Activity::Linger(_)) {
+            self.cruise();
+        }
+        if feeding.is_none() {
+            self.time_left -= DT;
+            let distance = (self.goal - self.body.p).len();
+            match self.activity {
+                Activity::Cruise if self.time_left <= 0. || distance < 0.26 => {
+                    self.inspect(sites, claimed, scale)
+                }
+                Activity::Approach(site) if distance < 0.22 => {
+                    self.activity = Activity::Linger(site);
+                    self.last_site = Some(site);
+                    self.time_left = self.traits.linger_seconds * self.rng.range(0.72, 1.38);
+                }
+                Activity::Approach(_) | Activity::Linger(_) if self.time_left <= 0. => {
+                    self.cruise()
+                }
+                _ => {}
             }
-            Activity::Approach(site) if distance < 0.22 => {
-                self.activity = Activity::Linger(site);
-                self.last_site = Some(site);
-                self.time_left = self.traits.linger_seconds * self.rng.range(0.72, 1.38);
-            }
-            Activity::Approach(_) | Activity::Linger(_) if self.time_left <= 0. => self.cruise(),
-            _ => {}
         }
         let b = &mut self.body;
-        let delta = self.goal - b.p;
-        let holding = matches!(self.activity, Activity::Linger(_));
-        let aim = if let Activity::Linger(site) = self.activity {
+        let delta = feeding.unwrap_or(self.goal) - b.p;
+        let holding = feeding.is_none() && matches!(self.activity, Activity::Linger(_));
+        let aim = if feeding.is_some() {
+            delta.unit() + avoid
+        } else if let Activity::Linger(site) = self.activity {
             // Inspect a leaf face-on, or rest broadside along the branch.
             let look = sites[site] - b.p;
             if site < 2 {
@@ -132,10 +157,19 @@ impl Angel {
             delta.unit() + avoid
         };
         let turn = shortest(aim.2.atan2(aim.0) - b.yaw);
-        b.yaw += turn.clamp(-0.95 * DT, 0.95 * DT);
-        let pitch = aim.1.atan2(aim.0.hypot(aim.2)).clamp(-0.42, 0.42);
+        let turn_rate = if feeding.is_some() { 1.75 } else { 0.95 };
+        b.yaw += turn.clamp(-turn_rate * DT, turn_rate * DT);
+        let limit = if feeding.is_some() { 0.96 } else { 0.42 };
+        let pitch = aim.1.atan2(aim.0.hypot(aim.2)).clamp(-limit, limit);
         b.pitch += (pitch - b.pitch).clamp(-0.48 * DT, 0.48 * DT);
-        let pace = self.traits.pace * (0.93 + 0.07 * b.beat.cos());
+        let pace = if self.chase > 0. {
+            0.96
+        } else if feeding.is_some() {
+            0.76
+        } else {
+            self.traits.pace
+        };
+        let pace = pace * (0.93 + 0.07 * b.beat.cos());
         let speed = if holding {
             0.
         } else {
@@ -157,6 +191,7 @@ pub(super) struct Passage {
     pub start: V,
     pub end: V,
     pub scale: f32,
+    pub threat: Option<V>,
 }
 
 pub(super) struct Angels {
@@ -182,6 +217,11 @@ impl Angels {
         });
         let individuals = std::array::from_fn(|i| {
             let mut a = Angel {
+                meal: None,
+                chew: 0.,
+                chase: 0.,
+                chase_cooldown: 0.,
+                intruder: V::default(),
                 body: previous[i],
                 traits: INDIVIDUALS[i],
                 activity: Activity::Cruise,
@@ -202,7 +242,7 @@ impl Angels {
         }
     }
 
-    pub fn step(&mut self) {
+    pub fn step(&mut self, food: &mut Food, tetras: &Tetras) {
         self.previous = self.fish.each_ref().map(|a| a.body);
         let activities = self.fish.each_ref().map(|a| a.activity);
         for (i, a) in self.fish.iter_mut().enumerate() {
@@ -219,7 +259,32 @@ impl Angels {
                 let clearance = 0.80 * (self.scales[i] + self.scales[j]);
                 avoid = avoid + gap.unit() * (1. - gap.len() / clearance).max(0.) * 2.1;
             }
-            a.step(&self.sites, &claimed, avoid, self.scales[i]);
+            a.chew = (a.chew - DT).max(0.);
+            a.chase = (a.chase - DT).max(0.);
+            a.chase_cooldown = (a.chase_cooldown - DT).max(0.);
+            let meal = if a.chew == 0. {
+                food.target(Eater::Angel, a.body.p, 4.0, a.meal, |g| {
+                    !g.settled && g.p.1 > 0.74
+                })
+            } else {
+                None
+            };
+            a.meal = meal.map(|(id, _)| id);
+            let feeding = meal.map(|(_, g)| {
+                if a.chase_cooldown == 0.
+                    && (g.p - a.body.p).len() < 1.65
+                    && let Some(rival) = tetras.contender(g.p, a.body.p)
+                {
+                    a.intruder = rival;
+                    a.chase = 0.9;
+                    a.chase_cooldown = 4.5;
+                }
+                if a.chase > 0. { a.intruder } else { g.p }
+            });
+            if meal.is_none() {
+                a.chase = 0.;
+            }
+            a.step(&self.sites, &claimed, avoid, self.scales[i], feeding);
         }
 
         for i in 1..self.fish.len() {
@@ -234,6 +299,20 @@ impl Angels {
                 other.body.p = other.body.p - shift * 0.5;
             }
         }
+        for (i, a) in self.fish.iter_mut().enumerate() {
+            if a.chase == 0.
+                && let Some(id) = a.meal
+                && food.bite(
+                    id,
+                    a.body.p + a.body.forward() * (0.45 * self.scales[i]),
+                    0.15,
+                    Eater::Angel,
+                )
+            {
+                a.chew = 4.8;
+                a.meal = None;
+            }
+        }
     }
 
     pub fn passages(&self) -> [Passage; 3] {
@@ -241,6 +320,7 @@ impl Angels {
             start: self.previous[i].p,
             end: self.fish[i].body.p,
             scale: self.scales[i],
+            threat: (self.fish[i].chase > 0.).then_some(self.fish[i].intruder),
         })
     }
 
@@ -260,14 +340,15 @@ mod tests {
 
     #[test]
     fn individuals_reach_features_and_keep_their_distinct_habits() {
-        let mut angels = Shoal::new(&mut Mesh::default()).angels;
+        let mut shoal = Shoal::new(&mut Mesh::default());
+        let angels = &mut shoal.angels;
         let mut visits = [[0; 4]; 3];
         let mut cruising = [0; 3];
         let mut long_stays = [0; 3];
         let mut still_ticks = [0; 3];
         for _ in 0..(8 * 600) {
             let previous = angels.fish.each_ref().map(|a| a.activity);
-            angels.step();
+            angels.step(&mut shoal.food, &shoal.tetras);
             for (i, a) in angels.fish.iter().enumerate() {
                 let p = a.body.p;
                 assert!(

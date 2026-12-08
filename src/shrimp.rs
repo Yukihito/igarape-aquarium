@@ -1,7 +1,7 @@
 //! Amano shrimp graze in separate patches of the open sand channel.
 use crate::{
     habitat::bed,
-    math::V,
+    math::{V, shortest},
     mesh::{Mesh, Pose, Skin},
 };
 use std::f32::consts::{PI, TAU};
@@ -266,5 +266,108 @@ pub fn build(mesh: &mut Mesh, first: usize) {
 pub fn update(time: f32, poses: &mut [Pose]) {
     for (pose, patch) in poses.iter_mut().zip(&PATCHES) {
         *pose = patch.pose(time);
+    }
+}
+
+#[derive(Default)]
+pub struct Foragers {
+    active: bool,
+    previous: [Pose; COUNT],
+    current: [Pose; COUNT],
+    targets: [Option<usize>; COUNT],
+    handling: [f32; COUNT],
+}
+
+impl Foragers {
+    pub fn step(&mut self, time: f32, dt: f32, food: &mut crate::food::Food) {
+        use crate::food::Eater;
+        if !self.active && !food.has_settled() {
+            return;
+        }
+        if !self.active {
+            update(time - dt, &mut self.current);
+        }
+        self.previous = self.current;
+        self.active = false;
+        for (i, (patch, pose)) in PATCHES.iter().zip(&mut self.current).enumerate() {
+            let normal = patch.pose(time);
+            let [x, _, z, scale] = pose.center;
+            let here = V(x, 0., z);
+            self.handling[i] = (self.handling[i] - dt).max(0.);
+            let meal = if self.handling[i] == 0. {
+                food.target(
+                    Eater::Shrimp,
+                    V(x, bed(x, z), z),
+                    4.8,
+                    self.targets[i],
+                    |g| g.settled,
+                )
+            } else {
+                None
+            };
+            self.targets[i] = meal.map(|(id, _)| id);
+            let destination = meal.map_or(V(normal.center[0], 0., normal.center[2]), |(_, g)| {
+                V(g.p.0, 0., g.p.2)
+            });
+            let delta = destination - here;
+            let yaw = pose.attitude[0];
+            let turn = shortest(delta.2.atan2(delta.0) - yaw);
+            let heading = yaw + turn.clamp(-2.1 * dt, 2.1 * dt);
+            let forward = V(heading.cos(), 0., heading.sin());
+            let reach = if meal.is_some() { 0.27 * scale } else { 0. };
+            let speed = (0.32 * scale + 0.085) * (turn.cos().max(0.));
+            let distance = if self.handling[i] > 0. {
+                0.
+            } else {
+                (delta.len() - reach).clamp(0., dt * speed)
+            };
+            let p = here + forward * distance;
+            if let Some((id, _)) = meal {
+                let claws = p + forward * (0.30 * scale);
+                if food.bite(
+                    id,
+                    V(claws.0, bed(claws.0, claws.2) + 0.02, claws.2),
+                    0.085,
+                    Eater::Shrimp,
+                ) {
+                    self.handling[i] = 2.4;
+                }
+            }
+            if meal.is_none() && self.handling[i] == 0. && delta.len() < 0.06 {
+                let home_turn = shortest(normal.attitude[0] - yaw);
+                if home_turn.abs() < 2.1 * dt {
+                    *pose = normal;
+                    continue;
+                }
+                pose.attitude[0] = yaw + home_turn.clamp(-2.1 * dt, 2.1 * dt);
+            } else if self.handling[i] == 0. {
+                pose.attitude[0] = heading;
+            }
+            self.active = true;
+            pose.center = [p.0, bed(p.0, p.2) + 0.006, p.2, scale];
+            let step = forward * (0.32 * scale);
+            pose.attitude[1] = ((bed(p.0 + step.0, p.2 + step.2)
+                - bed(p.0 - step.0, p.2 - step.2))
+                / (2. * step.len()))
+            .atan();
+            pose.attitude[2] = normal.attitude[2];
+            pose.attitude[3] = (distance / (dt * 0.25)).min(1.);
+        }
+    }
+    pub fn sample(&self, time: f32, blend: f32, out: &mut [Pose]) {
+        if !self.active {
+            update(time, out);
+            return;
+        }
+        for ((pose, a), b) in out.iter_mut().zip(self.previous).zip(self.current) {
+            *pose = b;
+            for k in 0..3 {
+                pose.center[k] = a.center[k] + (b.center[k] - a.center[k]) * blend;
+            }
+            pose.attitude[0] = a.attitude[0] + shortest(b.attitude[0] - a.attitude[0]) * blend;
+            for k in 1..4 {
+                pose.attitude[k] = a.attitude[k] + (b.attitude[k] - a.attitude[k]) * blend;
+            }
+        }
     }
 }

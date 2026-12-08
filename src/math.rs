@@ -71,3 +71,7 @@ impl Rng {
         a + (b - a) * self.f()
     }
 }
+
+pub fn shortest(angle: f32) -> f32 {
+    angle.sin().atan2(angle.cos())
+}

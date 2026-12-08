@@ -23,6 +23,8 @@ struct Fish {
     boldness: f32,
 }
 pub struct Shoal {
+    pub food: crate::food::Food,
+    shrimp: crate::shrimp::Foragers,
     tetras: behaviour::Tetras,
     angels: angel::Angels,
     tick: u64,
@@ -253,11 +255,18 @@ impl Shoal {
         );
         Self {
             angels,
+            food: Default::default(),
+            shrimp: Default::default(),
             tick: 0,
             fish,
             groups,
             tetras,
         }
+    }
+    pub fn sample_floor(&self, time: f64, shrimp: &mut [Pose], grains: &mut [Pose]) {
+        let blend = (time * behaviour::RATE).fract() as f32;
+        self.shrimp.sample(time as f32, blend, shrimp);
+        self.food.sample(blend, grains);
     }
     pub fn poses(&mut self, t: f64) -> Vec<Pose> {
         let mut poses = vec![Pose::default(); self.fish.len()];
@@ -275,11 +284,19 @@ impl Shoal {
                 &self.fish[self.group(Species::Rummy)],
                 &self.angels.passages(),
             );
+            self.food = Default::default();
+            self.shrimp = Default::default();
             self.tick = 0;
         }
         while self.tick < target {
-            self.angels.step();
-            self.tetras.step(&self.angels.passages());
+            let dt = behaviour::DT;
+            if self.food.count > 0 {
+                self.food.step(dt);
+            }
+            self.angels.step(&mut self.food, &self.tetras);
+            self.tetras.step(&self.angels.passages(), &mut self.food);
+            self.shrimp
+                .step((self.tick + 1) as f32 * dt, dt, &mut self.food);
             self.tick += 1;
         }
         let blend = clock.fract() as f32;

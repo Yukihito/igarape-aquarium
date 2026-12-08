@@ -1,4 +1,5 @@
 mod fish;
+mod food;
 mod habitat;
 mod math;
 mod mesh;
@@ -97,10 +98,11 @@ impl State {
     fn frame(&mut self, dt: f64, aspect: f32) -> Frame {
         self.time += dt;
         let t = self.time as f32;
-        let first_shrimp = self.poses.len() - shrimp::COUNT;
+        let first_shrimp = self.poses.len() - shrimp::COUNT - food::SLOTS;
         let (fish, shrimp) = self.poses.split_at_mut(first_shrimp);
         self.shoal.update(self.time, fish);
-        shrimp::update(t, shrimp);
+        let (shrimp, grains) = shrimp.split_at_mut(shrimp::COUNT);
+        self.shoal.sample_floor(self.time, shrimp, grains);
         let (look, yaw, distance) = match self.view {
             View::Tank => (V(0., 1.80, -0.18), self.yaw, self.distance),
             View::Shrimp => {
@@ -192,6 +194,14 @@ unsafe extern "C" fn aqua_camera(state: *mut State, dx: f32, dy: f32, zoom: f32,
     s.distance = (s.distance * (zoom * 0.018).exp()).clamp(near, far);
 }
 #[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_food_count(state: *const State) -> u32 {
+    unsafe { (*state).shoal.food.count as u32 }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_feed(state: *mut State) -> u32 {
+    unsafe { (*state).shoal.food.scatter() as u32 }
+}
+#[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_focus_shrimp(state: *mut State) {
     unsafe {
         (*state).focus_shrimp();
@@ -265,7 +275,8 @@ fn main() -> ExitCode {
     let mut shoal = Shoal::new(&mut mesh);
     let mut poses = shoal.poses(time);
     shrimp::build(&mut mesh, poses.len());
-    poses.resize(poses.len() + shrimp::COUNT, Pose::default());
+    food::build(&mut mesh, poses.len() + shrimp::COUNT);
+    poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
     let mut state = State {
         shoal,
         view: View::Tank,
@@ -320,7 +331,7 @@ mod tests {
     fn fish_camera_tracks_each_individual_and_wraps_within_its_species() {
         let mut shoal = Shoal::new(&mut Mesh::default());
         let mut poses = shoal.poses(0.);
-        poses.resize(poses.len() + shrimp::COUNT, Pose::default());
+        poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
         let mut state = State {
             shoal,
             poses,
@@ -383,6 +394,9 @@ mod tests {
         let mut shoal = Shoal::new(&mut mesh);
         let fish_count = shoal.poses(0.).len();
         shrimp::build(&mut mesh, fish_count);
+        food::build(&mut mesh, fish_count + shrimp::COUNT);
+        // Both Metal passes bind the pose array with setVertexBytes.
+        assert!((fish_count + shrimp::COUNT + food::SLOTS) * size_of::<Pose>() <= 4096);
         assert!(
             mesh.indices
                 .iter()
@@ -390,7 +404,7 @@ mod tests {
         );
         assert!(mesh.vertices.iter().all(|v| v.p.len().is_finite()
             && v.n.len().is_finite()
-            && v.animal < (fish_count + shrimp::COUNT) as f32));
+            && v.animal < (fish_count + shrimp::COUNT + food::SLOTS) as f32));
         for t in [0., 20., 125., 3200.] {
             assert!(
                 shoal.poses(t).iter().all(|p| p

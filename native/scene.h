@@ -18,6 +18,8 @@ typedef struct { uint32_t species, number, count; } AquaFishSelection;
 AquaFishSelection aqua_fish_selection(const void *state);
 void aqua_focus_fish(void *state, uint32_t key);
 void aqua_step_fish(void *state, bool next);
+uint32_t aqua_food_count(const void *state);
+uint32_t aqua_feed(void *state);
 void aqua_focus_shrimp(void *state);
 void aqua_camera(void *state, float dx, float dy, float zoom, bool reset);
 int aquarium_run(const AquaScene *scene, const char *snapshot, bool smoke);

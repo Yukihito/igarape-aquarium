@@ -1,5 +1,9 @@
 use super::{Fish, Pose, Species, angel::Passage};
-use crate::math::{Rng, V};
+use crate::math::{Rng, V, shortest};
+use crate::{
+    food::{Eater, Food},
+    habitat::bed,
+};
 
 pub(super) const RATE: f64 = 8.;
 pub(super) const DT: f32 = 1. / RATE as f32;
@@ -49,9 +53,6 @@ impl Body {
     }
 }
 
-pub(super) fn shortest(angle: f32) -> f32 {
-    angle.sin().atan2(angle.cos())
-}
 fn open_water(p: V) -> V {
     // Keep inspection points in the open channel in front of the driftwood.
     V(
@@ -63,15 +64,21 @@ fn open_water(p: V) -> V {
 
 // Leave a buffer beyond the preferred swimming lanes so a fish at the edge
 // can still give way. Wall steering draws it back into the channel afterwards.
-fn tank_bounds(p: V) -> V {
+fn tank_bounds(p: V, diving: bool) -> V {
+    let floor = if diving { bed(p.0, p.2) + 0.13 } else { 0.76 };
     V(
         p.0.clamp(-4.9, 4.9),
-        p.1.clamp(0.76, 4.2),
+        p.1.clamp(floor, 4.2),
         p.2.clamp(0.02, 3.48),
     )
 }
 
 struct Agent {
+    meal: Option<usize>,
+    chew: f32,
+    retreat: f32,
+    search_floor: f32,
+    diving: bool,
     scale: f32,
     yielding: V,
     body: Body,
@@ -199,22 +206,24 @@ impl Agent {
         } else {
             0.
         };
-        let turn_rate = if self.mode == Activity::Hover && self.yielding.len() < 0.20 {
-            0.62
-        } else {
-            2.05
-        };
+        let turn_rate =
+            if self.meal.is_none() && self.mode == Activity::Hover && self.yielding.len() < 0.20 {
+                0.62
+            } else {
+                2.05
+            };
         b.yaw += turn.clamp(-turn_rate * DT, turn_rate * DT);
+        let tilt = if self.meal.is_some() { 1.16 } else { 0.52 };
         let pitch = direction
             .1
             .atan2(direction.0.hypot(direction.2))
-            .clamp(-0.52, 0.52);
+            .clamp(-tilt, tilt);
         b.pitch += (pitch - b.pitch).clamp(-0.84 * DT, 0.84 * DT);
         let pace = pace.max((self.yielding.len() * 0.37).min(0.94));
         let speed = (pace * self.thrust + 0.25 * repulsion.len()).min(1.45)
             * (1. - 0.65 * (turn.abs() / 2.).min(1.));
         b.speed += (speed - b.speed).clamp(-1.35 * DT, 0.98 * DT);
-        b.p = tank_bounds(b.p + b.forward() * (DT * b.speed));
+        b.p = tank_bounds(b.p + b.forward() * (DT * b.speed), self.diving);
         b.beat += DT * (2.4 + 8.8 * b.speed);
     }
 }
@@ -250,6 +259,11 @@ impl Group {
                 beat: f.phase,
             };
             agents.push(Agent {
+                meal: None,
+                chew: 0.,
+                retreat: 0.,
+                search_floor: 0.,
+                diving: false,
                 scale: f.scale,
                 yielding: V::default(),
                 body,
@@ -283,7 +297,7 @@ impl Group {
         }
     }
 
-    fn step(&mut self, others: &[Body], angels: &[Passage]) {
+    fn step(&mut self, others: &[Body], angels: &[Passage], food: &mut Food) {
         let mut centre = V::default();
         let mut members = 0;
         for a in &self.agents {
@@ -362,10 +376,54 @@ impl Group {
                     )
                 }
             };
+            a.chew = (a.chew - DT).max(0.);
+            a.retreat = (a.retreat - DT).max(0.);
+            a.search_floor = (a.search_floor - DT).max(0.);
+            let mut flight = V::default();
+            for large in angels {
+                if let Some(rival) = large.threat
+                    && (rival - p).len() < 1.35
+                    && (large.end - p).len() < 2.25
+                {
+                    flight = flight + (p - large.end).unit();
+                    a.retreat = 1.8;
+                    a.search_floor = 32.;
+                }
+            }
+            let meal = if a.chew == 0. && a.retreat == 0. {
+                food.target(
+                    Eater::Tetra,
+                    p,
+                    if a.search_floor > 0. { 4.1 } else { 1.95 },
+                    a.meal,
+                    |g| {
+                        if a.search_floor > 0. {
+                            g.settled || g.p.1 < 1.15
+                        } else {
+                            !g.settled && g.p.1 > 0.48
+                        }
+                    },
+                )
+            } else {
+                None
+            };
+            a.meal = meal.map(|(id, _)| id);
+            a.diving = p.1 < 0.78 || meal.is_some_and(|(_, g)| g.p.1 < 1.05);
+            let (desired, pace) = if a.retreat > 0. {
+                ((flight + a.yielding + a.body.forward() * 0.55).unit(), 0.95)
+            } else if let Some((_, g)) = meal {
+                let d = g.p - p;
+                (d.unit() * 2.7, (d.len() * 1.25).clamp(0.26, 0.98))
+            } else {
+                (desired, pace)
+            };
             // Turn before the glass; the final clamp also covers a strong
             // avoidance impulse at the boundary.
             let ahead = p + a.body.forward() * 0.80;
-            let wall = (open_water(ahead) - ahead) * 3.2;
+            let mut wall = (open_water(ahead) - ahead) * 3.2;
+            if meal.is_some() {
+                wall.1 = 0.;
+            }
             a.swim(desired + wall, pace, avoid);
         }
     }
@@ -391,8 +449,8 @@ fn share_clearance(a: &mut Agent, b: &mut Agent, start_a: V, start_b: V) {
         a.body.p - b.body.p,
         0.64 * (a.scale + b.scale),
     ) * 0.5;
-    a.body.p = tank_bounds(a.body.p + correction);
-    b.body.p = tank_bounds(b.body.p - correction);
+    a.body.p = tank_bounds(a.body.p + correction, a.diving);
+    b.body.p = tank_bounds(b.body.p - correction, b.diving);
 }
 
 pub(super) struct Tetras {
@@ -452,12 +510,21 @@ impl Tetras {
         }
         school
     }
-    pub fn step(&mut self, angels: &[Passage]) {
+    pub fn contender(&self, grain: V, angel: V) -> Option<V> {
+        self.groups
+            .iter()
+            .flat_map(|g| &g.agents)
+            .filter(|a| a.meal.is_some() && (a.body.p - angel).len() < 2.0)
+            .map(|a| a.body.p)
+            .filter(|p| (*p - grain).len() < 1.55)
+            .min_by(|a, b| (*a - grain).len().total_cmp(&(*b - grain).len()))
+    }
+    pub fn step(&mut self, angels: &[Passage], food: &mut Food) {
         let [first, second] = &mut self.groups;
         first.snapshot();
         second.snapshot();
-        first.step(&second.previous, angels);
-        second.step(&first.previous, angels);
+        first.step(&second.previous, angels, food);
+        second.step(&first.previous, angels, food);
         // Relaxation passes share the available room in a crowd. The
         // start positions stay fixed throughout, including across species.
         for _ in 0..3 {
@@ -482,9 +549,22 @@ impl Tetras {
                             a.body.p - large.end,
                             0.86 * (a.scale + large.scale),
                         );
-                        a.body.p = tank_bounds(a.body.p + shift);
+                        a.body.p = tank_bounds(a.body.p + shift, a.diving);
                     }
                 }
+            }
+        }
+        for a in self.groups.iter_mut().flat_map(|g| &mut g.agents) {
+            if let Some(id) = a.meal
+                && food.bite(
+                    id,
+                    a.body.p + a.body.forward() * (0.49 * a.scale),
+                    0.12,
+                    Eater::Tetra,
+                )
+            {
+                a.meal = None;
+                a.chew = 5.0 + 4. * a.boldness;
             }
         }
     }
@@ -518,8 +598,8 @@ mod tests {
             for _ in 0..1440 {
                 let group = &shoal.tetras.groups[index];
                 let old_modes: Vec<_> = group.agents.iter().map(|a| a.mode).collect();
-                shoal.angels.step();
-                shoal.tetras.step(&shoal.angels.passages());
+                shoal.angels.step(&mut shoal.food, &shoal.tetras);
+                shoal.tetras.step(&shoal.angels.passages(), &mut shoal.food);
                 let group = &shoal.tetras.groups[index];
                 let mut moving_group = V::default();
                 let mut count = 0;
