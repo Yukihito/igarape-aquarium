@@ -1,4 +1,4 @@
-use super::{Fish, Pose, Species};
+use super::{Fish, Pose, Species, angel::Passage};
 use crate::math::{Rng, V};
 
 pub(super) const RATE: f64 = 8.;
@@ -55,13 +55,25 @@ pub(super) fn shortest(angle: f32) -> f32 {
 fn open_water(p: V) -> V {
     // Keep inspection points in the open channel in front of the driftwood.
     V(
-        p.0.clamp(-4.25, 4.25),
-        p.1.clamp(1.05, 3.65),
-        p.2.clamp(0.25, 2.75),
+        p.0.clamp(-4.45, 4.45),
+        p.1.clamp(1.05, 3.90),
+        p.2.clamp(0.25, 3.15),
+    )
+}
+
+// Leave a buffer beyond the preferred swimming lanes so a fish at the edge
+// can still give way. Wall steering draws it back into the channel afterwards.
+fn tank_bounds(p: V) -> V {
+    V(
+        p.0.clamp(-4.9, 4.9),
+        p.1.clamp(0.76, 4.2),
+        p.2.clamp(0.02, 3.48),
     )
 }
 
 struct Agent {
+    scale: f32,
+    yielding: V,
     body: Body,
     mode: Activity,
     goal: V,
@@ -142,15 +154,52 @@ impl Agent {
         }
     }
 
+    fn yield_to_angels(&mut self, angels: &[Passage]) {
+        let b = self.body;
+        let mut steering = V::default();
+        for large in angels {
+            let gap = b.p - large.start;
+            let room = 0.90 * (self.scale + large.scale) + 0.62;
+            let relative = b.forward() * b.speed - (large.end - large.start) / DT;
+            let ahead = (-gap.dot(relative) / relative.dot(relative).max(0.001)).clamp(0., 1.25);
+            let pass = gap + relative * ahead;
+            let pressure = (1. - pass.len() / room).clamp(0., 1.);
+            if pressure > 0. {
+                // Keep a lateral component in a head-on encounter. Prefer the
+                // side already being passed on, or available depth on a tie.
+                let f = b.forward();
+                let side = V(-f.2, 0., f.0).unit();
+                let lateral = gap.dot(side);
+                let bias = if lateral.abs() > 0.12 {
+                    lateral
+                } else if self.yielding.dot(side).abs() > 0.12 {
+                    self.yielding.dot(side)
+                } else {
+                    (V(0., 2.2, 1.55) - b.p).dot(side)
+                };
+                let escape = (pass.unit() + gap.unit() * 0.55 + side * bias.signum() * 0.68).unit();
+                steering = steering + escape * (5.8 * pressure);
+            }
+        }
+        // A gradual release keeps the fish on its passing arc after the
+        // closest point, even if its original route still points at the angel.
+        let response = if steering.len() > self.yielding.len() {
+            0.52
+        } else {
+            0.23
+        };
+        self.yielding = self.yielding.lerp(steering, response);
+    }
+
     fn swim(&mut self, desired: V, pace: f32, repulsion: V) {
         let b = &mut self.body;
-        let direction = desired + repulsion;
+        let direction = desired + repulsion + self.yielding;
         let turn = if direction.len() > 0.035 {
             shortest(direction.2.atan2(direction.0) - b.yaw)
         } else {
             0.
         };
-        let turn_rate = if self.mode == Activity::Hover {
+        let turn_rate = if self.mode == Activity::Hover && self.yielding.len() < 0.20 {
             0.62
         } else {
             2.05
@@ -161,10 +210,11 @@ impl Agent {
             .atan2(direction.0.hypot(direction.2))
             .clamp(-0.52, 0.52);
         b.pitch += (pitch - b.pitch).clamp(-0.84 * DT, 0.84 * DT);
+        let pace = pace.max((self.yielding.len() * 0.37).min(0.94));
         let speed = (pace * self.thrust + 0.25 * repulsion.len()).min(1.45)
             * (1. - 0.65 * (turn.abs() / 2.).min(1.));
         b.speed += (speed - b.speed).clamp(-1.35 * DT, 0.98 * DT);
-        b.p = open_water(b.p + b.forward() * (DT * b.speed));
+        b.p = tank_bounds(b.p + b.forward() * (DT * b.speed));
         b.beat += DT * (2.4 + 8.8 * b.speed);
     }
 }
@@ -200,6 +250,8 @@ impl Group {
                 beat: f.phase,
             };
             agents.push(Agent {
+                scale: f.scale,
+                yielding: V::default(),
                 body,
                 mode: Activity::Shoal,
                 goal: p,
@@ -224,12 +276,17 @@ impl Group {
         }
     }
 
-    fn step(&mut self) {
-        let mut centre = V::default();
-        let mut members = 0;
+    fn snapshot(&mut self) {
         for (i, a) in self.agents.iter().enumerate() {
             self.previous[i] = a.body;
             self.velocities[i] = a.body.forward() * a.body.speed;
+        }
+    }
+
+    fn step(&mut self, others: &[Body], angels: &[Passage]) {
+        let mut centre = V::default();
+        let mut members = 0;
+        for a in &self.agents {
             if a.mode == Activity::Shoal {
                 centre = centre + a.body.p;
                 members += 1;
@@ -268,9 +325,9 @@ impl Group {
                 let delta = p - b.p;
                 let d2 = delta.dot(delta);
                 nearest = nearest.min(d2);
-                if d2 < 0.76 * 0.76 {
+                if d2 < 0.84 * 0.84 {
                     let d = d2.sqrt().max(0.001);
-                    avoid = avoid + delta * ((0.76 - d) * 2.8 / d);
+                    avoid = avoid + delta * ((0.84 - d) * 3.0 / d);
                 }
                 let w = (1. - d2 / 2.25).max(0.);
                 if w > 0. {
@@ -278,10 +335,18 @@ impl Group {
                     weight += w;
                 }
             }
+            for b in others {
+                let delta = p - b.p;
+                let distance = delta.len();
+                if distance < 0.90 {
+                    avoid = avoid + delta.unit() * ((0.90 - distance) * 3.2);
+                }
+            }
+            a.yield_to_angels(angels);
             a.decide(centre, nearest.sqrt(), &mut self.rng);
             let (desired, pace) = match a.mode {
                 Activity::Shoal => (
-                    travel * 0.62 + (centre - p) * 0.46 + local_velocity * (0.58 / weight.max(1.)),
+                    travel * 0.62 + (centre - p) * 0.36 + local_velocity * (0.58 / weight.max(1.)),
                     0.51,
                 ),
                 Activity::Return => ((centre - p).unit() + travel * 0.26, 0.96),
@@ -306,21 +371,121 @@ impl Group {
     }
 }
 
+// Limit how quickly a pair can close its remaining gap. Work on proposed
+// displacements for this simulation tick, before either pose is rendered.
+pub(super) fn closing_excess(gap: V, proposed_gap: V, radius: f32) -> V {
+    let d2 = gap.dot(gap);
+    if d2 > (radius + 0.95).powi(2) || d2 < 1e-10 {
+        return V::default();
+    }
+    let d = d2.sqrt();
+    let normal = gap / d;
+    let closing = d - proposed_gap.dot(normal);
+    let allowed = (d - radius) * (DT * 2.8);
+    normal * (closing - allowed).max(0.)
+}
+
+fn share_clearance(a: &mut Agent, b: &mut Agent, start_a: V, start_b: V) {
+    let correction = closing_excess(
+        start_a - start_b,
+        a.body.p - b.body.p,
+        0.64 * (a.scale + b.scale),
+    ) * 0.5;
+    a.body.p = tank_bounds(a.body.p + correction);
+    b.body.p = tank_bounds(b.body.p - correction);
+}
+
 pub(super) struct Tetras {
     groups: [Group; 2],
 }
 impl Tetras {
-    pub fn new(cardinals: &[Fish], rummies: &[Fish]) -> Self {
-        Self {
+    pub fn new(cardinals: &[Fish], rummies: &[Fish], angels: &[Passage]) -> Self {
+        let mut school = Self {
             groups: [
                 Group::new(Species::Cardinal, cardinals),
                 Group::new(Species::Rummy, rummies),
             ],
+        };
+        // Reserve space before the first frame. A separate seed keeps
+        // placement independent of each school's behavioural decisions.
+        let mut rng = Rng::new(654781);
+        let mut placed = Vec::new();
+        for g in &mut school.groups {
+            for a in &mut g.agents {
+                let initial = a.body.p;
+                let mut best = initial;
+                let mut best_room = 0.;
+                for attempt in 0..96 {
+                    let p = if attempt == 0 {
+                        initial
+                    } else {
+                        open_water(
+                            initial
+                                + V(
+                                    rng.range(-2.35, 2.35),
+                                    rng.range(-0.80, 0.80),
+                                    rng.range(-1.25, 1.25),
+                                ),
+                        )
+                    };
+                    let room = angels
+                        .iter()
+                        .map(|b| (p - b.end).len() / (0.95 * (b.scale + a.scale)))
+                        .chain(
+                            placed
+                                .iter()
+                                .map(|&(q, s): &(V, f32)| (p - q).len() / (0.65 * (s + a.scale))),
+                        )
+                        .fold(f32::INFINITY, f32::min);
+                    if room > best_room {
+                        best = p;
+                        best_room = room;
+                    }
+                    if room >= 1. {
+                        break;
+                    }
+                }
+                a.body.p = best;
+                a.goal = best;
+                placed.push((best, a.scale));
+            }
         }
+        school
     }
-    pub fn step(&mut self) {
-        for group in &mut self.groups {
-            group.step();
+    pub fn step(&mut self, angels: &[Passage]) {
+        let [first, second] = &mut self.groups;
+        first.snapshot();
+        second.snapshot();
+        first.step(&second.previous, angels);
+        second.step(&first.previous, angels);
+        // Relaxation passes share the available room in a crowd. The
+        // start positions stay fixed throughout, including across species.
+        for _ in 0..3 {
+            for g in [&mut *first, &mut *second] {
+                for i in 1..g.agents.len() {
+                    let (earlier, rest) = g.agents.split_at_mut(i);
+                    for (j, b) in earlier.iter_mut().enumerate() {
+                        share_clearance(&mut rest[0], b, g.previous[i].p, g.previous[j].p);
+                    }
+                }
+            }
+            for (a, pa) in first.agents.iter_mut().zip(&first.previous) {
+                for (b, pb) in second.agents.iter_mut().zip(&second.previous) {
+                    share_clearance(a, b, pa.p, pb.p);
+                }
+            }
+            for g in [&mut *first, &mut *second] {
+                for (a, start) in g.agents.iter_mut().zip(&g.previous) {
+                    for large in angels {
+                        let shift = closing_excess(
+                            start.p - large.start,
+                            a.body.p - large.end,
+                            0.86 * (a.scale + large.scale),
+                        );
+                        a.body.p = tank_bounds(a.body.p + shift);
+                    }
+                }
+            }
         }
     }
     pub fn sample(&self, time: f64, blend: f32, fish: &[Fish], out: &mut [Pose]) {
@@ -343,15 +508,19 @@ mod tests {
 
     #[test]
     fn individuals_leave_hold_position_and_rejoin_in_each_species() {
-        let mut shoal = Shoal::new(&mut Mesh::default());
-        for group in &mut shoal.tetras.groups {
+        for index in 0..2 {
+            let mut shoal = Shoal::new(&mut Mesh::default());
+            let group = &shoal.tetras.groups[index];
             let mut explored = vec![false; group.agents.len()];
             let mut rested = explored.clone();
             let mut rejoined = explored.clone();
             let mut mixed_ticks = 0;
             for _ in 0..1440 {
+                let group = &shoal.tetras.groups[index];
                 let old_modes: Vec<_> = group.agents.iter().map(|a| a.mode).collect();
-                group.step();
+                shoal.angels.step();
+                shoal.tetras.step(&shoal.angels.passages());
+                let group = &shoal.tetras.groups[index];
                 let mut moving_group = V::default();
                 let mut count = 0;
                 for a in &group.agents {
@@ -391,6 +560,40 @@ mod tests {
             );
             assert!(mixed_ticks > 80, "{mixed_ticks} mixed ticks");
         }
+    }
+
+    #[test]
+    fn tetras_pass_large_fish_with_clearance_without_jolting_either_fish() {
+        let mut shoal = Shoal::new(&mut Mesh::default());
+        let split = shoal.group(Species::Angel).start;
+        let mut poses = shoal.poses(0.);
+        let centre = |p: &Pose| V(p.center[0], p.center[1], p.center[2]);
+        let mut previous: Vec<_> = poses.iter().map(centre).collect();
+        let mut passed_nearby = [false; 3];
+        for frame in 1..=300 * 32 {
+            shoal.update(frame as f64 / 32., &mut poses);
+            for (i, p) in poses.iter().enumerate() {
+                let position = centre(p);
+                let speed = (position - previous[i]).len() * 32.;
+                assert!(
+                    speed < if i < split { 1.65 } else { 0.55 },
+                    "fish {i} speed {speed}"
+                );
+                previous[i] = position;
+            }
+            for (i, angel) in poses[split..].iter().enumerate() {
+                for tetra in &poses[..split] {
+                    let distance = (centre(angel) - centre(tetra)).len();
+                    let scale = angel.center[3] + tetra.center[3];
+                    assert!(
+                        distance > 0.65 * scale,
+                        "close pass at frame {frame}: {distance}"
+                    );
+                    passed_nearby[i] |= distance < 1.25 * scale;
+                }
+            }
+        }
+        assert!(passed_nearby.into_iter().all(|near| near));
     }
 
     #[test]

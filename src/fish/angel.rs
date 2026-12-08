@@ -1,7 +1,7 @@
 //! Angelfish alternate open-water glides with visits to particular branches and plants.
 use super::{
     Fish, Pose,
-    behaviour::{Body, DT, shortest},
+    behaviour::{Body, DT, closing_excess, shortest},
 };
 use crate::{
     habitat,
@@ -152,6 +152,13 @@ impl Angel {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Passage {
+    pub start: V,
+    pub end: V,
+    pub scale: f32,
+}
+
 pub(super) struct Angels {
     fish: [Angel; 3],
     previous: [Body; 3],
@@ -214,6 +221,27 @@ impl Angels {
             }
             a.step(&self.sites, &claimed, avoid, self.scales[i]);
         }
+
+        for i in 1..self.fish.len() {
+            let (earlier, rest) = self.fish.split_at_mut(i);
+            for (j, other) in earlier.iter_mut().enumerate() {
+                let shift = closing_excess(
+                    self.previous[i].p - self.previous[j].p,
+                    rest[0].body.p - other.body.p,
+                    0.55 * (self.scales[i] + self.scales[j]),
+                );
+                rest[0].body.p = rest[0].body.p + shift * 0.5;
+                other.body.p = other.body.p - shift * 0.5;
+            }
+        }
+    }
+
+    pub fn passages(&self) -> [Passage; 3] {
+        std::array::from_fn(|i| Passage {
+            start: self.previous[i].p,
+            end: self.fish[i].body.p,
+            scale: self.scales[i],
+        })
     }
 
     pub fn sample(&self, time: f64, blend: f32, fish: &[Fish], out: &mut [Pose]) {

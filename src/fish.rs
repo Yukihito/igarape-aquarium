@@ -245,8 +245,12 @@ impl Shoal {
             }
             first..fish.len()
         });
-        let tetras = behaviour::Tetras::new(&fish[groups[0].clone()], &fish[groups[1].clone()]);
         let angels = angel::Angels::new(&fish[groups[2].clone()]);
+        let tetras = behaviour::Tetras::new(
+            &fish[groups[0].clone()],
+            &fish[groups[1].clone()],
+            &angels.passages(),
+        );
         Self {
             angels,
             tick: 0,
@@ -265,16 +269,17 @@ impl Shoal {
         let clock = t * behaviour::RATE;
         let target = clock.floor() as u64 + 1;
         if target < self.tick {
+            self.angels = angel::Angels::new(&self.fish[angels.clone()]);
             self.tetras = behaviour::Tetras::new(
                 &self.fish[self.group(Species::Cardinal)],
                 &self.fish[self.group(Species::Rummy)],
+                &self.angels.passages(),
             );
-            self.angels = angel::Angels::new(&self.fish[angels.clone()]);
             self.tick = 0;
         }
         while self.tick < target {
-            self.tetras.step();
             self.angels.step();
+            self.tetras.step(&self.angels.passages());
             self.tick += 1;
         }
         let blend = clock.fract() as f32;
@@ -282,24 +287,6 @@ impl Shoal {
         self.tetras
             .sample(t, blend, &self.fish[..angels.start], small);
         self.angels.sample(t, blend, &self.fish[angels], large);
-        // Short-range separation leaves the school free to compress during a turn.
-        for i in 1..out.len() {
-            let (previous, current) = out.split_at_mut(i);
-            let a = &mut current[0].center;
-            for other in previous {
-                let b = &mut other.center;
-                let delta = V(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-                let distance = delta.len();
-                let spacing = 0.44 * (a[3] + b[3]);
-                if distance < spacing && distance > 0.0001 {
-                    let push = delta * ((spacing - distance) * 0.5 / distance);
-                    for (k, shift) in [push.0, push.1, push.2].into_iter().enumerate() {
-                        a[k] += shift;
-                        b[k] -= shift;
-                    }
-                }
-            }
-        }
     }
 }
 
