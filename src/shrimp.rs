@@ -64,6 +64,7 @@ impl Patch {
         let step = dir * (0.32 * self.scale);
         let slope = (bed(x + step.0, z + step.2) - bed(x - step.0, z - step.2)) / (2. * step.len());
         Pose {
+            breathing: [0.; 4],
             center: [x, bed(x, z) + 0.006, z, self.scale],
             attitude: [
                 dir.2.atan2(dir.0),

@@ -78,7 +78,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
 - (void)drawMesh:(id<MTLRenderCommandEncoder>)enc frame:(const AquaFrame *)frame poses:(const void *)poses {
     [enc setVertexBuffer:_vertices offset:0 atIndex:0];
     [enc setVertexBytes:frame length:sizeof(*frame) atIndex:1];
-    [enc setVertexBytes:poses length:_scene->poseCount*32 atIndex:2];
+    [enc setVertexBytes:poses length:_scene->poseBytes atIndex:2];
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->indexCount
                      indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:0];
 }

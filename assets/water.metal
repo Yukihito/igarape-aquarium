@@ -7,12 +7,13 @@ struct Vertex {
     float material, animal;
     packed_float3 tint;
     float motion;
+    packed_float2 jawGill;
 };
 struct Frame {
     float4 eyeTime, rightAspect, upTan, forward;
     float4 light, lightRight, lightUp;
 };
-struct Pose { float4 center, attitude; };
+struct Pose { float4 center, attitude, breathing; };
 struct Surface {
     float4 position [[position]];
     float3 world, normal, tint;
@@ -61,6 +62,12 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
                 p.x+=weight*.026*sin(phase*1.57);
             }
         } else {
+            // The inside lining shares its outer edge weights with the lips
+            // and gill covers. Both the colour pass and shadow pass use these poses.
+            float jaw=v.jawGill.x*animal.breathing.x;
+            float gill=v.jawGill.y*animal.breathing.y;
+            p+=float3(.23*abs(jaw)+.48*abs(gill),jaw,gill);
+            n.x+=2.5*jaw*n.y+5.0*gill*n.z;
             if(v.material>=5. && v.material<=7.) {
                 // Optical curvature is steeper than the exposed cap of the
                 // cornea. Rotate it with the head before evaluating reflections.
@@ -272,6 +279,8 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
             gloss=mix(gloss,.53,blend);
             shine=mix(shine,76.,blend);
         }
+    } else if(m==9) {
+        base=in.tint; gloss=.018;
     } else if(m==13) {
         // Pigment follows the shell, independently of the world-space light.
         float x=uv.x, height=sin(uv.y*6.2831853);

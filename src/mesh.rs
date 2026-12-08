@@ -6,6 +6,8 @@ use std::f32::consts::TAU;
 pub struct Pose {
     pub center: [f32; 4],
     pub attitude: [f32; 4],
+    // Local-space jaw excursion and gill lift. Metal reads poses in float4 lanes.
+    pub breathing: [f32; 4],
 }
 
 #[repr(C)]
@@ -18,6 +20,7 @@ pub struct Vertex {
     pub animal: f32,
     pub tint: V,
     pub motion: f32,
+    pub jaw_gill: [f32; 2],
 }
 #[derive(Default)]
 pub struct Mesh {
@@ -47,6 +50,7 @@ impl Skin {
             animal: self.animal as f32,
             tint: self.tint,
             motion,
+            jaw_gill: [0.; 2],
         }
     }
 }

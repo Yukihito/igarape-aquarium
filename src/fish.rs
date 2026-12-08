@@ -200,6 +200,25 @@ impl Fish {
             }
         }
     }
+    fn breathing(self, t: f32) -> [f32; 4] {
+        // Animation rates in cycles per second. The two valves follow one
+        // oscillator, independent of the tail beat and camera selection.
+        let (rate, jaw, gill) = match self.kind {
+            Species::Cardinal => (1.23, 0.016, 0.010),
+            Species::Rummy => (1.38, 0.015, 0.009),
+            Species::Angel => (0.90, 0.023, 0.016),
+        };
+        let rate = rate * (1. + 0.075 * (self.phase * 2.31).sin());
+        let phase = TAU * t * rate + self.phase + 0.13 * (t * 0.74 + self.phase).sin();
+        let opening = |angle: f32| (0.5 - 0.5 * angle.cos()).powi(2);
+        [
+            jaw * opening(phase),
+            gill * opening(phase - TAU * 0.30),
+            0.,
+            0.,
+        ]
+    }
+
     fn pose(self, t: f32) -> Pose {
         let p = self.path(t);
         let d = (self.path(t + 0.07) - self.path(t - 0.07)).unit();
@@ -207,6 +226,7 @@ impl Fish {
         let pitch = d.1.clamp(-0.48, 0.48).asin();
         Pose {
             center: [p.0, p.1, p.2, self.scale],
+            breathing: self.breathing(t),
             attitude: [
                 yaw,
                 pitch,
@@ -313,5 +333,41 @@ impl Shoal {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod breathing_tests {
+    use super::*;
+
+    #[test]
+    fn gill_peak_follows_the_jaw_at_each_fishs_own_period() {
+        let shoal = Shoal::new(&mut Mesh::default());
+        let mut mean_periods = Vec::new();
+        for kind in [Species::Cardinal, Species::Rummy, Species::Angel] {
+            let mut periods = Vec::new();
+            for fish in &shoal.fish[shoal.group(kind)] {
+                let mut jaw = Vec::new();
+                let mut gill = Vec::new();
+                let samples: Vec<_> = (0..480).map(|i| fish.breathing(i as f32 / 120.)).collect();
+                for (i, window) in samples.windows(3).enumerate() {
+                    for (channel, peaks) in [(0, &mut jaw), (1, &mut gill)] {
+                        if window[1][channel] > window[0][channel]
+                            && window[1][channel] >= window[2][channel]
+                        {
+                            peaks.push(i + 1);
+                        }
+                    }
+                }
+                let period = (jaw[1] - jaw[0]) as f32;
+                let next_gill = *gill.iter().find(|&&i| i > jaw[0]).unwrap();
+                let lag = (next_gill - jaw[0]) as f32 / period;
+                assert!((0.24..0.36).contains(&lag));
+                periods.push(period);
+            }
+            assert!(periods.iter().any(|p| *p != periods[0]));
+            mean_periods.push(periods.iter().sum::<f32>() / periods.len() as f32);
+        }
+        assert!(mean_periods[1] < mean_periods[0] && mean_periods[0] < mean_periods[2]);
     }
 }

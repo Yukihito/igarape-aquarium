@@ -152,7 +152,7 @@ struct Scene {
     vertex_bytes: usize,
     indices: *const u32,
     index_count: usize,
-    pose_count: usize,
+    pose_bytes: usize,
     shader: *const c_char,
 }
 
@@ -289,7 +289,7 @@ fn main() -> ExitCode {
         vertex_bytes: std::mem::size_of_val(&mesh.vertices[..]),
         indices: mesh.indices.as_ptr(),
         index_count: mesh.indices.len(),
-        pose_count: state.poses.len(),
+        pose_bytes: std::mem::size_of_val(&state.poses[..]),
         shader: shader.as_ptr(),
         state: (&raw mut state).cast(),
     };
@@ -375,8 +375,8 @@ mod tests {
     }
     #[test]
     fn generated_scene_matches_metal_layout_and_bounds() {
-        assert_eq!(size_of::<Vertex>(), 56);
-        assert_eq!(size_of::<Pose>(), 32);
+        assert_eq!(size_of::<Vertex>(), 64);
+        assert_eq!(size_of::<Pose>(), 48);
         assert_eq!(size_of::<Frame>(), 112);
         let mut mesh = Mesh::default();
         habitat::build(&mut mesh);

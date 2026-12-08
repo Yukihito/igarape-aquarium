@@ -3,11 +3,16 @@
 use super::{Species, flank};
 use crate::{
     math::V,
-    mesh::{Mesh, Skin},
+    mesh::{Mesh, Skin, Vertex},
 };
 use std::f32::consts::TAU;
 
 const NECK: f32 = 0.64;
+const MOUTH_HINGE: f32 = 0.854;
+
+fn cover_edge(s: f32) -> f32 {
+    0.675 - 0.025 * s + 0.116 * s * s
+}
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0., 1.);
@@ -97,7 +102,7 @@ impl Head {
         let x = self.axis(u) - self.width * 0.043 * lip;
         // x increases toward the snout. Both ends sweep forward of the
         // trailing edge at mid-height. Keep the pigment on this same ridge.
-        let cover = 0.675 - 0.025 * s + 0.116 * s * s;
+        let cover = cover_edge(s);
         let fold = (-((u - cover) / 0.013).powi(2)).exp() * (1. - s * s);
         let [dx, dy] = self.eye_uv(x, y, eye);
         let r2 = dx * dx + dy * dy;
@@ -135,31 +140,98 @@ pub(super) fn body_and_eyes(mesh: &mut Mesh, kind: Species, skin: Skin) {
     let head = Head::for_species(kind);
     let (h, _, mid) = head.section(kind, head.eye_station);
     let eye = V(head.axis(head.eye_station), mid + h * 0.29, 0.);
-    // Preserve the original body spacing and concentrate rings on the head.
-    for (count, front) in [(24, false), (50, true)] {
-        mesh.patch(count, 40, |along, around| {
-            let u = if front {
-                NECK + (1. - NECK) * along * (2. - along)
-            } else {
-                NECK * along
-            };
-            let angle = TAU * around;
+    let surface = |u: f32, angle: f32, jaw: f32, gill: f32| {
+        let (s, c) = angle.sin_cos();
+        let p = head.point(kind, u, s, c, eye);
+        let [dx, dy] = head.eye_uv(p.0, p.1, eye);
+        let skin = Skin {
+            tint: V(skin.tint.0, dx, dy),
+            ..skin
+        };
+        let mut v = skin.v(
+            p,
+            head.normal(kind, u, angle, eye),
+            u,
+            0.5 + 0.5 * s,
+            head.mouth_distance(u, p.1),
+        );
+        v.jaw_gill = [jaw, gill];
+        v
+    };
+    // A split along the curved opercular margin lets the plate lift away
+    // from the trunk. Its anterior hinge and the region around the eye stay put.
+    mesh.patch(24, 40, |t, v| surface(NECK * t, TAU * v, 0., 0.));
+    for plate in [false, true] {
+        mesh.patch(if plate { 26 } else { 12 }, 40, |t, v| {
+            let angle = TAU * v;
             let (s, c) = angle.sin_cos();
-            let p = head.point(kind, u, s, c, eye);
-            let [dx, dy] = head.eye_uv(p.0, p.1, eye);
-            // Fish pigments only use the first tint channel. The other two
-            // carry continuous eye coordinates across the cheek triangles.
-            let skin = Skin {
-                tint: V(skin.tint.0, dx, dy),
-                ..skin
+            let edge = cover_edge(s);
+            let (u, weight) = if plate {
+                let u = edge + (MOUTH_HINGE - edge) * t;
+                let weight = c * c.abs() * (1. - smooth(edge, edge + 0.075, u));
+                (u, weight)
+            } else {
+                (NECK + (edge - NECK) * t, 0.)
             };
-            skin.v(
-                p,
-                head.normal(kind, u, angle, eye),
-                u,
-                0.5 + 0.5 * s,
-                head.mouth_distance(u, p.1),
-            )
+            surface(u, angle, 0., weight)
         });
     }
+    // The recessed tissue spans the two edges only when the plate is open.
+    mesh.patch(2, 40, |t, v| {
+        let angle = TAU * v;
+        let c = angle.cos();
+        let edge = surface(cover_edge(angle.sin()), angle, 0., t * c * c.abs());
+        lining(edge, t)
+    });
+
+    let lip_station = |t: f32| MOUTH_HINGE + (1. - MOUTH_HINGE) * t * (2. - t);
+    let lip_angle = |u: f32| {
+        let (h, _, mid) = head.section(kind, u);
+        smooth(MOUTH_HINGE, 0.88, u)
+            * (-head.mouth_distance(u, mid) / h.max(1e-6))
+                .clamp(-1., 1.)
+                .asin()
+    };
+    let jaw_weight =
+        |u: f32, upper: bool| smooth(MOUTH_HINGE, 1., u) * if upper { 0.15 } else { -0.85 };
+    // Upper and lower arcs meet exactly at the unposed lip line on both sides.
+    // Lowering the jaw opens the front silhouette and exposes the mouth lining.
+    for upper in [true, false] {
+        mesh.patch(32, 20, |t, v| {
+            let u = lip_station(t);
+            let a = lip_angle(u);
+            let opposite = std::f32::consts::PI - a;
+            let angle = if upper {
+                a + (opposite - a) * v
+            } else {
+                opposite + (TAU + a - opposite) * v
+            };
+            surface(u, angle, jaw_weight(u, upper), 0.)
+        });
+    }
+    for far_side in [false, true] {
+        mesh.patch(32, 4, |t, depth| {
+            let u = lip_station(t);
+            let a = lip_angle(u);
+            let angle = if far_side {
+                std::f32::consts::PI - a
+            } else {
+                a
+            };
+            let jaw = jaw_weight(u, false) + (jaw_weight(u, true) - jaw_weight(u, false)) * depth;
+            let mut v = surface(u, angle, jaw, 0.);
+            // Bow the interior inward. Both sides meet on the centreline at
+            // the nose, including when the jaw is fully open.
+            let inset = 4. * depth * (1. - depth) * smooth(MOUTH_HINGE, 0.99, u);
+            v.p.0 -= 0.009 * inset;
+            v.p.2 *= 1. - 0.10 * inset;
+            lining(v, depth)
+        });
+    }
+}
+
+fn lining(mut vertex: Vertex, depth: f32) -> Vertex {
+    vertex.material = 9.;
+    vertex.tint = V(0.31, 0.17, 0.14).lerp(V(0.13, 0.066, 0.061), 4. * depth * (1. - depth));
+    vertex
 }
