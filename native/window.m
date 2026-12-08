@@ -153,10 +153,18 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
 }
 @end
 
+static NSArray<NSString *> *fishNames(void) {
+    return @[@"カージナルテトラ", @"ラミーノーズテトラ", @"エンゼルフィッシュ"];
+}
+
 @interface Tank : MTKView<MTKViewDelegate,NSMenuItemValidation>
 @property(nonatomic,strong) Renderer *renderer;
 @property(nonatomic,assign) const AquaScene *scene;
 @property(nonatomic) BOOL frozen,smoke;
+- (void)updateSubtitle;
+- (void)focusFish:(NSMenuItem *)item;
+- (void)previousFish:(id)sender;
+- (void)nextFish:(id)sender;
 - (void)focusShrimp:(id)sender;
 - (void)resetCamera:(id)sender;
 - (void)toggleMotion:(id)sender;
@@ -182,12 +190,40 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     aqua_camera(_scene->state,0.,0.,-event.magnification*45.,false);
     if(self.paused)[self draw];
 }
-- (void)focusShrimp:(id)sender {(void)sender; aqua_focus_shrimp(_scene->state); [self draw];}
-- (void)resetCamera:(id)sender {(void)sender;aqua_camera(_scene->state,0.,0.,0.,true);[self draw];}
+- (void)updateSubtitle {
+    AquaFishSelection fish=aqua_fish_selection(_scene->state);
+    NSMutableArray<NSString *> *parts=[NSMutableArray array];
+    if(fish.species) {
+        [parts addObject:[NSString stringWithFormat:@"%@　%u / %u",
+            fishNames()[fish.species-1],fish.number,fish.count]];
+    }
+    if(self.frozen)[parts addObject:@"一時停止"];
+    self.window.subtitle=[parts componentsJoinedByString:@"　∙　"];
+}
+- (void)selectionChanged {
+    [self updateSubtitle];
+    if(self.paused)[self draw];
+}
+- (void)focusFish:(NSMenuItem *)item {
+    aqua_focus_fish(_scene->state,(uint32_t)item.tag);
+    [self selectionChanged];
+}
+- (void)previousFish:(id)sender {
+    (void)sender; aqua_step_fish(_scene->state,false); [self selectionChanged];
+}
+- (void)nextFish:(id)sender {
+    (void)sender; aqua_step_fish(_scene->state,true); [self selectionChanged];
+}
+- (void)focusShrimp:(id)sender {
+    (void)sender; aqua_focus_shrimp(_scene->state); [self selectionChanged];
+}
+- (void)resetCamera:(id)sender {
+    (void)sender; aqua_camera(_scene->state,0.,0.,0.,true); [self selectionChanged];
+}
 - (void)toggleMotion:(id)sender {
     (void)sender; self.frozen=!self.frozen;self.paused=self.frozen;
     _lastFrame=0;
-    self.window.subtitle=self.frozen?@"一時停止":@"";
+    [self updateSubtitle];
 }
 - (void)keyDown:(NSEvent *)event {
     NSString *s=event.charactersIgnoringModifiers.lowercaseString;
@@ -197,13 +233,17 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     else [super keyDown:event];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if(item.action==@selector(previousFish:) || item.action==@selector(nextFish:))
+        return aqua_fish_selection(_scene->state).species!=0;
+    if(item.action==@selector(focusFish:))
+        item.state=aqua_fish_selection(_scene->state).species==item.tag?NSControlStateValueOn:NSControlStateValueOff;
     if(item.action==@selector(toggleMotion:))item.title=self.frozen?@"遊泳を再開":@"遊泳を一時停止";
     return YES;
 }
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nスペース　遊泳を一時停止・再開\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nスペース　遊泳を一時停止・再開\n1・2・3　魚種を選んで接写\n←・→　同じ魚種の前・次の個体\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -265,6 +305,18 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     [app addItemWithTitle:@"Igarapé を終了" action:@selector(terminate:) keyEquivalent:@"q"];
     NSMenuItem *pause=[view addItemWithTitle:@"遊泳を一時停止" action:@selector(toggleMotion:) keyEquivalent:@" "];
     pause.keyEquivalentModifierMask=0;pause.target=_tank;
+    [view addItem:[NSMenuItem separatorItem]];
+    NSArray<NSString *> *names=fishNames();
+    for(NSUInteger i=0;i<names.count;i++) {
+        NSString *key=[@(i+1) stringValue];
+        NSMenuItem *item=[view addItemWithTitle:[names[i] stringByAppendingString:@"を観察"]
+                                         action:@selector(focusFish:) keyEquivalent:key];
+        item.tag=(NSInteger)i+1; item.keyEquivalentModifierMask=0; item.target=_tank;
+    }
+    NSMenuItem *previous=[view addItemWithTitle:@"同じ魚種の前の個体" action:@selector(previousFish:) keyEquivalent:@"\uF702"];
+    NSMenuItem *next=[view addItemWithTitle:@"同じ魚種の次の個体" action:@selector(nextFish:) keyEquivalent:@"\uF703"];
+    previous.keyEquivalentModifierMask=0; previous.target=_tank;
+    next.keyEquivalentModifierMask=0; next.target=_tank;
     NSMenuItem *shrimp=[view addItemWithTitle:@"ヤマトヌマエビを観察" action:@selector(focusShrimp:) keyEquivalent:@"e"];
     shrimp.keyEquivalentModifierMask=0;shrimp.target=_tank;
     NSMenuItem *reset=[view addItemWithTitle:@"最初の視点に戻る" action:@selector(resetCamera:) keyEquivalent:@"r"];
@@ -274,6 +326,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     full.keyEquivalentModifierMask=NSEventModifierFlagControl|NSEventModifierFlagCommand;full.target=_window;
     NSMenuItem *help=[view addItemWithTitle:@"生き物と操作について…" action:@selector(guide:) keyEquivalent:@"?"];help.target=_tank;
     NSApp.mainMenu=bar;
+    [_tank updateSubtitle];
     [_window center];[_window makeKeyAndOrderFront:nil];[_window makeFirstResponder:_tank];
     [NSApp activateIgnoringOtherApps:YES];
     if(_smoke)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC),dispatch_get_main_queue(),^{

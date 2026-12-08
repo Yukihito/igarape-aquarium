@@ -6,8 +6,8 @@ use crate::{
 };
 use std::f32::consts::{PI, TAU};
 
-#[derive(Clone, Copy, PartialEq)]
-enum Species {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Species {
     Cardinal,
     Rummy,
     Angel,
@@ -22,6 +22,7 @@ struct Fish {
 }
 pub struct Shoal {
     fish: Vec<Fish>,
+    groups: [std::ops::Range<usize>; 3],
 }
 
 fn flank(t: f32, kind: Species) -> (f32, f32, f32) {
@@ -224,15 +225,31 @@ impl Fish {
         }
     }
 }
+impl Species {
+    pub fn from_key(key: u32) -> Option<Self> {
+        match key {
+            1 => Some(Self::Cardinal),
+            2 => Some(Self::Rummy),
+            3 => Some(Self::Angel),
+            _ => None,
+        }
+    }
+}
 impl Shoal {
+    pub fn group(&self, kind: Species) -> std::ops::Range<usize> {
+        self.groups[kind as usize].clone()
+    }
+
     pub fn new(mesh: &mut Mesh) -> Self {
         let mut rng = Rng::new(82943);
         let mut fish = Vec::new();
-        for (kind, n) in [
+        let groups = [
             (Species::Cardinal, 26),
             (Species::Rummy, 18),
             (Species::Angel, 3),
-        ] {
+        ]
+        .map(|(kind, n)| {
+            let first = fish.len();
             for i in 0..n {
                 let angel = kind == Species::Angel;
                 let f = Fish {
@@ -265,8 +282,9 @@ impl Shoal {
                 f.model(mesh, fish.len());
                 fish.push(f);
             }
-        }
-        Self { fish }
+            first..fish.len()
+        });
+        Self { fish, groups }
     }
     pub fn poses(&self, t: f32) -> Vec<Pose> {
         let mut poses = vec![Pose::default(); self.fish.len()];
