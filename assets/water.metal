@@ -232,7 +232,8 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
         // repeating flank scales into fine, irregular pigmentation on the head.
         float s=2.*y-1.;
         float face=smoothstep(.665,.79,x);
-        float cover=.710+.027*s-.075*s*s;
+        // Same posterior edge as the cheek relief in fish/face.rs.
+        float cover=.675-.025*s+.116*s*s;
         float gill=x-cover;
         float extent=smoothstep(.04,.22,y)*(1.-smoothstep(.78,.97,y));
         base*=1.-.29*exp(-abs(gill)*199.)*extent;
@@ -244,7 +245,7 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
         base*=float3(in.tint.x,1.,1.)*mix(.94+.08*scales,.957+.060*flecks,face);
 
         float width=m==7?.0045:.0028;
-        float lip=smoothstep(.88,.967,x);
+        float lip=m==7?smoothstep(.88,.967,x):smoothstep(.854,.940,x);
         float distance=in.mouthDistance;
         base=mix(base,float3(.23,.19,.15),.76*exp(-abs(distance)/width)*lip);
         base+=float3(.115,.092,.077)*exp(-abs(distance+width*1.8)/(width*1.3))*lip;

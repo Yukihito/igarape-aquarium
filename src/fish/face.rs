@@ -19,6 +19,8 @@ struct Head {
     width: f32,
     lip_y: f32,
     shortening: f32,
+    muzzle_compression: f32,
+    cornea_height: f32,
     eye_station: f32,
     eye_radius: f32,
 }
@@ -31,22 +33,28 @@ impl Head {
                 width: 0.082,
                 lip_y: 0.015,
                 shortening: 0.064,
+                muzzle_compression: 0.32,
+                cornea_height: 0.004,
                 eye_station: 0.836,
-                eye_radius: 0.032,
+                eye_radius: 0.043,
             },
             Species::Rummy => Self {
                 height: 0.104,
                 width: 0.078,
                 lip_y: 0.006,
                 shortening: 0.052,
+                muzzle_compression: 0.30,
+                cornea_height: 0.003875,
                 eye_station: 0.820,
-                eye_radius: 0.031,
+                eye_radius: 0.042,
             },
             Species::Angel => Self {
                 height: 0.282,
                 width: 0.124,
                 lip_y: 0.025,
                 shortening: 0.006,
+                muzzle_compression: 0.,
+                cornea_height: 0.005625,
                 eye_station: 0.835,
                 eye_radius: 0.045,
             },
@@ -80,13 +88,20 @@ impl Head {
         let y = mid + h * s;
         let distance = self.mouth_distance(u, y);
         let slit = (-((distance / (self.height * 0.050)).powi(2))).exp();
-        let lip = slit * smooth(0.885, 0.968, u);
+        let lip = slit
+            * if kind == Species::Angel {
+                smooth(0.885, 0.968, u)
+            } else {
+                smooth(0.854, 0.940, u)
+            };
         let x = self.axis(u) - self.width * 0.043 * lip;
-        let cover = 0.710 + 0.027 * s - 0.075 * s * s;
+        // x increases toward the snout. Both ends sweep forward of the
+        // trailing edge at mid-height. Keep the pigment on this same ridge.
+        let cover = 0.675 - 0.025 * s + 0.116 * s * s;
         let fold = (-((u - cover) / 0.013).powi(2)).exp() * (1. - s * s);
         let [dx, dy] = self.eye_uv(x, y, eye);
         let r2 = dx * dx + dy * dy;
-        let cornea = self.eye_radius * 0.125 * (1. - r2).max(0.).powi(2);
+        let cornea = self.cornea_height * (1. - r2).max(0.).powi(2);
         V(x, y, (w * (1. + 0.021 * fold - 0.022 * lip) + cornea) * c)
     }
 
@@ -99,7 +114,13 @@ impl Head {
     }
 
     fn axis(&self, u: f32) -> f32 {
-        u - 0.51 - self.shortening * smooth(NECK, 1., u)
+        // Compress the rings ahead of the eye progressively, retaining their
+        // width and height. This rounds the muzzle in plan and in profile.
+        const MUZZLE: f32 = 0.825;
+        let ahead = (u - MUZZLE).max(0.);
+        u - 0.51
+            - self.shortening * smooth(NECK, 1., u)
+            - self.muzzle_compression * ahead * ahead / (1. - MUZZLE)
     }
 
     fn eye_uv(&self, x: f32, y: f32, center: V) -> [f32; 2] {
