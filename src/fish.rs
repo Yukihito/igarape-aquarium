@@ -1,15 +1,8 @@
 use crate::{
     math::{Rng, V},
-    mesh::{Mesh, Skin},
+    mesh::{Mesh, Pose, Skin},
 };
 use std::f32::consts::{PI, TAU};
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Pose {
-    pub center: [f32; 4],
-    pub attitude: [f32; 4],
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Species {
@@ -65,7 +58,7 @@ impl Fish {
         };
         let skin = Skin {
             mat,
-            fish: id as i16,
+            animal: id as i16,
             tint: V(0.94 + 0.07 * self.phase.sin(), 1., 1.),
         };
         mesh.patch(36, 24, |u, v| {

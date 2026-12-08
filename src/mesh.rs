@@ -2,13 +2,20 @@ use crate::math::V;
 use std::f32::consts::TAU;
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    pub center: [f32; 4],
+    pub attitude: [f32; 4],
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Vertex {
     pub p: V,
     pub n: V,
     pub uv: [f32; 2],
     pub material: f32,
-    pub fish: f32,
+    pub animal: f32,
     pub tint: V,
     pub motion: f32,
 }
@@ -20,14 +27,14 @@ pub struct Mesh {
 #[derive(Clone, Copy)]
 pub struct Skin {
     pub mat: u8,
-    pub fish: i16,
+    pub animal: i16,
     pub tint: V,
 }
 impl Skin {
     pub fn new(mat: u8, tint: V) -> Self {
         Self {
             mat,
-            fish: -1,
+            animal: -1,
             tint,
         }
     }
@@ -37,7 +44,7 @@ impl Skin {
             n,
             uv: [u, v],
             material: self.mat as f32,
-            fish: self.fish as f32,
+            animal: self.animal as f32,
             tint: self.tint,
             motion,
         }

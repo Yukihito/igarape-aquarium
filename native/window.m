@@ -157,6 +157,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
 @property(nonatomic,strong) Renderer *renderer;
 @property(nonatomic,assign) const AquaScene *scene;
 @property(nonatomic) BOOL frozen,smoke;
+- (void)focusShrimp:(id)sender;
 - (void)resetCamera:(id)sender;
 - (void)toggleMotion:(id)sender;
 - (void)guide:(id)sender;
@@ -181,6 +182,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     aqua_camera(_scene->state,0.,0.,-event.magnification*45.,false);
     if(self.paused)[self draw];
 }
+- (void)focusShrimp:(id)sender {(void)sender; aqua_focus_shrimp(_scene->state); [self draw];}
 - (void)resetCamera:(id)sender {(void)sender;aqua_camera(_scene->state,0.,0.,0.,true);[self draw];}
 - (void)toggleMotion:(id)sender {
     (void)sender; self.frozen=!self.frozen;self.paused=self.frozen;
@@ -190,6 +192,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
 - (void)keyDown:(NSEvent *)event {
     NSString *s=event.charactersIgnoringModifiers.lowercaseString;
     if([s isEqual:@" "])[self toggleMotion:nil];
+    else if([s isEqual:@"e"])[self focusShrimp:nil];
     else if([s isEqual:@"r"])[self resetCamera:nil];
     else [super keyDown:event];
 }
@@ -200,7 +203,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nスペース　遊泳を一時停止・再開\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nスペース　遊泳を一時停止・再開\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -262,12 +265,14 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     [app addItemWithTitle:@"Igarapé を終了" action:@selector(terminate:) keyEquivalent:@"q"];
     NSMenuItem *pause=[view addItemWithTitle:@"遊泳を一時停止" action:@selector(toggleMotion:) keyEquivalent:@" "];
     pause.keyEquivalentModifierMask=0;pause.target=_tank;
+    NSMenuItem *shrimp=[view addItemWithTitle:@"ヤマトヌマエビを観察" action:@selector(focusShrimp:) keyEquivalent:@"e"];
+    shrimp.keyEquivalentModifierMask=0;shrimp.target=_tank;
     NSMenuItem *reset=[view addItemWithTitle:@"最初の視点に戻る" action:@selector(resetCamera:) keyEquivalent:@"r"];
     reset.keyEquivalentModifierMask=0;reset.target=_tank;
     [view addItem:[NSMenuItem separatorItem]];
     NSMenuItem *full=[view addItemWithTitle:@"フルスクリーン" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
     full.keyEquivalentModifierMask=NSEventModifierFlagControl|NSEventModifierFlagCommand;full.target=_window;
-    NSMenuItem *help=[view addItemWithTitle:@"魚と操作について…" action:@selector(guide:) keyEquivalent:@"?"];help.target=_tank;
+    NSMenuItem *help=[view addItemWithTitle:@"生き物と操作について…" action:@selector(guide:) keyEquivalent:@"?"];help.target=_tank;
     NSApp.mainMenu=bar;
     [_window center];[_window makeKeyAndOrderFront:nil];[_window makeFirstResponder:_tank];
     [NSApp activateIgnoringOtherApps:YES];

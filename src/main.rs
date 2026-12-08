@@ -2,10 +2,11 @@ mod fish;
 mod habitat;
 mod math;
 mod mesh;
+mod shrimp;
 
-use fish::{Pose, Shoal};
+use fish::Shoal;
 use math::V;
-use mesh::{Mesh, Vertex};
+use mesh::{Mesh, Pose, Vertex};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::process::ExitCode;
 
@@ -26,6 +27,7 @@ fn vec4(v: V, w: f32) -> [f32; 4] {
 struct State {
     shoal: Shoal,
     poses: Vec<Pose>,
+    shrimp_view: bool,
     time: f64,
     yaw: f32,
     elevation: f32,
@@ -33,15 +35,30 @@ struct State {
 }
 impl State {
     fn reset(&mut self) {
+        self.shrimp_view = false;
         self.yaw = 0.;
         self.elevation = 0.075;
         self.distance = 8.65;
     }
+    fn focus_shrimp(&mut self) {
+        self.shrimp_view = true;
+        self.yaw = 0.09;
+        self.elevation = 0.26;
+        self.distance = 2.05;
+    }
     fn frame(&mut self, dt: f64, aspect: f32) -> Frame {
         self.time += dt;
         let t = self.time as f32;
-        self.shoal.update(t, &mut self.poses);
-        let look = V(0., 1.80, -0.18);
+        let first_shrimp = self.poses.len() - shrimp::COUNT;
+        let (fish, shrimp) = self.poses.split_at_mut(first_shrimp);
+        self.shoal.update(t, fish);
+        shrimp::update(t, shrimp);
+        let look = if self.shrimp_view {
+            let [x, y, z, scale] = shrimp[0].center;
+            V(x, y + 0.21 * scale, z)
+        } else {
+            V(0., 1.80, -0.18)
+        };
         let (s, c) = self.yaw.sin_cos();
         let (e, k) = self.elevation.sin_cos();
         let back = V(s * k, e, c * k);
@@ -94,8 +111,19 @@ unsafe extern "C" fn aqua_camera(state: *mut State, dx: f32, dy: f32, zoom: f32,
         return;
     }
     s.yaw = (s.yaw - dx * 0.0035).clamp(-0.69, 0.69);
-    s.elevation = (s.elevation + dy * 0.0027).clamp(-0.07, 0.32);
-    s.distance = (s.distance * (zoom * 0.018).exp()).clamp(5.6, 10.1);
+    let (min_elevation, max_elevation, near, far) = if s.shrimp_view {
+        (0.10, 0.84, 1.24, 4.2)
+    } else {
+        (-0.07, 0.32, 5.6, 10.1)
+    };
+    s.elevation = (s.elevation + dy * 0.0027).clamp(min_elevation, max_elevation);
+    s.distance = (s.distance * (zoom * 0.018).exp()).clamp(near, far);
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_focus_shrimp(state: *mut State) {
+    unsafe {
+        (*state).focus_shrimp();
+    }
 }
 unsafe extern "C" {
     fn aquarium_run(scene: *const Scene, snapshot: *const c_char, smoke: bool) -> c_int;
@@ -106,6 +134,7 @@ fn main() -> ExitCode {
     let mut snapshot = None;
     let mut time = 0.;
     let mut smoke = false;
+    let mut shrimp_view = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--snapshot") => {
@@ -125,6 +154,7 @@ fn main() -> ExitCode {
                 };
                 time = t;
             }
+            Some("--shrimp-view") => shrimp_view = true,
             Some("--smoke-test") => smoke = true,
             Some(s) if s.starts_with("-psn_") => {}
             _ => return usage(),
@@ -133,9 +163,12 @@ fn main() -> ExitCode {
     let mut mesh = Mesh::default();
     habitat::build(&mut mesh);
     let shoal = Shoal::new(&mut mesh);
-    let poses = shoal.poses(time as f32);
+    let mut poses = shoal.poses(time as f32);
+    shrimp::build(&mut mesh, poses.len());
+    poses.resize(poses.len() + shrimp::COUNT, Pose::default());
     let mut state = State {
         shoal,
+        shrimp_view,
         poses,
         time,
         yaw: 0.,
@@ -143,6 +176,9 @@ fn main() -> ExitCode {
         distance: 0.,
     };
     state.reset();
+    if shrimp_view {
+        state.focus_shrimp();
+    }
     let shader = CString::new(include_str!("../assets/water.metal")).unwrap();
     let scene = Scene {
         vertices: mesh.vertices.as_ptr(),
@@ -167,7 +203,7 @@ fn main() -> ExitCode {
     }
 }
 fn usage() -> ExitCode {
-    eprintln!("igarape [--snapshot image.png] [--time seconds]");
+    eprintln!("igarape [--snapshot image.png] [--time seconds] [--shrimp-view]");
     ExitCode::from(2)
 }
 
@@ -182,15 +218,16 @@ mod tests {
         let mut mesh = Mesh::default();
         habitat::build(&mut mesh);
         let shoal = Shoal::new(&mut mesh);
+        let fish_count = shoal.poses(0.).len();
+        shrimp::build(&mut mesh, fish_count);
         assert!(
             mesh.indices
                 .iter()
                 .all(|&i| (i as usize) < mesh.vertices.len())
         );
-        let poses = shoal.poses(0.);
         assert!(mesh.vertices.iter().all(|v| v.p.len().is_finite()
             && v.n.len().is_finite()
-            && v.fish < poses.len() as f32));
+            && v.animal < (fish_count + shrimp::COUNT) as f32));
         for t in [0., 20., 125., 3200.] {
             assert!(
                 shoal.poses(t).iter().all(|p| p

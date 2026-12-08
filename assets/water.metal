@@ -4,7 +4,7 @@ using namespace metal;
 struct Vertex {
     packed_float3 position, normal;
     packed_float2 uv;
-    float material, fish;
+    float material, animal;
     packed_float3 tint;
     float motion;
 };
@@ -39,18 +39,36 @@ float3 turn(float3 p,float4 a) {
     float x=p.x*c-p.y*s;
     return float3(x*cos(a.x)-p.z*sin(a.x),p.x*s+p.y*c,x*sin(a.x)+p.z*cos(a.x));
 }
-void deform(Vertex v,constant Frame& f,device const Pose* fish,thread float3& p,thread float3& n) {
+void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
-    if(v.fish>=0.) {
-        Pose animal=fish[int(v.fish)];
-        float a=animal.attitude.z, tail=saturate((.28-p.x)/1.05);
-        float wave=a+4.1*p.x;
-        float k=.155*animal.attitude.w;
-        p.z+=k*tail*tail*sin(wave);
-        float dz=k*(4.1*tail*tail*cos(wave)-1.905*tail*sin(wave));
-        n.x-=dz*n.z;
-        if(v.material==8. && v.tint.y>1.5) {
-            p.z+=sign(p.z)*v.uv.y*.065*sin(a*1.47);
+    if(v.animal>=0.) {
+        Pose animal=poses[int(v.animal)];
+        if(v.material>=13.) {
+            float phase=animal.attitude.z+v.uv.x;
+            float weight=v.motion;
+            if(v.material==15.) {
+                p.z+=weight*.105*sin(.33*animal.attitude.z+v.uv.x);
+                p.y+=weight*.041*cos(.27*animal.attitude.z+v.uv.x);
+            } else if(v.material==16.) {
+                p.x+=weight*.056*sin(phase)*animal.attitude.w;
+                p.y+=weight*.043*max(0.,cos(phase))*animal.attitude.w;
+            } else if(v.material==17.) {
+                float pick=.5+.5*sin(phase*1.29);
+                p.x-=weight*.12*pick;
+                p.y+=weight*.14*pick*pick;
+            } else if(v.material==18.) {
+                p.x+=weight*.026*sin(phase*1.57);
+            }
+        } else {
+            float a=animal.attitude.z, tail=saturate((.28-p.x)/1.05);
+            float wave=a+4.1*p.x;
+            float k=.155*animal.attitude.w;
+            p.z+=k*tail*tail*sin(wave);
+            float dz=k*(4.1*tail*tail*cos(wave)-1.905*tail*sin(wave));
+            n.x-=dz*n.z;
+            if(v.material==8. && v.tint.y>1.5) {
+                p.z+=sign(p.z)*v.uv.y*.065*sin(a*1.47);
+            }
         }
         p=turn(p*animal.center.w,animal.attitude)+animal.center.xyz;
         n=turn(n,animal.attitude);
@@ -72,13 +90,13 @@ float3 lightClip(float3 p,constant Frame& f) {
     return float3(dot(q,f.lightRight.xyz)/12.,dot(q,f.lightUp.xyz)/10.,.50-dot(q,f.light.xyz)/28.);
 }
 vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer(0)]],
-        constant Frame& f [[buffer(1)]],device const Pose* fish [[buffer(2)]]) {
-    float3 p,n; deform(v[id],f,fish,p,n);
+        constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
+    float3 p,n; deform(v[id],f,poses,p,n);
     return float4(lightClip(p,f),1.);
 }
 vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
-        constant Frame& f [[buffer(1)]],device const Pose* fish [[buffer(2)]]) {
-    Vertex v=vs[id]; Surface o; deform(v,f,fish,o.world,o.normal);
+        constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
+    Vertex v=vs[id]; Surface o; deform(v,f,poses,o.world,o.normal);
     o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material;o.tint=float3(v.tint);
     return o;
 }
@@ -125,7 +143,7 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
     float2 uv=in.uv;
     float t=f.eyeTime.w;
     float3 base;
-    float gloss=0.,shine=24., ambientOcclusion=1.;
+    float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     bool leaf=m==3||m==4||m==12, fin=m==8;
     if((leaf||fin)&&dot(n,view)<0.)n=-n;
     
@@ -212,6 +230,40 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
         }
         base*=in.tint*(.94+.08*scales);
         gloss=m==5?.30:.22;shine=21.;
+    } else if(m==13) {
+        // Pigment follows the shell, independently of the world-space light.
+        float x=uv.x, height=sin(uv.y*6.2831853);
+        float grain=noise3(float3(x*75.,height*10.,in.tint.x*25.));
+        float plate=x/.56*6.+.25*height;
+        float segments=pow(.5+.5*cos(plate*6.2831853),10.)*(1.-smoothstep(.54,.57,x));
+        float dots=0.;
+        for(int row=0;row<3;row++){
+            float index=x*(12.+float(row)*1.5)+.36*float(row);
+            float jitter=hash3(float3(floor(index),float(row),in.tint.x));
+            float2 offset=float2((fract(index)-.50-(jitter-.5)*.25)/(.14+.15*jitter),
+                (height+.53-.43*float(row)-.066*sin(x*14.+float(row))-(jitter-.5)*.10)/.068);
+            dots=max(dots,1.-smoothstep(.70,1.15,length(offset)));
+        }
+        float back=smoothstep(.82,.99,height);
+        base=mix(float3(.58,.58,.43),float3(.80,.77,.57),back+.09*grain);
+        float tissue=noise3(float3(x*19.,height*2.6,in.tint.x*18.));
+        float gland=exp(-pow((x-.70)/.135,2.)-pow((height-.22)/.50,2.));
+        float muscle=smoothstep(.04,.18,x)*(1.-smoothstep(.46,.65,x))*
+                     (.50+.50*cos(plate*6.2831853-.9*height));
+        float tract=exp(-pow((height-.55-.12*sin(x*8.))/.13,2.));
+        base=mix(base,float3(.36,.32,.183),gland*(.6+.32*tissue)+.23*tract);
+        base=mix(base,float3(.79,.775,.666),.36*muscle);
+        base=mix(base,float3(.37,.32,.21),segments*.58);
+        base*=.89+.16*grain;
+        base=mix(base,float3(.29,.146,.086),dots*.94);
+        gloss=.25;shine=36.;
+        float rim=pow(1.-abs(dot(n,view)),2.);
+        shellAlpha=clamp(.38+.32*rim+.52*dots+.19*segments+.29*back+.39*gland+.24*muscle,0.,.97);
+    } else if(m==19) {
+        float tip=exp(-pow((uv.y-.81)/.10,2.)-pow((uv.x-.56)/.25,2.));
+        float ribs=pow(.5+.5*cos(uv.x*35.),6.);
+        base=mix(in.tint+float3(.085*ribs),float3(.24,.255,.19),tip*.84);
+        shellAlpha=.52+.14*ribs+.20*tip;
     } else if(fin) {
         float rays=pow(.5+.5*cos(uv.x*100.),6.);
         float species=in.tint.x;
@@ -234,7 +286,7 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
-    float alpha=fin?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):1.;
+    float alpha=fin?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
     return float4(haze(rgb,p,f),alpha);
 }
 
