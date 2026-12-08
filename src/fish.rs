@@ -1,3 +1,4 @@
+mod angel;
 mod behaviour;
 mod face;
 
@@ -23,6 +24,8 @@ struct Fish {
 }
 pub struct Shoal {
     tetras: behaviour::Tetras,
+    angels: angel::Angels,
+    tick: u64,
     fish: Vec<Fish>,
     groups: [std::ops::Range<usize>; 3],
 }
@@ -168,16 +171,6 @@ impl Fish {
             );
         }
     }
-    fn angel_path(self, t: f32) -> V {
-        let a = t + 0.22 * (t * 0.76 + self.phase).sin();
-        let p = a * 0.105 + self.phase;
-        let flutter = (t * 0.85 + self.phase).sin() * 0.015;
-        V(
-            2.55 * p.sin() + self.offset.0,
-            2.01 + self.offset.1 + 0.34 * (p * 1.9 + 0.2).sin() + flutter,
-            1.35 + self.offset.2 + 0.82 * p.cos(),
-        )
-    }
     fn breathing(self, t: f32) -> [f32; 4] {
         // Animation rates in cycles per second. The two valves follow one
         // oscillator, independent of the tail beat and camera selection.
@@ -195,18 +188,6 @@ impl Fish {
             0.,
             0.,
         ]
-    }
-
-    fn angel_pose(self, t: f32) -> Pose {
-        let p = self.angel_path(t);
-        let d = (self.angel_path(t + 0.07) - self.angel_path(t - 0.07)).unit();
-        let yaw = d.2.atan2(d.0);
-        let pitch = d.1.clamp(-0.48, 0.48).asin();
-        Pose {
-            center: [p.0, p.1, p.2, self.scale],
-            breathing: self.breathing(t),
-            attitude: [yaw, pitch, self.phase + t * 4., 0.58],
-        }
     }
 }
 impl Species {
@@ -239,7 +220,7 @@ impl Shoal {
                 let f = Fish {
                     kind,
                     offset: if angel {
-                        V(0., [0.34, -0.43, 0.22][i], [0.51, -0.15, -1.10][i])
+                        V::default()
                     } else {
                         V(
                             rng.range(-0.22, 0.22),
@@ -265,7 +246,10 @@ impl Shoal {
             first..fish.len()
         });
         let tetras = behaviour::Tetras::new(&fish[groups[0].clone()], &fish[groups[1].clone()]);
+        let angels = angel::Angels::new(&fish[groups[2].clone()]);
         Self {
+            angels,
+            tick: 0,
             fish,
             groups,
             tetras,
@@ -278,11 +262,26 @@ impl Shoal {
     }
     pub fn update(&mut self, t: f64, out: &mut [Pose]) {
         let angels = self.group(Species::Angel);
-        self.tetras
-            .sample(t, &self.fish[..angels.start], &mut out[..angels.start]);
-        for (pose, f) in out[angels.clone()].iter_mut().zip(&self.fish[angels]) {
-            *pose = f.angel_pose(t as f32);
+        let clock = t * behaviour::RATE;
+        let target = clock.floor() as u64 + 1;
+        if target < self.tick {
+            self.tetras = behaviour::Tetras::new(
+                &self.fish[self.group(Species::Cardinal)],
+                &self.fish[self.group(Species::Rummy)],
+            );
+            self.angels = angel::Angels::new(&self.fish[angels.clone()]);
+            self.tick = 0;
         }
+        while self.tick < target {
+            self.tetras.step();
+            self.angels.step();
+            self.tick += 1;
+        }
+        let blend = clock.fract() as f32;
+        let (small, large) = out.split_at_mut(angels.start);
+        self.tetras
+            .sample(t, blend, &self.fish[..angels.start], small);
+        self.angels.sample(t, blend, &self.fish[angels], large);
         // Short-range separation leaves the school free to compress during a turn.
         for i in 1..out.len() {
             let (previous, current) = out.split_at_mut(i);

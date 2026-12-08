@@ -1,10 +1,8 @@
-//! Tetras advance on a fixed simulation clock. Rendering interpolates between
-//! ticks, so observing an individual or redrawing a paused window costs no decisions.
 use super::{Fish, Pose, Species};
 use crate::math::{Rng, V};
 
-const RATE: f64 = 8.;
-const DT: f32 = 1. / RATE as f32;
+pub(super) const RATE: f64 = 8.;
+pub(super) const DT: f32 = 1. / RATE as f32;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Activity {
@@ -15,22 +13,43 @@ enum Activity {
 }
 
 #[derive(Clone, Copy)]
-struct Body {
-    p: V,
-    yaw: f32,
-    pitch: f32,
-    speed: f32,
-    beat: f32,
+pub(super) struct Body {
+    pub(super) p: V,
+    pub(super) yaw: f32,
+    pub(super) pitch: f32,
+    pub(super) speed: f32,
+    pub(super) beat: f32,
 }
 impl Body {
-    fn forward(self) -> V {
+    pub(super) fn forward(self) -> V {
         let (s, c) = self.yaw.sin_cos();
         let (up, flat) = self.pitch.sin_cos();
         V(c * flat, up, s * flat)
     }
+    pub(super) fn pose(
+        self,
+        to: Body,
+        blend: f32,
+        fish: &Fish,
+        time: f64,
+        tail: impl FnOnce(f32) -> f32,
+    ) -> Pose {
+        let p = self.p.lerp(to.p, blend);
+        let speed = self.speed + (to.speed - self.speed) * blend;
+        Pose {
+            center: [p.0, p.1, p.2, fish.scale],
+            attitude: [
+                self.yaw + shortest(to.yaw - self.yaw) * blend,
+                self.pitch + (to.pitch - self.pitch) * blend,
+                self.beat + (to.beat - self.beat) * blend,
+                tail(speed),
+            ],
+            breathing: fish.breathing(time as f32),
+        }
+    }
 }
 
-fn shortest(angle: f32) -> f32 {
+pub(super) fn shortest(angle: f32) -> f32 {
     angle.sin().atan2(angle.cos())
 }
 fn open_water(p: V) -> V {
@@ -289,7 +308,6 @@ impl Group {
 
 pub(super) struct Tetras {
     groups: [Group; 2],
-    tick: u64,
 }
 impl Tetras {
     pub fn new(cardinals: &[Fish], rummies: &[Fish]) -> Self {
@@ -298,40 +316,21 @@ impl Tetras {
                 Group::new(Species::Cardinal, cardinals),
                 Group::new(Species::Rummy, rummies),
             ],
-            tick: 0,
         }
     }
-    pub fn sample(&mut self, time: f64, fish: &[Fish], out: &mut [Pose]) {
-        let clock = time * RATE;
-        let target = clock.floor() as u64 + 1;
-        if target < self.tick {
-            let split = self.groups[0].agents.len();
-            *self = Self::new(&fish[..split], &fish[split..]);
+    pub fn step(&mut self) {
+        for group in &mut self.groups {
+            group.step();
         }
-        while self.tick < target {
-            for group in &mut self.groups {
-                group.step();
-            }
-            self.tick += 1;
-        }
-        let blend = clock.fract() as f32;
+    }
+    pub fn sample(&self, time: f64, blend: f32, fish: &[Fish], out: &mut [Pose]) {
         let mut output = out.iter_mut().zip(fish);
         for g in &self.groups {
             for (from, a) in g.previous.iter().zip(&g.agents) {
                 let (pose, f) = output.next().unwrap();
-                let to = a.body;
-                let p = from.p.lerp(to.p, blend);
-                let speed = from.speed + (to.speed - from.speed) * blend;
-                *pose = Pose {
-                    center: [p.0, p.1, p.2, f.scale],
-                    attitude: [
-                        from.yaw + shortest(to.yaw - from.yaw) * blend,
-                        from.pitch + (to.pitch - from.pitch) * blend,
-                        from.beat + (to.beat - from.beat) * blend,
-                        (0.14 + speed * 1.08).min(1.2),
-                    ],
-                    breathing: f.breathing(time as f32),
-                };
+                *pose = from.pose(a.body, blend, f, time, |speed| {
+                    (0.14 + speed * 1.08).min(1.2)
+                });
             }
         }
     }

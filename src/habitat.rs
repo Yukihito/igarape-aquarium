@@ -4,6 +4,23 @@ use crate::{
 };
 use std::f32::consts::{PI, TAU};
 
+// These two branch tips and two foreground plant clumps are also landmarks for fish.
+const LEFT_BRANCH: (f32, f32, V, f32) = (-4.1, 0.28, V(3.25, 2.14, -0.68), 0.30);
+const RIGHT_BRANCH: (f32, f32, V, f32) = (4.05, -0.67, V(-1.85, 1.10, 0.77), 0.17);
+const LEFT_PLANTS: (f32, f32, f32, f32, bool) = (-2.2, 0.75, 0.42, 0.67, false);
+const RIGHT_PLANTS: (f32, f32, f32, f32, bool) = (3.52, 1.31, 0.54, 0.88, true);
+
+pub fn angelfish_landmarks() -> [V; 4] {
+    let tip = |(x, z, direction, _)| on_bed(x, z) - V::UP * 0.16 + direction;
+    let foliage = |(x, z, _, height, _)| on_bed(x, z) + V::UP * height;
+    [
+        tip(LEFT_BRANCH),
+        tip(RIGHT_BRANCH),
+        foliage(LEFT_PLANTS),
+        foliage(RIGHT_PLANTS),
+    ]
+}
+
 pub fn bed(x: f32, z: f32) -> f32 {
     let path = 0.7 + (z * 0.56).sin() * 1.35;
     let bank = 1. - (-((x - path) / 2.65).powi(2)).exp();
@@ -258,11 +275,11 @@ pub fn build(mesh: &mut Mesh) {
         );
     }
     let wood = [
-        (-4.1, 0.28, V(3.25, 2.14, -0.68), 0.30),
+        LEFT_BRANCH,
         (-3.9, -0.69, V(1.83, 3.46, -0.42), 0.27),
         (-3.15, 0.24, V(2.69, 0.73, 0.42), 0.18),
         (4.14, -1.15, V(-2.99, 2.28, -0.70), 0.26),
-        (4.05, -0.67, V(-1.85, 1.10, 0.77), 0.17),
+        RIGHT_BRANCH,
         (-4.8, -2.9, V(2.18, 2.95, -0.35), 0.22),
     ];
     for (x, z, d, r) in wood {
@@ -307,8 +324,8 @@ pub fn build(mesh: &mut Mesh) {
         (1.23, -4.8, 1.08, 2.72, false),
         (-5.9, -2.3, 0.8, 2.12, false),
         (5.8, -2.7, 0.80, 2.40, false),
-        (-2.2, 0.75, 0.42, 0.67, false),
-        (3.52, 1.31, 0.54, 0.88, true),
+        LEFT_PLANTS,
+        RIGHT_PLANTS,
     ] {
         stem_patch(mesh, &mut rng, V(x, 0., z), r, h, warm);
     }
