@@ -510,6 +510,14 @@ impl Tetras {
         }
         school
     }
+    pub fn movements(&self) -> impl Iterator<Item = (V, V)> + Clone + '_ {
+        self.groups.iter().flat_map(|g| {
+            g.agents
+                .iter()
+                .zip(&g.previous)
+                .map(|(a, b)| (a.body.p, (a.body.p - b.p) / DT))
+        })
+    }
     pub fn contender(&self, grain: V, angel: V) -> Option<V> {
         self.groups
             .iter()

@@ -172,6 +172,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)focusShrimp:(id)sender;
 - (void)resetCamera:(id)sender;
 - (void)feed:(id)sender;
+- (void)feedShrimp:(id)sender;
 - (void)toggleMotion:(id)sender;
 - (void)guide:(id)sender;
 @end
@@ -233,6 +234,11 @@ static NSArray<NSString *> *fishNames(void) {
     [self updateSubtitle];
     if(self.paused)[self draw];
 }
+- (void)feedShrimp:(id)sender {
+    (void)sender;
+    if(!aqua_feed_shrimp(_scene->state))NSBeep();
+    [self selectionChanged];
+}
 - (void)toggleMotion:(id)sender {
     (void)sender; self.frozen=!self.frozen;self.paused=self.frozen;
     _lastFrame=0;
@@ -242,6 +248,7 @@ static NSArray<NSString *> *fishNames(void) {
     NSString *s=event.charactersIgnoringModifiers.lowercaseString;
     if([s isEqual:@" "])[self toggleMotion:nil];
     else if([s isEqual:@"f"])[self feed:nil];
+    else if([s isEqual:@"g"])[self feedShrimp:nil];
     else if([s isEqual:@"e"])[self focusShrimp:nil];
     else if([s isEqual:@"r"])[self resetCamera:nil];
     else [super keyDown:event];
@@ -257,7 +264,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nスペース　遊泳を一時停止・再開\n1・2・3　魚種を選んで接写\n←・→　同じ魚種の前・次の個体\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　エビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\n1・2・3　魚種を選んで接写\n←・→　同じ魚種の前・次の個体\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -320,6 +327,8 @@ static NSArray<NSString *> *fishNames(void) {
     [app addItemWithTitle:@"Igarapé を終了" action:@selector(terminate:) keyEquivalent:@"q"];
     NSMenuItem *feed=[view addItemWithTitle:@"餌をひとつまみ与える" action:@selector(feed:) keyEquivalent:@"f"];
     feed.keyEquivalentModifierMask=0;feed.target=_tank;
+    NSMenuItem *wafer=[view addItemWithTitle:@"エビの前に沈下餌を1粒落として接写" action:@selector(feedShrimp:) keyEquivalent:@"g"];
+    wafer.keyEquivalentModifierMask=0;wafer.target=_tank;
     NSMenuItem *pause=[view addItemWithTitle:@"遊泳を一時停止" action:@selector(toggleMotion:) keyEquivalent:@" "];
     pause.keyEquivalentModifierMask=0;pause.target=_tank;
     [view addItem:[NSMenuItem separatorItem]];

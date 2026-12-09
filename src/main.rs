@@ -61,9 +61,10 @@ impl State {
     }
     fn focus_shrimp(&mut self) {
         self.view = View::Shrimp;
-        self.yaw = 0.09;
+        self.follow_heading = None;
+        self.yaw = 0.;
         self.elevation = 0.26;
-        self.distance = 2.05;
+        self.distance = 1.48;
     }
     fn focus_fish(&mut self, kind: Species) {
         if !matches!(self.view, View::Fish(_)) {
@@ -106,7 +107,17 @@ impl State {
         let (legs, shrimp_track) = self.shoal.sample_floor(self.time, shrimp, grains);
         let (look, yaw, distance) = match self.view {
             View::Tank => (V(0., 1.80, -0.18), self.yaw, self.distance),
-            View::Shrimp => (shrimp_track, self.yaw, self.distance),
+            View::Shrimp => {
+                let heading = shrimp[0].attitude[0];
+                // Watch from the open sand in front of the plants, including when
+                // a retreat turns the animal towards the back of the aquarium.
+                let oblique = 0.54 * heading.cos();
+                let follow = self.follow_heading.get_or_insert(oblique);
+                *follow += (oblique - *follow) * (-(-3. * dt as f32).exp_m1());
+                let target = shrimp_track
+                    + V(heading.cos(), -0.22, heading.sin()) * (0.15 * shrimp[0].center[3]);
+                (target, self.yaw + *follow, self.distance)
+            }
             View::Fish(kind) => {
                 let id = self.shoal.group(kind).start + self.individuals[kind as usize];
                 let pose = fish[id];
@@ -180,14 +191,14 @@ unsafe extern "C" fn aqua_camera(state: *mut State, dx: f32, dy: f32, zoom: f32,
         return;
     }
     let yaw = s.yaw - dx * 0.0035;
-    s.yaw = if matches!(s.view, View::Fish(_)) {
+    s.yaw = if !matches!(s.view, View::Tank) {
         yaw.sin().atan2(yaw.cos())
     } else {
         yaw.clamp(-0.69, 0.69)
     };
     let (min_elevation, max_elevation, near, far) = match s.view {
         View::Tank => (-0.07, 0.32, 5.6, 10.1),
-        View::Shrimp => (0.10, 0.84, 1.24, 4.2),
+        View::Shrimp => (0.07, 0.84, 0.74, 4.2),
         View::Fish(_) => (-0.67, 1.0, 0.68, 4.2),
     };
     s.elevation = (s.elevation + dy * 0.0027).clamp(min_elevation, max_elevation);
@@ -200,6 +211,14 @@ unsafe extern "C" fn aqua_food_count(state: *const State) -> u32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_feed(state: *mut State) -> u32 {
     unsafe { (*state).shoal.food.scatter() as u32 }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_feed_shrimp(state: *mut State) -> bool {
+    let state = unsafe { &mut *state };
+    if state.view != View::Shrimp {
+        state.focus_shrimp();
+    }
+    state.shoal.feed_shrimp()
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_focus_shrimp(state: *mut State) {
@@ -391,7 +410,7 @@ mod tests {
     fn generated_scene_matches_metal_layout_and_bounds() {
         assert_eq!(size_of::<Vertex>(), 64);
         assert_eq!(size_of::<Pose>(), 48);
-        assert_eq!(size_of::<Frame>(), 112 + 24 * 4 * 16);
+        assert_eq!(size_of::<Frame>(), 112 + 24 * 4 * 16 + 4 * 2 * 16);
         assert!(size_of::<Frame>() <= 4096);
         let mut mesh = Mesh::default();
         habitat::build(&mut mesh);

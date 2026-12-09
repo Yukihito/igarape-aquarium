@@ -16,6 +16,8 @@ pub struct Grain {
     radius: f32,
     pub settled: bool,
     claims: u8,
+    held: bool,
+    concealed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,11 +63,54 @@ impl Food {
                 radius: self.rng.range(0.029, 0.055),
                 settled: false,
                 claims: 0,
+                held: false,
+                concealed: false,
             });
             added += 1;
         }
         self.count += added;
         added
+    }
+    // A sinking wafer released just above the sand for close observation.
+    pub fn drop_wafer(&mut self, at: V) -> bool {
+        let Some(slot) = self.grains.iter_mut().find(|g| g.is_none()) else {
+            return false;
+        };
+        *slot = Some(Grain {
+            p: at,
+            before: at,
+            radius: 0.051,
+            sink: 0.46,
+            phase: 1.5,
+            ..Grain::default()
+        });
+        self.count += 1;
+        true
+    }
+    pub fn grasp(&mut self, id: usize, claws: V, reach: f32) -> Option<f32> {
+        let grain = self.grains[id].as_mut()?;
+        if grain.held || !grain.settled || (grain.p - claws).len() > reach + grain.radius {
+            return None;
+        }
+        grain.held = true;
+        Some(grain.radius)
+    }
+    pub fn handle(&mut self, id: usize, position: V, radius: f32, concealed: bool) {
+        let grain = self.grains[id]
+            .as_mut()
+            .expect("a held grain stays in its slot");
+        grain.p = position;
+        grain.radius = radius;
+        grain.concealed = concealed;
+    }
+    pub fn finish_meal(&mut self, id: usize) {
+        debug_assert!(self.grains[id].is_some_and(|g| g.held));
+        self.grains[id] = None;
+        self.count -= 1;
+        #[cfg(test)]
+        {
+            self.eaten[3] += 1;
+        }
     }
     pub fn step(&mut self, dt: f32) {
         for g in self.grains.iter_mut().flatten() {
@@ -99,7 +144,7 @@ impl Food {
         let mut score = range * range;
         for (id, slot) in self.grains.iter().enumerate() {
             let Some(g) = slot else { continue };
-            if g.claims & who as u8 != 0 || !accepts(g) {
+            if g.concealed || g.claims & who as u8 != 0 || !accepts(g) {
                 continue;
             }
             let gap = g.p - origin;
@@ -118,7 +163,7 @@ impl Food {
         let Some(g) = self.grains[id] else {
             return false;
         };
-        if g.claims & who as u8 == 0 || (g.p - mouth).len() > reach + g.radius {
+        if g.held || g.claims & who as u8 == 0 || (g.p - mouth).len() > reach + g.radius {
             return false;
         }
         self.grains[id] = None;

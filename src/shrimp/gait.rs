@@ -2,8 +2,8 @@
 //! the same contact after interpolating the body, even between simulation ticks.
 use super::{COUNT, PATCHES, Patch};
 use crate::{
-    food::{Eater, Food},
-    habitat::{bed, sand_height},
+    food::{Eater, Food, Grain},
+    habitat::{SHRIMP_COVER, bed, sand_height},
     math::{V, shortest},
     mesh::Pose,
 };
@@ -12,7 +12,56 @@ use std::f32::consts::PI;
 pub(super) const LEGS: usize = 6;
 pub(super) const JOINTS: usize = 4;
 const SUBSTEPS: usize = 4;
-pub type LegRig = [[[f32; 4]; JOINTS]; COUNT * LEGS];
+#[repr(C)]
+#[derive(Default)]
+pub struct LegRig {
+    walking: [[[f32; 4]; JOINTS]; COUNT * LEGS],
+    // Food position in shell coordinates, meal blend, grip and remaining radius.
+    feeding: [[[f32; 4]; 2]; COUNT],
+}
+
+#[derive(Clone, Copy, Default)]
+struct FeedingPose {
+    grain: V,
+    weight: f32,
+    grip: f32,
+    radius: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Dining {
+    Open,
+    CarryTo(V),
+    Covered,
+}
+struct Supper {
+    id: usize,
+    start_radius: f32,
+    eaten: f32,
+    duration: f32,
+    site: Dining,
+    point: V,
+}
+
+fn incoming(food: V, position: V, velocity: V) -> bool {
+    let gap = food - position;
+    let t = (gap.dot(velocity) / velocity.dot(velocity).max(0.0001)).clamp(0., 1.35);
+    gap.len() < 0.42 || (t > 0.12 && (gap - velocity * t).len() < 0.72 && gap.len() < 1.55)
+}
+
+fn world_point(p: V, pose: &Pose) -> V {
+    let [x, y, z, scale] = pose.center;
+    V(x, y, z) + world_vector(p, pose) * scale
+}
+fn shell_coordinates(p: V, pose: &Pose) -> V {
+    let [x, y, z, scale] = pose.center;
+    let d = (p - V(x, y, z)) / scale;
+    V(
+        d.dot(world_vector(V(1., 0., 0.), pose)),
+        d.dot(world_vector(V::UP, pose)),
+        d.dot(world_vector(V(0., 0., 1.), pose)),
+    )
+}
 
 fn approach(current: f32, target: f32, limit: f32) -> f32 {
     current + (target - current).clamp(-limit, limit)
@@ -71,6 +120,7 @@ struct Sample {
     track: V,
     pose: Pose,
     toes: [V; LEGS],
+    feeding: FeedingPose,
 }
 
 // A short transfer between feeding sites. Store its destination at takeoff
@@ -99,7 +149,7 @@ struct Walker {
     turn: f32,
     route: f32,
     rest: f32,
-    handling: f32,
+    supper: Option<Supper>,
     meal: Option<usize>,
     group: usize,
     swing: f32,
@@ -116,6 +166,7 @@ impl Walker {
         let yaw = (-0.28 * angle.sin()).atan2(0.54 * angle.cos());
         let toes = std::array::from_fn(|i| ground_foot(i, position, yaw, patch.scale));
         let sample = Sample {
+            feeding: FeedingPose::default(),
             track: position,
             toes,
             pose: Pose {
@@ -139,7 +190,7 @@ impl Walker {
             turn: 0.,
             route: angle + 1.30,
             rest: 0.12 + 0.19 * angle,
-            handling: 0.,
+            supper: None,
             meal: None,
             group: 0,
             swing: 1.,
@@ -147,6 +198,86 @@ impl Walker {
             from: toes,
             land: toes,
             samples: [sample; SUBSTEPS + 1],
+        }
+    }
+    fn find_cover(&mut self, mut neighbours: impl Iterator<Item = (V, V)>) {
+        if let Some(m) = &mut self.supper
+            && matches!(m.site, Dining::Open)
+            && m.eaten > 0.9
+            && let Some((rival, _)) = neighbours.find(|&(p, v)| incoming(m.point, p, v))
+        {
+            // Prefer nearby cover reached away from the approaching animal.
+            let score = |site: V| {
+                let travel = site - self.position;
+                travel.len()
+                    + 1.4
+                        * travel
+                            .unit()
+                            .dot((V(rival.0, 0., rival.2) - self.position).unit())
+            };
+            let refuge = SHRIMP_COVER
+                .into_iter()
+                .min_by(|&a, &b| score(a).total_cmp(&score(b)))
+                .unwrap();
+            m.site = Dining::CarryTo(refuge);
+        }
+    }
+    fn handle_food(&mut self, sub: usize, h: f32, meal: Option<(usize, Grain)>, food: &mut Food) {
+        let pose = self.samples[sub].pose;
+        if self.supper.is_none()
+            && self.swim.is_none()
+            && let Some((id, g)) = meal
+            && let Some(radius) = food.grasp(
+                id,
+                world_point(V(0.31, 0.025, 0.), &pose),
+                0.045 * pose.center[3],
+            )
+        {
+            self.supper = Some(Supper {
+                id,
+                point: g.p,
+                start_radius: radius,
+                eaten: 0.,
+                duration: 7.0 + radius * 100.,
+                site: Dining::Open,
+            });
+        }
+        if let Some(m) = &mut self.supper {
+            let before = self.samples[sub - 1].feeding;
+            let mut grip = before.grip;
+            if let Dining::CarryTo(site) = m.site {
+                grip = approach(grip, 1., 3.5 * h);
+                let clasp = world_point(V(0.317, 0.096, 0.), &pose);
+                m.point = m.point.lerp(clasp, if grip >= 1. { 1. } else { 0.32 });
+                if self.swim.is_none() && (site - self.position).len() < 0.10 {
+                    m.site = Dining::Covered;
+                }
+            } else {
+                m.eaten += h;
+                if matches!(m.site, Dining::Covered) {
+                    grip = approach(grip, 0., 2. * h);
+                    let mut resting = world_point(V(0.32, 0., 0.), &pose);
+                    resting.1 = sand_height(resting.0, resting.2) + 0.6 * m.start_radius;
+                    m.point = m.point.lerp(resting, 1. - (-7. * h).exp());
+                }
+            }
+            let left = (1. - m.eaten / m.duration).clamp(0., 1.);
+            let radius = m.start_radius * left.powf(0.52);
+            if !matches!(m.site, Dining::CarryTo(_)) && grip < 0.01 {
+                m.point.1 = sand_height(m.point.0, m.point.2) + radius * 0.60;
+            }
+            food.handle(m.id, m.point, radius, !matches!(m.site, Dining::Open));
+            self.samples[sub].feeding = FeedingPose {
+                grain: m.point,
+                radius,
+                grip,
+                weight: smooth(m.eaten / 0.32) * smooth((m.duration - m.eaten) / 0.32),
+            };
+            if left <= 0. {
+                food.finish_meal(m.id);
+                self.supper = None;
+                self.meal = None;
+            }
         }
     }
     fn waypoint(patch: &Patch, angle: f32) -> V {
@@ -214,6 +345,7 @@ impl Walker {
         self.position = p;
         self.yaw = yaw;
         self.samples[sub] = Sample {
+            feeding: FeedingPose::default(),
             track: V(p.0, lift, p.2),
             pose,
             toes,
@@ -238,7 +370,7 @@ impl Walker {
         }
         let scale = patch.scale;
         self.relocation_in -= dt;
-        if self.relocation_in <= 0. && meal.is_none() && self.handling <= 0. {
+        if self.relocation_in <= 0. && meal.is_none() && self.supper.is_none() {
             self.patch_offset = if self.patch_offset.len() > 0.1 {
                 V::default()
             } else {
@@ -254,19 +386,24 @@ impl Walker {
             .map(|p| V(p.0, 0., p.2))
             .unwrap_or_else(|| Self::waypoint(patch, self.route) + self.patch_offset);
         let delta = target - self.position;
-        let reach = if meal.is_some() {
+        let carrying = self
+            .supper
+            .as_ref()
+            .is_some_and(|m| matches!(m.site, Dining::CarryTo(_)));
+        let reach = if carrying {
+            0.05 * scale
+        } else if meal.is_some() {
             0.29 * scale
         } else {
             0.045 * scale
         };
         let arrived = delta.len() < reach + 0.015;
-        if arrived && meal.is_none() && self.rest <= 0. {
+        if arrived && self.supper.is_none() && meal.is_none() && self.rest <= 0. {
             self.rest = 1.2 + 1.4 * (0.5 + 0.5 * (self.route * 2.17).sin());
             self.route += 1.2 + 0.25 * self.route.cos();
         }
         self.rest = (self.rest - dt).max(0.);
-        self.handling = (self.handling - dt).max(0.);
-        let wait = self.handling > 0. || (self.rest > 0. && meal.is_none());
+        let wait = (self.supper.is_some() && !carrying) || (self.rest > 0. && meal.is_none());
         let angle = shortest(delta.2.atan2(delta.0) - self.yaw);
         if !wait && delta.len() > 1.85 * scale && angle.abs() < 0.50 && self.swing >= 1. {
             let end = target - delta.unit() * reach;
@@ -288,7 +425,13 @@ impl Walker {
         };
         self.turn = approach(self.turn, turn_target, dt * 6.0);
         self.yaw = shortest(self.yaw + self.turn * dt);
-        let cruise = (if meal.is_some() { 0.44 } else { 0.32 }) * scale;
+        let cruise = (if carrying {
+            0.72
+        } else if meal.is_some() {
+            0.44
+        } else {
+            0.32
+        }) * scale;
         let target_speed = if wait {
             0.
         } else {
@@ -371,6 +514,7 @@ impl Walker {
         let response = 1. - (-6. * dt).exp();
         let ease = |a: f32, b: f32| a + (b - a) * response;
         self.samples[sub] = Sample {
+            feeding: FeedingPose::default(),
             track: self.position,
             toes,
             pose: Pose {
@@ -411,10 +555,31 @@ impl Default for Foragers {
     }
 }
 impl Foragers {
-    pub fn step(&mut self, time: f32, dt: f32, food: &mut Food) {
-        for (w, patch) in self.walkers.iter_mut().zip(&PATCHES) {
+    pub fn feeding_spot(&self) -> V {
+        let w = &self.walkers[0];
+        let p = w.swim.map_or(w.position, |trip| trip.end)
+            + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.32 * PATCHES[0].scale);
+        V(p.0, bed(p.0, p.2) + 0.20, p.2)
+    }
+
+    pub fn step(
+        &mut self,
+        time: f32,
+        dt: f32,
+        food: &mut Food,
+        fish: impl Iterator<Item = (V, V)> + Clone,
+    ) {
+        // Snapshot everyone before any walker moves; a rival closing on the
+        // exposed food matters just as much as a fish descending towards it.
+        let neighbours = self.walkers.each_ref().map(|w| {
+            let a = w.samples[0].pose.center;
+            let b = w.samples[SUBSTEPS].pose.center;
+            let p = V(b[0], b[1], b[2]);
+            (p, (p - V(a[0], a[1], a[2])) / dt)
+        });
+        for (i, (w, patch)) in self.walkers.iter_mut().zip(&PATCHES).enumerate() {
             let p = w.position;
-            let meal = if w.handling <= 0. {
+            let meal = if w.supper.is_none() {
                 food.target(
                     Eater::Shrimp,
                     V(p.0, bed(p.0, p.2), p.2),
@@ -422,10 +587,8 @@ impl Foragers {
                     w.meal,
                     |g| {
                         g.settled
-                            && w.swim.is_none_or(|trip| {
-                                let location = V(g.p.0, 0., g.p.2);
-                                (location - trip.end).len() < 0.40
-                            })
+                            && w.swim
+                                .is_none_or(|trip| (V(g.p.0, 0., g.p.2) - trip.end).len() < 0.40)
                     },
                 )
             } else {
@@ -433,29 +596,26 @@ impl Foragers {
             };
             w.meal = meal.map(|(id, _)| id);
             w.samples[0] = w.samples[SUBSTEPS];
+            let rivals = neighbours
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| i != *j)
+                .map(|(_, n)| *n);
+            w.find_cover(rivals.chain(fish.clone()));
+            let h = dt / SUBSTEPS as f32;
             for sub in 1..=SUBSTEPS {
-                let h = dt / SUBSTEPS as f32;
+                let destination = match w.supper.as_ref().map(|m| m.site) {
+                    Some(Dining::CarryTo(site)) => Some(site),
+                    _ => meal.map(|(_, g)| g.p),
+                };
                 w.advance(
                     patch,
-                    meal.map(|(_, g)| g.p),
+                    destination,
                     time - (SUBSTEPS - sub) as f32 * h,
                     h,
                     sub,
                 );
-            }
-            if w.swim.is_none()
-                && let Some((id, _)) = meal
-            {
-                let claws = w.position + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.30 * patch.scale);
-                if food.bite(
-                    id,
-                    V(claws.0, bed(claws.0, claws.2) + 0.02, claws.2),
-                    0.085,
-                    Eater::Shrimp,
-                ) {
-                    w.handling = 2.4;
-                    w.meal = None;
-                }
+                w.handle_food(sub, h, meal, food);
             }
         }
     }
@@ -477,9 +637,28 @@ impl Foragers {
                 };
                 pose.breathing[k] += (b.pose.breathing[k] - a.pose.breathing[k]) * u;
             }
+            let (a_feed, b_feed) = (a.feeding, b.feeding);
+            let point = if a_feed.weight <= 0. {
+                b_feed.grain
+            } else if b_feed.weight <= 0. {
+                a_feed.grain
+            } else {
+                a_feed.grain.lerp(b_feed.grain, u)
+            };
+            let local = shell_coordinates(point, pose);
+            let mix = |a: f32, b: f32| a + (b - a) * u;
+            rig.feeding[index] = [
+                [local.0, local.1, local.2, mix(a_feed.weight, b_feed.weight)],
+                [
+                    mix(a_feed.grip, b_feed.grip),
+                    mix(a_feed.radius, b_feed.radius) / pose.center[3],
+                    0.,
+                    0.,
+                ],
+            ];
             for leg in 0..LEGS {
                 let toe = a.toes[leg] + (b.toes[leg] - a.toes[leg]) * u;
-                rig[index * LEGS + leg] = joints(pose, leg, toe);
+                rig.walking[index * LEGS + leg] = joints(pose, leg, toe);
             }
         }
         // Follow the route along the sand; rocking the camera with the shell
@@ -498,6 +677,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_rival_prompts_a_retreat_with_the_same_wafer_then_feeding_resumes() {
+        let mut colony = Foragers::default();
+        let mut food = Food::default();
+        assert!(food.drop_wafer(colony.feeding_spot()));
+        let mut open = false;
+        let mut carrying = false;
+        let mut covered = false;
+        let mut original_id = None;
+        for tick in 1..=480 {
+            food.step(0.125);
+            colony.step(tick as f32 / 8., 0.125, &mut food, std::iter::empty());
+            if let Some(m) = &colony.walkers[0].supper {
+                assert_eq!(*original_id.get_or_insert(m.id), m.id);
+                assert_eq!(food.count, 1);
+                match m.site {
+                    Dining::Open => open = true,
+                    Dining::CarryTo(_) => {
+                        assert!(open);
+                        carrying = true;
+                    }
+                    Dining::Covered => {
+                        assert!(carrying);
+                        covered = true;
+                    }
+                }
+            } else if covered {
+                break;
+            }
+        }
+        assert!(
+            open && carrying && covered,
+            "open={open}, carrying={carrying}, covered={covered}"
+        );
+        assert_eq!(food.count, 0);
+        assert_eq!(food.eaten[3], 1);
+        let here = V::default();
+        assert!(incoming(here, V(1., 0., 0.), V(-0.6, 0., 0.)));
+        assert!(!incoming(here, V(1., 0., 0.), V(0.6, 0., 0.)));
+        assert!(!incoming(here, V(0., 2., 0.), V(0.5, 0., 0.)));
+    }
+
+    #[test]
     fn planted_toes_stay_on_the_sand_through_turns_and_food_trips() {
         let mut walkers = Foragers::default();
         let mut food = Food::default();
@@ -508,7 +729,7 @@ mod tests {
         for tick in 1..=480 {
             let dt = 0.125;
             food.step(dt);
-            walkers.step(tick as f32 * dt, dt, &mut food);
+            walkers.step(tick as f32 * dt, dt, &mut food, std::iter::empty());
             for sub in 0..SUBSTEPS {
                 let blend = (sub as f32 + 0.5) / SUBSTEPS as f32;
                 let (rig, _) = walkers.sample(blend, &mut out);
@@ -516,7 +737,7 @@ mod tests {
                     let (a, b) = (w.samples[sub], w.samples[sub + 1]);
                     let mut planted = 0;
                     for leg in 0..LEGS {
-                        let chain = rig[LEGS * i + leg].map(|[x, y, z, _]| V(x, y, z));
+                        let chain = rig.walking[LEGS * i + leg].map(|[x, y, z, _]| V(x, y, z));
                         let toe = chain[3];
                         let clearance = toe.1 - sand_height(toe.0, toe.2);
                         assert!(clearance >= -0.0001);
@@ -587,7 +808,7 @@ mod swim_tests {
         let mut peak = [0f32; COUNT];
         let mut poses = [Pose::default(); COUNT];
         for tick in 1..=8 * 125 {
-            foragers.step(tick as f32 / 8., 0.125, &mut food);
+            foragers.step(tick as f32 / 8., 0.125, &mut food, std::iter::empty());
             for sub in 0..SUBSTEPS {
                 let (_, camera) = foragers.sample((sub as f32 + 1.) / SUBSTEPS as f32, &mut poses);
                 for (i, w) in foragers.walkers.iter().enumerate() {

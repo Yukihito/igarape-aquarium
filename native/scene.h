@@ -13,7 +13,7 @@ typedef struct {
     size_t poseBytes;
     const char *shader;
 } AquaScene;
-typedef struct { float values[28]; float legs[24][4][4]; } AquaFrame;
+typedef struct { float values[28]; float legs[24][4][4]; float feeding[4][2][4]; } AquaFrame;
 const void *aqua_frame(void *state, double dt, float aspect, AquaFrame *out);
 typedef struct { uint32_t species, number, count; } AquaFishSelection;
 AquaFishSelection aqua_fish_selection(const void *state);
@@ -21,6 +21,7 @@ void aqua_focus_fish(void *state, uint32_t key);
 void aqua_step_fish(void *state, bool next);
 uint32_t aqua_food_count(const void *state);
 uint32_t aqua_feed(void *state);
+bool aqua_feed_shrimp(void *state);
 void aqua_focus_shrimp(void *state);
 void aqua_camera(void *state, float dx, float dy, float zoom, bool reset);
 int aquarium_run(const AquaScene *scene, const char *snapshot, bool smoke);

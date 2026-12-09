@@ -88,11 +88,7 @@ fn filament(mesh: &mut Mesh, skin: Skin, nodes: &[(V, f32)], phase: f32) {
         let tangent = (nodes[(i + 1).min(last)].0 - nodes[i.saturating_sub(1)].0).unit();
         let side = tangent.cross(V(0., 0., 1.)).unit();
         let normal = side * (u * TAU).cos() + tangent.cross(side) * (u * TAU).sin();
-        let radius = if skin.mat == FEEDING_LEG {
-            0.76 * nodes[i].1
-        } else {
-            nodes[i].1
-        };
+        let radius = nodes[i].1;
         skin.v(nodes[i].0 + normal * radius, normal, phase, v, v * v)
     });
 }
@@ -199,21 +195,30 @@ fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
                 )
             });
         }
-        for j in 0..2 {
-            let x = 0.188 + 0.070 * j as f32;
-            let nodes = [
-                (point(x, 0.163, 0.056), 0.012),
-                (point(x - 0.032, 0.106, 0.101), 0.011),
-                (point(x + 0.067, 0.061, 0.111), 0.010),
-                (point(x + 0.115, 0.015, 0.108), 0.013),
-                (point(x + 0.120, 0.006, 0.110), 0.008),
-            ];
-            filament(
-                mesh,
-                skin(FEEDING_LEG, V(0.76, 0.70, 0.53)),
-                &nodes,
-                j as f32 * 1.84 + side * 1.44,
-            );
+        for pair in 0..2 {
+            let slot = (index * 4 + if side < 0. { 0 } else { 2 } + pair) as f32;
+            let claw = skin(FEEDING_LEG, V(0.86, 0.77, 0.57));
+            // A common wrist branches into two fine movable fingers.
+            for (start, end, finger) in [(0, 3, 0.), (3, 4, -1.), (3, 4, 1.)] {
+                mesh.patch(7, end - start, |u, v| {
+                    let joint = start + (v * (end - start) as f32).round() as usize;
+                    let (sn, cs) = (TAU * u).sin_cos();
+                    let radius = [0.011, 0.010, 0.009, 0.008, 0.0035][joint];
+                    let mut vert = claw.v(V(cs, sn, 0.), V::UP, slot, joint as f32, radius);
+                    vert.jaw_gill[0] = finger;
+                    vert
+                });
+            }
+            // A flake sits between the closed brushes until it reaches the mouth.
+            let flake = skin(FEEDING_LEG, V(0.91, 0.45, 0.15));
+            mesh.patch(8, 6, |u, v| {
+                let (s, c) = (TAU * u).sin_cos();
+                let (y, h) = ((v - 0.5) * PI).sin_cos();
+                let n = V(h * c, y, h * s);
+                let mut vert = flake.v(n, n, slot, 5., 0.);
+                vert.jaw_gill[0] = 0.;
+                vert
+            });
         }
     }
 }

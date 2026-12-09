@@ -13,6 +13,7 @@ struct Frame {
     float4 eyeTime, rightAspect, upTan, forward;
     float4 light, lightRight, lightUp;
     float4 legs[24][4];
+    float4 feeding[4][2];
 };
 struct Pose { float4 center, attitude, breathing; };
 struct Surface {
@@ -42,6 +43,47 @@ float3 turn(float3 p,float4 a) {
     float x=p.x*c-p.y*s;
     return float3(x*cos(a.x)-p.z*sin(a.x),p.x*s+p.y*c,x*sin(a.x)+p.z*cos(a.x));
 }
+// Two linked arms on each side. The front pair alternates half a cycle
+// apart. Each cycle has a contact, a loaded lift and an empty return.
+void feedingClaw(Vertex v, Pose animal, constant Frame& f, thread float3& p, thread float3& n) {
+    int slot=int(v.uv.x), index=slot/4, pair=slot%2;
+    float side=slot%4<2 ? -1. : 1.;
+    float4 food=f.feeding[index][0];
+    float grip=f.feeding[index][1].x, radius=f.feeding[index][1].y;
+    float phase=fract(animal.attitude.z*.16*(1.18+.035*index) + (side<0.?.5:0.) + .12*pair);
+    float lift=smoothstep(.19,.54,phase)*(1.-smoothstep(.62,.98,phase));
+    float pinch=smoothstep(.08,.19,phase)*(1.-smoothstep(.55,.65,phase));
+    float3 root=float3(.188+.070*pair,.16,side*.058);
+    float3 sweep=float3(.31+.05*pair,.014,side*.105);
+    float3 touch=mix(sweep,food.xyz+float3(.12*radius,.19*radius,side*.76*radius),food.w);
+    float3 mouth=float3(.298+.012*pair,.148,side*.025);
+    float3 tip=mix(touch,mouth,lift);
+    tip.x+=.034*sin(phase*6.283)*sin(phase*3.14159);
+    tip.z+=side*.035*sin(phase*3.14159)*sin(phase*3.14159);
+    tip=mix(tip,root+float3(-.05,-.065,side*.05),animal.attitude.w);
+    tip=mix(tip,touch,grip);
+    float gape=mix(.021,.004,pinch);
+    gape=mix(gape,.006,grip);
+    if(v.uv.y>4.5) {
+        float flake=food.w*(1.-grip)*pinch*min(.015,radius*.31);
+        p=tip+p*float3(flake,flake*.7,flake);
+        return;
+    }
+    float3 wrist=tip+float3(-.035,.028,side*.016);
+    float3 chord=wrist-root;
+    float d=max(length(chord),.001);
+    float3 axis=chord/d;
+    float3 pole=float3(-.44,-.28,side*.80);
+    float3 elbow=(root+wrist)*.5 + normalize(pole-axis*dot(axis,pole))
+                 *sqrt(max(.00005,.119*.119-.25*d*d));
+    float3 palm=mix(wrist,tip,.44);
+    float3 nodes[5]={root,elbow,wrist,palm,tip+float3(v.jawGill.x*gape,0.,0.)};
+    int j=int(v.uv.y);
+    float3 tangent=normalize(nodes[min(4,j+1)]-nodes[max(0,j-1)]);
+    float3 across=normalize(cross(tangent,abs(tangent.z)<.9?float3(0,0,1):float3(0,1,0)));
+    n=across*p.x+cross(tangent,across)*p.y;
+    p=nodes[j]+n*v.motion;
+}
 void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
@@ -55,15 +97,12 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
             return;
         }
         if(v.material>=13.) {
-            float phase=animal.attitude.z+v.uv.x;
             float weight=v.motion;
             if(v.material==15.) {
                 p.z+=weight*.105*sin(.33*animal.attitude.z+v.uv.x);
                 p.y+=weight*.041*cos(.27*animal.attitude.z+v.uv.x);
             } else if(v.material==17.) {
-                float pick=(.5+.5*sin(phase*1.29))*(1.-animal.attitude.w);
-                p.x-=weight*(.12*pick+.12*animal.attitude.w);
-                p.y+=weight*(.14*pick*pick+.082*animal.attitude.w);
+                feedingClaw(v,animal,f,p,n);
             } else if(v.material==18.) {
                 float rowing=animal.attitude.w;
                 // Pair 0 is posterior. Its stroke leads the next pair toward the head.

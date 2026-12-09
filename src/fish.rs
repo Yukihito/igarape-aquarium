@@ -263,6 +263,9 @@ impl Shoal {
             tetras,
         }
     }
+    pub fn feed_shrimp(&mut self) -> bool {
+        self.food.drop_wafer(self.shrimp.feeding_spot())
+    }
     pub fn sample_floor(
         &self,
         time: f64,
@@ -299,9 +302,14 @@ impl Shoal {
                 self.food.step(dt);
             }
             self.angels.step(&mut self.food, &self.tetras);
-            self.tetras.step(&self.angels.passages(), &mut self.food);
+            let angels = self.angels.passages();
+            self.tetras.step(&angels, &mut self.food);
+            let neighbours = self
+                .tetras
+                .movements()
+                .chain(angels.iter().map(|a| (a.end, (a.end - a.start) / dt)));
             self.shrimp
-                .step((self.tick + 1) as f32 * dt, dt, &mut self.food);
+                .step((self.tick + 1) as f32 * dt, dt, &mut self.food, neighbours);
             self.tick += 1;
         }
         let blend = clock.fract() as f32;
