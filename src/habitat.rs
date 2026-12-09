@@ -28,6 +28,25 @@ pub fn bed(x: f32, z: f32) -> f32 {
         + bank * (0.36 + 0.19 * (x * 0.86 + z * 0.68).sin())
         + 0.045 * (x * 2.2 + z).sin() * (z * 1.6).cos()
 }
+const SAND_COLS: usize = 112;
+const SAND_ROWS: usize = 72;
+// Interpolate the exact triangle supporting a foot, including on the ridges.
+pub fn sand_height(x: f32, z: f32) -> f32 {
+    let dx = 22. / SAND_COLS as f32;
+    let dz = 15. / SAND_ROWS as f32;
+    let gx = (x + 11.) / dx;
+    let gz = (z + 9.) / dz;
+    let x0 = gx.floor() * dx - 11.;
+    let z0 = gz.floor() * dz - 9.;
+    let (u, v) = (gx.fract(), gz.fract());
+    let right = bed(x0 + dx, z0);
+    let far = bed(x0, z0 + dz);
+    if u + v <= 1. {
+        bed(x0, z0) * (1. - u - v) + right * u + far * v
+    } else {
+        bed(x0 + dx, z0 + dz) * (u + v - 1.) + right * (1. - v) + far * (1. - u)
+    }
+}
 fn on_bed(x: f32, z: f32) -> V {
     V(x, bed(x, z), z)
 }
@@ -212,7 +231,7 @@ fn stem_patch(mesh: &mut Mesh, rng: &mut Rng, center: V, spread: f32, height: f3
 pub fn build(mesh: &mut Mesh) {
     let mut rng = Rng::new(0xada6_2026);
     let sand = Skin::new(0, V(1., 1., 1.));
-    mesh.patch(112, 72, |u, v| {
+    mesh.patch(SAND_COLS, SAND_ROWS, |u, v| {
         let x = (u - 0.5) * 22.;
         let z = v * 15. - 9.;
         sand.v(

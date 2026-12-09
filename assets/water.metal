@@ -12,6 +12,7 @@ struct Vertex {
 struct Frame {
     float4 eyeTime, rightAspect, upTan, forward;
     float4 light, lightRight, lightUp;
+    float4 legs[24][4];
 };
 struct Pose { float4 center, attitude, breathing; };
 struct Surface {
@@ -45,21 +46,47 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
         Pose animal=poses[int(v.animal)];
+        if(v.material==16.) {
+            int leg=int(v.uv.x), j=int(v.uv.y);
+            float3 axis=normalize(f.legs[leg][min(j+1,3)].xyz-f.legs[leg][max(j-1,0)].xyz);
+            float3 side=normalize(cross(axis,abs(axis.z)<.9?float3(0,0,1):float3(0,1,0)));
+            n=side*p.x+cross(axis,side)*p.y;
+            p=f.legs[leg][j].xyz+n*v.motion*animal.center.w;
+            return;
+        }
         if(v.material>=13.) {
             float phase=animal.attitude.z+v.uv.x;
             float weight=v.motion;
             if(v.material==15.) {
                 p.z+=weight*.105*sin(.33*animal.attitude.z+v.uv.x);
                 p.y+=weight*.041*cos(.27*animal.attitude.z+v.uv.x);
-            } else if(v.material==16.) {
-                p.x+=weight*.056*sin(phase)*animal.attitude.w;
-                p.y+=weight*.043*max(0.,cos(phase))*animal.attitude.w;
             } else if(v.material==17.) {
                 float pick=.5+.5*sin(phase*1.29);
                 p.x-=weight*.12*pick;
                 p.y+=weight*.14*pick*pick;
             } else if(v.material==18.) {
                 p.x+=weight*.026*sin(phase*1.57);
+            }
+            if(v.material<=19.) {
+                float4 motion=animal.breathing;
+                if(v.material==19.) {
+                    p.z*=1.+motion.w*v.uv.y;
+                }
+                // Bend distal segments first, then carry them through the
+                // proximal joints. Swimmerets and fan inherit the same bends.
+                if(v.material==13. || v.material==18. || v.material==19.) {
+                    float station=p.x;
+                    for(int j=2;j>=0;--j) {
+                        float3 pivot=float3(-.095-.15*j,.225-.036*j,0.);
+                        float weight=1.-smoothstep(pivot.x-.072,pivot.x+.015,station);
+                        float4 bend=float4(-motion.y*weight*.48,-motion.z*weight*.58,0.,0.);
+                        p=pivot+turn(p-pivot,bend);
+                        n=turn(n,bend);
+                    }
+                }
+                float c=cos(motion.x), s=sin(motion.x);
+                p.yz=float2(c*p.y-s*p.z,s*p.y+c*p.z);
+                n.yz=float2(c*n.y-s*n.z,s*n.y+c*n.z);
             }
         } else {
             // The inside lining shares its outer edge weights with the lips

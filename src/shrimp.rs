@@ -1,9 +1,10 @@
 //! Amano shrimp graze in separate patches of the open sand channel.
+mod gait;
 use crate::{
-    habitat::bed,
-    math::{V, shortest},
-    mesh::{Mesh, Pose, Skin},
+    math::V,
+    mesh::{Mesh, Skin},
 };
+pub use gait::{Foragers, LegRig};
 use std::f32::consts::{PI, TAU};
 
 struct Patch {
@@ -48,34 +49,6 @@ const FEEDING_LEG: u8 = 17;
 const SWIMMERET: u8 = 18;
 const TAIL_FAN: u8 = 19;
 
-impl Patch {
-    fn pose(&self, time: f32) -> Pose {
-        let cycle = time * (0.103 + 0.008 * self.phase) + self.phase;
-        // Spend part of each cycle stationary. The derivative goes smoothly to
-        // zero at either end of the walking interval.
-        let interval = (cycle.fract() / 0.61).min(1.);
-        let walk = interval * interval * (3. - 2. * interval);
-        let gait = 4. * interval * (1. - interval);
-        let angle = (cycle.floor() + walk) * 0.73 + self.phase;
-        let (s, c) = angle.sin_cos();
-        let x = self.x + 0.45 * s;
-        let z = self.z + 0.21 * c;
-        let dir = V(0.45 * c, 0., -0.21 * s).unit();
-        let step = dir * (0.32 * self.scale);
-        let slope = (bed(x + step.0, z + step.2) - bed(x - step.0, z - step.2)) / (2. * step.len());
-        Pose {
-            breathing: [0.; 4],
-            center: [x, bed(x, z) + 0.006, z, self.scale],
-            attitude: [
-                dir.2.atan2(dir.0),
-                slope.atan(),
-                time * 6.3 + self.phase * 3.1,
-                gait,
-            ],
-        }
-    }
-}
-
 // The ring profile follows the low tail, arched abdomen and deeper carapace.
 // Each station specifies centre height, vertical radius and half width.
 const PROFILE: [V; 12] = [
@@ -115,7 +88,7 @@ fn filament(mesh: &mut Mesh, skin: Skin, nodes: &[(V, f32)], phase: f32) {
         let tangent = (nodes[(i + 1).min(last)].0 - nodes[i.saturating_sub(1)].0).unit();
         let side = tangent.cross(V(0., 0., 1.)).unit();
         let normal = side * (u * TAU).cos() + tangent.cross(side) * (u * TAU).sin();
-        let radius = if matches!(skin.mat, WALKING_LEG | FEEDING_LEG | SWIMMERET) {
+        let radius = if matches!(skin.mat, FEEDING_LEG | SWIMMERET) {
             0.76 * nodes[i].1
         } else {
             nodes[i].1
@@ -139,7 +112,7 @@ fn tail_fan(mesh: &mut Mesh, skin: Skin) {
     }
 }
 
-fn model(mesh: &mut Mesh, id: usize, scale: f32) {
+fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
     let skin = |mat, tint| Skin {
         mat,
         animal: id as i16,
@@ -209,21 +182,22 @@ fn model(mesh: &mut Mesh, id: usize, scale: f32) {
         }
         // Three pairs of walking legs and two smaller, brush-tipped feeding pairs.
         for j in 0..3 {
-            let k = j as f32;
-            let x = 0.095 - 0.073 * k;
-            let nodes = [
-                (point(x, 0.178, 0.062), 0.014),
-                (point(x - 0.03, 0.124, 0.137), 0.012),
-                (point(x - 0.062 - 0.03 * k, 0.091, 0.172), 0.010),
-                (point(x - 0.024 - 0.071 * k, 0.013, 0.214), 0.006),
-                (point(x - 0.019 - 0.082 * k, 0.006, 0.232), 0.003),
-            ];
-            filament(
-                mesh,
-                skin(WALKING_LEG, V(0.76, 0.69, 0.50)),
-                &nodes,
-                k * 2.13 + side * 1.52,
-            );
+            let leg = j + if side < 0. { 0 } else { 3 };
+            let slot = index * gait::LEGS + leg;
+            // Ring coordinates and radius. The IK chain supplies world-space
+            // centres and tangents in both the colour and shadow passes.
+            mesh.patch(8, gait::JOINTS - 1, |u, v| {
+                let joint = (v * (gait::JOINTS - 1) as f32).round() as usize;
+                let (sn, cs) = (TAU * u).sin_cos();
+                let radius = [0.011, 0.010, 0.006, 0.003][joint];
+                skin(WALKING_LEG, V(0.76, 0.69, 0.50)).v(
+                    V(cs, sn, 0.),
+                    V::UP,
+                    slot as f32,
+                    joint as f32,
+                    radius,
+                )
+            });
         }
         for j in 0..2 {
             let x = 0.188 + 0.070 * j as f32;
@@ -260,114 +234,6 @@ fn model(mesh: &mut Mesh, id: usize, scale: f32) {
 
 pub fn build(mesh: &mut Mesh, first: usize) {
     for (i, patch) in PATCHES.iter().enumerate() {
-        model(mesh, first + i, patch.scale);
-    }
-}
-pub fn update(time: f32, poses: &mut [Pose]) {
-    for (pose, patch) in poses.iter_mut().zip(&PATCHES) {
-        *pose = patch.pose(time);
-    }
-}
-
-#[derive(Default)]
-pub struct Foragers {
-    active: bool,
-    previous: [Pose; COUNT],
-    current: [Pose; COUNT],
-    targets: [Option<usize>; COUNT],
-    handling: [f32; COUNT],
-}
-
-impl Foragers {
-    pub fn step(&mut self, time: f32, dt: f32, food: &mut crate::food::Food) {
-        use crate::food::Eater;
-        if !self.active && !food.has_settled() {
-            return;
-        }
-        if !self.active {
-            update(time - dt, &mut self.current);
-        }
-        self.previous = self.current;
-        self.active = false;
-        for (i, (patch, pose)) in PATCHES.iter().zip(&mut self.current).enumerate() {
-            let normal = patch.pose(time);
-            let [x, _, z, scale] = pose.center;
-            let here = V(x, 0., z);
-            self.handling[i] = (self.handling[i] - dt).max(0.);
-            let meal = if self.handling[i] == 0. {
-                food.target(
-                    Eater::Shrimp,
-                    V(x, bed(x, z), z),
-                    4.8,
-                    self.targets[i],
-                    |g| g.settled,
-                )
-            } else {
-                None
-            };
-            self.targets[i] = meal.map(|(id, _)| id);
-            let destination = meal.map_or(V(normal.center[0], 0., normal.center[2]), |(_, g)| {
-                V(g.p.0, 0., g.p.2)
-            });
-            let delta = destination - here;
-            let yaw = pose.attitude[0];
-            let turn = shortest(delta.2.atan2(delta.0) - yaw);
-            let heading = yaw + turn.clamp(-2.1 * dt, 2.1 * dt);
-            let forward = V(heading.cos(), 0., heading.sin());
-            let reach = if meal.is_some() { 0.27 * scale } else { 0. };
-            let speed = (0.32 * scale + 0.085) * (turn.cos().max(0.));
-            let distance = if self.handling[i] > 0. {
-                0.
-            } else {
-                (delta.len() - reach).clamp(0., dt * speed)
-            };
-            let p = here + forward * distance;
-            if let Some((id, _)) = meal {
-                let claws = p + forward * (0.30 * scale);
-                if food.bite(
-                    id,
-                    V(claws.0, bed(claws.0, claws.2) + 0.02, claws.2),
-                    0.085,
-                    Eater::Shrimp,
-                ) {
-                    self.handling[i] = 2.4;
-                }
-            }
-            if meal.is_none() && self.handling[i] == 0. && delta.len() < 0.06 {
-                let home_turn = shortest(normal.attitude[0] - yaw);
-                if home_turn.abs() < 2.1 * dt {
-                    *pose = normal;
-                    continue;
-                }
-                pose.attitude[0] = yaw + home_turn.clamp(-2.1 * dt, 2.1 * dt);
-            } else if self.handling[i] == 0. {
-                pose.attitude[0] = heading;
-            }
-            self.active = true;
-            pose.center = [p.0, bed(p.0, p.2) + 0.006, p.2, scale];
-            let step = forward * (0.32 * scale);
-            pose.attitude[1] = ((bed(p.0 + step.0, p.2 + step.2)
-                - bed(p.0 - step.0, p.2 - step.2))
-                / (2. * step.len()))
-            .atan();
-            pose.attitude[2] = normal.attitude[2];
-            pose.attitude[3] = (distance / (dt * 0.25)).min(1.);
-        }
-    }
-    pub fn sample(&self, time: f32, blend: f32, out: &mut [Pose]) {
-        if !self.active {
-            update(time, out);
-            return;
-        }
-        for ((pose, a), b) in out.iter_mut().zip(self.previous).zip(self.current) {
-            *pose = b;
-            for k in 0..3 {
-                pose.center[k] = a.center[k] + (b.center[k] - a.center[k]) * blend;
-            }
-            pose.attitude[0] = a.attitude[0] + shortest(b.attitude[0] - a.attitude[0]) * blend;
-            for k in 1..4 {
-                pose.attitude[k] = a.attitude[k] + (b.attitude[k] - a.attitude[k]) * blend;
-            }
-        }
+        model(mesh, first + i, i, patch.scale);
     }
 }

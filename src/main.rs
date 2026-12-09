@@ -21,6 +21,7 @@ struct Frame {
     light: [f32; 4],
     light_right: [f32; 4],
     light_up: [f32; 4],
+    legs: shrimp::LegRig,
 }
 fn vec4(v: V, w: f32) -> [f32; 4] {
     [v.0, v.1, v.2, w]
@@ -102,13 +103,10 @@ impl State {
         let (fish, shrimp) = self.poses.split_at_mut(first_shrimp);
         self.shoal.update(self.time, fish);
         let (shrimp, grains) = shrimp.split_at_mut(shrimp::COUNT);
-        self.shoal.sample_floor(self.time, shrimp, grains);
+        let (legs, shrimp_track) = self.shoal.sample_floor(self.time, shrimp, grains);
         let (look, yaw, distance) = match self.view {
             View::Tank => (V(0., 1.80, -0.18), self.yaw, self.distance),
-            View::Shrimp => {
-                let [x, y, z, scale] = shrimp[0].center;
-                (V(x, y + 0.21 * scale, z), self.yaw, self.distance)
-            }
+            View::Shrimp => (shrimp_track, self.yaw, self.distance),
             View::Fish(kind) => {
                 let id = self.shoal.group(kind).start + self.individuals[kind as usize];
                 let pose = fish[id];
@@ -137,6 +135,7 @@ impl State {
         let light = V(-0.42, 0.89, 0.29).unit();
         let lr = V::UP.cross(light).unit();
         Frame {
+            legs,
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
             up_tan: vec4(up, 0.294),
@@ -388,7 +387,8 @@ mod tests {
     fn generated_scene_matches_metal_layout_and_bounds() {
         assert_eq!(size_of::<Vertex>(), 64);
         assert_eq!(size_of::<Pose>(), 48);
-        assert_eq!(size_of::<Frame>(), 112);
+        assert_eq!(size_of::<Frame>(), 112 + 24 * 4 * 16);
+        assert!(size_of::<Frame>() <= 4096);
         let mut mesh = Mesh::default();
         habitat::build(&mut mesh);
         let mut shoal = Shoal::new(&mut mesh);

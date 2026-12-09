@@ -263,10 +263,15 @@ impl Shoal {
             tetras,
         }
     }
-    pub fn sample_floor(&self, time: f64, shrimp: &mut [Pose], grains: &mut [Pose]) {
+    pub fn sample_floor(
+        &self,
+        time: f64,
+        shrimp: &mut [Pose],
+        grains: &mut [Pose],
+    ) -> (crate::shrimp::LegRig, V) {
         let blend = (time * behaviour::RATE).fract() as f32;
-        self.shrimp.sample(time as f32, blend, shrimp);
         self.food.sample(blend, grains);
+        self.shrimp.sample(blend, shrimp)
     }
     pub fn poses(&mut self, t: f64) -> Vec<Pose> {
         let mut poses = vec![Pose::default(); self.fish.len()];

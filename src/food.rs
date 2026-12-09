@@ -82,9 +82,6 @@ impl Food {
             }
         }
     }
-    pub fn has_settled(&self) -> bool {
-        self.count > 0 && self.grains.iter().flatten().any(|g| g.settled)
-    }
     // Limit the crowd aiming at any one grain, while different species may
     // still contest it. Keep following a visible target across ticks.
     pub fn target(
