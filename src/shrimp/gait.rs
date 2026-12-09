@@ -1,9 +1,12 @@
 //! Foot contacts live in tank coordinates. The rendered hip is solved against
 //! the same contact after interpolating the body, even between simulation ticks.
-use super::{COUNT, PATCHES, Patch};
+use super::{
+    COUNT, PATCHES, Patch,
+    refuge::{Keepout, RefugeMap, radius},
+};
 use crate::{
     food::{Eater, Food, Grain},
-    habitat::{SHRIMP_COVER, bed, sand_height},
+    habitat::{bed, sand_height},
     math::{V, shortest},
     mesh::Pose,
 };
@@ -32,7 +35,7 @@ struct FeedingPose {
 enum Dining {
     Open,
     CarryTo(V),
-    Covered,
+    Covered(V),
 }
 struct Supper {
     id: usize,
@@ -40,6 +43,10 @@ struct Supper {
     eaten: f32,
     duration: f32,
     site: Dining,
+    path: Vec<V>,
+    progress_from: V,
+    stalled: f32,
+    reconsider_after: f32,
     point: V,
 }
 
@@ -200,26 +207,51 @@ impl Walker {
             samples: [sample; SUBSTEPS + 1],
         }
     }
-    fn find_cover(&mut self, mut neighbours: impl Iterator<Item = (V, V)>) {
+    fn occupied_space(&self, scale: f32) -> Vec<Keepout> {
+        let room = radius(scale);
+        let mut last = self.position;
+        let mut occupied = vec![Keepout {
+            a: last,
+            b: self.swim.map_or(last, |s| s.end),
+            radius: room,
+        }];
+        if let Some(meal) = &self.supper {
+            for &waypoint in meal.path.iter().rev() {
+                occupied.push(Keepout {
+                    a: last,
+                    b: waypoint,
+                    radius: room + 0.04,
+                });
+                last = waypoint;
+            }
+            if let Dining::Covered(site) | Dining::CarryTo(site) = meal.site {
+                occupied.push(Keepout {
+                    a: site,
+                    b: site,
+                    radius: room + 0.12,
+                });
+            }
+        }
+        occupied
+    }
+
+    fn find_cover(
+        &mut self,
+        mut neighbours: impl Iterator<Item = (V, V)>,
+        map: &RefugeMap,
+        room: f32,
+        occupied: &[Keepout],
+    ) {
         if let Some(m) = &mut self.supper
             && matches!(m.site, Dining::Open)
-            && m.eaten > 0.9
+            && m.eaten > m.reconsider_after
             && let Some((rival, _)) = neighbours.find(|&(p, v)| incoming(m.point, p, v))
+            && let Some(path) = map.retreat(self.position, rival, room, occupied)
         {
-            // Prefer nearby cover reached away from the approaching animal.
-            let score = |site: V| {
-                let travel = site - self.position;
-                travel.len()
-                    + 1.4
-                        * travel
-                            .unit()
-                            .dot((V(rival.0, 0., rival.2) - self.position).unit())
-            };
-            let refuge = SHRIMP_COVER
-                .into_iter()
-                .min_by(|&a, &b| score(a).total_cmp(&score(b)))
-                .unwrap();
-            m.site = Dining::CarryTo(refuge);
+            m.site = Dining::CarryTo(path[0]);
+            m.path = path;
+            m.progress_from = self.position;
+            m.stalled = 0.;
         }
     }
     fn handle_food(&mut self, sub: usize, h: f32, meal: Option<(usize, Grain)>, food: &mut Food) {
@@ -240,21 +272,45 @@ impl Walker {
                 eaten: 0.,
                 duration: 7.0 + radius * 100.,
                 site: Dining::Open,
+                path: Vec::new(),
+                progress_from: self.position,
+                stalled: 0.,
+                reconsider_after: 0.9,
             });
         }
         if let Some(m) = &mut self.supper {
             let before = self.samples[sub - 1].feeding;
             let mut grip = before.grip;
             if let Dining::CarryTo(site) = m.site {
+                if self.swim.is_none()
+                    && m.path.len() > 1
+                    && (self.position - *m.path.last().unwrap()).len() < 0.075
+                {
+                    m.path.pop();
+                }
+                if (self.position - m.progress_from).len() > 0.045 {
+                    m.progress_from = self.position;
+                    m.stalled = 0.;
+                } else {
+                    m.stalled += h;
+                }
                 grip = approach(grip, 1., 3.5 * h);
                 let clasp = world_point(V(0.317, 0.096, 0.), &pose);
                 m.point = m.point.lerp(clasp, if grip >= 1. { 1. } else { 0.32 });
-                if self.swim.is_none() && (site - self.position).len() < 0.10 {
-                    m.site = Dining::Covered;
+                if self.swim.is_none() && m.path.len() == 1 && (site - self.position).len() < 0.065
+                {
+                    m.path.clear();
+                    m.site = Dining::Covered(site);
+                } else if self.swim.is_none() && m.stalled > 3.5 {
+                    // A newcomer may close off a bend. Put the same grain down,
+                    // release the old route, and look again after a few bites.
+                    m.site = Dining::Open;
+                    m.path.clear();
+                    m.reconsider_after = m.eaten + 1.;
                 }
             } else {
                 m.eaten += h;
-                if matches!(m.site, Dining::Covered) {
+                if matches!(m.site, Dining::Covered(_)) || grip > 0. {
                     grip = approach(grip, 0., 2. * h);
                     let mut resting = world_point(V(0.32, 0., 0.), &pose);
                     resting.1 = sand_height(resting.0, resting.2) + 0.6 * m.start_radius;
@@ -363,7 +419,15 @@ impl Walker {
         }
     }
 
-    fn advance(&mut self, patch: &Patch, meal: Option<V>, time: f32, dt: f32, sub: usize) {
+    fn advance(
+        &mut self,
+        patch: &Patch,
+        meal: Option<V>,
+        time: f32,
+        dt: f32,
+        sub: usize,
+        passage: &Passage,
+    ) {
         if let Some(trip) = self.swim {
             self.swim_step(trip, patch, time, dt, sub);
             return;
@@ -385,7 +449,7 @@ impl Walker {
         let target = meal
             .map(|p| V(p.0, 0., p.2))
             .unwrap_or_else(|| Self::waypoint(patch, self.route) + self.patch_offset);
-        let delta = target - self.position;
+        let mut delta = target - self.position;
         let carrying = self
             .supper
             .as_ref()
@@ -404,19 +468,52 @@ impl Walker {
         }
         self.rest = (self.rest - dt).max(0.);
         let wait = (self.supper.is_some() && !carrying) || (self.rest > 0. && meal.is_none());
+        // Let a passing carrier or an animal already eating in cover have room.
+        // Turn before stepping into its space instead of pushing planted feet apart.
+        let room = radius(scale);
+        let ahead = self.position + delta.unit() * delta.len().min(0.7);
+        let mut yield_speed = 1.;
+        if !carrying && !wait {
+            for obstacle in passage.guarded {
+                if obstacle.blocks(self.position, ahead, room + 0.08) {
+                    let away = (self.position - obstacle.nearest(self.position)).unit();
+                    let mut side = V(-away.2, 0., away.0);
+                    if side.dot(delta) < 0. {
+                        side = -side;
+                    }
+                    delta = (side + away * 0.8).unit() * delta.len().min(0.85);
+                    yield_speed = 0.65;
+                    break;
+                }
+            }
+        }
         let angle = shortest(delta.2.atan2(delta.0) - self.yaw);
-        if !wait && delta.len() > 1.85 * scale && angle.abs() < 0.50 && self.swing >= 1. {
-            let end = target - delta.unit() * reach;
+        if !wait
+            && delta.len() > 1.85 * scale + if carrying { 0.63 } else { 0. }
+            && angle.abs() < 0.50
+            && self.swing >= 1.
+            && yield_speed == 1.
+        {
+            // Land on the open side, then walk the final stretch beneath the leaves.
+            let approach = if carrying { 0.48 * scale + 0.28 } else { reach };
+            let end = target - delta.unit() * approach;
             let distance = (end - self.position).len();
-            let trip = Swim {
-                start: self.samples[sub - 1],
-                end,
-                elapsed: 0.,
-                duration: 1.20 + distance / (1.20 * scale),
-                height: (distance * 0.43).clamp(0.38, 0.94),
-            };
-            self.swim_step(trip, patch, time, dt, sub);
-            return;
+            if (!carrying || passage.map.can_swim(self.position, end, room))
+                && !passage
+                    .guarded
+                    .iter()
+                    .any(|o| o.blocks(self.position, end, room + 0.04))
+            {
+                let trip = Swim {
+                    start: self.samples[sub - 1],
+                    end,
+                    elapsed: 0.,
+                    duration: 1.20 + distance / (1.20 * scale),
+                    height: (distance * 0.43).clamp(0.38, 0.94),
+                };
+                self.swim_step(trip, patch, time, dt, sub);
+                return;
+            }
         }
         let turn_target = if wait || delta.len() < 0.012 {
             0.
@@ -435,7 +532,9 @@ impl Walker {
         let target_speed = if wait {
             0.
         } else {
-            cruise.min(((delta.len() - reach) * 2.).max(0.)) * angle.cos().max(0.).powi(2)
+            yield_speed
+                * cruise.min(((delta.len() - reach) * 2.).max(0.))
+                * angle.cos().max(0.).powi(2)
                 / (1. + 0.33 * self.turn.abs())
         };
         let old_speed = self.speed;
@@ -446,7 +545,17 @@ impl Walker {
         );
         let (s, c) = self.yaw.sin_cos();
         let forward = V(c, 0., s);
-        self.position = self.position + forward * (self.speed * dt);
+        let next = self.position + forward * (self.speed * dt);
+        if (!carrying || passage.map.walk_step(self.position, next, room))
+            && !passage
+                .guarded
+                .iter()
+                .any(|o| o.blocks(self.position, next, room))
+        {
+            self.position = next;
+        } else {
+            self.speed = 0.;
+        }
 
         // Alternate two sets of three supporting legs. The next set lifts
         // only after the other has landed and the stance has used its reach.
@@ -544,17 +653,24 @@ impl Walker {
     }
 }
 
+struct Passage<'a> {
+    map: &'a RefugeMap,
+    guarded: &'a [Keepout],
+}
 pub struct Foragers {
     walkers: [Walker; COUNT],
-}
-impl Default for Foragers {
-    fn default() -> Self {
-        Self {
-            walkers: std::array::from_fn(|i| Walker::new(&PATCHES[i])),
-        }
-    }
+    map: RefugeMap,
 }
 impl Foragers {
+    pub fn new(mesh: &crate::mesh::Mesh) -> Self {
+        Self {
+            walkers: std::array::from_fn(|i| Walker::new(&PATCHES[i])),
+            map: RefugeMap::from_mesh(mesh),
+        }
+    }
+    pub fn reset(&mut self) {
+        self.walkers = std::array::from_fn(|i| Walker::new(&PATCHES[i]));
+    }
     pub fn feeding_spot(&self) -> V {
         let w = &self.walkers[0];
         let p = w.swim.map_or(w.position, |trip| trip.end)
@@ -576,6 +692,19 @@ impl Foragers {
             let b = w.samples[SUBSTEPS].pose.center;
             let p = V(b[0], b[1], b[2]);
             (p, (p - V(a[0], a[1], a[2])) / dt)
+        });
+        let dining = self.walkers.iter().any(|w| w.supper.is_some());
+        let mut occupied: [_; COUNT] = std::array::from_fn(|i| {
+            if dining {
+                self.walkers[i].occupied_space(PATCHES[i].scale)
+            } else {
+                Vec::new()
+            }
+        });
+        let mut guarding = self.walkers.each_ref().map(|w| {
+            w.supper
+                .as_ref()
+                .is_some_and(|m| !matches!(m.site, Dining::Open))
         });
         for (i, (w, patch)) in self.walkers.iter_mut().zip(&PATCHES).enumerate() {
             let p = w.position;
@@ -601,22 +730,51 @@ impl Foragers {
                 .enumerate()
                 .filter(|(j, _)| i != *j)
                 .map(|(_, n)| *n);
-            w.find_cover(rivals.chain(fish.clone()));
+            let mut other_space = Vec::new();
+            let mut guarded = Vec::new();
+            for (j, space) in occupied.iter().enumerate() {
+                if j != i {
+                    other_space.extend_from_slice(space);
+                    if guarding[j] {
+                        guarded.extend_from_slice(space);
+                    }
+                }
+            }
+            w.find_cover(
+                rivals.chain(fish.clone()),
+                &self.map,
+                radius(patch.scale),
+                &other_space,
+            );
+            let passage = Passage {
+                map: &self.map,
+                guarded: &guarded,
+            };
             let h = dt / SUBSTEPS as f32;
             for sub in 1..=SUBSTEPS {
-                let destination = match w.supper.as_ref().map(|m| m.site) {
-                    Some(Dining::CarryTo(site)) => Some(site),
-                    _ => meal.map(|(_, g)| g.p),
-                };
+                let destination = w
+                    .supper
+                    .as_ref()
+                    .and_then(|m| m.path.last().copied())
+                    .or_else(|| meal.map(|(_, g)| g.p));
                 w.advance(
                     patch,
                     destination,
                     time - (SUBSTEPS - sub) as f32 * h,
                     h,
                     sub,
+                    &passage,
                 );
                 w.handle_food(sub, h, meal, food);
             }
+            // Publish the reservation before the next animal chooses on this tick.
+            if dining {
+                occupied[i] = w.occupied_space(patch.scale);
+            }
+            guarding[i] = w
+                .supper
+                .as_ref()
+                .is_some_and(|m| !matches!(m.site, Dining::Open));
         }
     }
 
@@ -677,8 +835,75 @@ mod tests {
     use super::*;
 
     #[test]
+    fn carriers_keep_room_for_each_other_and_finish_their_meals() {
+        let mut mesh = crate::mesh::Mesh::default();
+        crate::habitat::build(&mut mesh);
+        let mut colony = Foragers::new(&mesh);
+        let mut food = Food::default();
+        let starts = [
+            V(0.78, 0., 0.55),
+            V(1.10, 0., 1.72),
+            V(0.52, 0., -0.52),
+            V(-0.12, 0., -1.62),
+        ];
+        let mut rivals = Vec::new();
+        for (i, start) in starts.into_iter().enumerate() {
+            let patch = Patch {
+                x: start.0,
+                z: start.2 - 0.28,
+                scale: PATCHES[i].scale,
+                phase: 0.,
+            };
+            let w = Walker::new(&patch);
+            let claws = world_point(V(0.31, 0.025, 0.), &w.samples[0].pose);
+            food.drop_wafer(claws);
+            rivals.push((claws + V(-0.33, 0., 0.05), V::default()));
+            colony.walkers[i] = w;
+        }
+        let mut settled = [false; COUNT];
+        let mut simultaneous = 0;
+        for tick in 1..=480 {
+            food.step(0.125);
+            colony.step(tick as f32 / 8., 0.125, &mut food, rivals.iter().copied());
+            let mut sites: Vec<(usize, V)> = Vec::new();
+            for (i, w) in colony.walkers.iter().enumerate() {
+                if let Some(m) = &w.supper
+                    && let Dining::CarryTo(site) | Dining::Covered(site) = m.site
+                {
+                    let room = radius(PATCHES[i].scale);
+                    for &(j, other) in &sites {
+                        let gap: V = site - other;
+                        assert!(gap.len() >= room + radius(PATCHES[j].scale));
+                        for sub in 1..=SUBSTEPS {
+                            let here = w.samples[sub].track;
+                            let there = colony.walkers[j].samples[sub].track;
+                            assert!((here - there).len() >= room + radius(PATCHES[j].scale) - 0.03);
+                        }
+                    }
+                    sites.push((i, site));
+                    assert!(colony.map.clearance(site, false) >= room);
+                    for sample in &w.samples[1..] {
+                        let p = V(sample.track.0, 0., sample.track.2);
+                        assert!(
+                            colony.map.clearance(p, sample.track.1 > 0.01) >= room - 0.025,
+                            "shrimp {i} at {p:?}"
+                        );
+                    }
+                    settled[i] |= matches!(m.site, Dining::Covered(_));
+                }
+            }
+            simultaneous = simultaneous.max(sites.len());
+        }
+        assert_eq!(simultaneous, COUNT);
+        assert_eq!(settled, [true; COUNT]);
+        assert_eq!(food.eaten[3], COUNT);
+    }
+
+    #[test]
     fn a_rival_prompts_a_retreat_with_the_same_wafer_then_feeding_resumes() {
-        let mut colony = Foragers::default();
+        let mut mesh = crate::mesh::Mesh::default();
+        crate::habitat::build(&mut mesh);
+        let mut colony = Foragers::new(&mesh);
         let mut food = Food::default();
         assert!(food.drop_wafer(colony.feeding_spot()));
         let mut open = false;
@@ -697,7 +922,7 @@ mod tests {
                         assert!(open);
                         carrying = true;
                     }
-                    Dining::Covered => {
+                    Dining::Covered(_) => {
                         assert!(carrying);
                         covered = true;
                     }
@@ -720,7 +945,7 @@ mod tests {
 
     #[test]
     fn planted_toes_stay_on_the_sand_through_turns_and_food_trips() {
-        let mut walkers = Foragers::default();
+        let mut walkers = Foragers::new(&crate::mesh::Mesh::default());
         let mut food = Food::default();
         food.scatter();
         let mut out = [Pose::default(); COUNT];
@@ -769,10 +994,15 @@ mod tests {
         let patch = &PATCHES[0];
         let mut w = Walker::new(patch);
         let dt = 1. / 32.;
+        let map = RefugeMap::from_mesh(&crate::mesh::Mesh::default());
+        let passage = Passage {
+            map: &map,
+            guarded: &[],
+        };
         let start = w.position;
         let ahead = start + V(0.98, 0., 0.);
         for t in 0..48 {
-            w.advance(patch, Some(ahead), t as f32 * dt, dt, 1);
+            w.advance(patch, Some(ahead), t as f32 * dt, dt, 1, &passage);
             w.samples[0] = w.samples[1];
         }
         let cruising = w.speed;
@@ -781,7 +1011,7 @@ mod tests {
         let mut restarted = false;
         let mut tail_turn = 0f32;
         for t in 48..140 {
-            w.advance(patch, Some(behind), t as f32 * dt, dt, 1);
+            w.advance(patch, Some(behind), t as f32 * dt, dt, 1, &passage);
             w.samples[0] = w.samples[1];
             if w.turn.abs() > 1. {
                 slowed |= w.speed < 0.15 * cruising;
@@ -801,7 +1031,7 @@ mod swim_tests {
 
     #[test]
     fn all_four_leave_the_bed_row_and_land_before_resuming_their_walk() {
-        let mut foragers = Foragers::default();
+        let mut foragers = Foragers::new(&crate::mesh::Mesh::default());
         let mut food = Food::default();
         let mut completed = [0; COUNT];
         let mut since_launch = [None; COUNT];

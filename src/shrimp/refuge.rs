@@ -1,0 +1,280 @@
+//! Plan a retreat across sand with clearance for the whole animal. The two
+//! clearance maps distinguish space to walk below a leaf from space to swim.
+use crate::{
+    habitat::{SHRIMP_ROOTS, bed},
+    math::V,
+    mesh::Mesh,
+};
+use std::collections::VecDeque;
+
+const STEP: f32 = 0.12;
+const WIDTH: usize = 76;
+const HEIGHT: usize = 74;
+const CELLS: usize = WIDTH * HEIGHT;
+const ORIGIN: V = V(-4.25, 0., -4.7);
+
+fn cell(p: V) -> Option<usize> {
+    let x = ((p.0 - ORIGIN.0) / STEP).round() as isize;
+    let z = ((p.2 - ORIGIN.2) / STEP).round() as isize;
+    ((0..WIDTH as isize).contains(&x) && (0..HEIGHT as isize).contains(&z))
+        .then(|| z as usize * WIDTH + x as usize)
+}
+fn center(i: usize) -> V {
+    ORIGIN + V((i % WIDTH) as f32 * STEP, 0., (i / WIDTH) as f32 * STEP)
+}
+pub(super) fn radius(scale: f32) -> f32 {
+    0.65 * scale + 0.035
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Keepout {
+    pub a: V,
+    pub b: V,
+    pub radius: f32,
+}
+impl Keepout {
+    pub fn nearest(&self, p: V) -> V {
+        let span = self.b - self.a;
+        let t = ((p - self.a).dot(span) / span.dot(span).max(1e-6)).clamp(0., 1.);
+        self.a + span * t
+    }
+    fn distance(&self, p: V) -> f32 {
+        (p - self.nearest(p)).len() - self.radius
+    }
+    pub fn blocks(&self, start: V, end: V, room: f32) -> bool {
+        let limit = self.distance(start).min(room);
+        !along(start, end, |p| self.distance(p) >= limit - 1e-6)
+    }
+}
+
+fn along(a: V, b: V, mut clear: impl FnMut(V) -> bool) -> bool {
+    let steps = ((b - a).len() / (STEP * 0.48)).ceil().max(1.) as usize;
+    (0..=steps).all(|i| clear(a.lerp(b, i as f32 / steps as f32)))
+}
+
+pub(super) struct RefugeMap {
+    ground: Vec<f32>,
+    water: Vec<f32>,
+    foliage: Vec<f32>,
+}
+impl RefugeMap {
+    pub fn from_mesh(mesh: &Mesh) -> Self {
+        let mut low = vec![false; CELLS];
+        let mut high = low.clone();
+        let mut foliage = low.clone();
+        // Conservative footprints of the actual rendered triangles. Ignore sand
+        // and gravel; include the lateral displacement of swaying leaf tips.
+        for triangle in mesh.indices.chunks_exact(3) {
+            let v = [triangle[0], triangle[1], triangle[2]].map(|i| &mesh.vertices[i as usize]);
+            if !matches!(v[0].material as u8, 1 | 2 | 3 | 4 | 11 | 12) {
+                continue;
+            }
+            let leafy = matches!(v[0].material as u8, 3 | 4 | 12);
+            let mut x0 = f32::MAX;
+            let mut x1 = f32::MIN;
+            let mut z0 = f32::MAX;
+            let mut z1 = f32::MIN;
+            let mut bottom = f32::MAX;
+            for v in v {
+                let V(x, y, z) = v.p;
+                let sway = 0.086 * v.motion;
+                x0 = x0.min(x - sway);
+                x1 = x1.max(x + sway);
+                z0 = z0.min(z - sway);
+                z1 = z1.max(z + sway);
+                bottom = bottom.min(y - bed(x, z));
+            }
+            if bottom > 1.33 {
+                continue;
+            }
+            let bound = |x: f32, o: f32| ((x - o) / STEP).round() as i32;
+            for z in bound(z0, ORIGIN.2).max(0)..=bound(z1, ORIGIN.2).min(HEIGHT as i32 - 1) {
+                for x in bound(x0, ORIGIN.0).max(0)..=bound(x1, ORIGIN.0).min(WIDTH as i32 - 1) {
+                    let i = z as usize * WIDTH + x as usize;
+                    high[i] = true;
+                    foliage[i] |= leafy && (0.26..1.05).contains(&bottom);
+                    low[i] |= bottom < 0.31;
+                }
+            }
+        }
+        // Only distances within a body length affect navigation.
+        let distances = |mask: &[bool]| {
+            let mut field = vec![1.2f32; CELLS];
+            for (i, _) in mask.iter().enumerate().filter(|(_, occupied)| **occupied) {
+                let x = (i % WIDTH) as i32;
+                let z = (i / WIDTH) as i32;
+                for dz in (-9).max(-z)..=9.min(HEIGHT as i32 - 1 - z) {
+                    for dx in (-9).max(-x)..=9.min(WIDTH as i32 - 1 - x) {
+                        let k = (z + dz) as usize * WIDTH + (x + dx) as usize;
+                        field[k] =
+                            field[k].min(((dx * dx + dz * dz) as f32).sqrt() * STEP - 0.71 * STEP);
+                    }
+                }
+            }
+            field
+        };
+        Self {
+            ground: distances(&low),
+            water: distances(&high),
+            foliage: distances(&foliage),
+        }
+    }
+    pub(super) fn clearance(&self, p: V, swim: bool) -> f32 {
+        let Some(i) = cell(p) else {
+            return -1.;
+        };
+        let field = if swim { &self.water } else { &self.ground };
+        let c = center(i);
+        let dx = if p.0 >= c.0 { 1 } else { -1 };
+        let dz = if p.2 >= c.2 { 1 } else { -1 };
+        let x = (i % WIDTH) as i32;
+        let z = (i / WIDTH) as i32;
+        // Neighboring cell bounds overlap, so clearance varies continuously
+        // across their shared edge even at substep walking speeds.
+        let mut d = field[i] - (p - c).len();
+        for (x, z) in [(x + dx, z), (x, z + dz), (x + dx, z + dz)] {
+            if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&z) {
+                let k = z as usize * WIDTH + x as usize;
+                d = d.max(field[k] - (p - center(k)).len());
+            }
+        }
+        d
+    }
+    pub fn walk_step(&self, start: V, next: V, room: f32) -> bool {
+        let d = self.clearance(next, false);
+        d >= room || d >= self.clearance(start, false) - 0.0001
+    }
+    pub fn can_swim(&self, a: V, b: V, room: f32) -> bool {
+        along(a, b, |p| self.clearance(p, true) >= room)
+    }
+    // Returned in reverse order: the last waypoint is the next one to visit.
+    pub fn retreat(&self, start: V, rival: V, room: f32, others: &[Keepout]) -> Option<Vec<V>> {
+        let begin = cell(start)?;
+        let space = |p: V| {
+            others
+                .iter()
+                .fold(self.clearance(p, false), |d, o| d.min(o.distance(p)))
+        };
+        let mut parent = vec![usize::MAX; CELLS];
+        let mut steps = vec![0u16; CELLS];
+        let mut queue = VecDeque::from([begin]);
+        parent[begin] = begin;
+        let mut best = None;
+        let mut best_cost = f32::INFINITY;
+        while let Some(i) = queue.pop_front() {
+            let p = center(i);
+            let available = space(p);
+            let cost = steps[i] as f32 * STEP;
+            if cost > best_cost + 1.5 {
+                break;
+            }
+            let edge = SHRIMP_ROOTS
+                .iter()
+                .map(|r| (p - *r).len())
+                .fold(f32::INFINITY, f32::min);
+            // Settle beside the crown, with braking/turning room and space for
+            // the carried grain. The same crown can offer several distinct sides.
+            if (p - start).len() > 0.60
+                && self.foliage[i] < room + 0.27
+                && available >= room + 0.085
+            {
+                let toward = (p - start)
+                    .unit()
+                    .dot((V(rival.0, 0., rival.2) - start).unit());
+                let score = cost + toward + 0.4 * edge + 4.8 * self.foliage[i].max(0.);
+                if score < best_cost {
+                    best_cost = score;
+                    best = Some(i);
+                }
+            }
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let x = (i % WIDTH) as i32 + dx;
+                let z = (i / WIDTH) as i32 + dz;
+                if !(0..WIDTH as i32).contains(&x) || !(0..HEIGHT as i32).contains(&z) {
+                    continue;
+                }
+                let n = z as usize * WIDTH + x as usize;
+                if parent[n] != usize::MAX {
+                    continue;
+                }
+                let q = center(n);
+                let limit = room + 0.06;
+                let can_leave = |before: f32, now: f32, after: f32| {
+                    after >= limit || (before < limit && after >= before - 0.045 && now < limit)
+                };
+                if !can_leave(self.clearance(start, false), self.ground[i], self.ground[n])
+                    || others
+                        .iter()
+                        .any(|o| !can_leave(o.distance(start), o.distance(p), o.distance(q)))
+                {
+                    continue;
+                }
+                parent[n] = i;
+                steps[n] = steps[i] + 1;
+                queue.push_back(n);
+            }
+        }
+        let mut i = best?;
+        let mut route = vec![center(i)];
+        while parent[i] != begin {
+            i = parent[i];
+            route.push(center(i));
+        }
+        let mut path = Vec::new();
+        let mut at = start;
+        while !route.is_empty() {
+            let initial = self.clearance(at, false);
+            let limit = (room + 0.025).min(initial - 0.001);
+            let k = route
+                .iter()
+                .position(|&q| {
+                    along(at, q, |p| self.clearance(p, false) >= limit)
+                        && !others.iter().any(|o| o.blocks(at, q, room + 0.025))
+                })
+                .unwrap_or(route.len() - 1);
+            at = route[k];
+            path.push(at);
+            route.truncate(k);
+        }
+        path.reverse();
+        Some(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Skin;
+
+    #[test]
+    fn detours_around_low_wood_and_walks_under_a_raised_leaf() {
+        let mut mesh = Mesh::default();
+        // Only the eastern side of the wood has a leaf to shelter beneath.
+        for (x0, x1, span, height, material) in
+            [(-0.15, 0.15, 0.70, 0.16, 2), (1.05, 1.74, 0.36, 0.56, 4)]
+        {
+            mesh.patch(3, 3, |u, v| {
+                let x = x0 + (x1 - x0) * u;
+                let z = (v * 2. - 1.) * span;
+                Skin::new(material, V::UP).v(V(x, bed(x, z) + height, z), V::UP, u, v, 0.)
+            });
+        }
+        let map = RefugeMap::from_mesh(&mesh);
+        let start = V(-1.44, 0., 0.);
+        let room = radius(0.55);
+        let path = map
+            .retreat(start, start - V(0.42, 0., 0.), room, &[])
+            .unwrap();
+        assert!(path.len() >= 2);
+        assert!(path[0].0 > 0.65);
+        assert!(!map.can_swim(start, path[0], room));
+        let mut at = start;
+        for &q in path.iter().rev() {
+            assert!(along(at, q, |p| map.clearance(p, false) >= room));
+            at = q;
+        }
+        let under_leaf = V(1.37, 0., 0.);
+        assert!(map.clearance(under_leaf, false) > room);
+        assert!(!map.can_swim(under_leaf, under_leaf, room));
+    }
+}

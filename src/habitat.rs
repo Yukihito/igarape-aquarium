@@ -10,9 +10,8 @@ const RIGHT_BRANCH: (f32, f32, V, f32) = (4.05, -0.67, V(-1.85, 1.10, 0.77), 0.1
 const LEFT_PLANTS: (f32, f32, f32, f32, bool) = (-2.2, 0.75, 0.42, 0.67, false);
 const RIGHT_PLANTS: (f32, f32, f32, f32, bool) = (3.52, 1.31, 0.54, 0.88, true);
 
-// Clear sand beside three low, spreading plants. The approach is on the open
-// side of each crown, within the reach of its overhanging leaves.
-pub const SHRIMP_COVER: [V; 3] = [V(1.95, 0., 1.05), V(-0.74, 0., 1.73), V(0.87, 0., -2.78)];
+// Root positions shared by the rendered shelter plants and retreat navigation.
+pub const SHRIMP_ROOTS: [V; 3] = [V(1.95, 0., 0.86), V(-0.74, 0., 1.54), V(0.87, 0., -2.97)];
 pub fn angelfish_landmarks() -> [V; 4] {
     let tip = |(x, z, direction, _)| on_bed(x, z) - V::UP * 0.16 + direction;
     let foliage = |(x, z, _, height, _)| on_bed(x, z) + V::UP * height;
@@ -351,7 +350,26 @@ pub fn build(mesh: &mut Mesh) {
     ] {
         stem_patch(mesh, &mut rng, V(x, 0., z), r, h, warm);
     }
-    for site in SHRIMP_COVER {
-        rosette(mesh, &mut rng, on_bed(site.0, site.2 - 0.19), 0.59, 4, 9);
+    // Mature outer leaves arch over the channel. Their high tips provide shade
+    // above bare sand, while the crown remains dense.
+    for (site, spread) in SHRIMP_ROOTS.into_iter().zip([
+        V(-0.98, 0.48, 0.38),
+        V(1.03, 0.53, 0.24),
+        V(-0.35, 0.51, 0.95),
+    ]) {
+        let root = on_bed(site.0, site.2);
+        rosette(mesh, &mut rng, root, 0.59, 4, 9);
+        let side = V(-spread.2, 0., spread.0).unit();
+        for offset in [-0.21, 0.18] {
+            leaf(
+                mesh,
+                root,
+                spread + side * offset,
+                0.105,
+                0.38,
+                offset * 2.,
+                Skin::new(4, V(0.84, 0.94, 0.79)),
+            );
+        }
     }
 }

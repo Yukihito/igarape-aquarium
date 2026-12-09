@@ -1,5 +1,6 @@
 //! Amano shrimp graze in separate patches of the open sand channel.
 mod gait;
+mod refuge;
 use crate::{
     math::V,
     mesh::{Mesh, Skin},

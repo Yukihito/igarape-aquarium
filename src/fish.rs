@@ -208,6 +208,7 @@ impl Shoal {
     }
 
     pub fn new(mesh: &mut Mesh) -> Self {
+        let shrimp = crate::shrimp::Foragers::new(mesh);
         let mut rng = Rng::new(82943);
         let mut fish = Vec::new();
         let groups = [
@@ -256,7 +257,7 @@ impl Shoal {
         Self {
             angels,
             food: Default::default(),
-            shrimp: Default::default(),
+            shrimp,
             tick: 0,
             fish,
             groups,
@@ -293,7 +294,7 @@ impl Shoal {
                 &self.angels.passages(),
             );
             self.food = Default::default();
-            self.shrimp = Default::default();
+            self.shrimp.reset();
             self.tick = 0;
         }
         while self.tick < target {
