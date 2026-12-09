@@ -9,7 +9,7 @@ typedef struct {
     size_t vertexBytes;
     const uint32_t *indices;
     size_t indexCount;
-    size_t pleopodStart;
+    size_t translucentStart;
     size_t poseBytes;
     const char *shader;
 } AquaScene;

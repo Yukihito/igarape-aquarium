@@ -101,7 +101,7 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
             if(v.material==15.) {
                 p.z+=weight*.105*sin(.33*animal.attitude.z+v.uv.x);
                 p.y+=weight*.041*cos(.27*animal.attitude.z+v.uv.x);
-            } else if(v.material==17.) {
+            } else if(v.material==17. || v.material==21.) {
                 feedingClaw(v,animal,f,p,n);
             } else if(v.material==18.) {
                 float rowing=animal.attitude.w;
@@ -119,7 +119,7 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
                 p=root+blade;
                 n.xy=float2(cs*n.x-sn*n.y,sn*n.x+cs*n.y);
             }
-            if(v.material<=19.) {
+            if(v.material<=19. || v.material==21.) {
                 float4 motion=animal.breathing;
                 if(v.material==19.) {
                     p.z*=1.+motion.w*v.uv.y;
@@ -229,8 +229,8 @@ float3 haze(float3 rgb,float3 p,constant Frame& f) {
                  beams(f.eyeTime.xyz+.73*delta,f.eyeTime.w)*.58;
     return mix(rgb,water,fog)+float3(.12,.14,.095)*shafts*fog;
 }
-fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
-                               depth2d<float> shadow [[texture(0)]]) {
+template<bool thinPass>
+float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
     int m=int(in.material+.5);
@@ -391,6 +391,26 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
         gloss=.25;shine=36.;
         float rim=pow(1.-abs(dot(n,view)),2.);
         shellAlpha=clamp(.38+.32*rim+.52*dots+.19*segments+.29*back+.39*gland+.24*muscle,0.,.97);
+    } else if(thinPass && m>=15 && m<=17) {
+        // One optical layer represents the entire cross section of a closed tube.
+        // Its far wall must not double the absorption on every camera angle.
+        float facing=dot(n,view);
+        float rim=pow(1.-saturate(facing),2.);
+        bool antenna=m==15;
+        float thickness=antenna ? 1.-.74*uv.y : saturate(in.mouthDistance/.011);
+        float joint=antenna ? 0. : 1.-smoothstep(.02,.12,abs(uv.y-round(uv.y)));
+        float core=thickness*sqrt(saturate(facing));
+        float edgeWidth=max(.025,fwidth(facing));
+        if(facing<=0.) discard_fragment();
+        float strand=smoothstep(.94-edgeWidth,.99+edgeWidth,facing)*thickness;
+        float pigment=saturate(.50*core+.31*joint+.31*strand);
+        base=mix(float3(.83,.85,.77),float3(.40,.38,.29),pigment);
+        // Fine antennae pick up a line of light; limb shafts have a denser core,
+        // clearer tips and a little more tissue at the articulations.
+        shellAlpha=antenna ? .27+.14*core+.20*rim : .17+.22*core+.13*joint+.26*rim;
+        shellAlpha+=.12*strand;
+        gloss=.064+.085*rim;
+        shine=38.;
     } else if(m==18) {
         float edge=abs(2.*uv.x-1.);
         float fringe=smoothstep(.46,.95,edge)*smoothstep(.08,.32,in.mouthDistance);
@@ -432,6 +452,27 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
     float alpha=fin?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
     return float4(haze(rgb,p,f),alpha);
+}
+
+fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
+                                depth2d<float> shadow [[texture(0)]]) {
+    return habitatColor<false>(in,f,shadow);
+}
+
+// Transmit first multiplies the completed background. Scatter then screens
+// in the returning light. For an isolated layer the result is exactly
+// background*(1-alpha) + surface*alpha. Overlaps approximate layered cuticle
+// without view-dependent sorting, extra render targets, or a depth write.
+fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
+                                 depth2d<float> shadow [[texture(0)]]) {
+    float4 layer=saturate(habitatColor<true>(in,f,shadow));
+    float3 light=layer.a*layer.rgb;
+    return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
+}
+fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
+                                depth2d<float> shadow [[texture(0)]]) {
+    float4 layer=saturate(habitatColor<true>(in,f,shadow));
+    return float4(layer.rgb*layer.a,1.);
 }
 
 struct Sky {float4 position [[position]]; float2 uv;};

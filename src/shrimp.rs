@@ -48,6 +48,7 @@ const WALKING_LEG: u8 = 16;
 const FEEDING_LEG: u8 = 17;
 const SWIMMERET: u8 = 18;
 const TAIL_FAN: u8 = 19;
+const FOOD_FLAKE: u8 = 21;
 
 // The ring profile follows the low tail, arched abdomen and deeper carapace.
 // Each station specifies centre height, vertical radius and half width.
@@ -154,63 +155,10 @@ fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
             skin(DETAIL, V(0.90, 0.91, 0.78)),
             10,
         );
-        for short in [false, true] {
-            let (reach, rise) = if short { (0.43, 0.12) } else { (0.89, 0.25) };
-            let nodes: Vec<_> = (0..=14)
-                .map(|i| {
-                    let t = i as f32 / 14.;
-                    (
-                        point(
-                            0.348 + reach * t,
-                            0.237 + rise * (PI * 0.85 * t).sin() - 0.044 * t,
-                            0.041 + t * if short { 0.14 } else { 0.30 },
-                        ),
-                        0.0046 * (1. - 0.74 * t),
-                    )
-                })
-                .collect();
-            filament(
-                mesh,
-                skin(FEELER, V(0.80, 0.76, 0.59)),
-                &nodes,
-                side * 0.75 + rise,
-            );
-        }
-        // Three pairs of walking legs and two smaller, brush-tipped feeding pairs.
-        for j in 0..3 {
-            let leg = j + if side < 0. { 0 } else { 3 };
-            let slot = index * gait::LEGS + leg;
-            // Ring coordinates and radius. The IK chain supplies world-space
-            // centres and tangents in both the colour and shadow passes.
-            mesh.patch(8, gait::JOINTS - 1, |u, v| {
-                let joint = (v * (gait::JOINTS - 1) as f32).round() as usize;
-                let (sn, cs) = (TAU * u).sin_cos();
-                let radius = [0.011, 0.010, 0.006, 0.003][joint];
-                skin(WALKING_LEG, V(0.76, 0.69, 0.50)).v(
-                    V(cs, sn, 0.),
-                    V::UP,
-                    slot as f32,
-                    joint as f32,
-                    radius,
-                )
-            });
-        }
         for pair in 0..2 {
-            let slot = (index * 4 + if side < 0. { 0 } else { 2 } + pair) as f32;
-            let claw = skin(FEEDING_LEG, V(0.86, 0.77, 0.57));
-            // A common wrist branches into two fine movable fingers.
-            for (start, end, finger) in [(0, 3, 0.), (3, 4, -1.), (3, 4, 1.)] {
-                mesh.patch(7, end - start, |u, v| {
-                    let joint = start + (v * (end - start) as f32).round() as usize;
-                    let (sn, cs) = (TAU * u).sin_cos();
-                    let radius = [0.011, 0.010, 0.009, 0.008, 0.0035][joint];
-                    let mut vert = claw.v(V(cs, sn, 0.), V::UP, slot, joint as f32, radius);
-                    vert.jaw_gill[0] = finger;
-                    vert
-                });
-            }
+            let slot = claw_slot(index, side, pair);
             // A flake sits between the closed brushes until it reaches the mouth.
-            let flake = skin(FEEDING_LEG, V(0.91, 0.45, 0.15));
+            let flake = skin(FOOD_FLAKE, V(0.91, 0.45, 0.15));
             mesh.patch(8, 6, |u, v| {
                 let (s, c) = (TAU * u).sin_cos();
                 let (y, h) = ((v - 0.5) * PI).sin_cos();
@@ -219,6 +167,79 @@ fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
                 vert.jaw_gill[0] = 0.;
                 vert
             });
+        }
+    }
+}
+
+fn claw_slot(index: usize, side: f32, pair: usize) -> f32 {
+    (index * 4 + if side < 0. { 0 } else { 2 } + pair) as f32
+}
+
+pub fn build_appendages(mesh: &mut Mesh, first: usize) {
+    for index in 0..COUNT {
+        let skin = |mat, tint| Skin {
+            mat,
+            animal: (first + index) as i16,
+            tint,
+        };
+        for side in [-1., 1.] {
+            let point = |x, y, z| V(x, y, z * side);
+            for short in [false, true] {
+                let (reach, rise) = if short { (0.43, 0.12) } else { (0.89, 0.25) };
+                let nodes: Vec<_> = (0..=14)
+                    .map(|i| {
+                        let t = i as f32 / 14.;
+                        (
+                            point(
+                                0.348 + reach * t,
+                                0.237 + rise * (PI * 0.85 * t).sin() - 0.044 * t,
+                                0.041 + t * if short { 0.14 } else { 0.30 },
+                            ),
+                            0.0046 * (1. - 0.74 * t),
+                        )
+                    })
+                    .collect();
+                filament(
+                    mesh,
+                    skin(FEELER, V(0.80, 0.76, 0.59)),
+                    &nodes,
+                    side * 0.75 + rise,
+                );
+            }
+            // Three pairs of walking legs and two smaller, brush-tipped feeding pairs.
+            for j in 0..3 {
+                let leg = j + if side < 0. { 0 } else { 3 };
+                let slot = index * gait::LEGS + leg;
+                // Ring coordinates and radius. The IK chain supplies world-space
+                // centres and tangents while the animal moves.
+                mesh.patch(8, gait::JOINTS - 1, |u, v| {
+                    let joint = (v * (gait::JOINTS - 1) as f32).round() as usize;
+                    let (sn, cs) = (TAU * u).sin_cos();
+                    let radius = [0.011, 0.010, 0.006, 0.003][joint];
+                    skin(WALKING_LEG, V(0.76, 0.69, 0.50)).v(
+                        V(cs, sn, 0.),
+                        V::UP,
+                        slot as f32,
+                        joint as f32,
+                        radius,
+                    )
+                });
+            }
+            for pair in 0..2 {
+                let slot = claw_slot(index, side, pair);
+                let claw = skin(FEEDING_LEG, V(0.86, 0.77, 0.57));
+                // A common wrist branches into two fine movable fingers.
+                for (start, end, finger) in [(0, 3, 0.), (3, 4, -1.), (3, 4, 1.)] {
+                    mesh.patch(7, end - start, |u, v| {
+                        let joint = start + (v * (end - start) as f32).round() as usize;
+                        let (sn, cs) = (TAU * u).sin_cos();
+                        let radius = [0.011, 0.010, 0.009, 0.008, 0.0035][joint];
+                        let mut vert = claw.v(V(cs, sn, 0.), V::UP, slot, joint as f32, radius);
+                        vert.jaw_gill[0] = finger;
+                        vert
+                    });
+                }
+            }
         }
     }
 }

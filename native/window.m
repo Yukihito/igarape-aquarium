@@ -7,6 +7,8 @@ static const MTLPixelFormat colorFormat = MTLPixelFormatBGRA8Unorm;
 static const MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message.UTF8String); }
 
+typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter };
+
 @interface Renderer : NSObject
 @property(readonly) id<MTLDevice> device;
 @property(readonly) NSUInteger samples;
@@ -19,11 +21,11 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     const AquaScene *_scene;
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices, _indices;
-    id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes;
+    id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead;
     id<MTLTexture> _shadow;
 }
-- (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BOOL)blend {
+- (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend {
     MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new];
     d.label=v;
     d.vertexFunction=[lib newFunctionWithName:v];
@@ -33,11 +35,16 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
         d.fragmentFunction=[lib newFunctionWithName:f];
         MTLRenderPipelineColorAttachmentDescriptor *a=d.colorAttachments[0];
         a.pixelFormat=colorFormat;
-        a.blendingEnabled=blend;
+        a.blendingEnabled=blend!=Replace;
         a.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
         a.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
         a.sourceAlphaBlendFactor=MTLBlendFactorOne;
         a.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+        if(blend==Transmit || blend==Scatter) {
+            a.writeMask=MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
+            a.sourceRGBBlendFactor=blend==Transmit ? MTLBlendFactorZero : MTLBlendFactorOne;
+            a.destinationRGBBlendFactor=blend==Transmit ? MTLBlendFactorSourceColor : MTLBlendFactorOneMinusSourceColor;
+        }
     }
     NSError *error=nil;
     id<MTLRenderPipelineState> p=[_device newRenderPipelineStateWithDescriptor:d error:&error];
@@ -54,10 +61,12 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:@(scene->shader) options:nil error:&error];
     if(!lib){report(error.localizedDescription);return nil;}
-    _world=[self pipeline:lib vertex:@"habitatVertex" fragment:@"habitatFragment" blend:YES];
-    _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:NO];
-    _depthOnly=[self pipeline:lib vertex:@"shadowVertex" fragment:nil blend:NO];
-    _motes=[self pipeline:lib vertex:@"particleVertex" fragment:@"particleFragment" blend:YES];
+    _world=[self pipeline:lib vertex:@"habitatVertex" fragment:@"habitatFragment" blend:SourceOver];
+    _transmit=[self pipeline:lib vertex:@"habitatVertex" fragment:@"transmitFragment" blend:Transmit];
+    _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
+    _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
+    _depthOnly=[self pipeline:lib vertex:@"shadowVertex" fragment:nil blend:Replace];
+    _motes=[self pipeline:lib vertex:@"particleVertex" fragment:@"particleFragment" blend:SourceOver];
     _vertices=[_device newBufferWithBytes:scene->vertices length:scene->vertexBytes options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:scene->indices length:sizeof(uint32_t)*scene->indexCount options:MTLResourceStorageModeShared];
     MTLDepthStencilDescriptor *depth=[MTLDepthStencilDescriptor new];
@@ -70,7 +79,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     sd.storageMode=MTLStorageModePrivate;
     sd.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
     _shadow=[_device newTextureWithDescriptor:sd];
-    if(!_queue||!_world||!_sky||!_depthOnly||!_motes||!_vertices||!_indices||!_shadow||!_depthWrite||!_depthRead){
+    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_vertices||!_indices||!_shadow||!_depthWrite||!_depthRead){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
     return self;
@@ -79,7 +88,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     [enc setVertexBuffer:_vertices offset:0 atIndex:0];
     [enc setVertexBytes:frame length:sizeof(*frame) atIndex:1];
     [enc setVertexBytes:poses length:_scene->poseBytes atIndex:2];
-    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->pleopodStart
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->translucentStart
                      indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:0];
 }
 - (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt {
@@ -110,10 +119,15 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     [enc setFragmentTexture:_shadow atIndex:0];
     [self drawMesh:enc frame:&frame poses:poses];
     [enc setDepthStencilState:_depthRead];
-    // Thin, overlapping pleopods blend over the finished bed without
-    // hiding the next layer or casting the shadow of a solid paddle.
-    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->indexCount-_scene->pleopodStart
-                     indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*_scene->pleopodStart];
+    // Both passes commute within their group, including at crossing antennae.
+    // Opaque surfaces (including food flakes) still occlude these fragments.
+    NSUInteger first=_scene->translucentStart, count=_scene->indexCount-first;
+    [enc setRenderPipelineState:_transmit];
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count
+                     indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
+    [enc setRenderPipelineState:_scatter];
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count
+                     indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
     [enc setRenderPipelineState:_motes];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
     [enc endEncoding];
