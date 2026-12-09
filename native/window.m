@@ -22,8 +22,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices, _indices;
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
-    id<MTLDepthStencilState> _depthWrite, _depthRead;
-    id<MTLTexture> _shadow;
+    id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
+    id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene;
+    id<MTLTexture> _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
 - (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend {
     MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new];
@@ -66,6 +67,10 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
     _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
     _depthOnly=[self pipeline:lib vertex:@"shadowVertex" fragment:nil blend:Replace];
+    _shellDepthOnly=[self pipeline:lib vertex:@"habitatVertex" fragment:nil blend:Replace];
+    _buriedShell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"buriedShellFragment" blend:SourceOver];
+    _shell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"shellFragment" blend:Replace];
+    _copyScene=[self pipeline:lib vertex:@"skyVertex" fragment:@"copyScene" blend:Replace];
     _motes=[self pipeline:lib vertex:@"particleVertex" fragment:@"particleFragment" blend:SourceOver];
     _vertices=[_device newBufferWithBytes:scene->vertices length:scene->vertexBytes options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:scene->indices length:sizeof(uint32_t)*scene->indexCount options:MTLResourceStorageModeShared];
@@ -75,24 +80,50 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _depthWrite=[_device newDepthStencilStateWithDescriptor:depth];
     depth.depthWriteEnabled=NO;
     _depthRead=[_device newDepthStencilStateWithDescriptor:depth];
+    depth.depthCompareFunction=MTLCompareFunctionAlways;
+    _depthAlways=[_device newDepthStencilStateWithDescriptor:depth];
     MTLTextureDescriptor *sd=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:depthFormat width:2048 height:2048 mipmapped:NO];
     sd.storageMode=MTLStorageModePrivate;
     sd.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
     _shadow=[_device newTextureWithDescriptor:sd];
-    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_vertices||!_indices||!_shadow||!_depthWrite||!_depthRead){
+    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_vertices||!_indices||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
     return self;
 }
-- (void)drawMesh:(id<MTLRenderCommandEncoder>)enc frame:(const AquaFrame *)frame poses:(const void *)poses {
+- (BOOL)prepareSceneWidth:(NSUInteger)width height:(NSUInteger)height {
+    if(_backdrop.width==width && _backdrop.height==height && _shellDepth && _opaqueDepth &&
+       _sceneDepth && (_samples==1 || _multisampleColor))return YES;
+    _backdrop=[self target:colorFormat width:width height:height samples:1 readback:NO];
+    _shellDepth=[self target:depthFormat width:width height:height samples:1 readback:NO];
+    _opaqueDepth=[self target:depthFormat width:width height:height samples:1 readback:NO];
+    _sceneDepth=[self target:depthFormat width:width height:height samples:_samples readback:NO];
+    if(_samples>1)_multisampleColor=[self target:colorFormat width:width height:height samples:_samples readback:NO];
+    return _backdrop && _shellDepth && _opaqueDepth && _sceneDepth && (_samples==1 || _multisampleColor);
+}
+- (void)bindMesh:(id<MTLRenderCommandEncoder>)enc frame:(const AquaFrame *)frame poses:(const void *)poses {
     [enc setVertexBuffer:_vertices offset:0 atIndex:0];
     [enc setVertexBytes:frame length:sizeof(*frame) atIndex:1];
     [enc setVertexBytes:poses length:_scene->poseBytes atIndex:2];
-    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->translucentStart
-                     indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:0];
+}
+- (void)draw:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)first to:(NSUInteger)end {
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:end-first indexType:MTLIndexTypeUInt32
+                   indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
+}
+- (void)drawThinLayers:(id<MTLRenderCommandEncoder>)enc foreground:(uint32_t)foreground {
+    [enc setDepthStencilState:_depthRead];
+    [enc setFragmentBytes:&foreground length:sizeof(foreground) atIndex:0];
+    [enc setRenderPipelineState:_transmit];
+    [self draw:enc from:_scene->translucentStart to:_scene->indexCount];
+    [enc setRenderPipelineState:_scatter];
+    [self draw:enc from:_scene->translucentStart to:_scene->indexCount];
+    [enc setRenderPipelineState:_motes];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
 }
 - (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt {
     if(!target||size.width<1||size.height<1)return nil;
+    NSUInteger width=target.colorAttachments[0].texture.width,height=target.colorAttachments[0].texture.height;
+    if(![self prepareSceneWidth:width height:height])return nil;
     AquaFrame frame;
     const void *poses=aqua_frame(_scene->state,dt,(float)(size.width/size.height),&frame);
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
@@ -105,31 +136,76 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     enc.label=@"Light and silhouettes";
     [enc setRenderPipelineState:_depthOnly];
     [enc setDepthStencilState:_depthWrite];
-    [self drawMesh:enc frame:&frame poses:poses];
+    [self bindMesh:enc frame:&frame poses:poses];
+    [self draw:enc from:0 to:_scene->shellStart];
     [enc endEncoding];
-    enc=[cmd renderCommandEncoderWithDescriptor:target];
-    enc.label=@"Underwater habitat";
-    [enc setVertexBytes:&frame length:sizeof(frame) atIndex:1];
+
+    pass.depthAttachment.texture=_shellDepth;
+    enc=[cmd renderCommandEncoderWithDescriptor:pass];
+    enc.label=@"Nearest cuticle from the camera";
+    [enc setRenderPipelineState:_shellDepthOnly];
+    [enc setDepthStencilState:_depthWrite];
+    [self bindMesh:enc frame:&frame poses:poses];
+    [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
+    [enc endEncoding];
+
+    pass.colorAttachments[0].texture=_samples>1?_multisampleColor:_backdrop;
+    pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction=_samples>1?MTLStoreActionStoreAndMultisampleResolve:MTLStoreActionStore;
+    pass.depthAttachment.texture=_sceneDepth;
+    if(_samples>1) {
+        pass.colorAttachments[0].resolveTexture=_backdrop;
+        pass.depthAttachment.resolveTexture=_opaqueDepth;
+        pass.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMin;
+        pass.depthAttachment.storeAction=MTLStoreActionStoreAndMultisampleResolve;
+    }
+    enc=[cmd renderCommandEncoderWithDescriptor:pass];
+    enc.label=@"Habitat and tissue behind the cuticle";
+    [self bindMesh:enc frame:&frame poses:poses];
     [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+    [enc setFragmentTexture:_shadow atIndex:0];
+    [enc setFragmentTexture:_shellDepth atIndex:1];
     [enc setRenderPipelineState:_sky];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc setRenderPipelineState:_world];
     [enc setDepthStencilState:_depthWrite];
+    [self draw:enc from:0 to:_scene->shellStart];
+    [enc setRenderPipelineState:_buriedShell];
+    [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
+    [self drawThinLayers:enc foreground:0];
+    [enc endEncoding];
+
+    MTLRenderPassDescriptor *finish=[target copy];
+    if(_samples>1) {
+        finish.colorAttachments[0].texture=_multisampleColor;
+        finish.colorAttachments[0].loadAction=MTLLoadActionLoad;
+    }else{
+        id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
+        [blit copyFromTexture:_sceneDepth toTexture:_opaqueDepth];
+        [blit endEncoding];
+    }
+    finish.depthAttachment.texture=_sceneDepth;
+    finish.depthAttachment.loadAction=MTLLoadActionLoad;
+    finish.depthAttachment.storeAction=MTLStoreActionDontCare;
+    enc=[cmd renderCommandEncoderWithDescriptor:finish];
+    enc.label=@"Diffuse shell transmission and foreground";
+    [self bindMesh:enc frame:&frame poses:poses];
+    [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [enc setFragmentTexture:_shadow atIndex:0];
-    [self drawMesh:enc frame:&frame poses:poses];
-    [enc setDepthStencilState:_depthRead];
-    // Both passes commute within their group, including at crossing antennae.
-    // Opaque surfaces (including food flakes) still occlude these fragments.
-    NSUInteger first=_scene->translucentStart, count=_scene->indexCount-first;
-    [enc setRenderPipelineState:_transmit];
-    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count
-                     indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
-    [enc setRenderPipelineState:_scatter];
-    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count
-                     indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
-    [enc setRenderPipelineState:_motes];
-    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
+    [enc setFragmentTexture:_shellDepth atIndex:1];
+    [enc setFragmentTexture:_backdrop atIndex:2];
+    [enc setFragmentTexture:_opaqueDepth atIndex:3];
+    if(_samples==1) {
+        [enc setRenderPipelineState:_copyScene];
+        // Disable depth testing when copying pixels already in the depth buffer.
+        [enc setDepthStencilState:_depthAlways];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    }
+    [enc setRenderPipelineState:_shell];
+    [enc setDepthStencilState:_depthWrite];
+    [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
+    [self drawThinLayers:enc foreground:1];
     [enc endEncoding];
     return cmd;
 }
@@ -139,6 +215,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     d.sampleCount=count;
     d.storageMode=readback?MTLStorageModeShared:MTLStorageModePrivate;
     d.usage=MTLTextureUsageRenderTarget;
+    if(count==1 && !readback)d.usage|=MTLTextureUsageShaderRead;
     return [_device newTextureWithDescriptor:d];
 }
 - (BOOL)snapshot:(NSString *)path {

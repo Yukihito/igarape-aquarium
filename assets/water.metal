@@ -119,14 +119,14 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
                 p=root+blade;
                 n.xy=float2(cs*n.x-sn*n.y,sn*n.x+cs*n.y);
             }
-            if(v.material<=19. || v.material==21.) {
+            if(v.material<=19. || v.material>=21.) {
                 float4 motion=animal.breathing;
                 if(v.material==19.) {
                     p.z*=1.+motion.w*v.uv.y;
                 }
                 // Bend distal segments first, then carry them through the
                 // proximal joints. Swimmerets and fan inherit the same bends.
-                if(v.material==13. || v.material==18. || v.material==19.) {
+                if(v.material==13. || v.material==18. || v.material==19. || v.material==22.) {
                     float station=p.x;
                     for(int j=2;j>=0;--j) {
                         float3 pivot=float3(-.095-.15*j,.225-.036*j,0.);
@@ -362,6 +362,12 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow) {
         base=in.tint; gloss=.018;
     } else if(m==20) {
         base=mix(float3(.56,.22,.065),float3(.96,.62,.23),noise3(float3(uv*19.,.5)))*in.tint;
+    } else if(m==22) {
+        float angle=uv.x*6.2831853;
+        float lobules=noise3(float3(cos(angle)*2.8,sin(angle)*2.8,uv.y*7.));
+        base=in.tint*(.80+.42*lobules);
+        // Light diffuses within tissue; avoid a hard specular surface inside the shell.
+        base+=float3(.075,.069,.042);
     } else if(m==13) {
         // Pigment follows the shell, independently of the world-space light.
         float x=uv.x, height=sin(uv.y*6.2831853);
@@ -378,19 +384,15 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow) {
         }
         float back=smoothstep(.82,.99,height);
         base=mix(float3(.58,.58,.43),float3(.80,.77,.57),back+.09*grain);
-        float tissue=noise3(float3(x*19.,height*2.6,in.tint.x*18.));
-        float gland=exp(-pow((x-.70)/.135,2.)-pow((height-.22)/.50,2.));
         float muscle=smoothstep(.04,.18,x)*(1.-smoothstep(.46,.65,x))*
                      (.50+.50*cos(plate*6.2831853-.9*height));
-        float tract=exp(-pow((height-.55-.12*sin(x*8.))/.13,2.));
-        base=mix(base,float3(.36,.32,.183),gland*(.6+.32*tissue)+.23*tract);
-        base=mix(base,float3(.79,.775,.666),.36*muscle);
+        base=mix(base,float3(.79,.775,.666),.30*muscle);
         base=mix(base,float3(.37,.32,.21),segments*.58);
         base*=.89+.16*grain;
         base=mix(base,float3(.29,.146,.086),dots*.94);
         gloss=.25;shine=36.;
         float rim=pow(1.-abs(dot(n,view)),2.);
-        shellAlpha=clamp(.38+.32*rim+.52*dots+.19*segments+.29*back+.39*gland+.24*muscle,0.,.97);
+        shellAlpha=clamp(.23+.34*rim+.69*dots+.16*segments+.20*back+.20*muscle,0.,.97);
     } else if(thinPass && m>=15 && m<=17) {
         // One optical layer represents the entire cross section of a closed tube.
         // Its far wall must not double the absorption on every camera angle.
@@ -459,18 +461,72 @@ fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buf
     return habitatColor<false>(in,f,shadow);
 }
 
+// The first shell encountered by the camera separates suspended particles
+// and appendages into two layers. Foreground detail is drawn after diffusion.
+bool inFrontOfShell(float4 position, depth2d<float,access::read> shellDepth) {
+    float shell=shellDepth.read(uint2(position.xy));
+    return shell<1. && position.z<shell;
+}
+
+fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
+                                    depth2d<float> shadow [[texture(0)]],
+                                    depth2d<float,access::read> shellDepth [[texture(1)]]) {
+    float tolerance=2.*fwidth(in.position.z)+.000015;
+    if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
+       in.position.z<=shellDepth.read(uint2(in.position.xy))+tolerance) discard_fragment();
+    return habitatColor<false>(in,f,shadow);
+}
+
+fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
+                              depth2d<float> shadow [[texture(0)]],
+                              texture2d<float> scene [[texture(2)]],
+                              depth2d<float,access::read> opaqueDepth [[texture(3)]]) {
+    float3 n=normalize(in.normal);
+    float facing=dot(n,normalize(f.eyeTime.xyz-in.world));
+    // A single continuous surface filters what is underneath it once.
+    if(facing<=0.) discard_fragment();
+    float2 size=float2(scene.get_width(),scene.get_height());
+    float distance=max(.07,dot(in.world-f.eyeTime.xyz,f.forward.xyz));
+    float core=smoothstep(.01,.52,in.uv.x)*(1.-smoothstep(.85,1.,in.uv.x));
+    float thickness=(.36+.64*core)*(.38+.62*facing);
+    float pixelsPerUnit=size.y/(2.*f.upTan.w*distance);
+    float radius=clamp(.010*in.tint.x*pixelsPerUnit*thickness,.35,10.);
+    float2 bend=float2(dot(n,f.rightAspect.xyz),-dot(n,f.upTan.xyz))*radius*.35;
+    constexpr sampler linearSampler(coord::normalized,address::clamp_to_edge,filter::linear);
+    float3 sum=float3(0.); float total=0.;
+    // Compact Gaussian stencil. Reject nearer silhouettes so the eye, a passing
+    // fish or a blade of grass cannot smear sideways into the transmitting shell.
+    for(int y=-3;y<=3;y++) for(int x=-3;x<=3;x++) {
+        float2 delta=float2(float(x)+.5*(abs(y)%2),float(y)*.866);
+        if(dot(delta,delta)>10.) continue;
+        float2 tap=clamp(in.position.xy+bend+delta*radius*.52,float2(.5),size-.5);
+        if(opaqueDepth.read(uint2(tap))+.000015<in.position.z) continue;
+        float weight=exp(-.28*dot(delta,delta));
+        sum+=weight*scene.sample(linearSampler,tap/size).rgb; total+=weight;
+    }
+    float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
+    float4 cuticle=habitatColor<false>(in,f,shadow);
+    return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
+}
+
 // Transmit first multiplies the completed background. Scatter then screens
 // in the returning light. For an isolated layer the result is exactly
 // background*(1-alpha) + surface*alpha. Overlaps approximate layered cuticle
 // without view-dependent sorting, extra render targets, or a depth write.
 fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
-                                 depth2d<float> shadow [[texture(0)]]) {
+                                 depth2d<float> shadow [[texture(0)]],
+                                 depth2d<float,access::read> shellDepth [[texture(1)]],
+                                 constant uint& foreground [[buffer(0)]]) {
+    if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float4 layer=saturate(habitatColor<true>(in,f,shadow));
     float3 light=layer.a*layer.rgb;
     return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
 }
 fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
-                                depth2d<float> shadow [[texture(0)]]) {
+                                depth2d<float> shadow [[texture(0)]],
+                                 depth2d<float,access::read> shellDepth [[texture(1)]],
+                                 constant uint& foreground [[buffer(0)]]) {
+    if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float4 layer=saturate(habitatColor<true>(in,f,shadow));
     return float4(layer.rgb*layer.a,1.);
 }
@@ -479,6 +535,9 @@ struct Sky {float4 position [[position]]; float2 uv;};
 vertex Sky skyVertex(uint i [[vertex_id]]) {
     float2 p=float2((i<<1)&2,i&2)*2.-1.;
     return {float4(p,.99999,1.),p};
+}
+fragment float4 copyScene(Sky in [[stage_in]], texture2d<float> scene [[texture(2)]]) {
+    return scene.read(uint2(in.position.xy));
 }
 fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
@@ -513,7 +572,9 @@ vertex Mote particleVertex(uint i [[vertex_id]], uint instance [[instance_id]],c
     float2 uv=corners[i];p+=r*(f.rightAspect.xyz*uv.x+f.upTan.xyz*uv.y);
     return {cameraClip(p,f),uv,.13+.18*hash3(float3(s,5,1))};
 }
-fragment float4 particleFragment(Mote in [[stage_in]]) {
+fragment float4 particleFragment(Mote in [[stage_in]],depth2d<float,access::read> shellDepth [[texture(1)]],
+                                 constant uint& foreground [[buffer(0)]]) {
+    if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float a=saturate(1.-dot(in.uv,in.uv));
     return float4(.76,.83,.67,a*in.opacity);
 }

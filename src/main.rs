@@ -164,6 +164,7 @@ struct Scene {
     vertex_bytes: usize,
     indices: *const u32,
     index_count: usize,
+    shell_start: usize,
     translucent_start: usize,
     pose_bytes: usize,
     shader: *const c_char,
@@ -295,6 +296,8 @@ fn main() -> ExitCode {
     let mut poses = shoal.poses(time);
     shrimp::build(&mut mesh, poses.len());
     food::build(&mut mesh, poses.len() + shrimp::COUNT);
+    let shell_start = mesh.indices.len();
+    shrimp::build_shells(&mut mesh, poses.len());
     let translucent_start = mesh.indices.len();
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
@@ -322,6 +325,7 @@ fn main() -> ExitCode {
         vertex_bytes: std::mem::size_of_val(&mesh.vertices[..]),
         indices: mesh.indices.as_ptr(),
         index_count: mesh.indices.len(),
+        shell_start,
         translucent_start,
         pose_bytes: std::mem::size_of_val(&state.poses[..]),
         shader: shader.as_ptr(),
@@ -419,6 +423,8 @@ mod tests {
         let fish_count = shoal.poses(0.).len();
         shrimp::build(&mut mesh, fish_count);
         food::build(&mut mesh, fish_count + shrimp::COUNT);
+        let shell_start = mesh.indices.len();
+        shrimp::build_shells(&mut mesh, fish_count);
         let translucent_start = mesh.indices.len();
         shrimp::build_appendages(&mut mesh, fish_count);
         shrimp::build_pleopods(&mut mesh, fish_count);
@@ -426,6 +432,10 @@ mod tests {
         // belong to the read-only depth pass.
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let material = mesh.vertices[vertex as usize].material;
+            assert_eq!(
+                material == 13.,
+                (shell_start..translucent_start).contains(&index)
+            );
             assert_eq!(
                 (15.0..=18.0).contains(&material),
                 index >= translucent_start

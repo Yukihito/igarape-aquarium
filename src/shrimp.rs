@@ -49,6 +49,7 @@ const FEEDING_LEG: u8 = 17;
 const SWIMMERET: u8 = 18;
 const TAIL_FAN: u8 = 19;
 const FOOD_FLAKE: u8 = 21;
+const VISCERA: u8 = 22;
 
 // The ring profile follows the low tail, arched abdomen and deeper carapace.
 // Each station specifies centre height, vertical radius and half width.
@@ -109,7 +110,7 @@ fn tail_fan(mesh: &mut Mesh, skin: Skin) {
     }
 }
 
-fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
+fn model(mesh: &mut Mesh, id: usize, index: usize) {
     let skin = |mat, tint| Skin {
         mat,
         animal: id as i16,
@@ -118,12 +119,60 @@ fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
     let glass = skin(DETAIL, V(0.64, 0.63, 0.51));
     tail_fan(mesh, skin(TAIL_FAN, V(0.57, 0.58, 0.46)));
 
-    let shell = skin(SHELL, V(scale, 1., 1.));
-    mesh.patch(112, 32, |u, v| {
-        let dx = shell_point(u + 0.001, v) - shell_point(u - 0.001, v);
-        let ring = shell_point(u, v + 0.001) - shell_point(u, v - 0.001);
-        shell.v(shell_point(u, v), dx.cross(ring).unit(), u, v, 0.)
-    });
+    // The stomach sits above and forward of paired lobes of the digestive gland.
+    // Keep these volumes inside the shell so their silhouettes shift in parallax.
+    let organ = |tint| skin(VISCERA, tint);
+    let olive = V(0.47, 0.41 + 0.012 * index as f32, 0.235);
+    mesh.ellipsoid(
+        V(0.227, 0.270, 0.),
+        V(0.064, 0.041, 0.042),
+        organ(V(0.52, 0.39, 0.23)),
+        24,
+    );
+    for side in [-1., 1.] {
+        for (center, radii, shade) in [
+            (V(0.128, 0.244, 0.031), V(0.088, 0.035, 0.029), 1.0),
+            (V(0.084, 0.224, 0.035), V(0.071, 0.028, 0.027), 0.84),
+            (V(0.175, 0.220, 0.037), V(0.053, 0.032, 0.026), 1.10),
+        ] {
+            let point = |u: f32, t: f32| {
+                let t = t.clamp(0., 1.);
+                let (sn, cs) = (TAU * u).sin_cos();
+                let taper = (PI * t).sin().max(0.).powf(0.65) * (0.77 + 0.23 * t);
+                let lobed = taper
+                    * (1. + 0.12 * (3. * TAU * u + 4. * t).cos() + 0.09 * (19. * t + sn).sin());
+                V(
+                    center.0 + radii.0 * (2. * t - 1.),
+                    center.1 + radii.1 * (sn * lobed + 0.34 * (2. * t - 1.)),
+                    side * (center.2 + radii.2 * (cs * lobed + 0.18 * (t * PI).sin())),
+                )
+            };
+            mesh.patch(20, 24, |u, t| {
+                let n = (point(u + 0.001, t) - point(u - 0.001, t))
+                    .cross(point(u, t + 0.001) - point(u, t - 0.001))
+                    .unit()
+                    * -side;
+                organ(olive * shade).v(point(u, t), n, u, t, 0.)
+            });
+        }
+    }
+    let gut: Vec<_> = (0..=36)
+        .map(|i| {
+            let t = i as f32 / 36.;
+            let u = 0.035 + 0.75 * t;
+            let top = shell_point(u, 0.25);
+            let middle = shell_point(u, 0.);
+            (
+                V(
+                    top.0,
+                    middle.1 + 0.45 * (top.1 - middle.1),
+                    0.002 * (t * 7.).sin(),
+                ),
+                0.0026 + 0.0047 * t.sqrt(),
+            )
+        })
+        .collect();
+    filament(mesh, organ(V(0.37, 0.30, 0.19)), &gut, 0.);
     filament(
         mesh,
         glass,
@@ -168,6 +217,21 @@ fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
                 vert
             });
         }
+    }
+}
+
+pub fn build_shells(mesh: &mut Mesh, first: usize) {
+    for (i, patch) in PATCHES.iter().enumerate() {
+        let shell = Skin {
+            mat: SHELL,
+            animal: (first + i) as i16,
+            tint: V(patch.scale, 1., 1.),
+        };
+        mesh.patch(112, 32, |u, v| {
+            let dx = shell_point(u + 0.001, v) - shell_point(u - 0.001, v);
+            let ring = shell_point(u, v + 0.001) - shell_point(u, v - 0.001);
+            shell.v(shell_point(u, v), dx.cross(ring).unit(), u, v, 0.)
+        });
     }
 }
 
@@ -245,8 +309,8 @@ pub fn build_appendages(mesh: &mut Mesh, first: usize) {
 }
 
 pub fn build(mesh: &mut Mesh, first: usize) {
-    for (i, patch) in PATCHES.iter().enumerate() {
-        model(mesh, first + i, i, patch.scale);
+    for i in 0..COUNT {
+        model(mesh, first + i, i);
     }
 }
 
@@ -305,6 +369,34 @@ pub fn build_pleopods(mesh: &mut Mesh, first: usize) {
                     });
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod anatomy_tests {
+    use super::*;
+
+    #[test]
+    fn digestive_tissue_fits_inside_each_articulated_shell() {
+        let mut mesh = Mesh::default();
+        build(&mut mesh, 0);
+        for i in 0..COUNT {
+            let mut ends = (f32::MAX, f32::MIN);
+            for v in mesh
+                .vertices
+                .iter()
+                .filter(|v| v.material == VISCERA as f32 && v.animal == i as f32)
+            {
+                let u = (v.p.0 + 0.49) / 0.87;
+                assert!((0. ..1.).contains(&u));
+                let mid = shell_point(u, 0.);
+                let height = shell_point(u, 0.25).1 - mid.1;
+                let section = ((v.p.1 - mid.1) / height).powi(2) + (v.p.2 / mid.2).powi(2);
+                assert!(section < 0.95, "tissue outside shell at {:?}", v.p);
+                ends = (ends.0.min(u), ends.1.max(u));
+            }
+            assert!(ends.0 < 0.05 && ends.1 > 0.88);
         }
     }
 }
