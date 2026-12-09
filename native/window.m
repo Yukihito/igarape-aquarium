@@ -79,7 +79,7 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     [enc setVertexBuffer:_vertices offset:0 atIndex:0];
     [enc setVertexBytes:frame length:sizeof(*frame) atIndex:1];
     [enc setVertexBytes:poses length:_scene->poseBytes atIndex:2];
-    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->indexCount
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->pleopodStart
                      indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:0];
 }
 - (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt {
@@ -110,6 +110,10 @@ static void report(NSString *message) { fprintf(stderr, "Igarapé: %s\n",message
     [enc setFragmentTexture:_shadow atIndex:0];
     [self drawMesh:enc frame:&frame poses:poses];
     [enc setDepthStencilState:_depthRead];
+    // Thin, overlapping pleopods blend over the finished bed without
+    // hiding the next layer or casting the shadow of a solid paddle.
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_scene->indexCount-_scene->pleopodStart
+                     indexType:MTLIndexTypeUInt32 indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*_scene->pleopodStart];
     [enc setRenderPipelineState:_motes];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
     [enc endEncoding];

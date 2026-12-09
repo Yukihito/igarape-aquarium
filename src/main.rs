@@ -153,6 +153,7 @@ struct Scene {
     vertex_bytes: usize,
     indices: *const u32,
     index_count: usize,
+    pleopod_start: usize,
     pose_bytes: usize,
     shader: *const c_char,
 }
@@ -275,6 +276,8 @@ fn main() -> ExitCode {
     let mut poses = shoal.poses(time);
     shrimp::build(&mut mesh, poses.len());
     food::build(&mut mesh, poses.len() + shrimp::COUNT);
+    let pleopod_start = mesh.indices.len();
+    shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
     let mut state = State {
         shoal,
@@ -299,6 +302,7 @@ fn main() -> ExitCode {
         vertex_bytes: std::mem::size_of_val(&mesh.vertices[..]),
         indices: mesh.indices.as_ptr(),
         index_count: mesh.indices.len(),
+        pleopod_start,
         pose_bytes: std::mem::size_of_val(&state.poses[..]),
         shader: shader.as_ptr(),
         state: (&raw mut state).cast(),
@@ -395,6 +399,7 @@ mod tests {
         let fish_count = shoal.poses(0.).len();
         shrimp::build(&mut mesh, fish_count);
         food::build(&mut mesh, fish_count + shrimp::COUNT);
+        shrimp::build_pleopods(&mut mesh, fish_count);
         // Both Metal passes bind the pose array with setVertexBytes.
         assert!((fish_count + shrimp::COUNT + food::SLOTS) * size_of::<Pose>() <= 4096);
         assert!(

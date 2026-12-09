@@ -51,7 +51,14 @@ fn joints(pose: &Pose, leg: usize, toe: V) -> [[f32; 4]; JOINTS] {
     let chord = ankle - hip;
     let d = chord.len().max(0.00001);
     let axis = chord / d;
-    let pole = world_vector(V(-0.80, 0.36, if leg < 3 { -0.55 } else { 0.55 }), pose);
+    let pole = world_vector(
+        V(
+            -0.80,
+            0.36 - 1.12 * pose.attitude[3],
+            if leg < 3 { -0.55 } else { 0.55 },
+        ),
+        pose,
+    );
     let bend = (pole - axis * pole.dot(axis)).unit();
     let length = 0.184 * scale;
     let half = d * 0.5;
@@ -66,8 +73,27 @@ struct Sample {
     toes: [V; LEGS],
 }
 
+// A short transfer between feeding sites. Store its destination at takeoff
+// so losing a grain to another animal cannot snap a swimmer back to the bed.
+#[derive(Clone, Copy)]
+struct Swim {
+    start: Sample,
+    end: V,
+    elapsed: f32,
+    duration: f32,
+    height: f32,
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 struct Walker {
     position: V,
+    swim: Option<Swim>,
+    patch_offset: V,
+    relocation_in: f32,
     yaw: f32,
     speed: f32,
     turn: f32,
@@ -105,6 +131,9 @@ impl Walker {
         };
         Self {
             position,
+            swim: None,
+            patch_offset: V::default(),
+            relocation_in: 8. + patch.phase * 2.6,
             yaw,
             speed: 0.,
             turn: 0.,
@@ -128,11 +157,102 @@ impl Walker {
         )
     }
 
-    fn advance(&mut self, patch: &Patch, meal: Option<V>, time: f32, dt: f32, sub: usize) {
+    fn swim_step(&mut self, mut trip: Swim, patch: &Patch, time: f32, dt: f32, sub: usize) {
+        trip.elapsed = (trip.elapsed + dt).min(trip.duration);
+        let t = trip.elapsed / trip.duration;
         let scale = patch.scale;
+        let delta = trip.end - trip.start.track;
+        let p = trip.start.track + delta * smooth(t);
+        let lift = (PI * t).sin().powi(2) * trip.height;
+        let power = smooth(t / 0.18) * smooth((1. - t) / 0.24);
+        let yaw = trip.start.pose.attitude[0]
+            + shortest(delta.2.atan2(delta.0) - trip.start.pose.attitude[0]) * smooth(t / 0.25);
+        let forward = V(yaw.cos(), 0., yaw.sin());
+        let along = forward * (0.26 * scale);
+        let slope = ((bed(p.0 + along.0, p.2 + along.2) - bed(p.0 - along.0, p.2 - along.2))
+            / (2. * along.len()))
+        .atan();
+        let carry = 1. - smooth(t / 0.20);
+        let altitude = bed(p.0, p.2) + scale * 0.012 + lift;
+        let pose = Pose {
+            center: [
+                p.0,
+                altitude
+                    + carry
+                        * (trip.start.pose.center[1]
+                            - bed(trip.start.track.0, trip.start.track.2)
+                            - scale * 0.012),
+                p.2,
+                scale,
+            ],
+            attitude: [
+                yaw,
+                slope + carry * (trip.start.pose.attitude[1] - slope) + 0.27 * (2. * PI * t).sin(),
+                time * 6.3 + patch.phase * 3.1,
+                power,
+            ],
+            breathing: [
+                carry * trip.start.pose.breathing[0],
+                carry * trip.start.pose.breathing[1],
+                carry * trip.start.pose.breathing[2] + (1. - carry) * (0.035 + power * 0.07),
+                carry * trip.start.pose.breathing[3] + 0.12 * power,
+            ],
+        };
+        let centre = V(p.0, pose.center[1], p.2);
+        let toes = std::array::from_fn(|i| {
+            let mut extended = ground_foot(i, p, yaw, scale);
+            extended.1 += lift;
+            // Preserve the stance at release and extend the legs again on descent.
+            let release = trip.start.toes[i]
+                - ground_foot(i, trip.start.track, trip.start.pose.attitude[0], scale);
+            extended = extended + release * carry;
+            let h = hip(i);
+            let tucked =
+                centre + world_vector(V(h.0 - 0.15, 0.091, h.2.signum() * 0.105), &pose) * scale;
+            extended.lerp(tucked, power)
+        });
+        self.position = p;
+        self.yaw = yaw;
+        self.samples[sub] = Sample {
+            track: V(p.0, lift, p.2),
+            pose,
+            toes,
+        };
+        if trip.elapsed >= trip.duration {
+            self.swim = None;
+            self.land = toes;
+            self.from = toes;
+            self.swing = 1.;
+            self.speed = 0.;
+            self.turn = 0.;
+            self.rest = 0.45;
+        } else {
+            self.swim = Some(trip);
+        }
+    }
+
+    fn advance(&mut self, patch: &Patch, meal: Option<V>, time: f32, dt: f32, sub: usize) {
+        if let Some(trip) = self.swim {
+            self.swim_step(trip, patch, time, dt, sub);
+            return;
+        }
+        let scale = patch.scale;
+        self.relocation_in -= dt;
+        if self.relocation_in <= 0. && meal.is_none() && self.handling <= 0. {
+            self.patch_offset = if self.patch_offset.len() > 0.1 {
+                V::default()
+            } else {
+                V(
+                    if patch.x > 1.0 { -1.52 } else { 1.52 },
+                    0.,
+                    1.35 + 0.18 * patch.phase.cos(),
+                )
+            };
+            self.relocation_in = 30. + 3. * patch.phase;
+        }
         let target = meal
             .map(|p| V(p.0, 0., p.2))
-            .unwrap_or_else(|| Self::waypoint(patch, self.route));
+            .unwrap_or_else(|| Self::waypoint(patch, self.route) + self.patch_offset);
         let delta = target - self.position;
         let reach = if meal.is_some() {
             0.29 * scale
@@ -148,6 +268,19 @@ impl Walker {
         self.handling = (self.handling - dt).max(0.);
         let wait = self.handling > 0. || (self.rest > 0. && meal.is_none());
         let angle = shortest(delta.2.atan2(delta.0) - self.yaw);
+        if !wait && delta.len() > 1.85 * scale && angle.abs() < 0.50 && self.swing >= 1. {
+            let end = target - delta.unit() * reach;
+            let distance = (end - self.position).len();
+            let trip = Swim {
+                start: self.samples[sub - 1],
+                end,
+                elapsed: 0.,
+                duration: 1.20 + distance / (1.20 * scale),
+                height: (distance * 0.43).clamp(0.38, 0.94),
+            };
+            self.swim_step(trip, patch, time, dt, sub);
+            return;
+        }
         let turn_target = if wait || delta.len() < 0.012 {
             0.
         } else {
@@ -251,7 +384,7 @@ impl Walker {
                     self.yaw,
                     ease(previous.attitude[1], pitch),
                     time * 6.3 + patch.phase * 3.1,
-                    activity,
+                    0., // No rowing while the walking legs support the animal.
                 ],
                 breathing: [
                     ease(previous.breathing[0], roll),
@@ -287,7 +420,13 @@ impl Foragers {
                     V(p.0, bed(p.0, p.2), p.2),
                     4.8,
                     w.meal,
-                    |g| g.settled,
+                    |g| {
+                        g.settled
+                            && w.swim.is_none_or(|trip| {
+                                let location = V(g.p.0, 0., g.p.2);
+                                (location - trip.end).len() < 0.40
+                            })
+                    },
                 )
             } else {
                 None
@@ -304,7 +443,9 @@ impl Foragers {
                     sub,
                 );
             }
-            if let Some((id, _)) = meal {
+            if w.swim.is_none()
+                && let Some((id, _)) = meal
+            {
                 let claws = w.position + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.30 * patch.scale);
                 if food.bite(
                     id,
@@ -345,7 +486,10 @@ impl Foragers {
         // would make planted feet and stones appear to shift together.
         let tracked = &self.walkers[0].samples;
         let p = tracked[i].track.lerp(tracked[i + 1].track, u);
-        (rig, V(p.0, bed(p.0, p.2) + 0.22 * PATCHES[0].scale, p.2))
+        (
+            rig,
+            V(p.0, bed(p.0, p.2) + p.1 + 0.22 * PATCHES[0].scale, p.2),
+        )
     }
 }
 
@@ -389,7 +533,9 @@ mod tests {
                                 .max((segment[0] - segment[1]).len() / PATCHES[i].scale);
                         }
                     }
-                    assert!(planted >= 3);
+                    if a.pose.attitude[3] == 0. && b.pose.attitude[3] == 0. {
+                        assert!(planted >= 3);
+                    }
                 }
             }
         }
@@ -403,13 +549,13 @@ mod tests {
         let mut w = Walker::new(patch);
         let dt = 1. / 32.;
         let start = w.position;
-        let ahead = start + V(2., 0., 0.);
+        let ahead = start + V(0.98, 0., 0.);
         for t in 0..48 {
             w.advance(patch, Some(ahead), t as f32 * dt, dt, 1);
             w.samples[0] = w.samples[1];
         }
         let cruising = w.speed;
-        let behind = start - V(1., 0., 0.45);
+        let behind = w.position - V(0.92, 0., 0.20);
         let mut slowed = false;
         let mut restarted = false;
         let mut tail_turn = 0f32;
@@ -425,5 +571,66 @@ mod tests {
             tail_turn = tail_turn.max(w.samples[1].pose.breathing[1].abs());
         }
         assert!(slowed && restarted && tail_turn > 0.12);
+    }
+}
+
+#[cfg(test)]
+mod swim_tests {
+    use super::*;
+
+    #[test]
+    fn all_four_leave_the_bed_row_and_land_before_resuming_their_walk() {
+        let mut foragers = Foragers::default();
+        let mut food = Food::default();
+        let mut completed = [0; COUNT];
+        let mut since_launch = [None; COUNT];
+        let mut peak = [0f32; COUNT];
+        let mut poses = [Pose::default(); COUNT];
+        for tick in 1..=8 * 125 {
+            foragers.step(tick as f32 / 8., 0.125, &mut food);
+            for sub in 0..SUBSTEPS {
+                let (_, camera) = foragers.sample((sub as f32 + 1.) / SUBSTEPS as f32, &mut poses);
+                for (i, w) in foragers.walkers.iter().enumerate() {
+                    let a = w.samples[sub];
+                    let b = w.samples[sub + 1];
+                    let h = b.track.1;
+                    let row = b.pose.attitude[3];
+                    assert!((0.0..=1.).contains(&row));
+                    if i == 0 {
+                        assert!(
+                            (camera.1 - bed(camera.0, camera.2) - 0.22 * PATCHES[i].scale - h)
+                                .abs()
+                                < 0.0001
+                        );
+                    }
+                    assert!((b.pose.center[1] - a.pose.center[1]).abs() < 0.055);
+                    if row > 0. {
+                        if since_launch[i].is_none() {
+                            since_launch[i] = Some(a.track);
+                        }
+                        peak[i] = peak[i].max(h);
+                        if h > 0.3 {
+                            assert!(row > 0.65);
+                        }
+                        if h > 0.18 {
+                            assert!(b.toes.iter().all(|p| p.1 > sand_height(p.0, p.2) + 0.12));
+                        }
+                    } else if let Some(start) = since_launch[i].take() {
+                        assert!((b.track - start).len() > 1.15 * PATCHES[i].scale);
+                        assert!(peak[i] > 0.36);
+                        assert!(
+                            b.toes
+                                .iter()
+                                .all(|p| (p.1 - sand_height(p.0, p.2)).abs() < 0.003)
+                        );
+                        completed[i] += 1;
+                        peak[i] = 0.;
+                    } else {
+                        assert!(h.abs() < 0.0001);
+                    }
+                }
+            }
+        }
+        assert!(completed.iter().all(|&n| n >= 2), "{completed:?}");
     }
 }

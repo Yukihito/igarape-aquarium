@@ -88,7 +88,7 @@ fn filament(mesh: &mut Mesh, skin: Skin, nodes: &[(V, f32)], phase: f32) {
         let tangent = (nodes[(i + 1).min(last)].0 - nodes[i.saturating_sub(1)].0).unit();
         let side = tangent.cross(V(0., 0., 1.)).unit();
         let normal = side * (u * TAU).cos() + tangent.cross(side) * (u * TAU).sin();
-        let radius = if matches!(skin.mat, FEEDING_LEG | SWIMMERET) {
+        let radius = if skin.mat == FEEDING_LEG {
             0.76 * nodes[i].1
         } else {
             nodes[i].1
@@ -215,25 +215,70 @@ fn model(mesh: &mut Mesh, id: usize, index: usize, scale: f32) {
                 j as f32 * 1.84 + side * 1.44,
             );
         }
-        for j in 0..5 {
-            let u = 0.18 + j as f32 * 0.071;
-            let p = shell_point(u, if side > 0. { 0.90 } else { 0.60 });
-            filament(
-                mesh,
-                skin(SWIMMERET, V(0.56, 0.57, 0.42)),
-                &[
-                    (p, 0.010),
-                    (p + point(-0.024, -0.043, 0.011), 0.013),
-                    (p + point(-0.077, -0.060, 0.015), 0.004),
-                ],
-                j as f32 * 0.83,
-            );
-        }
     }
 }
 
 pub fn build(mesh: &mut Mesh, first: usize) {
     for (i, patch) in PATCHES.iter().enumerate() {
         model(mesh, first + i, i, patch.scale);
+    }
+}
+
+// Both rami grow from a short stalk. The blade broadens before tapering
+// into a setal fringe, whose optical coverage is evaluated by Metal.
+pub fn build_pleopods(mesh: &mut Mesh, first: usize) {
+    for i in 0..COUNT {
+        for side in [-1., 1.] {
+            for pair in 0..5 {
+                let root = shell_point(
+                    0.18 + pair as f32 * 0.071,
+                    if side > 0. { 0.90 } else { 0.60 },
+                );
+                let skin = Skin {
+                    mat: SWIMMERET,
+                    animal: (first + i) as i16,
+                    tint: V(pair as f32, root.2, 0.),
+                };
+                for inner in [false, true] {
+                    let point = |u: f32, t: f32| {
+                        // The outer ramus includes the stalk; both surfaces meet at its tip.
+                        let stalk = if inner { 1. } else { (t / 0.24).min(1.) };
+                        let v = if inner {
+                            t
+                        } else {
+                            ((t - 0.24) / 0.76).max(0.)
+                        };
+                        let len = if inner { 0.78 } else { 1. };
+                        let width = if !inner && t < 0.24 {
+                            0.0045
+                        } else {
+                            (0.0045 * (1. - v) + 0.025 * (PI * v).sin().max(0.).powf(0.72)) * len
+                        };
+                        let w = (2. * u - 1.) * width;
+                        root + V(
+                            -0.025 * stalk - 0.109 * v * len + w * 0.47,
+                            -0.032 * stalk - 0.054 * v * len - w * 0.68 + 0.016 * v * v,
+                            side * (0.008 * stalk
+                                + if inner { -0.016 * v } else { 0.028 * v }
+                                + w * 0.56),
+                        )
+                    };
+                    mesh.patch(6, 16, |u, t| {
+                        let normal = (point(u + 0.001, t) - point(u - 0.001, t))
+                            .cross(point(u, (t + 0.001).min(1.)) - point(u, (t - 0.001).max(0.)))
+                            .unit();
+                        let mut vertex = skin.v(
+                            point(u, t),
+                            normal,
+                            u,
+                            t,
+                            if inner { 0.24 + 0.76 * t } else { t },
+                        );
+                        vertex.jaw_gill = [root.0, root.1];
+                        vertex
+                    });
+                }
+            }
+        }
     }
 }

@@ -61,11 +61,24 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
                 p.z+=weight*.105*sin(.33*animal.attitude.z+v.uv.x);
                 p.y+=weight*.041*cos(.27*animal.attitude.z+v.uv.x);
             } else if(v.material==17.) {
-                float pick=.5+.5*sin(phase*1.29);
-                p.x-=weight*.12*pick;
-                p.y+=weight*.14*pick*pick;
+                float pick=(.5+.5*sin(phase*1.29))*(1.-animal.attitude.w);
+                p.x-=weight*(.12*pick+.12*animal.attitude.w);
+                p.y+=weight*(.14*pick*pick+.082*animal.attitude.w);
             } else if(v.material==18.) {
-                p.x+=weight*.026*sin(phase*1.57);
+                float rowing=animal.attitude.w;
+                // Pair 0 is posterior. Its stroke leads the next pair toward the head.
+                float beat=animal.attitude.z*4.35-v.tint.x*1.02;
+                float recovery=.5+.5*cos(beat);
+                float flex=smoothstep(.22,1.,weight);
+                float sweep=rowing*(.66+.90*sin(beat)-.48*flex*recovery);
+                float3 root=float3(v.jawGill,v.tint.y);
+                // Rotating in the sagittal plane opens the folded paddle below the abdomen.
+                float cs=cos(sweep),sn=sin(sweep);
+                float3 blade=p-root;
+                blade.xy=float2(cs*blade.x-sn*blade.y,sn*blade.x+cs*blade.y);
+                blade.z*=1.-.58*rowing*flex*recovery;
+                p=root+blade;
+                n.xy=float2(cs*n.x-sn*n.y,sn*n.x+cs*n.y);
             }
             if(v.material<=19.) {
                 float4 motion=animal.breathing;
@@ -339,6 +352,18 @@ fragment float4 habitatFragment(Surface in [[stage_in]],constant Frame& f [[buff
         gloss=.25;shine=36.;
         float rim=pow(1.-abs(dot(n,view)),2.);
         shellAlpha=clamp(.38+.32*rim+.52*dots+.19*segments+.29*back+.39*gland+.24*muscle,0.,.97);
+    } else if(m==18) {
+        float edge=abs(2.*uv.x-1.);
+        float fringe=smoothstep(.46,.95,edge)*smoothstep(.08,.32,in.mouthDistance);
+        float lines=(uv.y-.11*edge)*19.;
+        float contrast=1.-smoothstep(.22,.85,fwidth(lines));
+        float hairs=.50+.50*cos(6.2831853*lines)*contrast;
+        float rim=pow(1.-abs(dot(n,view)),2.);
+        float rachis=exp(-edge*edge*125.);
+        base=mix(float3(.53,.58,.46),float3(.87,.86,.66),.28*rachis+.42*rim+.16*hairs);
+        shellAlpha=mix(.32+.21*rachis+.13*rim,.07+.29*hairs,fringe)*(1.-smoothstep(.88,1.,edge)*.75);
+        if(dot(n,view)<0.)n=-n;
+        gloss=.065;shine=28.;
     } else if(m==19) {
         float tip=exp(-pow((uv.y-.81)/.10,2.)-pow((uv.x-.56)/.25,2.));
         float ribs=pow(.5+.5*cos(uv.x*35.),6.);
