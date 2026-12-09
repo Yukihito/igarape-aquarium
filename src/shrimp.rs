@@ -50,6 +50,9 @@ const SWIMMERET: u8 = 18;
 const TAIL_FAN: u8 = 19;
 const FOOD_FLAKE: u8 = 21;
 const VISCERA: u8 = 22;
+pub(super) const EYESTALK: u8 = 23;
+pub(super) const ROSTRUM: u8 = 24;
+const EYE: V = V(0.321, 0.290, 0.095);
 
 // The ring profile follows the low tail, arched abdomen and deeper carapace.
 // Each station specifies centre height, vertical radius and half width.
@@ -116,7 +119,6 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         animal: id as i16,
         tint,
     };
-    let glass = skin(DETAIL, V(0.64, 0.63, 0.51));
     tail_fan(mesh, skin(TAIL_FAN, V(0.57, 0.58, 0.46)));
 
     // The stomach sits above and forward of paired lobes of the digestive gland.
@@ -173,25 +175,9 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         })
         .collect();
     filament(mesh, organ(V(0.37, 0.30, 0.19)), &gut, 0.);
-    filament(
-        mesh,
-        glass,
-        &[
-            (V(0.275, 0.282, 0.), 0.043),
-            (V(0.364, 0.281, 0.), 0.023),
-            (V(0.485, 0.278, 0.), 0.003),
-        ],
-        0.,
-    );
     for side in [-1., 1.] {
         let point = |x, y, z| V(x, y, z * side);
-        let eye = point(0.321, 0.290, 0.095);
-        filament(
-            mesh,
-            glass,
-            &[(point(0.27, 0.263, 0.06), 0.024), (eye, 0.021)],
-            0.,
-        );
+        let eye = point(EYE.0, EYE.1, EYE.2);
         mesh.ellipsoid(
             eye,
             V(0.021, 0.023, 0.022),
@@ -220,6 +206,30 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
     }
 }
 
+// Cross-sections share the shell's longitudinal and circumferential UVs.
+fn head_cuticle(mesh: &mut Mesh, skin: Skin, section: impl Fn(f32) -> (V, f32, f32)) {
+    let point = |t: f32, v: f32| {
+        let (center, height, width) = section(t.clamp(0., 1.));
+        let axis = (section((t + 0.001).min(1.)).0 - section((t - 0.001).max(0.)).0).unit();
+        let lateral = axis.cross(V::UP).unit();
+        let up = lateral.cross(axis);
+        let (sin, cos) = (v * TAU).sin_cos();
+        center + up * (sin * height) + lateral * (cos * width)
+    };
+    mesh.patch(24, 24, |t, v| {
+        let tangent = point(t + 0.001, v) - point(t - 0.001, v);
+        let around = point(t, v + 0.001) - point(t, v - 0.001);
+        let (_, height, width) = section(t);
+        skin.v(
+            point(t, v),
+            tangent.cross(around).unit(),
+            t,
+            v,
+            width.min(height),
+        )
+    });
+}
+
 pub fn build_shells(mesh: &mut Mesh, first: usize) {
     for (i, patch) in PATCHES.iter().enumerate() {
         let shell = Skin {
@@ -232,6 +242,44 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
             let ring = shell_point(u, v + 0.001) - shell_point(u, v - 0.001);
             shell.v(shell_point(u, v), dx.cross(ring).unit(), u, v, 0.)
         });
+        // Flatten the rostrum laterally into a thin blade. Its base sinks into
+        // the carapace and the narrow tip stays readable against the water.
+        head_cuticle(
+            mesh,
+            Skin {
+                mat: ROSTRUM,
+                ..shell
+            },
+            |t| {
+                let center = V(
+                    0.259 + 0.226 * t,
+                    0.282 - 0.004 * t + 0.002 * (t * PI).sin(),
+                    0.,
+                );
+                let taper = (1. - t).powf(1.12);
+                (
+                    center,
+                    0.002 + 0.039 * taper,
+                    0.0012 + 0.029 * taper * taper,
+                )
+            },
+        );
+        for side in [-1., 1.] {
+            let root = V(0.256, 0.256, side * 0.049);
+            let eye = V(EYE.0, EYE.1, side * EYE.2);
+            head_cuticle(
+                mesh,
+                Skin {
+                    mat: EYESTALK,
+                    ..shell
+                },
+                |t| {
+                    let center = root.lerp(eye, t) + V::UP * (0.003 * (PI * t).sin());
+                    let radius = 0.022 - 0.008 * t + 0.0018 * (PI * t).sin();
+                    (center, radius, radius * 0.94)
+                },
+            );
+        }
     }
 }
 

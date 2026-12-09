@@ -433,7 +433,9 @@ mod tests {
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let material = mesh.vertices[vertex as usize].material;
             assert_eq!(
-                material == 13.,
+                material == 13.
+                    || material == shrimp::EYESTALK as f32
+                    || material == shrimp::ROSTRUM as f32,
                 (shell_start..translucent_start).contains(&index)
             );
             assert_eq!(

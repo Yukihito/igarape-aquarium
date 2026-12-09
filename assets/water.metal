@@ -393,6 +393,22 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow) {
         gloss=.25;shine=36.;
         float rim=pow(1.-abs(dot(n,view)),2.);
         shellAlpha=clamp(.23+.34*rim+.69*dots+.16*segments+.20*back+.20*muscle,0.,.97);
+    } else if(m==23 || m==24) {
+        float facing=saturate(dot(n,view));
+        float rim=pow(1.-facing,2.);
+        float thickness=saturate(in.mouthDistance/.026);
+        float angle=uv.y*6.2831853;
+        float grain=noise3(float3(uv.x*8.,cos(angle)*1.6,sin(angle)*1.6));
+        bool stalk=m==23;
+        // The stalk has tissue under its sheath; the rostral blade thins
+        // through its length, retaining a fine reflection along the ridge.
+        float core=thickness*(.55+.45*facing);
+        float ridge=stalk ? 0. : smoothstep(.65,.98,sin(angle))*(1.-.35*uv.x);
+        base=mix(float3(.79,.80,.68),float3(.48,.47,.32),core*(.62+.28*grain));
+        base+=ridge*float3(.08,.075,.05);
+        shellAlpha=(stalk?.21:.13)+(stalk?.35:.27)*core+.22*rim+.12*ridge;
+        gloss=.075+.055*rim;
+        shine=34.;
     } else if(thinPass && m>=15 && m<=17) {
         // One optical layer represents the entire cross section of a closed tube.
         // Its far wall must not double the absorption on every camera angle.
@@ -474,7 +490,10 @@ fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[
     float tolerance=2.*fwidth(in.position.z)+.000015;
     if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
        in.position.z<=shellDepth.read(uint2(in.position.xy))+tolerance) discard_fragment();
-    return habitatColor<false>(in,f,shadow);
+    float4 surface=habitatColor<false>(in,f,shadow);
+    // The buried base blends into the tissue under the carapace.
+    if(in.material==23. || in.material==24.) surface.a*=smoothstep(.06,.49,in.uv.x);
+    return surface;
 }
 
 fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
@@ -489,6 +508,10 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     float distance=max(.07,dot(in.world-f.eyeTime.xyz,f.forward.xyz));
     float core=smoothstep(.01,.52,in.uv.x)*(1.-smoothstep(.85,1.,in.uv.x));
     float thickness=(.36+.64*core)*(.38+.62*facing);
+    if(in.material==23. || in.material==24.) {
+        // Path length through these small outgrowths is shorter than through the body.
+        thickness=clamp(in.mouthDistance/.10,.035,.36)*(.45+.55*facing);
+    }
     float pixelsPerUnit=size.y/(2.*f.upTan.w*distance);
     float radius=clamp(.010*in.tint.x*pixelsPerUnit*thickness,.35,10.);
     float2 bend=float2(dot(n,f.rightAspect.xyz),-dot(n,f.upTan.xyz))*radius*.35;
