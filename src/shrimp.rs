@@ -80,7 +80,7 @@ fn shell_point(u: f32, v: f32) -> V {
     } else {
         1.
     };
-    let (s, c) = (v * TAU).sin_cos();
+    let (s, c) = (v.rem_euclid(1.) * TAU).sin_cos();
     V(-0.49 + 0.87 * u, y + h * s * ring, w * c * ring)
 }
 
@@ -230,6 +230,57 @@ fn head_cuticle(mesh: &mut Mesh, skin: Skin, section: impl Fn(f32) -> (V, f32, f
     });
 }
 
+fn carapace(mesh: &mut Mesh, shell: Skin) {
+    const BODY: usize = 112;
+    const SIDES: usize = 32;
+    const DOME: usize = 5;
+    const LENGTH: f32 = 0.018;
+    let cols = BODY + DOME - 1;
+    let rim = shell_point(1., 0.);
+    let center = V(rim.0, rim.1, 0.);
+    let point = |u: f32, v: f32| {
+        if u <= 1. {
+            return shell_point(u, v);
+        }
+        // Continue along the slope of the final shell segment, then round
+        // the cross section down to a single point below the rostrum.
+        let (sn, cs) = ((u - 1.) * 0.87 / LENGTH).sin_cos();
+        let edge = shell_point(1., v);
+        let previous = shell_point(1. - 1. / (PROFILE.len() - 1) as f32, v);
+        let slope = (edge - previous) / (edge.0 - previous.0);
+        let dx = LENGTH * sn;
+        center + V(dx, 0., 0.) + (edge - center + V(0., slope.1, slope.2) * dx) * cs
+    };
+    let first = mesh.vertices.len() as u32;
+    mesh.patch(cols, SIDES, |along, v| {
+        let col = (along * cols as f32).round() as usize;
+        let u = if col <= BODY {
+            col as f32 / BODY as f32
+        } else {
+            let angle = (col - BODY) as f32 / DOME as f32 * PI * 0.5;
+            1. + angle * LENGTH / 0.87
+        };
+        let dx = point(u + 0.0005, v) - point(u - 0.0005, v);
+        let ring = point(u, v + 0.001) - point(u, v - 0.001);
+        let p = point(u, v);
+        shell.v(p, dx.cross(ring).unit(), (p.0 + 0.49) / 0.87, v, 0.)
+    });
+    let tip = mesh.vertices.len() as u32;
+    mesh.vertices.push(shell.v(
+        center + V(LENGTH, 0., 0.),
+        V(1., 0., 0.),
+        1. + LENGTH / 0.87,
+        0.,
+        0.,
+    ));
+    // Reuse the last ring's indices; every face at the tip has finite area.
+    for j in 0..SIDES as u32 {
+        let edge = first + cols as u32 + j * (cols + 1) as u32;
+        mesh.indices
+            .extend_from_slice(&[edge, tip, edge + (cols + 1) as u32]);
+    }
+}
+
 pub fn build_shells(mesh: &mut Mesh, first: usize) {
     for (i, patch) in PATCHES.iter().enumerate() {
         let shell = Skin {
@@ -237,11 +288,7 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
             animal: (first + i) as i16,
             tint: V(patch.scale, 1., 1.),
         };
-        mesh.patch(112, 32, |u, v| {
-            let dx = shell_point(u + 0.001, v) - shell_point(u - 0.001, v);
-            let ring = shell_point(u, v + 0.001) - shell_point(u, v - 0.001);
-            shell.v(shell_point(u, v), dx.cross(ring).unit(), u, v, 0.)
-        });
+        carapace(mesh, shell);
         // Flatten the rostrum laterally into a thin blade. Its base sinks into
         // the carapace and the narrow tip stays readable against the water.
         head_cuticle(
@@ -424,6 +471,34 @@ pub fn build_pleopods(mesh: &mut Mesh, first: usize) {
 #[cfg(test)]
 mod anatomy_tests {
     use super::*;
+
+    #[test]
+    fn mouth_end_has_no_open_edges() {
+        use std::collections::HashMap;
+        let mut mesh = Mesh::default();
+        carapace(&mut mesh, Skin::new(SHELL, V(1., 1., 1.)));
+        let rim_x = shell_point(1., 0.).0;
+        let key = |p: V| [p.0.to_bits(), p.1.to_bits(), p.2.to_bits()];
+        let mut edges = HashMap::new();
+        for tri in mesh.indices.chunks_exact(3) {
+            let points = [tri[0], tri[1], tri[2]].map(|i| mesh.vertices[i as usize].p);
+            if points.iter().any(|p| p.0 > rim_x) {
+                let normal = (points[1] - points[0]).cross(points[2] - points[0]);
+                assert!(normal.0 > 0., "collapsed or inward-facing mouth triangle");
+            }
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                if points[a].0 >= rim_x && points[b].0 >= rim_x {
+                    // The two sides of the texture seam share positions.
+                    let a = key(points[a]);
+                    let b = key(points[b]);
+                    let directions = edges.entry((a.min(b), a.max(b))).or_insert([0, 0]);
+                    directions[usize::from(a > b)] += 1;
+                }
+            }
+        }
+        assert!(!edges.is_empty());
+        assert!(edges.values().all(|&d| d == [1, 1]));
+    }
 
     #[test]
     fn digestive_tissue_fits_inside_each_articulated_shell() {
