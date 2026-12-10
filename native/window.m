@@ -54,16 +54,17 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 }
 - (id<MTLTexture>)pigmentMap:(const AquaScene *)scene {
     NSUInteger w=scene->pigmentWidth, h=scene->pigmentHeight;
-    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG8Unorm
                                                                                 width:w height:h mipmapped:YES];
     d.textureType=MTLTextureType2DArray;
     d.arrayLength=scene->pigmentLayers;
     d.usage=MTLTextureUsageShaderRead;
     id<MTLTexture> texture=[_device newTextureWithDescriptor:d];
     if(!texture)return nil;
-    for(NSUInteger side=0;side<d.arrayLength;side++) {
-        [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 slice:side
-                     withBytes:scene->pigment+side*w*h bytesPerRow:w bytesPerImage:w*h];
+    NSUInteger rowBytes=2*w;
+    for(NSUInteger animal=0;animal<d.arrayLength;animal++) {
+        [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 slice:animal
+                     withBytes:scene->pigment+animal*rowBytes*h bytesPerRow:rowBytes bytesPerImage:rowBytes*h];
     }
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];

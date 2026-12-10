@@ -1,11 +1,11 @@
-//! A static optical-density map for each flank. Cluster positions follow the
+//! A two-colour pigment map wrapped around each shell. Cluster positions follow the
 //! adult markings; the fine structure is inspired by caridean chromatophores.
 use crate::math::Rng;
 use std::f32::consts::TAU;
 
 pub const WIDTH: usize = 1024;
-pub const HEIGHT: usize = 256;
-pub const FLANKS: usize = 2 * super::COUNT;
+pub const HEIGHT: usize = 512;
+const FLANK_HEIGHT: usize = 256;
 
 // Deposit a soft packet of granules. Overlapping deposits leave progressively
 // less clear tissue, so a chain can have both a dense core and translucent gaps.
@@ -13,7 +13,7 @@ fn deposit(flank: &mut [u8], x: f32, y: f32, radius: f32, opacity: f32) {
     let left = (x - radius).floor().max(0.) as usize;
     let right = ((x + radius).ceil() as usize).min(WIDTH);
     let bottom = (y - radius).floor().max(0.) as usize;
-    let top = ((y + radius).ceil() as usize).min(HEIGHT);
+    let top = ((y + radius).ceil() as usize).min(FLANK_HEIGHT);
     for row in bottom..top {
         for col in left..right {
             let dx = col as f32 + 0.5 - x;
@@ -49,45 +49,175 @@ fn chromatosome(flank: &mut [u8], rng: &mut Rng, x: f32, y: f32, size: f32) {
     }
 }
 
-pub fn generate() -> Vec<u8> {
-    let mut pixels = vec![0; WIDTH * HEIGHT * FLANKS];
-    for (side, flank) in pixels.chunks_exact_mut(WIDTH * HEIGHT).enumerate() {
-        let mut rng = Rng::new(0xa771_da00 + side as u64);
-        // Both sides share an individual's tendency to form dashes, but the
-        // local positions and extent of individual clusters are independent.
-        let dash_bias = [0.81, 0.21, 0.64, 0.34][side / 2];
-        for (row, band) in [0.24, 0.45, 0.66].into_iter().enumerate() {
-            let phase = rng.range(0., TAU);
-            let mut x = rng.range(33., 60.);
-            while x < 954. {
-                let u = x / WIDTH as f32;
-                let y = HEIGHT as f32 * band
-                    + 5.5 * (u * 10. + phase).sin()
-                    + 2.8 * (u * 27. + phase).sin()
-                    + rng.range(-4., 4.);
-                let size = rng.range(3.5, 6.1) * if row == 2 { 0.78 } else { 1. };
-                let chain = if row == 1 && rng.f() < dash_bias {
-                    rng.range(2., 5.) as usize
-                } else {
-                    1
-                };
-                let mut cy = y;
-                for cell_group in 0..chain {
-                    if cell_group > 0 {
-                        x += size * rng.range(1.05, 1.60);
-                        cy += rng.range(-1.5, 1.5);
-                    }
-                    chromatosome(flank, &mut rng, x, cy, size);
+fn flank_marks(side: usize) -> Vec<u8> {
+    let mut flank = vec![0; WIDTH * FLANK_HEIGHT];
+    let mut rng = Rng::new(0xa771_da00 + side as u64);
+    // Both sides share an individual's tendency to form dashes, but the
+    // local positions and extent of individual clusters are independent.
+    let dash_bias = [0.81, 0.21, 0.64, 0.34][side / 2];
+    for (row, band) in [0.24, 0.45, 0.66].into_iter().enumerate() {
+        let phase = rng.range(0., TAU);
+        let mut x = rng.range(33., 60.);
+        while x < 954. {
+            let u = x / WIDTH as f32;
+            let y = FLANK_HEIGHT as f32 * band
+                + 5.5 * (u * 10. + phase).sin()
+                + 2.8 * (u * 27. + phase).sin()
+                + rng.range(-4., 4.);
+            let size = rng.range(3.5, 6.1) * if row == 2 { 0.78 } else { 1. };
+            let chain = if row == 1 && rng.f() < dash_bias {
+                rng.range(2., 5.) as usize
+            } else {
+                1
+            };
+            let mut cy = y;
+            for cell_group in 0..chain {
+                if cell_group > 0 {
+                    x += size * rng.range(1.05, 1.60);
+                    cy += rng.range(-1.5, 1.5);
                 }
-                // Faint satellite marks break up the clear space between rows.
-                if rng.f() < 0.48 {
-                    let sx = x + rng.range(-12., 13.);
-                    let sy = cy + rng.range(7., 20.);
-                    chromatosome(flank, &mut rng, sx, sy, size * 0.43);
-                }
-                x += rng.range(21., 52.) + if row == 0 { 6. } else { 0. };
+                chromatosome(&mut flank, &mut rng, x, cy, size);
+            }
+            // Faint satellite marks break up the clear space between rows.
+            if rng.f() < 0.48 {
+                let sx = x + rng.range(-12., 13.);
+                let sy = cy + rng.range(7., 20.);
+                chromatosome(&mut flank, &mut rng, sx, sy, size * 0.43);
+            }
+            x += rng.range(21., 52.) + if row == 0 { 6. } else { 0. };
+        }
+    }
+    flank
+}
+
+// One pigment fleck, with a dense centre and soft edges. The circumferential
+// coordinate wraps so flecks can cross the mesh seam without splitting.
+fn fleck(map: &mut [[u8; 2]], at: [f32; 2], radius: [f32; 2], channel: usize, strength: f32) {
+    let [x, y] = at;
+    let [rx, ry] = radius;
+    let x0 = (x - rx).floor().max(0.) as usize;
+    let x1 = ((x + rx).ceil() as usize).min(WIDTH);
+    for row in (y - ry).floor() as i32..(y + ry).ceil() as i32 {
+        let dy = (row as f32 + 0.5 - y) / ry;
+        let start = row.rem_euclid(HEIGHT as i32) as usize * WIDTH;
+        for col in x0..x1 {
+            let dx = (col as f32 + 0.5 - x) / rx;
+            let coverage = (1. - dx * dx - dy * dy).clamp(0., 1.);
+            let pixel = &mut map[start + col][channel];
+            *pixel += ((255 - *pixel) as f32 * strength * coverage * coverage.sqrt()).round() as u8;
+        }
+    }
+}
+
+fn stipple(map: &mut [[u8; 2]], individual: usize) {
+    let mut rng = Rng::new(0xcab1_53ed + individual as u64);
+    let phase = rng.range(0., TAU);
+    for _ in 0..64_000 {
+        let u = rng.f();
+        let v = rng.f();
+        let angle = TAU * v;
+        let back = 0.5 + 0.5 * angle.sin();
+        // A broad shoulder patch blends into the sparser belly and tail.
+        let shoulder = (-((u - 0.73) / 0.23).powi(2)).exp();
+        let patch = 0.5 + 0.5 * (13. * u + 2.6 * angle.cos() + phase).sin();
+        let girth = 0.34 + 0.66 * (0.5 * TAU * u).sin();
+        let midline = (-((v - 0.25) / 0.022).powi(2)).exp();
+        let dark = girth * (0.055 + 0.12 * shoulder + 0.13 * back * patch) * (1. - 0.68 * midline);
+        let pale = girth * (0.045 + 0.15 * back * back + 0.075 * shoulder * (1. - patch));
+        let pick = rng.f();
+        if pick >= dark + pale {
+            continue;
+        }
+        let channel = usize::from(pick >= dark);
+        let size = rng.range(0.95, 2.35);
+        let radius = [
+            size * rng.range(0.85, 1.2),
+            size * rng.range(0.72, 1.05) / girth,
+        ];
+        fleck(
+            map,
+            [u * WIDTH as f32, v * HEIGHT as f32],
+            radius,
+            channel,
+            rng.range(0.42, 0.90),
+        );
+    }
+
+    // More of the same pale flecks occur along the dorsal midline. Vary the
+    // local scatter continuously and taper the density near either end.
+    for _ in 0..6_500 {
+        let u = rng.f();
+        let ends = (u / 0.055).min((1. - u) / 0.065).clamp(0., 1.);
+        if rng.f() > ends {
+            continue;
+        }
+        let centre = HEIGHT as f32 * 0.25 + 0.70 * (39. * u + phase).sin();
+        let spread = 6.2 + 1.4 * (19. * u + phase).sin();
+        let y = centre + (rng.f() + rng.f() + rng.f() - 1.5) * spread;
+        let size = rng.range(1.05, 2.35);
+        fleck(
+            map,
+            [u * WIDTH as f32, y],
+            [size, size * rng.range(0.70, 1.06)],
+            1,
+            rng.range(0.62, 0.98),
+        );
+    }
+}
+
+pub fn generate() -> Vec<[u8; 2]> {
+    let mut pixels = vec![[0; 2]; WIDTH * HEIGHT * super::COUNT];
+    for (i, map) in pixels.chunks_exact_mut(WIDTH * HEIGHT).enumerate() {
+        stipple(map, i);
+        let sides = [flank_marks(2 * i), flank_marks(2 * i + 1)];
+        // Resample the original lateral spots into the same cylindrical map
+        // as the stipple. Preserve the distinctive dashes on each flank.
+        for (row, ring) in map.chunks_exact_mut(WIDTH).enumerate() {
+            let (sn, cs) = (TAU * (row as f32 + 0.5) / HEIGHT as f32).sin_cos();
+            let y =
+                ((0.5 + 0.5 * sn) * FLANK_HEIGHT as f32 - 0.5).clamp(0., (FLANK_HEIGHT - 1) as f32);
+            let lo = y as usize;
+            let hi = (lo + 1).min(FLANK_HEIGHT - 1);
+            let flank = &sides[usize::from(cs < 0.)];
+            for (col, pixel) in ring.iter_mut().enumerate() {
+                let a = flank[lo * WIDTH + col] as f32;
+                let b = flank[hi * WIDTH + col] as f32;
+                let mark = (a + (b - a) * y.fract()) / 255.;
+                pixel[0] += ((255 - pixel[0]) as f32 * mark).round() as u8;
             }
         }
     }
     pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pale_grains_resolve_into_a_band_along_the_back() {
+        for i in 0..super::super::COUNT {
+            let mut map = vec![[0; 2]; WIDTH * HEIGHT];
+            stipple(&mut map, i);
+            // Average contiguous patches as a distant camera would. At full
+            // resolution each patch must still contain clear gaps and dense grains.
+            for start in (96..900).step_by(64) {
+                let mut spine = 0u32;
+                let mut adjoining = 0u32;
+                let mut lightest = 0;
+                let mut clearest = 255;
+                for y in HEIGHT / 4 - 4..HEIGHT / 4 + 4 {
+                    for x in start..start + 64 {
+                        let pale = map[y * WIDTH + x][1];
+                        spine += u32::from(pale);
+                        adjoining += u32::from(map[(y + 24) * WIDTH + x][1]);
+                        lightest = lightest.max(pale);
+                        clearest = clearest.min(pale);
+                    }
+                }
+                assert!(spine > 4 * adjoining && spine > 80 * 64 * 8);
+                assert!(lightest > 205 && clearest < 95);
+            }
+        }
+    }
 }

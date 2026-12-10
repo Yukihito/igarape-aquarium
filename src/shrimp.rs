@@ -148,7 +148,7 @@ fn filament(mesh: &mut Mesh, skin: Skin, nodes: &[(V, f32)], phase: f32) {
     });
 }
 
-fn tail_fan(mesh: &mut Mesh, skin: Skin) {
+fn tail_fan(mesh: &mut Mesh, skin: Skin, index: usize) {
     for lane in -2_i32..=2 {
         // A narrow central telson lies above paired inner and outer uropods.
         // The broad outer blades have rounded tips and a raised outer rib.
@@ -180,7 +180,7 @@ fn tail_fan(mesh: &mut Mesh, skin: Skin) {
             let normal = (point(u, (t + 0.001).min(1.)) - point(u, (t - 0.001).max(0.)))
                 .cross(point(u + 0.001, t) - point(u - 0.001, t))
                 .unit();
-            skin.v(point(u, t), normal, u, t, 0.)
+            skin.v(point(u, t), normal, u, t, index as f32)
         });
     }
 }
@@ -191,7 +191,7 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         animal: id as i16,
         tint,
     };
-    tail_fan(mesh, skin(TAIL_FAN, V(0.57, 0.58, 0.46)));
+    tail_fan(mesh, skin(TAIL_FAN, V(0.57, 0.58, 0.46)), index);
 
     // The stomach sits above and forward of paired lobes of the digestive gland.
     // Keep these volumes inside the shell so their silhouettes shift in parallax.
@@ -378,7 +378,7 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
         let shell = Skin {
             mat: SHELL,
             animal: (first + i) as i16,
-            tint: V(patch.scale, (2 * i) as f32, 1.),
+            tint: V(patch.scale, i as f32, 1.),
         };
         carapace(mesh, shell);
         // Flatten the rostrum laterally into a thin blade. Its base sinks into

@@ -334,10 +334,10 @@ fn main() -> ExitCode {
         translucent_start,
         pose_bytes: std::mem::size_of_val(&state.poses[..]),
         shader: shader.as_ptr(),
-        pigment: pigment.as_ptr(),
+        pigment: pigment.as_ptr().cast(),
         pigment_width: shrimp::pigment::WIDTH,
         pigment_height: shrimp::pigment::HEIGHT,
-        pigment_layers: shrimp::pigment::FLANKS,
+        pigment_layers: shrimp::COUNT,
         state: (&raw mut state).cast(),
     };
     let code = unsafe {
