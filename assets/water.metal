@@ -243,7 +243,8 @@ float2 shellPigment(Surface in, texture2d_array<float> shells) {
     bool tail=in.material==19.;
     if(!tail && in.material!=23. && in.material!=24.) return 0.;
     float3 p=in.restPosition;
-    float2 uv=float2(.48+p.x+.25*(tail?1.:0.),.75+.60*p.z+.14*p.y);
+    // Keep the tail sample on the unjointed part of the source shell.
+    float2 uv=float2(p.x+(tail?1.32:.48),.75+.60*p.z+.14*p.y);
     uint animal=uint((tail?in.surfaceDetail:in.tint.y)+.5);
     return .75*shells.sample(tissue,uv,animal).rg;
 }

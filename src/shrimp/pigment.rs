@@ -92,8 +92,26 @@ fn flank_marks(side: usize) -> Vec<u8> {
 
 // One pigment fleck, with a dense centre and soft edges. The circumferential
 // coordinate wraps so flecks can cross the mesh seam without splitting.
-fn fleck(map: &mut [[u8; 2]], at: [f32; 2], radius: [f32; 2], channel: usize, strength: f32) {
+fn fleck(
+    map: &mut [[u8; 2]],
+    at: [f32; 2],
+    radius: [f32; 2],
+    channel: usize,
+    strength: f32,
+    joint_rng: &mut Rng,
+) {
     let [x, y] = at;
+    // Thin out whole grains at the same curved margins that shape the mesh.
+    // A separate RNG preserves the established pattern on the plates.
+    let angle = TAU * y / HEIGHT as f32;
+    let (seam, _) = super::abdominal_plate(x / WIDTH as f32, angle.sin());
+    if seam > 0. {
+        let t = (1. - seam / 0.47).clamp(0., 1.);
+        let density = 0.01 + 0.99 * t * t * (3. - 2. * t);
+        if joint_rng.f() > density {
+            return;
+        }
+    }
     let [rx, ry] = radius;
     let x0 = (x - rx).floor().max(0.) as usize;
     let x1 = ((x + rx).ceil() as usize).min(WIDTH);
@@ -111,6 +129,7 @@ fn fleck(map: &mut [[u8; 2]], at: [f32; 2], radius: [f32; 2], channel: usize, st
 
 fn stipple(map: &mut [[u8; 2]], individual: usize) {
     let mut rng = Rng::new(0xcab1_53ed + individual as u64);
+    let mut joint_rng = Rng::new(0x9a31 + individual as u64);
     let phase = rng.range(0., TAU);
     for _ in 0..64_000 {
         let u = rng.f();
@@ -140,6 +159,7 @@ fn stipple(map: &mut [[u8; 2]], individual: usize) {
             radius,
             channel,
             rng.range(0.42, 0.90),
+            &mut joint_rng,
         );
     }
 
@@ -166,6 +186,7 @@ fn stipple(map: &mut [[u8; 2]], individual: usize) {
                 [size, size * rng.range(0.70, 1.06)],
                 usize::from(pale),
                 rng.range(0.62, 0.98),
+                &mut joint_rng,
             );
         }
     }
@@ -199,6 +220,34 @@ pub fn generate() -> Vec<[u8; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_pigments_thin_out_at_each_abdominal_joint() {
+        for i in 0..super::super::COUNT {
+            let mut map = vec![[0; 2]; WIDTH * HEIGHT];
+            stipple(&mut map, i);
+            let mut joint_sum = 0;
+            let mut plate_sum = 0;
+            for back in [0.132, 0.219, 0.309, 0.407, 0.510, 0.606] {
+                let joint = (back * WIDTH as f32) as usize;
+                for (row, channel) in [(HEIGHT / 4, 1), (HEIGHT / 4 - 8, 0), (HEIGHT / 4 + 7, 0)] {
+                    let coverage = |x: usize| -> u32 {
+                        (row - 2..=row + 2)
+                            .flat_map(|y| &map[y * WIDTH + x - 2..=y * WIDTH + x + 2])
+                            .map(|pixel| u32::from(pixel[channel]))
+                            .sum()
+                    };
+                    let joint_ink = coverage(joint);
+                    let adjacent_ink = coverage(joint - 18) + coverage(joint + 18);
+                    // A surviving fleck can cover several texels in one sample.
+                    assert!(4 * joint_ink < adjacent_ink);
+                    joint_sum += joint_ink;
+                    plate_sum += adjacent_ink;
+                }
+            }
+            assert!(20 * joint_sum < plate_sum);
+        }
+    }
 
     #[test]
     fn pale_grains_resolve_into_a_band_along_the_back() {
