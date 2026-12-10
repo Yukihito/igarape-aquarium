@@ -44,7 +44,7 @@ const PATCHES: [Patch; 4] = [
 
 pub const COUNT: usize = PATCHES.len();
 const SHELL: u8 = 13;
-const DETAIL: u8 = 14;
+const COMPOUND_EYE: u8 = 14;
 const FEELER: u8 = 15;
 const WALKING_LEG: u8 = 16;
 const FEEDING_LEG: u8 = 17;
@@ -53,8 +53,8 @@ const TAIL_FAN: u8 = 19;
 const FOOD_FLAKE: u8 = 21;
 const VISCERA: u8 = 22;
 pub(super) const EYESTALK: u8 = 23;
-pub(super) const ROSTRUM: u8 = 24;
-const EYE: V = V(0.325, 0.282, 0.077);
+pub(super) const ANTENNAL_SCALE: u8 = 24;
+const EYE: V = V(0.325, 0.282, 0.056);
 const TAIL_X: f32 = -0.525;
 const BODY_LENGTH: f32 = 0.905;
 
@@ -73,7 +73,7 @@ const PROFILE: [V; 12] = [
     V(0.232, 0.083, 0.081),
     V(0.240, 0.074, 0.073),
     V(0.248, 0.054, 0.055),
-    V(0.246, 0.017, 0.022),
+    V(0.266, 0.022, 0.013),
 ];
 
 // Follow each curved plate edge around the shell. The second abdominal
@@ -253,14 +253,8 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         mesh.ellipsoid(
             eye,
             V(0.018, 0.018, 0.019),
-            skin(DETAIL, V(0.069, 0.060, 0.043)),
-            16,
-        );
-        mesh.ellipsoid(
-            eye + point(0.006, 0.008, 0.015),
-            V(0.004, 0.004, 0.003),
-            skin(DETAIL, V(0.90, 0.91, 0.78)),
-            10,
+            skin(COMPOUND_EYE, V(0.104, 0.086, 0.065)),
+            24,
         );
         for pair in 0..2 {
             let slot = claw_slot(index, side, pair);
@@ -305,23 +299,25 @@ fn head_cuticle(mesh: &mut Mesh, skin: Skin, section: impl Fn(f32) -> (V, f32, f
 fn carapace(mesh: &mut Mesh, shell: Skin) {
     const BODY: usize = 160;
     const SIDES: usize = 32;
-    const DOME: usize = 5;
-    const LENGTH: f32 = 0.018;
-    let cols = BODY + DOME - 1;
+    const BLADE: usize = 16;
+    const LENGTH: f32 = 0.08;
+    const TIP_Y: f32 = 0.282;
+    let cols = BODY + BLADE - 1;
     let rim = shell_point(1., 0.);
-    let center = V(rim.0, rim.1, 0.);
+    let tip_position = V(rim.0 + LENGTH, TIP_Y, 0.);
     let point = |u: f32, v: f32| {
         if u <= 1. {
             return shell_point(u, v);
         }
-        // Continue along the slope of the final shell segment, then round
-        // the cross section down to a single point below the rostrum.
-        let (sn, cs) = ((u - 1.) * BODY_LENGTH / LENGTH).sin_cos();
+        // The carapace narrows between the eyes into a laterally flattened
+        // rostrum. Continue the same rings so the root has no internal wall.
+        let t = ((u - 1.) * BODY_LENGTH / LENGTH).clamp(0., 1.);
         let edge = shell_point(1., v);
-        let previous = shell_point(1. - 1. / (PROFILE.len() - 1) as f32, v);
-        let slope = (edge - previous) / (edge.0 - previous.0);
-        let dx = LENGTH * sn;
-        center + V(dx, 0., 0.) + (edge - center + V(0., slope.1, slope.2) * dx) * cs
+        V(
+            rim.0 + LENGTH * t,
+            TIP_Y + (edge.1 - TIP_Y) * (1. - t) * (-0.65 * t).exp(),
+            edge.2 * (1. - t) * (-2.4 * t).exp(),
+        )
     };
     let first = mesh.vertices.len() as u32;
     mesh.patch(cols, SIDES, |along, v| {
@@ -329,8 +325,7 @@ fn carapace(mesh: &mut Mesh, shell: Skin) {
         let u = if col <= BODY {
             col as f32 / BODY as f32
         } else {
-            let angle = (col - BODY) as f32 / DOME as f32 * PI * 0.5;
-            1. + angle * LENGTH / BODY_LENGTH
+            1. + (col - BODY) as f32 / BLADE as f32 * LENGTH / BODY_LENGTH
         };
         let dx = point(u + 0.0005, v) - point(u - 0.0005, v);
         let ring = point(u, v + 0.001) - point(u, v - 0.001);
@@ -346,7 +341,7 @@ fn carapace(mesh: &mut Mesh, shell: Skin) {
     });
     let tip = mesh.vertices.len() as u32;
     mesh.vertices.push(shell.v(
-        center + V(LENGTH, 0., 0.),
+        tip_position,
         V(1., 0., 0.),
         1. + LENGTH / BODY_LENGTH,
         0.,
@@ -381,34 +376,12 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
             tint: V(patch.scale, i as f32, 1.),
         };
         carapace(mesh, shell);
-        // Flatten the rostrum laterally into a thin blade. Its base sinks into
-        // the carapace and the narrow tip stays readable against the water.
-        head_cuticle(
-            mesh,
-            Skin {
-                mat: ROSTRUM,
-                ..shell
-            },
-            |t| {
-                let center = V(
-                    0.259 + 0.226 * t,
-                    0.283 + 0.010 * t + 0.004 * (t * PI).sin(),
-                    0.,
-                );
-                let taper = (1. - t).powf(1.12);
-                (
-                    center,
-                    0.002 + 0.039 * taper,
-                    0.0012 + 0.021 * taper * taper,
-                )
-            },
-        );
         for side in [-1., 1.] {
             // Flattened antennal scale beside the base of each flagellum.
             head_cuticle(
                 mesh,
                 Skin {
-                    mat: ROSTRUM,
+                    mat: ANTENNAL_SCALE,
                     ..shell
                 },
                 |t| {
@@ -421,7 +394,7 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
                     (center, 0.001 + 0.004 * blade, 0.001 + 0.015 * blade)
                 },
             );
-            let root = V(0.269, 0.263, side * 0.041);
+            let root = V(0.269, 0.263, side * 0.036);
             let eye = V(EYE.0, EYE.1, side * EYE.2);
             head_cuticle(
                 mesh,
@@ -459,9 +432,9 @@ pub fn build_appendages(mesh: &mut Mesh, first: usize) {
                         let t = i as f32 / 14.;
                         (
                             point(
-                                0.348 + reach * t,
-                                0.237 + rise * (PI * 0.85 * t).sin() - 0.044 * t,
-                                0.041 + t * if short { 0.14 } else { 0.30 },
+                                0.334 + reach * t,
+                                0.249 + rise * (PI * 0.85 * t).sin() - 0.044 * t,
+                                0.030 + t * if short { 0.14 } else { 0.30 },
                             ),
                             0.0046 * (1. - 0.74 * t),
                         )
@@ -587,6 +560,10 @@ mod anatomy_tests {
         let mut mesh = Mesh::default();
         carapace(&mut mesh, Skin::new(SHELL, V(1., 1., 1.)));
         let rim_x = shell_point(1., 0.).0;
+        assert!(
+            mesh.vertices.iter().any(|v| v.p.0 > rim_x + 0.07),
+            "rostrum must extend from the closed shell"
+        );
         let key = |p: V| [p.0.to_bits(), p.1.to_bits(), p.2.to_bits()];
         let mut edges = HashMap::new();
         for tri in mesh.indices.chunks_exact(3) {

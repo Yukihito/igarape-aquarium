@@ -203,7 +203,7 @@ unsafe extern "C" fn aqua_camera(state: *mut State, dx: f32, dy: f32, zoom: f32,
     };
     let (min_elevation, max_elevation, near, far) = match s.view {
         View::Tank => (-0.07, 0.32, 5.6, 10.1),
-        View::Shrimp => (0.07, 0.84, 0.74, 4.2),
+        View::Shrimp => (0.07, 1.50, 0.74, 4.2),
         View::Fish(_) => (-0.67, 1.0, 0.68, 4.2),
     };
     s.elevation = (s.elevation + dy * 0.0027).clamp(min_elevation, max_elevation);
@@ -444,7 +444,7 @@ mod tests {
             assert_eq!(
                 material == 13.
                     || material == shrimp::EYESTALK as f32
-                    || material == shrimp::ROSTRUM as f32,
+                    || material == shrimp::ANTENNAL_SCALE as f32,
                 (shell_start..translucent_start).contains(&index)
             );
             assert_eq!(

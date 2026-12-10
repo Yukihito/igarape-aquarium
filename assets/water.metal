@@ -238,10 +238,10 @@ float2 shellPigment(Surface in, texture2d_array<float> shells) {
         float tips=smoothstep(0.,.014,in.uv.x)*(1.-smoothstep(.985,1.,in.uv.x));
         return tips*shells.sample(tissue,in.uv,uint(in.tint.y+.5)).rg;
     }
-    // Sample a sparse ventral region on the thin head scales and tail blades.
+    // Sample a sparse ventral region on the eyestalks and tail blades.
     // Rest coordinates keep the grains attached when the tail spreads.
     bool tail=in.material==19.;
-    if(!tail && in.material!=23. && in.material!=24.) return 0.;
+    if(!tail && in.material!=23.) return 0.;
     float3 p=in.restPosition;
     // Keep the tail sample on the unjointed part of the source shell.
     float2 uv=float2(p.x+(tail?1.32:.48),.75+.60*p.z+.14*p.y);
@@ -260,7 +260,7 @@ float3 cuticleNormal(Surface in) {
     float seed=14.6*in.tint.y;
     float2 height=float2(noise3(local*frequencies.x+seed),
                          noise3(local.zxy*frequencies.y+float3(11.7,seed,3.2)));
-    float2 amplitude=float2(.00148,.00043)*in.tint.x*resolved;
+    float2 amplitude=float2(.00148,.00043)*in.tint.x*resolved*(1.-smoothstep(.94,1.055,in.uv.x));
     float3 dx=dfdx(in.world),dy=dfdy(in.world);
     float3 across=cross(dy,n),along=cross(n,dx);
     float area=dot(dx,across);
@@ -399,6 +399,10 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         }
     } else if(m==9) {
         base=in.tint; gloss=.018;
+    } else if(m==14) {
+        // A diffuse compound eye with a broad, light-dependent reflection.
+        base=in.tint;
+        gloss=.025; shine=9.;
     } else if(m==20) {
         base=mix(float3(.56,.22,.065),float3(.96,.62,.23),noise3(float3(uv*19.,.5)))*in.tint;
     } else if(m==22) {
@@ -423,20 +427,19 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         gloss=.32;shine=44.;
         float rim=pow(1.-abs(dot(n,view)),2.);
         shellAlpha=clamp(.23+.34*rim+.16*segments+.20*back+.20*muscle,0.,.97);
+        float blade=smoothstep(.90,1.045,x);
+        base=mix(base,float3(.76,.76,.63),blade);
+        shellAlpha=mix(shellAlpha,.16+.22*rim,blade);
+        gloss=mix(gloss,.10,blade);
     } else if(m==23 || m==24) {
         float facing=saturate(dot(n,view));
         float rim=pow(1.-facing,2.);
         float thickness=saturate(in.surfaceDetail/.026);
-        float angle=uv.y*6.2831853;
-        float grain=noise3(float3(uv.x*8.,cos(angle)*1.6,sin(angle)*1.6));
+        float grain=noise3(in.restPosition*37.);
         bool stalk=m==23;
-        // The stalk has tissue under its sheath; the rostral blade thins
-        // through its length, retaining a fine reflection along the ridge.
         float core=thickness*(.55+.45*facing);
-        float ridge=stalk ? 0. : smoothstep(.65,.98,sin(angle))*(1.-.35*uv.x);
         base=mix(float3(.79,.80,.68),float3(.48,.47,.32),core*(.62+.28*grain));
-        base+=ridge*float3(.08,.075,.05);
-        shellAlpha=(stalk?.21:.13)+(stalk?.35:.27)*core+.22*rim+.12*ridge;
+        shellAlpha=(stalk?.21:.13)+(stalk?.35:.27)*core+.22*rim;
         gloss=.075+.055*rim;
         shine=34.;
     } else if(thinPass && m>=15 && m<=17) {
@@ -552,6 +555,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     float distance=max(.07,dot(in.world-f.eyeTime.xyz,f.forward.xyz));
     float core=smoothstep(.01,.52,in.uv.x)*(1.-smoothstep(.85,1.,in.uv.x));
     float thickness=(.36+.64*core)*(.38+.62*facing);
+    if(in.material==13.) thickness*=1.-.83*smoothstep(.92,1.08,in.uv.x);
     if(in.material==23. || in.material==24.) {
         // Path length through these small outgrowths is shorter than through the body.
         thickness=clamp(in.surfaceDetail/.10,.035,.36)*(.45+.55*facing);
