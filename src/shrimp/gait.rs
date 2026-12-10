@@ -76,7 +76,7 @@ fn approach(current: f32, target: f32, limit: f32) -> f32 {
 
 fn hip(i: usize) -> V {
     let side = if i < 3 { -1. } else { 1. };
-    V(0.095 - 0.073 * (i % 3) as f32, 0.178, side * 0.062)
+    V(0.095 - 0.073 * (i % 3) as f32, 0.190, side * 0.051)
 }
 
 fn ground_foot(i: usize, centre: V, yaw: f32, scale: f32) -> V {

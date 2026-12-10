@@ -21,7 +21,7 @@ struct Surface {
     float3 world, normal, tint;
     float2 uv;
     float material [[flat]];
-    float mouthDistance;
+    float surfaceDetail;
 };
 
 float hash3(float3 p) {
@@ -53,10 +53,10 @@ void feedingClaw(Vertex v, Pose animal, constant Frame& f, thread float3& p, thr
     float phase=fract(animal.attitude.z*.16*(1.18+.035*index) + (side<0.?.5:0.) + .12*pair);
     float lift=smoothstep(.19,.54,phase)*(1.-smoothstep(.62,.98,phase));
     float pinch=smoothstep(.08,.19,phase)*(1.-smoothstep(.55,.65,phase));
-    float3 root=float3(.188+.070*pair,.16,side*.058);
+    float3 root=float3(.188+.070*pair,.195,side*.039);
     float3 sweep=float3(.31+.05*pair,.014,side*.105);
     float3 touch=mix(sweep,food.xyz+float3(.12*radius,.19*radius,side*.76*radius),food.w);
-    float3 mouth=float3(.298+.012*pair,.148,side*.025);
+    float3 mouth=float3(.298+.012*pair,.202,side*.021);
     float3 tip=mix(touch,mouth,lift);
     tip.x+=.034*sin(phase*6.283)*sin(phase*3.14159);
     tip.z+=side*.035*sin(phase*3.14159)*sin(phase*3.14159);
@@ -129,7 +129,7 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
                 if(v.material==13. || v.material==18. || v.material==19. || v.material==22.) {
                     float station=p.x;
                     for(int j=2;j>=0;--j) {
-                        float3 pivot=float3(-.095-.15*j,.225-.036*j,0.);
+                        float3 pivot=float3(-.095-.15*j,.237-.034*j,0.);
                         float weight=1.-smoothstep(pivot.x-.072,pivot.x+.015,station);
                         float4 bend=float4(-motion.y*weight*.48,-motion.z*weight*.58,0.,0.);
                         p=pivot+turn(p-pivot,bend);
@@ -191,7 +191,7 @@ vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer
 vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
     Vertex v=vs[id]; Surface o; deform(v,f,poses,o.world,o.normal);
-    o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.mouthDistance=v.motion;o.tint=float3(v.tint);
+    o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.surfaceDetail=v.motion;o.tint=float3(v.tint);
     return o;
 }
 float shadowAt(float3 p,float ndl,constant Frame& f,depth2d<float> shadow) {
@@ -339,7 +339,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float 
 
         float width=m==7?.0045:.0028;
         float lip=m==7?smoothstep(.88,.967,x):smoothstep(.854,.940,x);
-        float distance=in.mouthDistance;
+        float distance=in.surfaceDetail;
         base=mix(base,float3(.23,.19,.15),.76*exp(-abs(distance)/width)*lip);
         base+=float3(.115,.092,.077)*exp(-abs(distance+width*1.8)/(width*1.3))*lip;
         float2 pore=(float2(x,y)-float2(.923,.642))/float2(.0065,.028);
@@ -380,7 +380,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float 
         float x=uv.x, height=sin(uv.y*6.2831853);
         float grain=noise3(float3(x*75.,height*10.,in.tint.x*25.));
         float plate=x/.56*6.+.25*height;
-        float segments=pow(.5+.5*cos(plate*6.2831853),10.)*(1.-smoothstep(.54,.57,x));
+        float segments=in.surfaceDetail; // Interpolated relief at the curved plate margins.
         float back=smoothstep(.82,.99,height);
         base=mix(float3(.58,.58,.43),float3(.80,.77,.57),back+.09*grain);
         float muscle=smoothstep(.04,.18,x)*(1.-smoothstep(.46,.65,x))*
@@ -396,7 +396,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float 
     } else if(m==23 || m==24) {
         float facing=saturate(dot(n,view));
         float rim=pow(1.-facing,2.);
-        float thickness=saturate(in.mouthDistance/.026);
+        float thickness=saturate(in.surfaceDetail/.026);
         float angle=uv.y*6.2831853;
         float grain=noise3(float3(uv.x*8.,cos(angle)*1.6,sin(angle)*1.6));
         bool stalk=m==23;
@@ -415,7 +415,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float 
         float facing=dot(n,view);
         float rim=pow(1.-saturate(facing),2.);
         bool antenna=m==15;
-        float thickness=antenna ? 1.-.74*uv.y : saturate(in.mouthDistance/.011);
+        float thickness=antenna ? 1.-.74*uv.y : saturate(in.surfaceDetail/.011);
         float joint=antenna ? 0. : 1.-smoothstep(.02,.12,abs(uv.y-round(uv.y)));
         float core=thickness*sqrt(saturate(facing));
         float edgeWidth=max(.025,fwidth(facing));
@@ -431,7 +431,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float 
         shine=38.;
     } else if(m==18) {
         float edge=abs(2.*uv.x-1.);
-        float fringe=smoothstep(.46,.95,edge)*smoothstep(.08,.32,in.mouthDistance);
+        float fringe=smoothstep(.46,.95,edge)*smoothstep(.08,.32,in.surfaceDetail);
         float lines=(uv.y-.11*edge)*19.;
         float contrast=1.-smoothstep(.22,.85,fwidth(lines));
         float hairs=.50+.50*cos(6.2831853*lines)*contrast;
@@ -512,7 +512,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     float thickness=(.36+.64*core)*(.38+.62*facing);
     if(in.material==23. || in.material==24.) {
         // Path length through these small outgrowths is shorter than through the body.
-        thickness=clamp(in.mouthDistance/.10,.035,.36)*(.45+.55*facing);
+        thickness=clamp(in.surfaceDetail/.10,.035,.36)*(.45+.55*facing);
     }
     float pixelsPerUnit=size.y/(2.*f.upTan.w*distance);
     float radius=clamp(.010*in.tint.x*pixelsPerUnit*thickness,.35,10.);

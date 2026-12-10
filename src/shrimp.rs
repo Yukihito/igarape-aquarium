@@ -54,36 +54,84 @@ const FOOD_FLAKE: u8 = 21;
 const VISCERA: u8 = 22;
 pub(super) const EYESTALK: u8 = 23;
 pub(super) const ROSTRUM: u8 = 24;
-const EYE: V = V(0.321, 0.290, 0.095);
+const EYE: V = V(0.325, 0.282, 0.077);
+const TAIL_X: f32 = -0.525;
+const BODY_LENGTH: f32 = 0.905;
 
-// The ring profile follows the low tail, arched abdomen and deeper carapace.
-// Each station specifies centre height, vertical radius and half width.
+// Centre height, vertical radius and half-width, from the tail to the face.
+// The abdomen has a shallow crest behind the carapace. Its last segment
+// carries its depth almost to the fan, while the face narrows below the eyes.
 const PROFILE: [V; 12] = [
-    V(0.109, 0.015, 0.018),
-    V(0.128, 0.037, 0.033),
-    V(0.163, 0.047, 0.045),
-    V(0.204, 0.058, 0.060),
-    V(0.240, 0.073, 0.077),
-    V(0.257, 0.090, 0.089),
-    V(0.257, 0.109, 0.097),
-    V(0.247, 0.124, 0.103),
-    V(0.238, 0.122, 0.099),
-    V(0.233, 0.102, 0.087),
-    V(0.237, 0.069, 0.070),
-    V(0.238, 0.018, 0.026),
+    V(0.148, 0.020, 0.020),
+    V(0.162, 0.037, 0.033),
+    V(0.177, 0.045, 0.042),
+    V(0.198, 0.057, 0.053),
+    V(0.222, 0.071, 0.063),
+    V(0.237, 0.084, 0.073),
+    V(0.235, 0.082, 0.078),
+    V(0.227, 0.082, 0.083),
+    V(0.232, 0.083, 0.081),
+    V(0.240, 0.074, 0.073),
+    V(0.248, 0.054, 0.055),
+    V(0.246, 0.017, 0.022),
 ];
+
+// Follow each curved plate edge around the shell. The second abdominal
+// pleuron is broader on the flank, overlapping its two neighbours.
+fn abdominal_plate(u: f32, sin: f32) -> (f32, f32) {
+    let flank = 1. - sin * sin;
+    let sweep = flank * (0.75 - 0.25 * sin);
+    let mut last = 0.;
+    for (back, bow) in [
+        (0.132, 0.012),
+        (0.219, 0.018),
+        (0.309, 0.023),
+        (0.407, 0.039),
+        (0.510, -0.008),
+        (0.606, 0.027),
+    ] {
+        let end = back - bow * sweep;
+        if u <= end {
+            let phase = ((u - last) / (end - last)).clamp(0., 1.);
+            let distance = (u - last).min(end - u);
+            let seam = (1. - distance / 0.013).clamp(0., 1.);
+            return (seam * seam, (PI * phase).sin().max(0.));
+        }
+        last = end;
+    }
+    let seam = (1. - (u - last) / 0.014).clamp(0., 1.);
+    (seam * seam, 0.)
+}
+
 fn shell_point(u: f32, v: f32) -> V {
     let u = u.clamp(0., 1.);
     let index = u * (PROFILE.len() - 1) as f32;
     let i = (index as usize).min(PROFILE.len() - 2);
-    let V(y, h, w) = PROFILE[i].lerp(PROFILE[i + 1], index - i as f32);
-    let ring = if u < 0.56 {
-        1. - 0.065 * ((u / 0.56 * 6.) * PI).cos().powi(12)
+    let t = index - i as f32;
+    let a = PROFILE[i];
+    let b = PROFILE[i + 1];
+    // Hermite interpolation keeps the dorsal line smooth across stations.
+    let m0 = if i == 0 {
+        b - a
     } else {
-        1.
+        (b - PROFILE[i - 1]) * 0.5
     };
-    let (s, c) = (v.rem_euclid(1.) * TAU).sin_cos();
-    V(-0.49 + 0.87 * u, y + h * s * ring, w * c * ring)
+    let m1 = if i + 2 == PROFILE.len() {
+        b - a
+    } else {
+        (PROFILE[i + 2] - a) * 0.5
+    };
+    let V(y, h, w) = a.lerp(b, t * t * (3. - 2. * t)) + (m0 * (1. - t) - m1 * t) * (t * (1. - t));
+    let (sn, cs) = (v.rem_euclid(1.) * TAU).sin_cos();
+    let (seam, lobe) = abdominal_plate(u, sn);
+    let ventral = (-sn).max(0.);
+    let height = y + h * sn - h * 0.15 * ventral * lobe;
+    let width = w * cs * (1. + 0.19 * sn * sn + 0.08 * ventral * lobe);
+    V(
+        TAIL_X + BODY_LENGTH * u,
+        y + (height - y) * (1. - 0.028 * seam),
+        width * (1. - 0.08 * seam),
+    )
 }
 
 // The centreline and radius are interpolated together so adjacent limb
@@ -102,15 +150,37 @@ fn filament(mesh: &mut Mesh, skin: Skin, nodes: &[(V, f32)], phase: f32) {
 
 fn tail_fan(mesh: &mut Mesh, skin: Skin) {
     for lane in -2_i32..=2 {
-        let spread = lane as f32 * 0.062;
-        mesh.patch(4, 10, |u, t| {
-            let w = (2. * u - 1.) * (0.010 + 0.030 * (PI * t).sin().max(0.).sqrt());
-            let p = V(
-                -0.45 - (0.20 - 0.017 * lane.abs() as f32) * t,
-                0.110 - 0.054 * t + 0.012 * (PI * t).sin() - w.abs() * 0.16,
-                spread * (0.15 + 0.85 * t) + w,
-            );
-            skin.v(p, V::UP, u, t, 0.)
+        // A narrow central telson lies above paired inner and outer uropods.
+        // The broad outer blades have rounded tips and a raised outer rib.
+        let (reach, spread, breadth, level) = match lane.abs() {
+            0 => (0.148, 0., 0.017, 0.009),
+            1 => (0.168, 0.040, 0.024, 0.004),
+            _ => (0.159, 0.077, 0.032, 0.),
+        };
+        let point = |u: f32, t: f32| {
+            let t = t.clamp(0., 1.);
+            let across = 2. * u - 1.;
+            let width = breadth * ((PI * t).sin().max(0.).powf(0.64) + 0.12 * (1. - t) + 0.07 * t);
+            let lateral = lane.signum() as f32 * across;
+            let keel = (1. - (lateral - 0.55).abs() * 2.).max(0.);
+            let ridge = if lane.abs() == 2 {
+                0.004 * keel * (PI * t).sin()
+            } else {
+                0.
+            };
+            let z = lane.signum() as f32 * spread * (0.16 + 0.84 * t) + across * width;
+            V(
+                -0.482 - reach * t,
+                0.148 - 0.050 * t + level + ridge + 0.006 * (PI * t).sin()
+                    - 0.16 * (across * width).abs(),
+                z,
+            )
+        };
+        mesh.patch(10, 20, |u, t| {
+            let normal = (point(u, (t + 0.001).min(1.)) - point(u, (t - 0.001).max(0.)))
+                .cross(point(u + 0.001, t) - point(u - 0.001, t))
+                .unit();
+            skin.v(point(u, t), normal, u, t, 0.)
         });
     }
 }
@@ -128,8 +198,8 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
     let organ = |tint| skin(VISCERA, tint);
     let olive = V(0.47, 0.41 + 0.012 * index as f32, 0.235);
     mesh.ellipsoid(
-        V(0.227, 0.270, 0.),
-        V(0.064, 0.041, 0.042),
+        V(0.227, 0.259, 0.),
+        V(0.064, 0.029, 0.034),
         organ(V(0.52, 0.39, 0.23)),
         24,
     );
@@ -148,7 +218,7 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
                 V(
                     center.0 + radii.0 * (2. * t - 1.),
                     center.1 + radii.1 * (sn * lobed + 0.34 * (2. * t - 1.)),
-                    side * (center.2 + radii.2 * (cs * lobed + 0.18 * (t * PI).sin())),
+                    side * 0.84 * (center.2 + radii.2 * (cs * lobed + 0.18 * (t * PI).sin())),
                 )
             };
             mesh.patch(20, 24, |u, t| {
@@ -182,13 +252,13 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         let eye = point(EYE.0, EYE.1, EYE.2);
         mesh.ellipsoid(
             eye,
-            V(0.021, 0.023, 0.022),
+            V(0.018, 0.018, 0.019),
             skin(DETAIL, V(0.069, 0.060, 0.043)),
             16,
         );
         mesh.ellipsoid(
-            eye + point(0.008, 0.010, 0.016),
-            V(0.006, 0.006, 0.004),
+            eye + point(0.006, 0.008, 0.015),
+            V(0.004, 0.004, 0.003),
             skin(DETAIL, V(0.90, 0.91, 0.78)),
             10,
         );
@@ -233,7 +303,7 @@ fn head_cuticle(mesh: &mut Mesh, skin: Skin, section: impl Fn(f32) -> (V, f32, f
 }
 
 fn carapace(mesh: &mut Mesh, shell: Skin) {
-    const BODY: usize = 112;
+    const BODY: usize = 160;
     const SIDES: usize = 32;
     const DOME: usize = 5;
     const LENGTH: f32 = 0.018;
@@ -246,7 +316,7 @@ fn carapace(mesh: &mut Mesh, shell: Skin) {
         }
         // Continue along the slope of the final shell segment, then round
         // the cross section down to a single point below the rostrum.
-        let (sn, cs) = ((u - 1.) * 0.87 / LENGTH).sin_cos();
+        let (sn, cs) = ((u - 1.) * BODY_LENGTH / LENGTH).sin_cos();
         let edge = shell_point(1., v);
         let previous = shell_point(1. - 1. / (PROFILE.len() - 1) as f32, v);
         let slope = (edge - previous) / (edge.0 - previous.0);
@@ -260,21 +330,41 @@ fn carapace(mesh: &mut Mesh, shell: Skin) {
             col as f32 / BODY as f32
         } else {
             let angle = (col - BODY) as f32 / DOME as f32 * PI * 0.5;
-            1. + angle * LENGTH / 0.87
+            1. + angle * LENGTH / BODY_LENGTH
         };
         let dx = point(u + 0.0005, v) - point(u - 0.0005, v);
         let ring = point(u, v + 0.001) - point(u, v - 0.001);
         let p = point(u, v);
-        shell.v(p, dx.cross(ring).unit(), (p.0 + 0.49) / 0.87, v, 0.)
+        let (seam, _) = abdominal_plate(u, (v * TAU).sin());
+        shell.v(
+            p,
+            dx.cross(ring).unit(),
+            (p.0 - TAIL_X) / BODY_LENGTH,
+            v,
+            seam,
+        )
     });
     let tip = mesh.vertices.len() as u32;
     mesh.vertices.push(shell.v(
         center + V(LENGTH, 0., 0.),
         V(1., 0., 0.),
-        1. + LENGTH / 0.87,
+        1. + LENGTH / BODY_LENGTH,
         0.,
         0.,
     ));
+    let rear = mesh.vertices.len() as u32;
+    mesh.vertices.push(shell.v(
+        V(TAIL_X - 0.008, PROFILE[0].0, 0.),
+        V(-1., 0., 0.),
+        0.,
+        0.,
+        0.,
+    ));
+    for j in 0..SIDES as u32 {
+        let edge = first + j * (cols + 1) as u32;
+        mesh.indices
+            .extend_from_slice(&[edge, edge + (cols + 1) as u32, rear]);
+    }
     // Reuse the last ring's indices; every face at the tip has finite area.
     for j in 0..SIDES as u32 {
         let edge = first + cols as u32 + j * (cols + 1) as u32;
@@ -302,19 +392,36 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
             |t| {
                 let center = V(
                     0.259 + 0.226 * t,
-                    0.282 - 0.004 * t + 0.002 * (t * PI).sin(),
+                    0.283 + 0.010 * t + 0.004 * (t * PI).sin(),
                     0.,
                 );
                 let taper = (1. - t).powf(1.12);
                 (
                     center,
                     0.002 + 0.039 * taper,
-                    0.0012 + 0.029 * taper * taper,
+                    0.0012 + 0.021 * taper * taper,
                 )
             },
         );
         for side in [-1., 1.] {
-            let root = V(0.256, 0.256, side * 0.049);
+            // Flattened antennal scale beside the base of each flagellum.
+            head_cuticle(
+                mesh,
+                Skin {
+                    mat: ROSTRUM,
+                    ..shell
+                },
+                |t| {
+                    let center = V(
+                        0.310 + 0.125 * t,
+                        0.248 + 0.017 * t,
+                        side * (0.032 + 0.029 * t),
+                    );
+                    let blade = (PI * t).sin().max(0.).powf(0.8);
+                    (center, 0.001 + 0.004 * blade, 0.001 + 0.015 * blade)
+                },
+            );
+            let root = V(0.269, 0.263, side * 0.041);
             let eye = V(EYE.0, EYE.1, side * EYE.2);
             head_cuticle(
                 mesh,
@@ -324,7 +431,7 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
                 },
                 |t| {
                     let center = root.lerp(eye, t) + V::UP * (0.003 * (PI * t).sin());
-                    let radius = 0.022 - 0.008 * t + 0.0018 * (PI * t).sin();
+                    let radius = 0.015 - 0.004 * t + 0.0014 * (PI * t).sin();
                     (center, radius, radius * 0.94)
                 },
             );
@@ -513,7 +620,7 @@ mod anatomy_tests {
                 .iter()
                 .filter(|v| v.material == VISCERA as f32 && v.animal == i as f32)
             {
-                let u = (v.p.0 + 0.49) / 0.87;
+                let u = (v.p.0 - TAIL_X) / BODY_LENGTH;
                 assert!((0. ..1.).contains(&u));
                 let mid = shell_point(u, 0.);
                 let height = shell_point(u, 0.25).1 - mid.1;
