@@ -13,6 +13,8 @@ typedef struct {
     size_t translucentStart;
     size_t poseBytes;
     const char *shader;
+    const uint8_t *pigment;
+    size_t pigmentWidth, pigmentHeight, pigmentLayers;
 } AquaScene;
 typedef struct { float values[28]; float legs[24][4][4]; float feeding[4][2][4]; } AquaFrame;
 const void *aqua_frame(void *state, double dt, float aspect, AquaFrame *out);

@@ -1,5 +1,6 @@
 //! Amano shrimp graze in separate patches of the open sand channel.
 mod gait;
+pub mod pigment;
 mod refuge;
 use crate::{
     math::V,
@@ -287,7 +288,7 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
         let shell = Skin {
             mat: SHELL,
             animal: (first + i) as i16,
-            tint: V(patch.scale, 1., 1.),
+            tint: V(patch.scale, (2 * i) as f32, 1.),
         };
         carapace(mesh, shell);
         // Flatten the rostrum laterally into a thin blade. Its base sinks into

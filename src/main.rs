@@ -168,6 +168,10 @@ struct Scene {
     translucent_start: usize,
     pose_bytes: usize,
     shader: *const c_char,
+    pigment: *const u8,
+    pigment_width: usize,
+    pigment_height: usize,
+    pigment_layers: usize,
 }
 
 #[unsafe(no_mangle)]
@@ -320,6 +324,7 @@ fn main() -> ExitCode {
         View::Fish(k) => state.focus_fish(k),
     }
     let shader = CString::new(include_str!("../assets/water.metal")).unwrap();
+    let pigment = shrimp::pigment::generate();
     let scene = Scene {
         vertices: mesh.vertices.as_ptr(),
         vertex_bytes: std::mem::size_of_val(&mesh.vertices[..]),
@@ -329,6 +334,10 @@ fn main() -> ExitCode {
         translucent_start,
         pose_bytes: std::mem::size_of_val(&state.poses[..]),
         shader: shader.as_ptr(),
+        pigment: pigment.as_ptr(),
+        pigment_width: shrimp::pigment::WIDTH,
+        pigment_height: shrimp::pigment::HEIGHT,
+        pigment_layers: shrimp::pigment::FLANKS,
         state: (&raw mut state).cast(),
     };
     let code = unsafe {

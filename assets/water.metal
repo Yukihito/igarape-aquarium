@@ -229,8 +229,15 @@ float3 haze(float3 rgb,float3 p,constant Frame& f) {
                  beams(f.eyeTime.xyz+.73*delta,f.eyeTime.w)*.58;
     return mix(rgb,water,fog)+float3(.12,.14,.095)*shafts*fog;
 }
+float flankPigment(Surface in, texture2d_array<float> flanks) {
+    if(in.material!=13.) return 0.;
+    constexpr sampler tissue(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    float angle=in.uv.y*6.2831853;
+    uint side=uint(in.tint.y+.5)+uint(cos(angle)<0.);
+    return flanks.sample(tissue,float2(in.uv.x,.5+.5*sin(angle)),side).r;
+}
 template<bool thinPass>
-float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow) {
+float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float pigmentDensity=0.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
     int m=int(in.material+.5);
@@ -374,14 +381,6 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow) {
         float grain=noise3(float3(x*75.,height*10.,in.tint.x*25.));
         float plate=x/.56*6.+.25*height;
         float segments=pow(.5+.5*cos(plate*6.2831853),10.)*(1.-smoothstep(.54,.57,x));
-        float dots=0.;
-        for(int row=0;row<3;row++){
-            float index=x*(12.+float(row)*1.5)+.36*float(row);
-            float jitter=hash3(float3(floor(index),float(row),in.tint.x));
-            float2 offset=float2((fract(index)-.50-(jitter-.5)*.25)/(.14+.15*jitter),
-                (height+.53-.43*float(row)-.066*sin(x*14.+float(row))-(jitter-.5)*.10)/.068);
-            dots=max(dots,1.-smoothstep(.70,1.15,length(offset)));
-        }
         float back=smoothstep(.82,.99,height);
         base=mix(float3(.58,.58,.43),float3(.80,.77,.57),back+.09*grain);
         float muscle=smoothstep(.04,.18,x)*(1.-smoothstep(.46,.65,x))*
@@ -389,10 +388,11 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow) {
         base=mix(base,float3(.79,.775,.666),.30*muscle);
         base=mix(base,float3(.37,.32,.21),segments*.58);
         base*=.89+.16*grain;
-        base=mix(base,float3(.29,.146,.086),dots*.94);
+        float3 pigment=mix(float3(.55,.29,.17),float3(.37,.155,.092),pigmentDensity);
+        base=mix(base,pigment,pigmentDensity);
         gloss=.25;shine=36.;
         float rim=pow(1.-abs(dot(n,view)),2.);
-        shellAlpha=clamp(.23+.34*rim+.69*dots+.16*segments+.20*back+.20*muscle,0.,.97);
+        shellAlpha=clamp(.23+.34*rim+.66*pigmentDensity+.16*segments+.20*back+.20*muscle,0.,.97);
     } else if(m==23 || m==24) {
         float facing=saturate(dot(n,view));
         float rim=pow(1.-facing,2.);
@@ -486,11 +486,12 @@ bool inFrontOfShell(float4 position, depth2d<float,access::read> shellDepth) {
 
 fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
                                     depth2d<float> shadow [[texture(0)]],
-                                    depth2d<float,access::read> shellDepth [[texture(1)]]) {
+                                    depth2d<float,access::read> shellDepth [[texture(1)]],
+                                    texture2d_array<float> flanks [[texture(4)]]) {
     float tolerance=2.*fwidth(in.position.z)+.000015;
     if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
        in.position.z<=shellDepth.read(uint2(in.position.xy))+tolerance) discard_fragment();
-    float4 surface=habitatColor<false>(in,f,shadow);
+    float4 surface=habitatColor<false>(in,f,shadow,flankPigment(in,flanks));
     // The buried base blends into the tissue under the carapace.
     if(in.material==23. || in.material==24.) surface.a*=smoothstep(.06,.49,in.uv.x);
     return surface;
@@ -499,7 +500,8 @@ fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[
 fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
                               depth2d<float> shadow [[texture(0)]],
                               texture2d<float> scene [[texture(2)]],
-                              depth2d<float,access::read> opaqueDepth [[texture(3)]]) {
+                              depth2d<float,access::read> opaqueDepth [[texture(3)]],
+                              texture2d_array<float> flanks [[texture(4)]]) {
     float3 n=normalize(in.normal);
     float facing=dot(n,normalize(f.eyeTime.xyz-in.world));
     // A single continuous surface filters what is underneath it once.
@@ -528,7 +530,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
         sum+=weight*scene.sample(linearSampler,tap/size).rgb; total+=weight;
     }
     float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
-    float4 cuticle=habitatColor<false>(in,f,shadow);
+    float4 cuticle=habitatColor<false>(in,f,shadow,flankPigment(in,flanks));
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
 

@@ -24,7 +24,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
     id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene;
-    id<MTLTexture> _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
+    id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
 - (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend {
     MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new];
@@ -51,6 +51,27 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> p=[_device newRenderPipelineStateWithDescriptor:d error:&error];
     if(!p)report(error.localizedDescription ?: @"Failed to create render pipeline");
     return p;
+}
+- (id<MTLTexture>)pigmentMap:(const AquaScene *)scene {
+    NSUInteger w=scene->pigmentWidth, h=scene->pigmentHeight;
+    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                                                                width:w height:h mipmapped:YES];
+    d.textureType=MTLTextureType2DArray;
+    d.arrayLength=scene->pigmentLayers;
+    d.usage=MTLTextureUsageShaderRead;
+    id<MTLTexture> texture=[_device newTextureWithDescriptor:d];
+    if(!texture)return nil;
+    for(NSUInteger side=0;side<d.arrayLength;side++) {
+        [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 slice:side
+                     withBytes:scene->pigment+side*w*h bytesPerRow:w bytesPerImage:w*h];
+    }
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
+    if(!blit)return nil;
+    [blit generateMipmapsForTexture:texture];
+    [blit endEncoding];
+    [cmd commit];[cmd waitUntilCompleted];
+    return cmd.status==MTLCommandBufferStatusCompleted ? texture : nil;
 }
 - (instancetype)initWithScene:(const AquaScene *)scene {
     if(!(self=[super init]))return nil;
@@ -85,8 +106,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     MTLTextureDescriptor *sd=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:depthFormat width:2048 height:2048 mipmapped:NO];
     sd.storageMode=MTLStorageModePrivate;
     sd.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
+    _pigment=[self pigmentMap:scene];
     _shadow=[_device newTextureWithDescriptor:sd];
-    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_vertices||!_indices||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
+    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
     return self;
@@ -165,6 +187,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [enc setFragmentTexture:_shadow atIndex:0];
     [enc setFragmentTexture:_shellDepth atIndex:1];
+    [enc setFragmentTexture:_pigment atIndex:4];
     [enc setRenderPipelineState:_sky];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -194,6 +217,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [enc setFragmentTexture:_shadow atIndex:0];
     [enc setFragmentTexture:_shellDepth atIndex:1];
+    [enc setFragmentTexture:_pigment atIndex:4];
     [enc setFragmentTexture:_backdrop atIndex:2];
     [enc setFragmentTexture:_opaqueDepth atIndex:3];
     if(_samples==1) {
