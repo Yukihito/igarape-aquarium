@@ -193,6 +193,24 @@ vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buf
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
     Vertex v=vs[id]; Surface o; deform(v,f,poses,o.world,o.normal);
     o.restPosition=float3(v.position);
+    if(v.material>=15. && v.material<=18.) {
+        // Limb rings store a unit circle and a joint index, not a bind pose.
+        // Unroll their chain by its resting link lengths before sampling pigment.
+        float seed=v.animal;
+        if(v.material==16. || v.material==17.) {
+            const float walking[4]={0.,.184,.368,.410};
+            const float feeding[5]={0.,.119,.238,.260,.290};
+            int j=int(v.uv.y);
+            float along=v.material==16. ? walking[min(j,3)] : feeding[j];
+            o.restPosition=float3(float2(v.position.xy)*v.motion,along);
+            seed+=3.47*v.uv.x;
+            // Branch gradually after the common palm.
+            o.restPosition.x+=.009*v.jawGill.x*max(0.,v.uv.y-3.);
+        } else if(v.material==15.) {
+            seed+=5.71*v.uv.x;
+        }
+        o.restPosition+=fract(seed*float3(.618,.414,.732))*3.;
+    }
     o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.surfaceDetail=v.motion;o.tint=float3(v.tint);
     return o;
 }
@@ -266,6 +284,22 @@ float3 cuticleNormal(Surface in) {
     float area=dot(dx,across);
     float3 slope=across*dot(dfdx(height),amplitude)+along*dot(dfdy(height),amplitude);
     return normalize(n-slope*(sign(area)/max(abs(area),1e-12)));
+}
+
+// Thin cuticle carries separate warm and brown granules. A denser patch
+// admits more local peaks, leaving clear gaps even around a bent joint.
+float2 limbFlecks(float3 rest,float density) {
+    float3 q=rest*445.;
+    float footprint=max(length(dfdx(q)),length(dfdy(q)));
+    float patch=noise3(q*.14);
+    float occupancy=saturate(density*(.63+.77*patch));
+    float2 field=float2(noise3(q),noise3(q*1.37+float3(3.1,8.4,2.6)));
+    float2 threshold=mix(float2(.82,.85),float2(.45,.57),occupancy);
+    float2 coverage=smoothstep(threshold,threshold+.17,field);
+    // Beyond pixel resolution retain the mean tint, not individual glints.
+    float2 mean=float2(.37,.18)*occupancy*occupancy+.012*occupancy;
+    float2 unresolved=smoothstep(.24,.94,footprint*float2(1.,1.37));
+    return mix(coverage,mean,unresolved)*smoothstep(0.,.12,density);
 }
 
 template<bool thinPass>
@@ -452,7 +486,6 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float joint=antenna ? 0. : 1.-smoothstep(.02,.12,abs(uv.y-round(uv.y)));
         float core=thickness*sqrt(saturate(facing));
         float edgeWidth=max(.025,fwidth(facing));
-        if(facing<=0.) discard_fragment();
         float strand=smoothstep(.94-edgeWidth,.99+edgeWidth,facing)*thickness;
         float pigment=saturate(.50*core+.31*joint+.31*strand);
         base=mix(float3(.83,.85,.77),float3(.40,.38,.29),pigment);
@@ -491,6 +524,30 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         }
         gloss=.09;
     } else { base=in.tint; gloss=.18; }
+    if(thinPass && m>=15 && m<=18) {
+        float density;
+        if(m==15) {
+            // The antennal base is speckled; most of the whip is clear.
+            density=.10+.68*(1.-smoothstep(.025,.48,uv.y));
+        } else if(m==18) {
+            // The swimmeret stalk and midrib may carry grains; its setae stay fine.
+            float axis=1.-smoothstep(.14,.70,abs(2.*uv.x-1.));
+            density=.32*axis*(1.-smoothstep(.20,.77,in.surfaceDetail));
+        } else {
+            float station=uv.y, distal=m==16 ? 3. : 4.;
+            float joint=clamp(round(station),1.,2.);
+            float offset=station-joint;
+            float collar=1.-smoothstep(.035,.19,abs(offset+.026));
+            density=(m==16 ? .24+.72*collar : .19+.59*collar)
+                    *(1.-.83*smoothstep(distal-.82,distal,station));
+        }
+        float2 flecks=limbFlecks(in.restPosition,density);
+        if(m!=18 && dot(n,view)<=0.) discard_fragment();
+        float warm=.76*flecks.x, brown=.73*flecks.y;
+        base=mix(base,float3(.71,.48,.20),warm);
+        base=mix(base,float3(.35,.195,.092),brown);
+        shellAlpha+=(1.-shellAlpha)*(1.-(1.-.80*warm)*(1.-.85*brown));
+    }
     if(m==13 || m==19 || m==23 || m==24) {
         float2 cover=saturate(pigment);
         float3 dark=mix(float3(.55,.29,.17),float3(.37,.155,.092),cover.x);
