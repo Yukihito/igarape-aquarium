@@ -19,6 +19,7 @@ struct Pose { float4 center, attitude, breathing; };
 struct Surface {
     float4 position [[position]];
     float3 world, normal, tint;
+    float3 restPosition;
     float2 uv;
     float material [[flat]];
     float surfaceDetail;
@@ -191,6 +192,7 @@ vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer
 vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
     Vertex v=vs[id]; Surface o; deform(v,f,poses,o.world,o.normal);
+    o.restPosition=float3(v.position);
     o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.surfaceDetail=v.motion;o.tint=float3(v.tint);
     return o;
 }
@@ -235,6 +237,41 @@ float flankPigment(Surface in, texture2d_array<float> flanks) {
     float angle=in.uv.y*6.2831853;
     uint side=uint(in.tint.y+.5)+uint(cos(angle)<0.);
     return flanks.sample(tissue,float2(in.uv.x,.5+.5*sin(angle)),side).r;
+}
+// Shallow relief in undeformed body coordinates. Screen derivatives transfer
+// height slopes to the articulated shell; subpixel relief fades with distance.
+float3 cuticleNormal(Surface in) {
+    float3 n=normalize(in.normal);
+    if(in.material!=13.) return n;
+    float3 local=in.restPosition;
+    float footprint=max(length(dfdx(local)),length(dfdy(local)));
+    float2 frequencies=float2(115.,248.);
+    float2 resolved=1.-smoothstep(float2(.22),float2(.70),footprint*frequencies);
+    float seed=7.3*in.tint.y;
+    float2 height=float2(noise3(local*frequencies.x+seed),
+                         noise3(local.zxy*frequencies.y+float3(11.7,seed,3.2)));
+    float2 amplitude=float2(.00148,.00043)*in.tint.x*resolved;
+    float3 dx=dfdx(in.world),dy=dfdy(in.world);
+    float3 across=cross(dy,n),along=cross(n,dx);
+    float area=dot(dx,across);
+    float3 slope=across*dot(dfdx(height),amplitude)+along*dot(dfdy(height),amplitude);
+    return normalize(n-slope*(sign(area)/max(abs(area),1e-12)));
+}
+
+// The median stripe lies on the upper cuticle, above the separately modelled gut.
+float dorsalStripe(Surface in) {
+    float x=in.uv.x, seed=in.tint.y+2.;
+    float variation=noise3(float3(43.*x,seed,8.));
+    float taper=smoothstep(.005,.16,x)*(1.-smoothstep(.82,1.,x));
+    float offset=.0013*(variation-.5);
+    float across=in.restPosition.z-offset;
+    float width=(.0043+.0019*variation+.0012*hash3(float3(seed,2.,9.)))*(.35+.65*taper);
+    float feather=.0015+.5*fwidth(across);
+    float line=smoothstep(-width-feather,-width+feather,across)
+              -smoothstep(width-feather,width+feather,across);
+    float dorsal=smoothstep(.68,.94,sin(6.2831853*in.uv.y));
+    return line*dorsal*smoothstep(.005,.045,x)*(1.-smoothstep(.95,1.,x))
+           *(.86+.12*variation)*(1.-.14*in.surfaceDetail);
 }
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float pigmentDensity=0.) {
@@ -390,9 +427,12 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float 
         base*=.89+.16*grain;
         float3 pigment=mix(float3(.55,.29,.17),float3(.37,.155,.092),pigmentDensity);
         base=mix(base,pigment,pigmentDensity);
-        gloss=.25;shine=36.;
+        float stripe=dorsalStripe(in);
+        base=mix(base,float3(.76,.615,.46)*(.94+.10*grain),stripe);
+        gloss=.32;shine=44.;
         float rim=pow(1.-abs(dot(n,view)),2.);
         shellAlpha=clamp(.23+.34*rim+.66*pigmentDensity+.16*segments+.20*back+.20*muscle,0.,.97);
+        shellAlpha+=(1.-shellAlpha)*.77*stripe;
     } else if(m==23 || m==24) {
         float facing=saturate(dot(n,view));
         float rim=pow(1.-facing,2.);
@@ -488,9 +528,11 @@ fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[
                                     depth2d<float> shadow [[texture(0)]],
                                     depth2d<float,access::read> shellDepth [[texture(1)]],
                                     texture2d_array<float> flanks [[texture(4)]]) {
+    float3 opticalNormal=cuticleNormal(in);
     float tolerance=2.*fwidth(in.position.z)+.000015;
     if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
        in.position.z<=shellDepth.read(uint2(in.position.xy))+tolerance) discard_fragment();
+    in.normal=opticalNormal;
     float4 surface=habitatColor<false>(in,f,shadow,flankPigment(in,flanks));
     // The buried base blends into the tissue under the carapace.
     if(in.material==23. || in.material==24.) surface.a*=smoothstep(.06,.49,in.uv.x);
@@ -503,6 +545,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
                               depth2d<float,access::read> opaqueDepth [[texture(3)]],
                               texture2d_array<float> flanks [[texture(4)]]) {
     float3 n=normalize(in.normal);
+    float3 opticalNormal=cuticleNormal(in);
     float facing=dot(n,normalize(f.eyeTime.xyz-in.world));
     // A single continuous surface filters what is underneath it once.
     if(facing<=0.) discard_fragment();
@@ -516,7 +559,8 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     }
     float pixelsPerUnit=size.y/(2.*f.upTan.w*distance);
     float radius=clamp(.010*in.tint.x*pixelsPerUnit*thickness,.35,10.);
-    float2 bend=float2(dot(n,f.rightAspect.xyz),-dot(n,f.upTan.xyz))*radius*.35;
+    float3 refraction=.35*n+.8*(opticalNormal-n);
+    float2 bend=float2(dot(refraction,f.rightAspect.xyz),-dot(refraction,f.upTan.xyz))*radius;
     constexpr sampler linearSampler(coord::normalized,address::clamp_to_edge,filter::linear);
     float3 sum=float3(0.); float total=0.;
     // Compact Gaussian stencil. Reject nearer silhouettes so the eye, a passing
@@ -530,6 +574,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
         sum+=weight*scene.sample(linearSampler,tap/size).rgb; total+=weight;
     }
     float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
+    in.normal=opticalNormal;
     float4 cuticle=habitatColor<false>(in,f,shadow,flankPigment(in,flanks));
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
