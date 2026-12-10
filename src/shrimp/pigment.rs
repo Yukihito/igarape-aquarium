@@ -143,25 +143,31 @@ fn stipple(map: &mut [[u8; 2]], individual: usize) {
         );
     }
 
-    // More of the same pale flecks occur along the dorsal midline. Vary the
-    // local scatter continuously and taper the density near either end.
-    for _ in 0..6_500 {
-        let u = rng.f();
-        let ends = (u / 0.055).min((1. - u) / 0.065).clamp(0., 1.);
-        if rng.f() > ends {
-            continue;
+    // Use one centreline and taper for all three rows. Scatter each margin
+    // independently, close enough to mingle with the edge of the pale grains.
+    for side in [0., -1., 1.] {
+        let pale = side == 0.;
+        let count = if pale { 6_500 } else { 2_650 };
+        for _ in 0..count {
+            let u = rng.f();
+            let ends = (u / 0.055).min((1. - u) / 0.065).clamp(0., 1.);
+            if rng.f() > ends {
+                continue;
+            }
+            let centre = HEIGHT as f32 * 0.25 + 0.70 * (39. * u + phase).sin();
+            let spread = 6.2 + 1.4 * (19. * u + phase).sin();
+            let margin = 3.1 + 0.70 * spread + 0.48 * (30. * u + side + phase).sin();
+            let scatter = rng.f() + rng.f() + rng.f() - 1.5;
+            let y = centre + side * margin + scatter * if pale { spread } else { 3.1 };
+            let size = rng.range(1.05, 2.35) * if pale { 1. } else { 0.84 };
+            fleck(
+                map,
+                [u * WIDTH as f32, y],
+                [size, size * rng.range(0.70, 1.06)],
+                usize::from(pale),
+                rng.range(0.62, 0.98),
+            );
         }
-        let centre = HEIGHT as f32 * 0.25 + 0.70 * (39. * u + phase).sin();
-        let spread = 6.2 + 1.4 * (19. * u + phase).sin();
-        let y = centre + (rng.f() + rng.f() + rng.f() - 1.5) * spread;
-        let size = rng.range(1.05, 2.35);
-        fleck(
-            map,
-            [u * WIDTH as f32, y],
-            [size, size * rng.range(0.70, 1.06)],
-            1,
-            rng.range(0.62, 0.98),
-        );
     }
 }
 
@@ -217,6 +223,26 @@ mod tests {
                 }
                 assert!(spine > 4 * adjoining && spine > 80 * 64 * 8);
                 assert!(lightest > 205 && clearest < 95);
+                // Each margin should read as a separate dark row after averaging,
+                // with individual grains and gaps still visible in the close-up.
+                for edge in [HEIGHT / 4 - 8, HEIGHT / 4 + 7] {
+                    let mut margin = 0u32;
+                    let mut middle = 0u32;
+                    let mut outside = 0u32;
+                    let mut range = (u8::MAX, u8::MIN);
+                    for x in start..start + 64 {
+                        for d in 0..3 {
+                            let dark = map[(edge + d - 1) * WIDTH + x][0];
+                            margin += u32::from(dark);
+                            middle += u32::from(map[(HEIGHT / 4 + d - 1) * WIDTH + x][0]);
+                            outside +=
+                                u32::from(map[(2 * edge - HEIGHT / 4 + d - 1) * WIDTH + x][0]);
+                            range = (range.0.min(dark), range.1.max(dark));
+                        }
+                    }
+                    assert!(margin > 3 * middle && margin > 3 * outside);
+                    assert!(range.0 < 80 && range.1 > 160);
+                }
             }
         }
     }
