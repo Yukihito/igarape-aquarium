@@ -12,6 +12,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 @interface Renderer : NSObject
 @property(readonly) id<MTLDevice> device;
 @property(readonly) NSUInteger samples;
+@property(nonatomic) BOOL ssaoEnabled;
 - (instancetype)initWithScene:(const AquaScene *)scene;
 - (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt;
 - (BOOL)snapshot:(NSString *)path;
@@ -24,6 +25,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
     id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
+    id<MTLComputePipelineState> _ssao, _filterAO;
+    id<MTLRenderPipelineState> _occludedWorld;
+    id<MTLTexture> _aoDepth, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
     id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
@@ -86,6 +90,11 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLLibrary> lib=[_device newLibraryWithSource:@(scene->shader) options:nil error:&error];
     if(!lib){report(error.localizedDescription);return nil;}
     _world=[self pipeline:lib vertex:@"habitatVertex" fragment:@"habitatFragment" blend:SourceOver];
+    _occludedWorld=[self pipeline:lib vertex:@"habitatVertex" fragment:@"occludedHabitatFragment" blend:SourceOver];
+    _ssao=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"screenOcclusion"] error:&error];
+    if(!_ssao){report(error.localizedDescription);return nil;}
+    _filterAO=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"filterOcclusion"] error:&error];
+    if(!_filterAO){report(error.localizedDescription);return nil;}
     _transmit=[self pipeline:lib vertex:@"habitatVertex" fragment:@"transmitFragment" blend:Transmit];
     _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
     _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
@@ -111,7 +120,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     sd.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
     _pigment=[self pigmentMap:scene];
     _shadow=[_device newTextureWithDescriptor:sd];
-    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
+    if(!_queue||!_world||!_occludedWorld||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
     return self;
@@ -152,6 +161,51 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setRenderPipelineState:_motes];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
 }
+- (BOOL)encodeOcclusion:(id<MTLCommandBuffer>)cmd width:(NSUInteger)width height:(NSUInteger)height
+                  frame:(const AquaFrame *)frame poses:(const void *)poses {
+    NSUInteger w=(width+1)/2, h=(height+1)/2;
+    if(!_aoRaw || !_aoMap || !_aoDepth || _aoDepth.width!=w || _aoDepth.height!=h) {
+        _aoDepth=[self target:depthFormat width:w height:h samples:1 readback:NO];
+        MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float
+                                                                                  width:w height:h mipmapped:NO];
+        d.storageMode=MTLStorageModePrivate;
+        d.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+        _aoRaw=[_device newTextureWithDescriptor:d];
+        _aoMap=[_device newTextureWithDescriptor:d];
+        if(!_aoDepth || !_aoRaw || !_aoMap)return NO;
+    }
+    MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.depthAttachment.texture=_aoDepth;
+    pass.depthAttachment.loadAction=MTLLoadActionClear;
+    pass.depthAttachment.storeAction=MTLStoreActionStore;
+    pass.depthAttachment.clearDepth=1.;
+    id<MTLRenderCommandEncoder> enc=[cmd renderCommandEncoderWithDescriptor:pass];
+    enc.label=@"Opaque camera depth for SSAO";
+    [enc setRenderPipelineState:_shellDepthOnly];
+    [enc setDepthStencilState:_depthWrite];
+    [self bindMesh:enc frame:frame poses:poses];
+    [self draw:enc from:0 to:_scene->shellStart];
+    [enc endEncoding];
+
+    id<MTLComputeCommandEncoder> ao=[cmd computeCommandEncoder];
+    ao.label=@"Half-resolution ambient occlusion";
+    [ao setComputePipelineState:_ssao];
+    [ao setTexture:_aoDepth atIndex:0];
+    [ao setTexture:_shellDepth atIndex:1];
+    [ao setTexture:_aoRaw atIndex:2];
+    [ao setBytes:frame length:sizeof(*frame) atIndex:1];
+    MTLSize groups=MTLSizeMake((w+7)/8,(h+7)/8,1), threads=MTLSizeMake(8,8,1);
+    [ao dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+    [ao endEncoding];
+    ao=[cmd computeCommandEncoder];
+    ao.label=@"Depth-aware SSAO filter";
+    [ao setComputePipelineState:_filterAO];
+    [ao setTexture:_aoRaw atIndex:0];
+    [ao setTexture:_aoMap atIndex:1];
+    [ao dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+    [ao endEncoding];
+    return YES;
+}
 - (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt {
     if(!target||size.width<1||size.height<1)return nil;
     NSUInteger width=target.colorAttachments[0].texture.width,height=target.colorAttachments[0].texture.height;
@@ -180,6 +234,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self bindMesh:enc frame:&frame poses:poses];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
     [enc endEncoding];
+
+    if(_ssaoEnabled && ![self encodeOcclusion:cmd width:width height:height frame:&frame poses:poses])return nil;
 
     pass.colorAttachments[0].texture=_samples>1?_multisampleColor:_backdrop;
     pass.colorAttachments[0].loadAction=MTLLoadActionClear;
@@ -215,7 +271,12 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setRenderPipelineState:_sky];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-    [enc setRenderPipelineState:_world];
+    [enc setRenderPipelineState:_ssaoEnabled?_occludedWorld:_world];
+    if(_ssaoEnabled) {
+        float viewport[2]={(float)width,(float)height};
+        [enc setFragmentTexture:_aoMap atIndex:5];
+        [enc setFragmentBytes:viewport length:sizeof(viewport) atIndex:2];
+    }
     [enc setDepthStencilState:_depthWrite];
     [self draw:enc from:0 to:_scene->shellStart];
     if(focus) {
@@ -328,6 +389,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)feed:(id)sender;
 - (void)feedShrimp:(id)sender;
 - (void)toggleMotion:(id)sender;
+- (void)toggleSSAO:(id)sender;
 - (void)guide:(id)sender;
 @end
 
@@ -359,6 +421,7 @@ static NSArray<NSString *> *fishNames(void) {
     }
     _shownFood=aqua_food_count(_scene->state);
     if(_shownFood)[parts addObject:[NSString stringWithFormat:@"残り餌　%u 粒",_shownFood]];
+    if(_renderer.ssaoEnabled)[parts addObject:@"SSAO オン"];
     if(self.frozen)[parts addObject:@"一時停止"];
     self.window.subtitle=[parts componentsJoinedByString:@"　∙　"];
 }
@@ -398,9 +461,15 @@ static NSArray<NSString *> *fishNames(void) {
     _lastFrame=0;
     [self updateSubtitle];
 }
+- (void)toggleSSAO:(id)sender {
+    (void)sender;
+    _renderer.ssaoEnabled=!_renderer.ssaoEnabled;
+    [self selectionChanged];
+}
 - (void)keyDown:(NSEvent *)event {
     NSString *s=event.charactersIgnoringModifiers.lowercaseString;
     if([s isEqual:@" "])[self toggleMotion:nil];
+    else if([s isEqual:@"o"])[self toggleSSAO:nil];
     else if([s isEqual:@"f"])[self feed:nil];
     else if([s isEqual:@"g"])[self feedShrimp:nil];
     else if([s isEqual:@"e"])[self focusShrimp:nil];
@@ -412,13 +481,14 @@ static NSArray<NSString *> *fishNames(void) {
         return aqua_fish_selection(_scene->state).species!=0;
     if(item.action==@selector(focusFish:))
         item.state=aqua_fish_selection(_scene->state).species==item.tag?NSControlStateValueOn:NSControlStateValueOff;
+    if(item.action==@selector(toggleSSAO:))item.state=_renderer.ssaoEnabled?NSControlStateValueOn:NSControlStateValueOff;
     if(item.action==@selector(toggleMotion:))item.title=self.frozen?@"遊泳を再開":@"遊泳を一時停止";
     return YES;
 }
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　エビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\n1・2・3　魚種を選んで接写\n←・→　同じ魚種の前・次の個体\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　エビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\n←・→　同じ魚種の前・次の個体\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -483,6 +553,8 @@ static NSArray<NSString *> *fishNames(void) {
     feed.keyEquivalentModifierMask=0;feed.target=_tank;
     NSMenuItem *wafer=[view addItemWithTitle:@"エビの前に沈下餌を1粒落として接写" action:@selector(feedShrimp:) keyEquivalent:@"g"];
     wafer.keyEquivalentModifierMask=0;wafer.target=_tank;
+    NSMenuItem *ao=[view addItemWithTitle:@"SSAO を有効にする" action:@selector(toggleSSAO:) keyEquivalent:@"o"];
+    ao.keyEquivalentModifierMask=0;ao.target=_tank;
     NSMenuItem *pause=[view addItemWithTitle:@"遊泳を一時停止" action:@selector(toggleMotion:) keyEquivalent:@" "];
     pause.keyEquivalentModifierMask=0;pause.target=_tank;
     [view addItem:[NSMenuItem separatorItem]];
@@ -517,10 +589,11 @@ static NSArray<NSString *> *fishNames(void) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {(void)app;return YES;}
 @end
 
-int aquarium_run(const AquaScene *scene,const char *snapshot,bool smoke){
+int aquarium_run(const AquaScene *scene,const char *snapshot,bool smoke,bool ssao){
     @autoreleasepool {
         Renderer *renderer=[[Renderer alloc]initWithScene:scene];
         if(!renderer)return 1;
+        renderer.ssaoEnabled=ssao;
         if(snapshot)return [renderer snapshot:[NSString stringWithUTF8String:snapshot]]?0:1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

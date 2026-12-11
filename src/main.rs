@@ -274,7 +274,8 @@ unsafe extern "C" fn aqua_fish_selection(state: *const State) -> FishSelection {
     unsafe { (*state).selection() }
 }
 unsafe extern "C" {
-    fn aquarium_run(scene: *const Scene, snapshot: *const c_char, smoke: bool) -> c_int;
+    fn aquarium_run(scene: *const Scene, snapshot: *const c_char, smoke: bool, ssao: bool)
+    -> c_int;
 }
 
 fn main() -> ExitCode {
@@ -282,6 +283,7 @@ fn main() -> ExitCode {
     let mut snapshot = None;
     let mut time = 0.;
     let mut smoke = false;
+    let mut ssao = false;
     let mut initial_view = View::Tank;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -313,6 +315,7 @@ fn main() -> ExitCode {
                 };
                 initial_view = View::Fish(kind);
             }
+            Some("--ssao") => ssao = true,
             Some("--smoke-test") => smoke = true,
             Some(s) if s.starts_with("-psn_") => {}
             _ => return usage(),
@@ -369,6 +372,7 @@ fn main() -> ExitCode {
             &scene,
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             smoke,
+            ssao,
         )
     };
     if code == 0 {
@@ -379,7 +383,7 @@ fn main() -> ExitCode {
 }
 fn usage() -> ExitCode {
     eprintln!(
-        "igarape [--snapshot image.png] [--time seconds] [--shrimp-view | --fish-view 1|2|3]"
+        "igarape [--ssao] [--snapshot image.png] [--time seconds] [--shrimp-view | --fish-view 1|2|3]"
     );
     ExitCode::from(2)
 }

@@ -409,7 +409,7 @@ float filteredLeafRibs(float phase) {
 }
 
 template<bool thinPass>
-float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.) {
+float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
     int m=int(in.material+.5);
@@ -682,7 +682,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float diffuse=leaf||fin?.30+.70*abs(ndl):max(ndl,0.);
     float amb=.44+.16*n.y;
     if(leaf)amb=.43+.08*n.y;
-    amb*=ambientOcclusion;
+    amb*=ambientOcclusion*screenVisibility;
     float ca=caustic(p,t)*(.35+.65*beams(p,t));
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
@@ -695,6 +695,107 @@ fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                 depth2d<float> shadow [[texture(0)]],
                                 texture2d_array<float> shells [[texture(4)]]) {
     return habitatColor<false>(in,f,shadow,shellPigment(in,shells));
+}
+
+// Half-resolution SSAO. Positions are reconstructed in camera space (+Z is
+// away from the eye); radius and bias stay in scene units as the camera moves.
+float aoViewZ(float d) { return 1./(1./50.+(1.-d)*(1./.07-1./50.)); }
+float3 aoPosition(int2 pixel,float2 size,float z,constant Frame& f) {
+    float2 ndc=(float2(pixel)+.5)/size*2.-1.;
+    return z*float3(ndc*float2(f.rightAspect.w,-1.)*f.upTan.w,1.);
+}
+float aoHorizon(float3 delta,float3 normal,float radius) {
+    float d2=dot(delta,delta);
+    float angle=(dot(normal,delta)-.006)*rsqrt(max(d2,.000001));
+    return saturate(angle-.045)*(1.-smoothstep(.08*radius,radius,sqrt(d2)));
+}
+kernel void screenOcclusion(depth2d<float,access::read> opaque [[texture(0)]],
+                            depth2d<float,access::read> shell [[texture(1)]],
+                            texture2d<half,access::write> result [[texture(2)]],
+                            constant Frame& f [[buffer(1)]],uint2 id [[thread_position_in_grid]]) {
+    int2 size=int2(opaque.get_width(),opaque.get_height()), p=int2(id);
+    if(any(p>=size)) return;
+    float d=opaque.read(id),z=aoViewZ(d);
+    float visibility=1.;
+    if(d<1.) {
+        float3 center=aoPosition(p,float2(size),z,f);
+        // Pick the neighbour closest in depth on each axis so foreground
+        // silhouettes do not tilt the receiving surface toward the background.
+        int2 px=min(p+int2(1,0),size-1),mx=max(p-int2(1,0),0);
+        int2 py=min(p+int2(0,1),size-1),my=max(p-int2(0,1),0);
+        float3 r=aoPosition(px,float2(size),aoViewZ(opaque.read(uint2(px))),f)-center;
+        float3 l=center-aoPosition(mx,float2(size),aoViewZ(opaque.read(uint2(mx))),f);
+        float3 b=aoPosition(py,float2(size),aoViewZ(opaque.read(uint2(py))),f)-center;
+        float3 t=center-aoPosition(my,float2(size),aoViewZ(opaque.read(uint2(my))),f);
+        float3 dx=p.x>0 && (px.x==p.x || abs(l.z)<abs(r.z)) ? l:r;
+        float3 dy=p.y>0 && (py.y==p.y || abs(t.z)<abs(b.z)) ? t:b;
+        float3 n=cross(dx,dy);
+        n*=rsqrt(max(dot(n,n),1e-20));
+        constexpr float radius=.46;
+        float pixels=radius*float(size.y)/(2.*f.upTan.w*z);
+        constexpr float2 directions[]={{.98,.20},{.55,.83},{-.20,.98},{-.83,.55},
+                                       {-.98,-.20},{-.55,-.83},{.20,-.98},{.83,-.55}};
+        constexpr float rings[]={.065,.19,.44,.83};
+        // Interleave angles and radii within a 4x4 tile. A stationary camera
+        // gets identical samples on every frame, including while paused.
+        uint tile=(id.x&3u)+4u*(id.y&3u);
+        float angle=float((tile*7u)%16u)*(.785398/16.);
+        float2 rotation=float2(cos(angle),sin(angle));
+        float jitter=.75+.5*float((tile*11u)%16u)/15.;
+        float sum=0.;
+        for(uint i=0;i<8;i++) {
+            float2 dir=directions[i]*rotation.x+float2(-directions[i].y,directions[i].x)*rotation.y;
+            float horizon=0.;
+            for(uint j=0;j<4;j++) {
+                int2 q=p+int2(round(dir*(pixels*rings[j]*jitter)));
+                if(any(q<0)||any(q>=size)||all(q==p)) continue;
+                float zd=aoViewZ(opaque.read(uint2(q)));
+                float3 ray=aoPosition(q,float2(size),1.,f);
+                horizon=max(horizon,aoHorizon(ray*zd-center,n,radius));
+                uint2 sq=uint2((float2(q)+.5)/float2(size)*float2(shell.get_width(),shell.get_height()));
+                float zs=aoViewZ(shell.read(sq));
+                if(zs<zd) horizon=max(horizon,.38*aoHorizon(ray*zs-center,n,radius));
+            }
+            sum+=horizon;
+        }
+        visibility=1.-min(.62,1.65*sum/8.);
+    }
+    result.write(half4(half(visibility),half(z),0,1),id);
+}
+
+// Smooth the interleaved samples without borrowing occlusion across a silhouette.
+kernel void filterOcclusion(texture2d<half,access::read> raw [[texture(0)]],
+                            texture2d<half,access::write> result [[texture(1)]],
+                            uint2 id [[thread_position_in_grid]]) {
+    int2 size=int2(raw.get_width(),raw.get_height());
+    if(any(int2(id)>=size)) return;
+    float z=float(raw.read(id).g),total=0.,weight=0.;
+    for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++) {
+        int2 q=clamp(int2(id)+int2(x,y),int2(0),size-1);
+        float2 tap=float2(raw.read(uint2(q)).rg);
+        float w=float((3-abs(x))*(3-abs(y)))*(1.-smoothstep(.015,.055+.01*z,abs(tap.y-z)));
+        total+=tap.x*w;
+        weight+=w;
+    }
+    result.write(half4(half(total/weight),half(z),0,1),id);
+}
+
+fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
+                                         depth2d<float> shadow [[texture(0)]],
+                                         texture2d_array<float> shells [[texture(4)]],
+                                         texture2d<half,access::read> ao [[texture(5)]],
+                                         constant float2& viewport [[buffer(2)]]) {
+    int2 size=int2(ao.get_width(),ao.get_height());
+    float2 q=in.position.xy/viewport*float2(size)-.5,frac=fract(q);
+    float z=aoViewZ(in.position.z), amount=0.;
+    // Bilinear weights fade to neutral across depth discontinuities.
+    for(int y=0;y<=1;y++) for(int x=0;x<=1;x++) {
+        int2 tap=clamp(int2(floor(q))+int2(x,y),int2(0),size-1);
+        float2 sample=float2(ao.read(uint2(tap)).rg);
+        float w=(x?frac.x:1.-frac.x)*(y?frac.y:1.-frac.y);
+        amount+=w*(1.-sample.x)*(1.-smoothstep(.015,.055+.01*z,abs(z-sample.y)));
+    }
+    return habitatColor<false>(in,f,shadow,shellPigment(in,shells),1.-amount);
 }
 
 // The first shell encountered by the camera separates suspended particles
