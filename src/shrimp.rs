@@ -1,5 +1,7 @@
 //! Amano shrimp graze in separate patches of the open sand channel.
 mod gait;
+mod mouth;
+
 pub mod pigment;
 mod refuge;
 use crate::{
@@ -51,6 +53,7 @@ const FEEDING_LEG: u8 = 17;
 const SWIMMERET: u8 = 18;
 const TAIL_FAN: u8 = 19;
 const FOOD_FLAKE: u8 = 21;
+pub(super) const MOUTH_CUTICLE: u8 = 25;
 const VISCERA: u8 = 22;
 pub(super) const EYESTALK: u8 = 23;
 pub(super) const ANTENNAL_SCALE: u8 = 24;
@@ -247,6 +250,12 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         })
         .collect();
     filament(mesh, organ(V(0.37, 0.30, 0.19)), &gut, 0.);
+    mesh.ellipsoid(
+        V(0.254, 0.196, 0.),
+        V(0.023, 0.012, 0.019),
+        skin(mouth::LIP, V(0.42, 0.35, 0.23)),
+        18,
+    );
     for side in [-1., 1.] {
         let point = |x, y, z| V(x, y, z * side);
         let eye = point(EYE.0, EYE.1, EYE.2);
@@ -258,7 +267,7 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         );
         for pair in 0..2 {
             let slot = claw_slot(index, side, pair);
-            // A flake sits between the closed brushes until it reaches the mouth.
+            // One morsel follows the brush, the oral combs and finally the jaws.
             let flake = skin(FOOD_FLAKE, V(0.91, 0.45, 0.15));
             mesh.patch(8, 6, |u, v| {
                 let (s, c) = (TAU * u).sin_cos();
@@ -425,6 +434,7 @@ pub fn build_appendages(mesh: &mut Mesh, first: usize) {
         };
         for side in [-1., 1.] {
             let point = |x, y, z| V(x, y, z * side);
+            mouth::appendages(mesh, (first + index) as i16, index, side);
             for short in [false, true] {
                 let (reach, rise) = if short { (0.43, 0.12) } else { (0.89, 0.25) };
                 let nodes: Vec<_> = (0..=14)
@@ -479,6 +489,9 @@ pub fn build_appendages(mesh: &mut Mesh, first: usize) {
                         vert.jaw_gill[0] = finger;
                         vert
                     });
+                    if finger != 0. {
+                        mouth::claw_brush(mesh, claw, slot, finger);
+                    }
                 }
             }
         }

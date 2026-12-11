@@ -44,6 +44,30 @@ float3 turn(float3 p,float4 a) {
     float x=p.x*c-p.y*s;
     return float3(x*cos(a.x)-p.z*sin(a.x),p.x*s+p.y*c,x*sin(a.x)+p.z*cos(a.x));
 }
+// Working tips around the food basin, from outer maxilliped to mandible.
+// Geometry and food both sample the same stroke in shrimp-local coordinates.
+constant float3 oralRest[5]={
+    float3(.335,.158,.048),float3(.307,.158,.036),float3(.304,.167,.029),
+    float3(.280,.178,.015),float3(.260,.185,.008)
+};
+float clawPhase(Pose animal,int index,float side) {
+    return fract(animal.attitude.z*.16*(1.18+.035*index)+(side<0.?.25:0.));
+}
+float mouthActivity(Pose animal,float food,float grip) {
+    return (.18+.82*food)*(1.-grip)*(1.-animal.attitude.w);
+}
+float3 oralTip(int part,float phase,float side,float activity,float flex) {
+    float beat=fract(2.*phase);
+    float comb=smoothstep(.13,.43,beat)*(1.-smoothstep(.58,.96,beat));
+    float rake=smoothstep(.39,.66,beat)*(1.-smoothstep(.73,.98,beat));
+    float press=smoothstep(.57,.76,beat)*(1.-smoothstep(.83,1.,beat));
+    float3 travel[5]={
+        float3(-.005,.004,-.007)*comb,float3(-.016,.010,-.012)*comb,
+        float3(-.024,.011,-.014)*comb,float3(-.020,.007,-.007)*rake,
+        float3(-.002,.004,-.006)*press
+    };
+    return (oralRest[part]+travel[part]*(activity*flex))*float3(1.,1.,side);
+}
 // Two linked arms on each side. The front pair alternates half a cycle
 // apart. Each cycle has a contact, a loaded lift and an empty return.
 void feedingClaw(Vertex v, Pose animal, constant Frame& f, thread float3& p, thread float3& n) {
@@ -51,23 +75,33 @@ void feedingClaw(Vertex v, Pose animal, constant Frame& f, thread float3& p, thr
     float side=slot%4<2 ? -1. : 1.;
     float4 food=f.feeding[index][0];
     float grip=f.feeding[index][1].x, radius=f.feeding[index][1].y;
-    float phase=fract(animal.attitude.z*.16*(1.18+.035*index) + (side<0.?.5:0.) + .12*pair);
-    float lift=smoothstep(.19,.54,phase)*(1.-smoothstep(.62,.98,phase));
-    float pinch=smoothstep(.08,.19,phase)*(1.-smoothstep(.55,.65,phase));
+    float phase=fract(clawPhase(animal,index,side)+.50*pair);
+    float lift=smoothstep(.19,.50,phase)*(1.-smoothstep(.57,.97,phase));
+    float pinch=smoothstep(.08,.19,phase)*(1.-smoothstep(.52,.59,phase));
     float3 root=float3(.188+.070*pair,.195,side*.039);
     float3 sweep=float3(.31+.05*pair,.014,side*.105);
     float3 touch=mix(sweep,food.xyz+float3(.12*radius,.19*radius,side*.76*radius),food.w);
-    float3 mouth=float3(.298+.012*pair,.202,side*.021);
+    float activity=mouthActivity(animal,food.w,grip);
+    float3 mouth=oralTip(2,phase,side,activity,1.);
     float3 tip=mix(touch,mouth,lift);
-    tip.x+=.034*sin(phase*6.283)*sin(phase*3.14159);
-    tip.z+=side*.035*sin(phase*3.14159)*sin(phase*3.14159);
+    float arc=4.*lift*(1.-lift);
+    tip+=arc*float3(.012,0.,side*.027);
     tip=mix(tip,root+float3(-.05,-.065,side*.05),animal.attitude.w);
     tip=mix(tip,touch,grip);
     float gape=mix(.021,.004,pinch);
     gape=mix(gape,.006,grip);
     if(v.uv.y>4.5) {
-        float flake=food.w*(1.-grip)*pinch*min(.015,radius*.31);
-        p=tip+p*float3(flake,flake*.7,flake);
+        // The claw opens and leaves while the same particle stays in the comb.
+        float3 held=mix(tip,mouth,smoothstep(.50,.57,phase));
+        held=mix(held,oralTip(3,phase,side,activity,1.),smoothstep(.68,.72,phase));
+        held=mix(held,oralTip(4,phase,side,activity,1.),smoothstep(.81,.84,phase));
+        held=mix(held,float3(.254,.196,0.),smoothstep(.85,.92,phase));
+        float swallowed=smoothstep(.90,.95,phase);
+        float flake=food.w*(1.-grip)*(1.-animal.attitude.w)*smoothstep(.08,.19,phase)
+                    *(1.-swallowed)*min(.012,radius*.31);
+        // An irregular shaving from the wafer sits within the brush tips.
+        float chips=.82+.21*noise3(p*2.8+float(slot));
+        p=held+p*float3(.85,.48,.77)*flake*chips;
         return;
     }
     float3 wrist=tip+float3(-.035,.028,side*.016);
@@ -83,7 +117,10 @@ void feedingClaw(Vertex v, Pose animal, constant Frame& f, thread float3& p, thr
     float3 tangent=normalize(nodes[min(4,j+1)]-nodes[max(0,j-1)]);
     float3 across=normalize(cross(tangent,abs(tangent.z)<.9?float3(0,0,1):float3(0,1,0)));
     n=across*p.x+cross(tangent,across)*p.y;
+    float spread=p.z;
     p=nodes[j]+n*v.motion;
+    if(j==4) p+=v.jawGill.y*float3(-.005*v.jawGill.x+.005*spread,-.009,side*.004*spread);
+
 }
 void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
@@ -102,6 +139,12 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
             if(v.material==15.) {
                 p.z+=weight*.105*sin(.33*animal.attitude.z+v.uv.x);
                 p.y+=weight*.041*cos(.27*animal.attitude.z+v.uv.x);
+            } else if(v.material==25.) {
+                int index=int(v.tint.x);
+                float side=v.tint.y;
+                float phase=clawPhase(animal,index,side);
+                float activity=mouthActivity(animal,f.feeding[index][0].w,f.feeding[index][1].x);
+                p+=oralTip(int(v.tint.z),phase,side,activity,v.motion);
             } else if(v.material==17. || v.material==21.) {
                 feedingClaw(v,animal,f,p,n);
             } else if(v.material==18.) {
@@ -439,6 +482,12 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         gloss=.025; shine=9.;
     } else if(m==20) {
         base=mix(float3(.56,.22,.065),float3(.96,.62,.23),noise3(float3(uv*19.,.5)))*in.tint;
+    } else if(m==21) {
+        float crumb=noise3(in.restPosition*4.3+uv.x);
+        base=mix(float3(.55,.245,.082),in.tint,crumb);
+        gloss=.027;
+    } else if(m==26) {
+        base=in.tint; gloss=.045; shine=16.;
     } else if(m==22) {
         float angle=uv.x*6.2831853;
         float lobules=noise3(float3(cos(angle)*2.8,sin(angle)*2.8,uv.y*7.));
@@ -495,6 +544,16 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         shellAlpha+=.12*strand;
         gloss=.064+.085*rim;
         shine=38.;
+    } else if(thinPass && m==25) {
+        float facing=dot(n,view);
+        if(facing<=0.) discard_fragment();
+        float rim=1.-facing;
+        float jaw=step(3.5,in.tint.z);
+        base=mix(float3(.73,.69,.51),float3(.43,.33,.19),.18+.56*jaw+.12*uv.x);
+        float brush=step(1.5,in.tint.z)*(1.-jaw);
+        base=mix(base,float3(.67,.52,.30),.22*brush*uv.x);
+        shellAlpha=.32+.22*rim*rim+.31*jaw+.12*uv.y+.08*brush*uv.x;
+        gloss=.06; shine=28.;
     } else if(m==18) {
         float edge=abs(2.*uv.x-1.);
         float fringe=smoothstep(.46,.95,edge)*smoothstep(.08,.32,in.surfaceDetail);

@@ -114,8 +114,16 @@ impl State {
                 let oblique = 0.54 * heading.cos();
                 let follow = self.follow_heading.get_or_insert(oblique);
                 *follow += (oblique - *follow) * (-(-3. * dt as f32).exp_m1());
+                // Ease the closest part of the zoom toward the ventral food basin.
+                let close = ((0.74 - self.distance) / 0.30).clamp(0., 1.);
+                let close = close * close * (3. - 2. * close);
+                let reach = 0.15 + 0.13 * close;
                 let target = shrimp_track
-                    + V(heading.cos(), -0.22, heading.sin()) * (0.15 * shrimp[0].center[3]);
+                    + V(
+                        reach * heading.cos(),
+                        -0.033 - 0.036 * close,
+                        reach * heading.sin(),
+                    ) * shrimp[0].center[3];
                 (target, self.yaw + *follow, self.distance)
             }
             View::Fish(kind) => {
@@ -203,7 +211,7 @@ unsafe extern "C" fn aqua_camera(state: *mut State, dx: f32, dy: f32, zoom: f32,
     };
     let (min_elevation, max_elevation, near, far) = match s.view {
         View::Tank => (-0.07, 0.32, 5.6, 10.1),
-        View::Shrimp => (0.07, 1.50, 0.74, 4.2),
+        View::Shrimp => (0.07, 1.50, 0.44, 4.2),
         View::Fish(_) => (-0.67, 1.0, 0.68, 4.2),
     };
     s.elevation = (s.elevation + dy * 0.0027).clamp(min_elevation, max_elevation);
@@ -437,7 +445,7 @@ mod tests {
         let translucent_start = mesh.indices.len();
         shrimp::build_appendages(&mut mesh, fish_count);
         shrimp::build_pleopods(&mut mesh, fish_count);
-        // Held morsels occlude the claws. Only the four translucent limb materials
+        // Held morsels occlude the claws. Only translucent limb and mouthpart materials
         // belong to the read-only depth pass.
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let material = mesh.vertices[vertex as usize].material;
@@ -448,7 +456,7 @@ mod tests {
                 (shell_start..translucent_start).contains(&index)
             );
             assert_eq!(
-                (15.0..=18.0).contains(&material),
+                (15.0..=18.0).contains(&material) || material == shrimp::MOUTH_CUTICLE as f32,
                 index >= translucent_start
             );
         }
