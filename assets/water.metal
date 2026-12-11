@@ -359,6 +359,54 @@ float2 limbFlecks(float3 rest,float density) {
     return mix(coverage,mean,unresolved)*smoothstep(0.,.12,density);
 }
 
+float sandGrain(float3 q) {
+    float g=noise3(q);
+    return .80+.30*g+.10*smoothstep(.78,.92,g);
+}
+
+float filteredSandGrain(float3 p) {
+    float3 q=p*123.;
+    float3 dx=dfdx(q),dy=dfdy(q);
+    float footprint=max(length(dx),length(dy));
+    if(footprint<=.20) return sandGrain(q);
+    constexpr float mean=.952; // Mean tint including the rare bright grains.
+    if(footprint>=4.5) return mean;
+    // Integrate four quadrants over the projected pixel, which stretches
+    // along the bed at grazing angles. Broad patches are shaded separately.
+    float offset=.25*smoothstep(.20,.55,footprint);
+    float3 a=(dx+dy)*offset,b=(dx-dy)*offset;
+    float grain=.25*(sandGrain(q+a)+sandGrain(q-a)+sandGrain(q+b)+sandGrain(q-b));
+    return mix(grain,mean,smoothstep(1.5,4.5,footprint));
+}
+
+// Average the narrow exponential midrib over one pixel across the leaf.
+float filteredMidrib(float u) {
+    float halfWidth=max(.5*fwidth(u),.0001);
+    float2 edges=u+float2(-halfWidth,halfWidth);
+    float2 integral=sign(edges)*(1.-exp(-28.*abs(edges)));
+    return (integral.y-integral.x)/(56.*halfWidth);
+}
+
+// The original raised cosine has seven harmonics. Its sharp crest softens
+// first; the broad rib remains until even its spacing falls below a pixel.
+float filteredLeafRibs(float phase) {
+    float cyclesPerPixel=fwidth(phase)*.15915494;
+    float c=cos(phase);
+    if(cyclesPerPixel<.03) return pow(.5+.5*c,7.);
+    constexpr float mean=3432./16384.;
+    if(cyclesPerPixel>=.5) return mean;
+    constexpr float weights[7]={6006.,4004.,2002.,728.,182.,28.,2.};
+    float sum=mean, previous=1., current=c;
+    for(int k=0;k<7;k++) {
+        float resolved=1.-smoothstep(.22,.50,cyclesPerPixel*float(k+1));
+        sum+=(weights[k]/16384.)*current*resolved;
+        float next=2.*c*current-previous;
+        previous=current;
+        current=next;
+    }
+    return max(0.,sum);
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -373,10 +421,9 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     
     if(m==0 || m==10) {
         float patch=fbm(p*1.64);
-        float g=noise3(p*123.);
         base=m==0?mix(float3(.45,.405,.296),float3(.81,.754,.59),patch):
                    mix(float3(.27,.267,.201),float3(.67,.608,.458),patch);
-        base*=.80+.30*g+.10*smoothstep(.78,.92,g);
+        base*=filteredSandGrain(p);
         base*=in.tint;
         float banks=min(length(p.xz-float2(-3.4,.1)),length(p.xz-float2(3.8,.16)));
         ambientOcclusion=mix(.59,1.,smoothstep(.63,2.8,banks));
@@ -404,8 +451,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         gloss=.055;
     } else if(leaf) {
         float u=uv.x*2.-1.,v=uv.y;
-        float mid=exp(-abs(u)*28.);
-        float rib=pow(.5+.5*cos((v-.26*abs(u))*75.),7.)*exp(-abs(u)*.7);
+        float mid=filteredMidrib(u);
+        float rib=filteredLeafRibs((v-.26*abs(u))*75.)*exp(-abs(u)*.7);
         float age=noise3(p*9.);
         base=m==4?mix(float3(.064,.202,.109),float3(.34,.50,.193),v*.42+age*.43):
                   mix(float3(.087,.242,.134),float3(.49,.63,.255),v*.68+age*.23);
