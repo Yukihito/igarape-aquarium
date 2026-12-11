@@ -283,7 +283,7 @@ fn main() -> ExitCode {
     let mut snapshot = None;
     let mut time = 0.;
     let mut smoke = false;
-    let mut ssao = false;
+    let mut ssao = true;
     let mut initial_view = View::Tank;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -316,6 +316,7 @@ fn main() -> ExitCode {
                 initial_view = View::Fish(kind);
             }
             Some("--ssao") => ssao = true,
+            Some("--no-ssao") => ssao = false,
             Some("--smoke-test") => smoke = true,
             Some(s) if s.starts_with("-psn_") => {}
             _ => return usage(),
@@ -383,7 +384,7 @@ fn main() -> ExitCode {
 }
 fn usage() -> ExitCode {
     eprintln!(
-        "igarape [--ssao] [--snapshot image.png] [--time seconds] [--shrimp-view | --fish-view 1|2|3]"
+        "igarape [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--shrimp-view | --fish-view 1|2|3]"
     );
     ExitCode::from(2)
 }
