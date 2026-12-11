@@ -282,15 +282,29 @@ float beams(float3 p,float t) {
 float3 waterTint(float h) {
     return mix(float3(.025,.107,.10),float3(.27,.435,.365),smoothstep(-.8,6.3,h));
 }
-float3 haze(float3 rgb,float3 p,constant Frame& f) {
-    float dist=length(p-f.eyeTime.xyz);
-    float fog=1.-exp(-max(dist-3.,0.)*.049);
-    float3 water=waterTint(p.y)+float3(.12,.13,.075)*beams(p,f.eyeTime.w);
-    float3 delta=p-f.eyeTime.xyz;
-    // Sample a vertically extruded light field along the sightline through the water.
-    float shafts=beams(f.eyeTime.xyz+.39*delta,f.eyeTime.w)*.42+
-                 beams(f.eyeTime.xyz+.73*delta,f.eyeTime.w)*.58;
-    return mix(rgb,water,fog)+float3(.12,.14,.095)*shafts*fog;
+constant float waterSurfaceY=5.14;
+float3 throughWater(float3 rgb,float3 point,constant Frame& f) {
+    // Clip the eye-to-surface segment to the sand bed's footprint and the
+    // waterline. The overview camera can be outside the front of the tank.
+    float3 eye=f.eyeTime.xyz, ray=point-eye;
+    float3 invRay=1./copysign(max(abs(ray),float3(1e-6)),ray);
+    float3 a=(float3(-11.,-1.5,-9.)-eye)*invRay;
+    float3 b=(float3(11.,waterSurfaceY,6.)-eye)*invRay;
+    float3 entry=min(a,b), exit=max(a,b);
+    float nearT=max(0.,max(entry.x,max(entry.y,entry.z)));
+    float farT=min(1.,min(exit.x,min(exit.y,exit.z)));
+    float distance=length(ray)*max(0.,farT-nearT);
+    if(distance<=0.) return rgb;
+
+    // Coefficients per scene unit, tuned for a clear planted tank.
+    float3 transmitted=exp(-distance*float3(.080,.070,.064));
+    float scatter=1.-exp(-distance*.065);
+    float3 mid=eye+ray*mix(nearT,farT,.5);
+    float shafts=.5*(beams(eye+ray*mix(nearT,farT,.25),f.eyeTime.w)
+                    +beams(eye+ray*mix(nearT,farT,.75),f.eyeTime.w));
+    float3 veilingLight=mix(float3(.17,.235,.20),waterTint(mid.y),.45)
+                      +float3(.14,.15,.105)*shafts;
+    return rgb*transmitted+veilingLight*scatter;
 }
 float2 shellPigment(Surface in, texture2d_array<float> shells) {
     constexpr sampler tissue(coord::normalized,s_address::clamp_to_edge,t_address::repeat,
@@ -626,7 +640,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
     float alpha=fin?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
-    return float4(haze(rgb,p,f),alpha);
+    return float4(throughWater(rgb,p,f),alpha);
 }
 
 fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
@@ -735,9 +749,10 @@ fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]])
     float3 bg=waterTint(p.y)+sun*float3(.19,.207,.135)*smoothstep(-2.,6.,p.y);
     float farBank=fbm(float3(p.x*.54,p.y*.6,p.z*.42));
     bg*=.68+.32*smoothstep(.33,.78,farBank+.052*p.y);
+    bg=throughWater(bg,p,f);
     // At a grazing angle the underside of the surface reflects the deeper water.
     if(dir.y>.045){
-        float hit=(5.14-f.eyeTime.y)/dir.y;
+        float hit=(waterSurfaceY-f.eyeTime.y)/dir.y;
         if(hit>0. && hit<23.){
             float2 q=(f.eyeTime.xyz+hit*dir).xz;
             float wave=sin(q.y*7.2+2.9*sin(q.x*1.2)+f.eyeTime.w*.85)
@@ -745,25 +760,26 @@ fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]])
             float ripple=pow(saturate(1.-abs(wave)),3.);
             float3 surface=mix(float3(.125,.26,.218),float3(.53,.63,.46),
                                .32+.32*noise3(float3(q*.72,f.eyeTime.w*.08))+.34*ripple);
-            bg=mix(bg,surface,.53*(1.-smoothstep(11.,23.,hit)));
+            bg=mix(bg,throughWater(surface,f.eyeTime.xyz+hit*dir,f),.53*(1.-smoothstep(11.,23.,hit)));
         }
     }
     return float4(bg,1.);
 }
 
-struct Mote {float4 position [[position]]; float2 uv;float opacity;};
+struct Mote {float4 position [[position]]; float2 uv;float opacity;float3 tint;};
 vertex Mote particleVertex(uint i [[vertex_id]], uint instance [[instance_id]],constant Frame& f [[buffer(1)]]) {
     const float2 corners[6]={float2(-1,-1),float2(1,-1),float2(-1,1),float2(1,-1),float2(1,1),float2(-1,1)};
     float s=float(instance)+1., t=f.eyeTime.w;
     float3 p=float3(hash3(float3(s,1,1))*15.-7.5, .2+hash3(float3(s,2,1))*5., hash3(float3(s,3,1))*9.-5.);
     p+=float3(.15*sin(t*.22+s),.13*sin(t*.21+s*2.),.2*cos(t*.16+s));
     float r=.004+.007*hash3(float3(s,4,1));
+    float3 tint=throughWater(float3(.76,.83,.67),p,f);
     float2 uv=corners[i];p+=r*(f.rightAspect.xyz*uv.x+f.upTan.xyz*uv.y);
-    return {cameraClip(p,f),uv,.13+.18*hash3(float3(s,5,1))};
+    return {cameraClip(p,f),uv,.13+.18*hash3(float3(s,5,1)),tint};
 }
 fragment float4 particleFragment(Mote in [[stage_in]],depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& foreground [[buffer(0)]]) {
     if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float a=saturate(1.-dot(in.uv,in.uv));
-    return float4(.76,.83,.67,a*in.opacity);
+    return float4(in.tint,a*in.opacity);
 }
