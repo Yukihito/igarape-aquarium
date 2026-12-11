@@ -477,9 +477,9 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     } else if(m==9) {
         base=in.tint; gloss=.018;
     } else if(m==14) {
-        // A diffuse compound eye with a broad, light-dependent reflection.
+        // A small reflection of the tank light on the dark corneal surface.
         base=in.tint;
-        gloss=.025; shine=9.;
+        gloss=.54*smoothstep(0.,.25,dot(n,l)); shine=86.;
     } else if(m==20) {
         base=mix(float3(.56,.22,.065),float3(.96,.62,.23),noise3(float3(uv*19.,.5)))*in.tint;
     } else if(m==21) {

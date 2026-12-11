@@ -262,7 +262,7 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         mesh.ellipsoid(
             eye,
             V(0.018, 0.018, 0.019),
-            skin(COMPOUND_EYE, V(0.104, 0.086, 0.065)),
+            skin(COMPOUND_EYE, V(0.112, 0.087, 0.064)),
             24,
         );
         for pair in 0..2 {
