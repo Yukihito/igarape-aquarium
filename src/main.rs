@@ -21,6 +21,7 @@ struct Frame {
     light: [f32; 4],
     light_right: [f32; 4],
     light_up: [f32; 4],
+    focus: [f32; 4],
     legs: shrimp::LegRig,
 }
 fn vec4(v: V, w: f32) -> [f32; 4] {
@@ -105,8 +106,8 @@ impl State {
         self.shoal.update(self.time, fish);
         let (shrimp, grains) = shrimp.split_at_mut(shrimp::COUNT);
         let (legs, shrimp_track) = self.shoal.sample_floor(self.time, shrimp, grains);
-        let (look, yaw, distance) = match self.view {
-            View::Tank => (V(0., 1.80, -0.18), self.yaw, self.distance),
+        let (look, yaw, distance, focus_margin) = match self.view {
+            View::Tank => (V(0., 1.80, -0.18), self.yaw, self.distance, 0.),
             View::Shrimp => {
                 let heading = shrimp[0].attitude[0];
                 // Watch from the open sand in front of the plants, including when
@@ -124,7 +125,12 @@ impl State {
                         -0.033 - 0.036 * close,
                         reach * heading.sin(),
                     ) * shrimp[0].center[3];
-                (target, self.yaw + *follow, self.distance)
+                (
+                    target,
+                    self.yaw + *follow,
+                    self.distance,
+                    0.32 * shrimp[0].center[3],
+                )
             }
             View::Fish(kind) => {
                 let id = self.shoal.group(kind).start + self.individuals[kind as usize];
@@ -142,7 +148,12 @@ impl State {
                 let follow = self.follow_heading.get_or_insert(heading);
                 let delta = heading - *follow;
                 *follow += delta.sin().atan2(delta.cos()) * (-(-4. * dt as f32).exp_m1());
-                (cheek, self.yaw - *follow, self.distance * scale)
+                (
+                    cheek,
+                    self.yaw - *follow,
+                    self.distance * scale,
+                    0.40 * scale,
+                )
             }
         };
         let (s, c) = yaw.sin_cos();
@@ -153,7 +164,12 @@ impl State {
         let up = back.cross(right);
         let light = V(-0.42, 0.89, 0.29).unit();
         let lr = V::UP.cross(light).unit();
+        // The focus band follows the same individual as the camera. Its far
+        // edge includes the fish's gill cover or the shrimp's feeding brushes.
+        let zoom = ((2.7 - self.distance) / 2.0).clamp(0., 1.);
+        let aperture = 0.007 * zoom * zoom * (3. - 2. * zoom);
         Frame {
+            focus: [distance + focus_margin, aperture, 0., 0.],
             legs,
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
@@ -388,6 +404,7 @@ mod tests {
             follow_heading: None,
         };
         state.reset();
+        assert_eq!(state.frame(0., 1.6).focus[1], 0.);
         for kind in [Species::Cardinal, Species::Rummy, Species::Angel] {
             state.focus_fish(kind);
             let group = state.shoal.group(kind);
@@ -411,6 +428,7 @@ mod tests {
                         + V::UP * (0.025 * scale);
                     let [ex, ey, ez, _] = f.eye_time;
                     let [fx, fy, fz, _] = f.forward;
+                    assert!(f.focus[0] > state.distance * scale && f.focus[1] > 0.);
                     assert!(
                         (V(ex, ey, ez) + V(fx, fy, fz) * (state.distance * scale) - cheek).len()
                             < 1e-4
@@ -422,6 +440,10 @@ mod tests {
             state.step_fish(true);
         }
         state.focus_shrimp();
+        let default_focus = state.frame(0., 1.6).focus;
+        state.distance = 0.44;
+        let close_focus = state.frame(0., 1.6).focus;
+        assert!(close_focus[0] < default_focus[0] && close_focus[1] > default_focus[1]);
         assert_eq!(state.selection().count, 0);
         state.focus_fish(Species::Cardinal);
         assert_eq!(state.selection().number, 2);
@@ -432,7 +454,7 @@ mod tests {
     fn generated_scene_matches_metal_layout_and_bounds() {
         assert_eq!(size_of::<Vertex>(), 64);
         assert_eq!(size_of::<Pose>(), 48);
-        assert_eq!(size_of::<Frame>(), 112 + 24 * 4 * 16 + 4 * 2 * 16);
+        assert_eq!(size_of::<Frame>(), 128 + 24 * 4 * 16 + 4 * 2 * 16);
         assert!(size_of::<Frame>() <= 4096);
         let mut mesh = Mesh::default();
         habitat::build(&mut mesh);

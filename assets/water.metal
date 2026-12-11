@@ -12,6 +12,7 @@ struct Vertex {
 struct Frame {
     float4 eyeTime, rightAspect, upTan, forward;
     float4 light, lightRight, lightUp;
+    float4 focus; // far edge of the sharp band, maximum blur radius / image height
     float4 legs[24][4];
     float4 feeding[4][2];
 };
@@ -789,6 +790,44 @@ vertex Sky skyVertex(uint i [[vertex_id]]) {
 fragment float4 copyScene(Sky in [[stage_in]], texture2d<float> scene [[texture(2)]]) {
     return scene.read(uint2(in.position.xy));
 }
+// Background-only circle of confusion. Projected depth is affine in 1/z.
+fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(1)]],
+                                texture2d<float> color [[texture(2)]],
+                                depth2d<float> depth [[texture(3)]]) {
+    uint2 pixel=uint2(in.position.xy);
+    float4 center=color.read(pixel);
+    constexpr float nearClip=.07,farClip=50.;
+    constexpr float invSpan=1./nearClip-1./farClip;
+    float inverseZ=1./farClip+(1.-depth.read(pixel))*invSpan;
+    float defocus=saturate(1.-f.focus.x*inverseZ);
+    float radius=defocus*f.focus.y*color.get_height();
+    if(radius<.35) return center;
+
+    // Reject samples crossing a nearer silhouette, including the four texels
+    // contributing to each bilinear tap. This keeps the sharp animal out of
+    // the blurred sand immediately beside its outline.
+    float inverseLimit=(1.-.60*defocus)/f.focus.x;
+    float depthLimit=1.-(inverseLimit-1./farClip)/invSpan;
+    constexpr sampler gate(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    constexpr sampler linearColor(coord::normalized,address::clamp_to_edge,filter::linear);
+    constexpr float2 disk[]={
+        { .35, .10},{-.10, .35},{-.35,-.10},{ .10,-.35},
+        { .59, .35},{-.35, .59},{-.59,-.35},{ .35,-.59},
+        { .94, .08},{-.08, .94},{-.94,-.08},{ .08,-.94},
+        { .59, .73},{-.73, .59},{-.59,-.73},{ .73,-.59}
+    };
+    float2 size=float2(color.get_width(),color.get_height());
+    float3 sum=center.rgb; float total=1.;
+    for(uint i=0;i<16;i++) {
+        float2 uv=(in.position.xy+disk[i]*radius)/size;
+        float weight=i<8 ? 1. : .55;
+        if(depth.sample_compare(gate,uv,depthLimit)<.999) continue;
+        sum+=color.sample(linearColor,uv).rgb*weight;
+        total+=weight;
+    }
+    return float4(sum/total,center.a);
+}
+
 fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
     float3 p=f.eyeTime.xyz+dir*17.;

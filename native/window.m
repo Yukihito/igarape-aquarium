@@ -23,7 +23,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLBuffer> _vertices, _indices;
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
-    id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene;
+    id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
+    id<MTLTexture> _focusColor, _focusDepth;
     id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
 - (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend {
@@ -93,6 +94,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _buriedShell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"buriedShellFragment" blend:SourceOver];
     _shell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"shellFragment" blend:Replace];
     _copyScene=[self pipeline:lib vertex:@"skyVertex" fragment:@"copyScene" blend:Replace];
+    _focusBackground=[self pipeline:lib vertex:@"skyVertex" fragment:@"focusBackground" blend:Replace];
     _motes=[self pipeline:lib vertex:@"particleVertex" fragment:@"particleFragment" blend:SourceOver];
     _vertices=[_device newBufferWithBytes:scene->vertices length:scene->vertexBytes options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:scene->indices length:sizeof(uint32_t)*scene->indexCount options:MTLResourceStorageModeShared];
@@ -109,7 +111,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     sd.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
     _pigment=[self pigmentMap:scene];
     _shadow=[_device newTextureWithDescriptor:sd];
-    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
+    if(!_queue||!_world||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
     return self;
@@ -128,6 +130,13 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setVertexBuffer:_vertices offset:0 atIndex:0];
     [enc setVertexBytes:frame length:sizeof(*frame) atIndex:1];
     [enc setVertexBytes:poses length:_scene->poseBytes atIndex:2];
+}
+- (void)bindSurfaces:(id<MTLRenderCommandEncoder>)enc frame:(const AquaFrame *)frame poses:(const void *)poses {
+    [self bindMesh:enc frame:frame poses:poses];
+    [enc setFragmentBytes:frame length:sizeof(*frame) atIndex:1];
+    [enc setFragmentTexture:_shadow atIndex:0];
+    [enc setFragmentTexture:_shellDepth atIndex:1];
+    [enc setFragmentTexture:_pigment atIndex:4];
 }
 - (void)draw:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)first to:(NSUInteger)end {
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:end-first indexType:MTLIndexTypeUInt32
@@ -182,19 +191,52 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         pass.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMin;
         pass.depthAttachment.storeAction=MTLStoreActionStoreAndMultisampleResolve;
     }
-    enc=[cmd renderCommandEncoderWithDescriptor:pass];
+    BOOL focus=frame.focus[1]>0.;
+    MTLRenderPassDescriptor *opaquePass=pass;
+    if(focus) {
+        if(_focusColor.width!=width || _focusColor.height!=height || !_focusDepth) {
+            _focusColor=[self target:colorFormat width:width height:height samples:1 readback:NO];
+            _focusDepth=[self target:depthFormat width:width height:height samples:1 readback:NO];
+            if(!_focusColor||!_focusDepth)return nil;
+        }
+        // Resolve opaque color and depth before composing transparent feelers.
+        opaquePass=[pass copy];
+        if(_samples>1) {
+            opaquePass.colorAttachments[0].resolveTexture=_focusColor;
+            opaquePass.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
+            opaquePass.depthAttachment.resolveTexture=_focusDepth;
+        } else {
+            opaquePass.colorAttachments[0].texture=_focusColor;
+        }
+    }
+    enc=[cmd renderCommandEncoderWithDescriptor:opaquePass];
     enc.label=@"Habitat and tissue behind the cuticle";
-    [self bindMesh:enc frame:&frame poses:poses];
-    [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
-    [enc setFragmentTexture:_shadow atIndex:0];
-    [enc setFragmentTexture:_shellDepth atIndex:1];
-    [enc setFragmentTexture:_pigment atIndex:4];
+    [self bindSurfaces:enc frame:&frame poses:poses];
     [enc setRenderPipelineState:_sky];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc setRenderPipelineState:_world];
     [enc setDepthStencilState:_depthWrite];
     [self draw:enc from:0 to:_scene->shellStart];
+    if(focus) {
+        [enc endEncoding];
+        if(_samples==1) {
+            id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
+            [blit copyFromTexture:_sceneDepth toTexture:_focusDepth];
+            [blit endEncoding];
+        }
+        pass.colorAttachments[0].loadAction=MTLLoadActionDontCare;
+        pass.depthAttachment.loadAction=MTLLoadActionLoad;
+        enc=[cmd renderCommandEncoderWithDescriptor:pass];
+        enc.label=@"Close-up focus and translucent detail";
+        [self bindSurfaces:enc frame:&frame poses:poses];
+        [enc setRenderPipelineState:_focusBackground];
+        [enc setDepthStencilState:_depthAlways];
+        [enc setFragmentTexture:_focusColor atIndex:2];
+        [enc setFragmentTexture:_focusDepth atIndex:3];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc setDepthStencilState:_depthWrite];
+    }
     [enc setRenderPipelineState:_buriedShell];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
     [self drawThinLayers:enc foreground:0];
@@ -214,11 +256,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     finish.depthAttachment.storeAction=MTLStoreActionDontCare;
     enc=[cmd renderCommandEncoderWithDescriptor:finish];
     enc.label=@"Diffuse shell transmission and foreground";
-    [self bindMesh:enc frame:&frame poses:poses];
-    [enc setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
-    [enc setFragmentTexture:_shadow atIndex:0];
-    [enc setFragmentTexture:_shellDepth atIndex:1];
-    [enc setFragmentTexture:_pigment atIndex:4];
+    [self bindSurfaces:enc frame:&frame poses:poses];
     [enc setFragmentTexture:_backdrop atIndex:2];
     [enc setFragmentTexture:_opaqueDepth atIndex:3];
     if(_samples==1) {
