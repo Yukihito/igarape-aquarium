@@ -188,11 +188,18 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
             float a=animal.attitude.z, tail=saturate((.28-p.x)/1.05);
             float wave=a+4.1*p.x;
             float k=.155*animal.attitude.w;
-            p.z+=k*tail*tail*sin(wave);
-            float dz=k*(4.1*tail*tail*cos(wave)-1.905*tail*sin(wave));
+            // The head leads into the turn. The tail follows the curved
+            // path even as the travelling wave subsides between kicks.
+            float bend=.058*animal.breathing.z;
+            float offset=k*sin(wave)+bend;
+            p.z+=tail*tail*offset;
+            float dz=4.1*k*tail*tail*cos(wave)-1.905*tail*offset;
             n.x-=dz*n.z;
             if(v.material==8. && v.tint.y>1.5) {
-                p.z+=sign(p.z)*v.uv.y*.065*sin(a*1.47);
+                // Spread the pectorals to brake, folding them back on release.
+                float brake=animal.breathing.w;
+                p.z+=sign(p.z)*v.uv.y*mix(.065*sin(a*1.47),.11,brake);
+                p.x+=v.uv.y*.08*brake;
             }
         }
         p=turn(p*animal.center.w,animal.attitude)+animal.center.xyz;

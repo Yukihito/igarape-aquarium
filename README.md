@@ -55,6 +55,8 @@
 
 テトラはエンゼルフィッシュとの距離と進行方向からすれ違う位置を見越し、手前や上方の空いた水域にも回り込みます。群れの中で進路が重なると、小さい魚どうしも近づく速度を緩めます。
 
+尾を打って加速したあとは、尾の振りを小さくして惰性で進みます。曲がるときは頭に続いて尾が弧を描き、急に減速するときは胸びれが開きます。`2` で追えるラミーノーズでは、[加速と滑走を繰り返す泳ぎの研究](https://pubmed.ncbi.nlm.nih.gov/33164910/)を参考に、ひと蹴りと次のひと蹴りの間を長めに取りました。振幅や魚種間の差はこの水槽での見え方に合わせた設定です。
+
 ネオンテトラで報告された群れの大きさと群泳時間の関係や、周囲の条件による位置選択の変化を参考にしました。探索欲、疲れ、孤立感は、この水槽で行動の違いを表現するためのモデル変数です。[群れの大きさと群泳時間の研究](https://doi.org/10.1016/j.applanim.2010.04.008)・[群れ内での位置選択の研究](https://doi.org/10.1016/j.biosystemseng.2021.01.021)
 
 エンゼルフィッシュは、`3` と左右の矢印キーで3匹を見比べられます。1匹目は水草に寄り道し、葉に顔を向けます。2匹目は流木のそばで胸びれを動かしながら長めに留まります。3匹目は水槽を広く横切り、短い観察を挟んでまた泳ぎ出します。同じ個体でも、そのとき近くにある枝や水草、ほかのエンゼルフィッシュがいる場所によって寄り道先は変わります。
@@ -95,7 +97,7 @@ target/release/igarape --replay target/meal.scene
 ### 同じ瞬間を撮影する
 
 ```sh
-target/release/igarape --replay scenes/tetra.scene --time 6.375 \
+target/release/igarape --replay scenes/tetra.scene --time 6.25 \
   --snapshot target/bite.png --trace target/bite.csv
 ```
 
@@ -103,7 +105,8 @@ target/release/igarape --replay scenes/tetra.scene --time 6.375 \
 
 | シーン | 観察する場面 | 撮影時刻（秒） |
 | --- | --- | --- |
-| [tetra.scene](scenes/tetra.scene) | 給餌直後からカージナル5匹目を追跡 | 6.33、6.375、6.5 |
+| [tetra.scene](scenes/tetra.scene) | カージナル1匹目が餌を取る瞬間 | 6.20、6.25、6.375 |
+| [rummy.scene](scenes/rummy.scene) | ラミーノーズ12匹目の加速、滑走、方向転換 | 40.5、41.125、41.75 |
 | [shrimp.scene](scenes/shrimp.scene) | 手前のエビに沈下餌を与えて接写 | 2、5、16 |
 | [angel.scene](scenes/angel.scene) | エンゼル1匹目が葉の前に留まり、泳ぎ出す | 22.125、30、39.625 |
 | [angel2.scene](scenes/angel2.scene) | エンゼル2匹目がゆっくり降りて葉に顔を向ける | 67.375、75、82.625 |
@@ -128,9 +131,9 @@ open target/after/comparison.html
 
 ```text
 0 F
-0 fish 1 5
-0 camera 74 0 -32
-6.375 mark
+0 fish 1 1
+0 camera 74 0 -20
+6.25 mark
 ```
 
 - `F`、`G`、`E`、`R`、`O` は通常操作と同じです。`ssao on` / `ssao off` は状態を直接指定します。

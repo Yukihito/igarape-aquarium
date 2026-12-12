@@ -72,6 +72,13 @@ fn tank_bounds(p: V, diving: bool) -> V {
     )
 }
 
+#[derive(Clone, Copy, Default)]
+struct Stroke {
+    yaw_rate: f32,
+    amplitude: f32,
+    brake: f32,
+}
+
 struct Agent {
     meal: Option<usize>,
     chew: f32,
@@ -90,6 +97,9 @@ struct Agent {
     isolation: f32,
     bout_left: f32,
     thrust: f32,
+    pushing: bool,
+    stroke: Stroke,
+    previous_stroke: Stroke,
 }
 
 impl Agent {
@@ -197,33 +207,76 @@ impl Agent {
         self.yielding = self.yielding.lerp(steering, response);
     }
 
-    fn swim(&mut self, desired: V, pace: f32, repulsion: V) {
-        let b = &mut self.body;
-        let direction = desired + repulsion + self.yielding;
-        let turn = if direction.len() > 0.035 {
-            shortest(direction.2.atan2(direction.0) - b.yaw)
+    fn swim(&mut self, kind: Species, desired: V, pace: f32, repulsion: V) {
+        self.previous_stroke = self.stroke;
+        // If a shoalmate blocks the lane, brake and steer around it. A
+        // backwards separation force alone shouldn't request a U-turn.
+        let forward = self.body.forward();
+        let blocked = (-repulsion.dot(forward)).max(0.);
+        let direction = desired + repulsion + forward * (0.85 * blocked) + self.yielding;
+        let horizontal = direction.0.hypot(direction.2);
+        let pressure = self.yielding.len();
+        let urgent = if self.meal.is_some() || self.retreat > 0. {
+            1.
         } else {
-            0.
+            (pressure * 0.6 + repulsion.len() * 0.35).min(1.)
         };
-        let turn_rate =
-            if self.meal.is_none() && self.mode == Activity::Hover && self.yielding.len() < 0.20 {
-                0.62
-            } else {
-                2.05
-            };
-        b.yaw += turn.clamp(-turn_rate * DT, turn_rate * DT);
+        let b = &mut self.body;
+        // Opposing neighbours or a nearly vertical goal give a poor bearing.
+        // Let the fish finish its arc instead of snapping to a new heading.
+        let turn = shortest(direction.2.atan2(direction.0) - b.yaw) * (horizontal / 0.42).min(1.);
+        let hovering = self.meal.is_none() && self.mode == Activity::Hover && pressure < 0.20;
+        // A firm tail stroke can redirect the body; a gliding fish holds
+        // its course more readily unless a close pass demands a turn.
+        let agility = 1.04 + 0.74 * urgent + 1.05 * self.stroke.amplitude;
+        let target_rate = turn * agility / turn.hypot(0.94);
+        let limit = if hovering { 0.62 } else { 2.05 };
+        let change =
+            (target_rate.clamp(-limit, limit) - self.stroke.yaw_rate) * (0.38 + 0.18 * urgent);
+        self.stroke.yaw_rate += change.clamp(-7.5 * DT, 7.5 * DT);
+        b.yaw += self.stroke.yaw_rate * DT;
         let tilt = if self.meal.is_some() { 1.16 } else { 0.52 };
-        let pitch = direction
-            .1
-            .atan2(direction.0.hypot(direction.2))
-            .clamp(-tilt, tilt);
+        let pitch = direction.1.atan2(horizontal).clamp(-tilt, tilt);
         b.pitch += (pitch - b.pitch).clamp(-0.84 * DT, 0.84 * DT);
-        let pace = pace.max((self.yielding.len() * 0.37).min(0.94));
+        let pace = pace.max((pressure * 0.37).min(0.94));
         let speed = (pace * self.thrust + 0.25 * repulsion.len()).min(1.45)
+            * (1. - 0.52 * blocked.min(1.))
             * (1. - 0.65 * (turn.abs() / 2.).min(1.));
-        b.speed += (speed - b.speed).clamp(-1.35 * DT, 0.98 * DT);
+        self.propulsion(kind, speed);
+        let b = &mut self.body;
         b.p = tank_bounds(b.p + b.forward() * (DT * b.speed), self.diving);
-        b.beat += DT * (2.4 + 8.8 * b.speed);
+    }
+
+    fn propulsion(&mut self, kind: Species, speed: f32) {
+        let b = &mut self.body;
+        // Hysteresis lets a fish coast past its cruising speed before the
+        // next kick. Rummies leave a longer gap between stronger kicks.
+        let rummy = kind == Species::Rummy;
+        let margin = if rummy { 0.23 } else { 0.13 };
+        let peak = (speed * (1. + margin)).min(1.45);
+        if b.speed >= peak || speed < 0.045 {
+            self.pushing = false;
+        } else if b.speed < speed * (1. - margin) {
+            self.pushing = true;
+        }
+        let drag = b.speed * 0.72;
+        let brake = ((b.speed - peak) * 4.).clamp(0., 1.);
+        let delta_speed = if self.pushing {
+            (peak - b.speed).min(DT * if rummy { 1.16 } else { 0.88 })
+        } else {
+            -(drag + 1.10 * brake).min(1.35) * DT
+        };
+        b.speed = (b.speed + delta_speed).max(0.);
+        let effort = if self.pushing {
+            (0.40 + 0.65 * speed + 0.32 * delta_speed / DT).min(1.22) * (speed / 0.24).min(1.)
+        } else if rummy {
+            0.065
+        } else {
+            0.14
+        };
+        self.stroke.brake += (brake - self.stroke.brake) * 0.6;
+        self.stroke.amplitude += (effort - self.stroke.amplitude) * 0.71;
+        b.beat += DT * (2.4 + 14. * self.stroke.amplitude);
     }
 }
 
@@ -280,6 +333,9 @@ impl Group {
                 isolation: 0.,
                 bout_left: 0.,
                 thrust: 1.,
+                pushing: false,
+                stroke: Stroke::default(),
+                previous_stroke: Stroke::default(),
             });
         }
         let previous = agents.iter().map(|a| a.body).collect();
@@ -433,7 +489,7 @@ impl Group {
             if meal.is_some() {
                 wall.1 = 0.;
             }
-            a.swim(desired + wall, pace, avoid);
+            a.swim(self.kind, desired + wall, pace, avoid);
         }
     }
 }
@@ -609,9 +665,14 @@ impl Tetras {
     pub(super) fn sample(&self, time: f64, blend: f32, shoal: &super::Shoal, out: &mut [Pose]) {
         for g in &self.groups {
             for (i, (from, a)) in shoal.group(g.kind).zip(g.previous.iter().zip(&g.agents)) {
-                out[i] = from.pose(a.body, blend, &shoal.fish[i], time, |speed| {
-                    (0.14 + speed * 1.08).min(1.2)
+                let prev = a.previous_stroke;
+                let now = a.stroke;
+                let mix = |x: f32, y: f32| x + (y - x) * blend;
+                out[i] = from.pose(a.body, blend, &shoal.fish[i], time, |_| {
+                    mix(prev.amplitude, now.amplitude)
                 });
+                out[i].breathing[2] = mix(prev.yaw_rate, now.yaw_rate);
+                out[i].breathing[3] = mix(prev.brake, now.brake);
             }
         }
     }
@@ -621,6 +682,64 @@ impl Tetras {
 mod tests {
     use super::*;
     use crate::{aquarium::Aquarium, fish::Shoal, mesh::Mesh};
+
+    #[test]
+    fn a_kick_is_followed_by_a_quiet_glide_and_fins_open_when_braking() {
+        let longest_glide = |kind| {
+            let fish = Fish::tetra(kind, &mut Rng::new(17));
+            let mut group = Group::new(kind, &[fish]);
+            let a = &mut group.agents[0];
+            let mut kicks = 0;
+            let mut glide = 0;
+            let mut longest = 0;
+            for _ in 0..80 {
+                let before = a.body.speed;
+                a.propulsion(kind, 0.55);
+                if a.body.speed > before && a.stroke.amplitude > 0.70 {
+                    kicks += 1;
+                }
+                if a.body.speed < before && a.body.speed > 0.30 && a.stroke.amplitude < 0.25 {
+                    glide += 1;
+                    longest = longest.max(glide);
+                } else {
+                    glide = 0;
+                }
+            }
+            assert!(kicks > 2 && longest > 0);
+            let before = a.body.speed;
+            a.propulsion(kind, 0.);
+            assert!(a.stroke.brake > 0.5 && a.body.speed < before - DT);
+            longest
+        };
+        assert!(longest_glide(Species::Rummy) > longest_glide(Species::Cardinal));
+    }
+
+    #[test]
+    fn turns_ease_in_and_do_not_lock_at_a_constant_rate() {
+        let shoal = Shoal::new(&mut Mesh::default());
+        let (mut angels, mut tetras) = shoal.swimmers();
+        let mut food = Food::default();
+        // Check two-second windows at any fast turning rate, not just the cap.
+        let mut rates = vec![[0_f32; 16]; shoal.group(Species::Angel).start];
+        for tick in 0..120 * 8 {
+            angels.step(&mut food, |_, _| None);
+            tetras.step(&angels.passages(), &mut food);
+            for g in &tetras.groups {
+                for (id, (a, prev)) in shoal.group(g.kind).zip(g.agents.iter().zip(&g.previous)) {
+                    let history = &mut rates[id];
+                    let rate = shortest(a.body.yaw - prev.yaw) / DT;
+                    assert!((rate - history[(tick + 15) % 16]).abs() < 1.);
+                    history[tick % 16] = rate;
+                    let min = history.iter().copied().fold(f32::INFINITY, f32::min);
+                    let max = history.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    assert!(
+                        (min < 1. && max > -1.) || max - min > 0.10,
+                        "fish {id} at tick {tick}: {history:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_third_school_shares_clearance_with_each_earlier_school() {

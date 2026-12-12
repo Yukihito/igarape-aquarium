@@ -148,9 +148,9 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            if reference { 6.5 } else { 20. },
+            if reference { 6.375 } else { 20. },
             if reference {
-                &["6.375,bite,Cardinal,5,"][..]
+                &["6.25,bite,Cardinal,1,"][..]
             } else {
                 &[",bite,"][..]
             },
