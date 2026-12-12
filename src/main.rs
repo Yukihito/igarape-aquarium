@@ -34,7 +34,9 @@ enum View {
     Fish(Species),
 }
 
-const TANK_OVERVIEW: f32 = 11.5;
+// Frame both the floating feed and the shrimp's meal on the near sand.
+const TANK_OVERVIEW: f32 = 12.05;
+const OVERVIEW_HEIGHT: f32 = 2.32;
 
 struct State {
     aquarium: Aquarium,
@@ -250,7 +252,7 @@ impl State {
             // pulls back, give the extra room mostly to the waterline.
             const MIDWATER: f32 = 8.65;
             let wide = (self.distance - MIDWATER).max(0.) / (TANK_OVERVIEW - MIDWATER);
-            let look = V(0., 1.80 + 0.65 * wide, -0.18);
+            let look = V(0., 1.80 + (OVERVIEW_HEIGHT - 1.80) * wide, -0.18);
             (look, self.yaw, self.elevation, self.distance, 0.)
         };
         let (s, c) = yaw.sin_cos();

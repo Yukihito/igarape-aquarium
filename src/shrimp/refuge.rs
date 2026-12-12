@@ -1,5 +1,6 @@
 //! Plan a retreat across sand with clearance for the whole animal. The two
 //! clearance maps distinguish space to walk below a leaf from space to swim.
+mod cover;
 use crate::{
     habitat::{Floor, bed, shrimp_roots},
     math::V,
@@ -54,6 +55,7 @@ fn along(a: V, b: V, mut clear: impl FnMut(V) -> bool) -> bool {
 
 pub(super) struct RefugeMap {
     pub floor: Floor,
+    cover: cover::Cover,
     ground: Vec<f32>,
     solid: Vec<f32>,
     water: Vec<f32>,
@@ -61,6 +63,7 @@ pub(super) struct RefugeMap {
 }
 impl RefugeMap {
     pub fn from_mesh(mesh: &Mesh) -> Self {
+        let mut cover = cover::Cover::new();
         let mut low = vec![false; CELLS];
         let mut high = low.clone();
         let mut solid = low.clone();
@@ -100,10 +103,14 @@ impl RefugeMap {
             if bottom > 1.33 {
                 continue;
             }
+            let face = (leafy || v[0].material as u8 == 2).then(|| cover.face(v.map(|v| v.p)));
             let bound = |x: f32, o: f32| ((x - o) / STEP).round() as i32;
             for z in bound(z0, ORIGIN.2).max(0)..=bound(z1, ORIGIN.2).min(HEIGHT as i32 - 1) {
                 for x in bound(x0, ORIGIN.0).max(0)..=bound(x1, ORIGIN.0).min(WIDTH as i32 - 1) {
                     let i = z as usize * WIDTH + x as usize;
+                    if let Some(f) = face {
+                        cover.register(i, f);
+                    }
                     high[i] = true;
                     foliage[i] |= leafy && (0.26..1.05).contains(&bottom);
                     low[i] |= bottom < 0.31;
@@ -128,6 +135,7 @@ impl RefugeMap {
             field
         };
         Self {
+            cover,
             floor: Floor::new(mesh),
             ground: distances(&low),
             solid: distances(&solid),
@@ -185,6 +193,11 @@ impl RefugeMap {
             clear
         })
     }
+    pub(super) fn shelter(&self, p: V, heading: V, room: f32, rival: V) -> (f32, f32) {
+        let body = V(p.0, self.floor.height(p) + 0.32 * room, p.2);
+        self.cover.fractions(body, heading, room, rival)
+    }
+
     // Returned in reverse order: the last waypoint is the next one to visit.
     pub fn retreat(&self, start: V, rival: V, room: f32, others: &[Keepout]) -> Option<Vec<V>> {
         let begin = cell(start)?;
@@ -215,13 +228,19 @@ impl RefugeMap {
                 && self.foliage[i] < room + 0.27
                 && available >= room + 0.085
             {
-                let toward = (p - start)
-                    .unit()
-                    .dot((V(rival.0, 0., rival.2) - start).unit());
-                let score = cost + toward + 0.4 * edge + 4.8 * self.foliage[i].max(0.);
-                if score < best_cost {
-                    best_cost = score;
-                    best = Some(i);
+                let heading = (p - start).unit();
+                let toward = heading.dot((V(rival.0, 0., rival.2) - start).unit());
+                let base = cost + toward + 0.4 * edge + 4.8 * self.foliage[i].max(0.);
+                if base < best_cost {
+                    let (roof, hidden) = self.shelter(p, heading, room, rival);
+                    let score = base + 2.0 * (1. - roof) + 1.4 * (1. - hidden);
+                    // An unreachable pocket must not displace a usable one.
+                    if score < best_cost
+                        && let Some(path) = self.route(start, begin, i, &parent, room, others)
+                    {
+                        best_cost = score;
+                        best = Some(path);
+                    }
                 }
             }
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -251,7 +270,18 @@ impl RefugeMap {
                 queue.push_back(n);
             }
         }
-        let mut i = best?;
+        best
+    }
+
+    fn route(
+        &self,
+        start: V,
+        begin: usize,
+        mut i: usize,
+        parent: &[usize],
+        room: f32,
+        others: &[Keepout],
+    ) -> Option<Vec<V>> {
         let mut route = vec![center(i)];
         while parent[i] != begin {
             i = parent[i];
@@ -279,6 +309,34 @@ impl RefugeMap {
 mod tests {
     use super::*;
     use crate::mesh::Skin;
+
+    #[test]
+    fn shelter_depends_on_the_side_of_approach_and_gaps_between_leaves() {
+        let mut mesh = Mesh::default();
+        let y = bed(0., 0.);
+        // A horizontal leaf above the body and a hanging leaf on one side.
+        mesh.patch(2, 2, |u, v| {
+            let p = V(u - 0.5, y + 0.60, v * 0.4 - 0.20);
+            Skin::new(4, V::UP).v(p, V::UP, u, v, 0.)
+        });
+        mesh.patch(2, 2, |u, v| {
+            let p = V(u - 0.5, y + 0.32 + v * 0.60, 0.38);
+            Skin::new(4, V::UP).v(p, V::UP, u, v, 0.)
+        });
+        let map = RefugeMap::from_mesh(&mesh);
+        let cover = |z: f32, approach: f32| {
+            map.cover.fractions(
+                V(0., y + 0.16, z),
+                V(1., 0., 0.),
+                0.45,
+                V(0., y + 0.76, approach),
+            )
+        };
+        assert_eq!(cover(0., 0.9), (1., 1.));
+        assert_eq!(cover(0., -0.9), (1., 0.));
+        // In the same coarse cells as the leaves, but underneath open water.
+        assert_eq!(cover(0.29, -0.9), (0., 0.));
+    }
 
     #[test]
     fn a_grid_step_can_hide_an_impassable_dip_beside_a_root() {

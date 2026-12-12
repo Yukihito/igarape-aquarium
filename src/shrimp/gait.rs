@@ -950,6 +950,8 @@ mod tests {
         let mut covered = false;
         let mut original_id = None;
         for tick in 1..=480 {
+            let start = colony.walkers[0].position;
+            let [x, y, z, _] = colony.walkers[1].samples[SUBSTEPS].pose.center;
             food.step(0.125);
             colony.step(tick as f32 / 8., 0.125, &mut food, std::iter::empty());
             if let Some(m) = &colony.walkers[0].supper {
@@ -957,8 +959,17 @@ mod tests {
                 assert_eq!(food.count, 1);
                 match (m.site(), m.target()) {
                     (None, _) => open = true,
-                    (Some(_), Some(_)) => {
+                    (Some(site), Some(_)) => {
                         assert!(open);
+                        if !carrying {
+                            let (roof, hidden) = colony.map.shelter(
+                                site,
+                                (site - start).unit(),
+                                radius(SHRIMP[0].scale),
+                                V(x, y, z),
+                            );
+                            assert!(roof > 0.5 && hidden > 0.5, "roof={roof}, hidden={hidden}");
+                        }
                         carrying = true;
                     }
                     (Some(_), None) => {

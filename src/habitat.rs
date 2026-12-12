@@ -37,12 +37,12 @@ const SHELTERS: [(V, V, u64); 3] = [
     ),
     (
         V(-0.74, 0., 1.54),
-        V(1.03, 0.53, 0.24),
+        V(0.78, 0.51, 0.20),
         0x1daf_ab4e_9cdb_f07e,
     ),
     (
         V(0.87, 0., -2.97),
-        V(-0.35, 0.51, 0.95),
+        V(-0.32, 0.51, 0.87),
         0x4d8a_f6b6_9dd4_8387,
     ),
 ];
@@ -402,14 +402,21 @@ fn shelters(mesh: &mut Mesh) {
         let root = on_bed(site.0, site.2);
         rosette(mesh, None, &mut Rng::new(seed), root, 0.59, 4, 9);
         let side = V(-spread.2, 0., spread.0).unit();
-        for offset in [-0.21, 0.18] {
+        let outward = V(spread.0, 0., spread.2);
+        // Two overlapping blades for shade and an older, drooping side
+        // blade to break the sightline across the channel.
+        for (offset, length, height, width, arch, age) in [
+            (-0.38, 1.39, 1.07, 0.19, 0.30, 0.72),
+            (-0.06, 1.26, 1.12, 0.15, 0.37, 0.80),
+            (0.62, 0.60, 0.96, 0.16, 0.26, 0.94),
+        ] {
             Blade {
                 kind: 4,
-                reach: spread + side * offset,
-                width: 0.105,
-                arch: 0.38,
-                twist: offset * 2.,
-                age: 0.71 + offset,
+                reach: outward * length + side * offset + V::UP * (height * spread.1),
+                width,
+                arch,
+                twist: offset * 1.6,
+                age,
                 seed: (site.0 * 1.37 + offset).rem_euclid(1.),
             }
             .draw(mesh, Node::root(root));
@@ -433,9 +440,9 @@ mod tests {
             if !matches!(v.material as u8, 2..=4 | 11 | 12) {
                 continue;
             }
-            let scale = 11.5 / (11.5 - v.p.2);
+            let scale = crate::TANK_OVERVIEW / (crate::TANK_OVERVIEW - v.p.2);
             let x = v.p.0 * scale;
-            let y = 2.45 + (v.p.1 - 2.45) * scale;
+            let y = crate::OVERVIEW_HEIGHT + (v.p.1 - crate::OVERVIEW_HEIGHT) * scale;
             if (-4.5..4.5).contains(&x) && (1.6..3.6).contains(&y) {
                 occupied[((y - 1.6) * 10.) as usize][((x + 4.5) * 10.) as usize] = true;
             }
