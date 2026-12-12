@@ -307,19 +307,19 @@ pub(super) fn body_and_eyes(mesh: &mut Mesh, kind: Species, skin: Skin) {
     // A split along the curved opercular margin lets the plate lift away
     // from the trunk. Its anterior hinge and the region around the eye stay put.
     mesh.patch(24, RING, |t, v| surface(NECK * t, TAU * v, 0., 0.));
-    if kind == Species::Rummy {
-        // Close the thickened peduncle around the transparent tail. Match
-        // the terminal ring exactly and keep the midline centred on the fin.
-        mesh.patch(4, RING, |t, v| {
-            let mut end = surface(0., TAU * v, 0., 0.);
-            let (along, radius) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
-            end.p.0 -= 0.018 * along;
-            end.p.1 *= radius;
-            end.p.2 *= radius;
-            end.n = (end.n * radius - V(along, 0., 0.)).unit();
-            end
-        });
-    }
+    // Round off the peduncle inside the transparent tail, including the
+    // lowered centre of the angelfish's terminal ring.
+    let (_, _, mid) = flank(0., kind);
+    mesh.patch(4, RING, |t, v| {
+        let mut end = surface(0., TAU * v, 0., 0.);
+        let (along, radius) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
+        end.p.0 -= 0.018 * along;
+        end.p.1 = mid + (end.p.1 - mid) * radius;
+        end.p.2 *= radius;
+        end.uv[1] = 0.5 + radius * (end.uv[1] - 0.5);
+        end.n = (end.n * radius - V(along, 0., 0.)).unit();
+        end
+    });
     // Spend more angular samples on the orbit, lip folds and gill margin.
     // Ease into this spacing from the original circular neck ring.
     let concentrate = |angle: f32, weight: f32| angle - 0.235 * weight * (2. * angle).sin();

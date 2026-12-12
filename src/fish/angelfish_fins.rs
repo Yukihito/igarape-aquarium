@@ -1,6 +1,7 @@
 //! Tall dorsal and anal fans, plus the two trailing pelvic rays.
+use super::fins::membrane;
 use super::{Mesh, Skin, Species, V, flank};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 pub(super) fn median(mesh: &mut Mesh, id: usize, pigment: f32) {
     let skin = Skin {
@@ -14,8 +15,8 @@ pub(super) fn median(mesh: &mut Mesh, id: usize, pigment: f32) {
         let dorsal = side > 0.;
         let edge = if dorsal {
             [
-                (0.17, 0.29),
-                (0.119, 0.366),
+                (0.17, 0.35),
+                (0.106, 0.386),
                 (0.034, 0.422),
                 (-0.085, 0.53),
                 (-0.237, 0.657),
@@ -23,12 +24,12 @@ pub(super) fn median(mesh: &mut Mesh, id: usize, pigment: f32) {
                 (-0.344, 0.596),
                 (-0.326, 0.452),
                 (-0.346, 0.329),
-                (-0.397, 0.222),
-                (-0.452, 0.13),
+                (-0.39, 0.205),
+                (-0.442, 0.074),
             ]
         } else {
             [
-                (0.104, 0.254),
+                (0.104, 0.30),
                 (0.036, 0.328),
                 (-0.061, 0.391),
                 (-0.167, 0.486),
@@ -38,31 +39,49 @@ pub(super) fn median(mesh: &mut Mesh, id: usize, pigment: f32) {
                 (-0.353, 0.387),
                 (-0.367, 0.284),
                 (-0.412, 0.198),
-                (-0.46, 0.116),
+                (-0.448, 0.103),
             ]
         };
-        let point = |u: f32, v: f32| {
-            let q = u * (edge.len() - 1) as f32;
-            let i = (q as usize).min(edge.len() - 2);
-            let outer = |j: usize| V(edge[j].0, side * edge[j].1, 0.);
-            let rim = outer(i).lerp(outer(i + 1), q - i as f32);
-            let x = if dorsal {
-                0.176 - 0.594 * u
-            } else {
-                0.118 - 0.536 * u
-            };
-            let (height, _, mid) = flank(x + 0.51, Species::Angel);
-            let root = V(x, mid + side * (height - 0.038), 0.);
-            root.lerp(rim, v) + V(0., 0., 0.009 * (PI * u).sin() * (PI * v).sin())
-        };
-        mesh.patch(40, 12, |u, v| {
-            let p = point(u, v);
-            let du = point((u + 0.001).min(1.), v) - point((u - 0.001).max(0.), v);
-            let dv = point(u, v + 0.001) - point(u, v - 0.001);
-            let (height, _, mid) = flank(p.0 + 0.51, Species::Angel);
-            let extension = side * (p.1 - mid) - height;
-            skin.v(p, du.cross(dv).unit(), u, v, extension)
-        });
+        membrane(
+            mesh,
+            skin,
+            26,
+            14,
+            |u| {
+                let q = u * (edge.len() - 1) as f32;
+                let i = (q as usize).min(edge.len() - 2);
+                let outer = |j: usize| V(edge[j].0, side * edge[j].1, 0.);
+                let t = q - i as f32;
+                // Round the shoulder and hollow trailing margin separately,
+                // keeping the longest ray sharp at their junction.
+                let a = outer(i);
+                let b = outer(i + 1);
+                let start = if i == 0 || i == 5 {
+                    b - a
+                } else {
+                    (b - outer(i - 1)) * 0.5
+                };
+                let end = if i == 4 || i == 9 {
+                    b - a
+                } else {
+                    (outer(i + 2) - a) * 0.5
+                };
+                let rim = a.lerp(b, t * t * (3. - 2. * t))
+                    + (start * (1. - t) - end * t) * (t * (1. - t));
+                let x = if dorsal {
+                    0.176 - 0.594 * u
+                } else {
+                    0.118 - 0.536 * u
+                };
+                let (height, _, mid) = flank(x + 0.51, Species::Angel);
+                let root = V(x, mid + side * (height - 0.038), 0.);
+                (root, rim)
+            },
+            |p| {
+                let (height, _, mid) = flank(p.0 + 0.51, Species::Angel);
+                side * (p.1 - mid) - height
+            },
+        );
     }
 }
 
@@ -77,7 +96,7 @@ pub(super) fn pelvic(mesh: &mut Mesh, id: usize, phase: f32) {
     for side in [-1., 1.] {
         mesh.patch(8, 32, |u, t| {
             let (s, c) = (TAU * u).sin_cos();
-            let radius = 0.0048 + 0.004 * (1. - t) - 0.002 * t.powi(7);
+            let radius = 0.0039 + 0.005 * (1. - t) - 0.0025 * t.powi(6);
             let width = radius + 0.017 * (1. - t).powi(6);
             let p = V(0.182 + width * c, -0.177, side * 0.052 + radius * s);
             skin.v(p, V(c / width, 0., s / radius).unit(), u, t, side)

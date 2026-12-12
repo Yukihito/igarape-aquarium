@@ -755,10 +755,7 @@ mod tests {
             assert_eq!(
                 (15.0..=18.0).contains(&material)
                     || material == shrimp::MOUTH_CUTICLE as f32
-                    || (material == 8.
-                        && (v.tint.1 == 2.
-                            || (v.tint.0 == 6. && v.tint.1 == 1.)
-                            || (v.tint.0 == 7. && v.tint.1 == 0.))),
+                    || (material == 8. && matches!(v.tint.1, 0. | 1. | 2. | 4. | 5.)),
                 index >= translucent_start
             );
         }

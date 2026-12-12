@@ -4,6 +4,7 @@ mod angel;
 mod angelfish_fins;
 mod behaviour;
 mod face;
+mod fins;
 mod pectoral;
 
 use crate::{
@@ -48,21 +49,6 @@ fn flank(t: f32, kind: Species) -> (f32, f32, f32) {
     (h, w, mid)
 }
 
-fn fin(mesh: &mut Mesh, skin: Skin, root: [V; 2], edge: &[V]) {
-    let point = |u: f32, v: f32| {
-        let q = u.clamp(0., 1.) * (edge.len() - 1) as f32;
-        let i = (q as usize).min(edge.len() - 2);
-        let outer = edge[i].lerp(edge[i + 1], q - i as f32);
-        let base = root[0].lerp(root[1], u);
-        base.lerp(outer, v) + V(0., 0., 0.013 * (PI * u).sin() * (PI * v).sin())
-    };
-    mesh.patch((edge.len() - 1) * 4, 3, |u, v| {
-        let n = (point((u + 0.001).min(1.), v) - point((u - 0.001).max(0.), v))
-            .cross(point(u, v + 0.001) - point(u, v - 0.001))
-            .unit();
-        skin.v(point(u, v), n, u, v, 0.)
-    });
-}
 impl Fish {
     fn pigment(self) -> f32 {
         if self.kind == Species::Angel {
@@ -73,63 +59,14 @@ impl Fish {
     }
 
     fn model(self, mesh: &mut Mesh, id: usize) {
-        let angel = self.kind == Species::Angel;
-        let mat = self.kind.material();
         let skin = Skin {
-            mat,
+            mat: self.kind.material(),
             animal: id as i16,
             tint: V(self.pigment(), 1., 1.),
         };
         face::body_and_eyes(mesh, self.kind, skin);
-        // Fin family and body species share an ID in the tint's first channel.
-        let fs = Skin {
-            mat: 8,
-            tint: V(mat as f32, 0., 0.),
-            ..skin
-        };
-        if self.kind != Species::Rummy {
-            let tail = Skin {
-                tint: V(mat as f32, 1., 0.),
-                ..fs
-            };
-            let th = if angel { 0.31 } else { 0.185 };
-            fin(
-                mesh,
-                tail,
-                [V(-0.46, 0.038, 0.), V(-0.46, -0.031, 0.)],
-                &[
-                    V(-0.77, th, 0.),
-                    V(-0.745, th * 0.61, 0.),
-                    V(if angel { -0.73 } else { -0.621 }, 0.012, 0.),
-                    V(-0.76, -th * 0.79, 0.),
-                    V(-0.77, -th * 0.96, 0.),
-                ],
-            );
-        }
-        if angel {
+        if self.kind == Species::Angel {
             angelfish_fins::pelvic(mesh, id, self.phase);
-        } else {
-            fin(
-                mesh,
-                fs,
-                [V(0.093, 0.088, 0.), V(-0.17, 0.06, 0.)],
-                &[
-                    V(0.06, 0.13, 0.),
-                    V(-0.125, 0.25, 0.),
-                    V(-0.16, 0.17, 0.),
-                    V(-0.22, 0.11, 0.),
-                ],
-            );
-            fin(
-                mesh,
-                fs,
-                [V(-0.09, -0.081, 0.), V(-0.34, -0.032, 0.)],
-                &[
-                    V(-0.12, -0.115, 0.),
-                    V(-0.22, -0.17, 0.),
-                    V(-0.37, -0.086, 0.),
-                ],
-            );
         }
     }
     fn breathing(self, t: f32) -> [f32; 4] {
@@ -218,34 +155,7 @@ impl Shoal {
     pub(crate) fn build_translucent_fins(&self, mesh: &mut Mesh) {
         for (id, fish) in self.fish.iter().enumerate() {
             pectoral::build(mesh, id, *fish);
-            if fish.kind == Species::Angel {
-                angelfish_fins::median(mesh, id, fish.pigment());
-            }
-            if fish.kind == Species::Rummy {
-                // The fork and the clear tips share a membrane. Start its rays
-                // inside the last body rings so the root stays buried in a turn.
-                let skin = Skin {
-                    mat: 8,
-                    animal: id as i16,
-                    tint: V(fish.kind.material() as f32, 1., fish.phase),
-                };
-                fin(
-                    mesh,
-                    skin,
-                    [V(-0.48, 0.030, 0.), V(-0.48, -0.026, 0.)],
-                    &[
-                        V(-0.764, 0.176, 0.),
-                        V(-0.748, 0.126, 0.),
-                        V(-0.700, 0.075, 0.),
-                        V(-0.651, 0.033, 0.),
-                        V(-0.639, 0.002, 0.),
-                        V(-0.653, -0.030, 0.),
-                        V(-0.705, -0.072, 0.),
-                        V(-0.742, -0.119, 0.),
-                        V(-0.752, -0.164, 0.),
-                    ],
-                );
-            }
+            fins::build(mesh, id, *fish);
         }
     }
 
@@ -275,23 +185,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn translucent_tail_roots_stay_inside_each_rummy_peduncle() {
+    fn translucent_tail_roots_stay_inside_each_peduncle() {
         let shoal = Shoal::new(&mut Mesh::default());
         let mut fins = Mesh::default();
         shoal.build_translucent_fins(&mut fins);
         let mut rooted = vec![false; shoal.len()];
         for v in fins.vertices.iter().filter(|v| v.tint.1 == 1.) {
             let id = v.animal as usize;
-            assert_eq!(shoal.fish[id].kind, Species::Rummy);
+            let kind = shoal.fish[id].kind;
             if v.uv[1] == 0. {
                 let station = v.p.0 + 0.51;
                 assert!((0.0..0.14).contains(&station));
-                let (h, w, mid) = flank(station, Species::Rummy);
+                let (h, w, mid) = flank(station, kind);
                 assert!(((v.p.1 - mid) / h).powi(2) + (v.p.2 / w).powi(2) < 1.);
                 rooted[id] = true;
             }
         }
-        assert!(shoal.group(Species::Rummy).all(|id| rooted[id]));
+        assert!(rooted.into_iter().all(|r| r));
     }
 
     #[test]

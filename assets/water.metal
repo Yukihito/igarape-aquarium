@@ -162,6 +162,34 @@ void pelvicRay(Vertex v,Pose fish,float time,thread float3& p,thread float3& n) 
     n=across*n.x+lateral*n.z;
 }
 
+// Carry the body wave into the web. Only the free margin cups and
+// lags behind the stroke. The buried base retains the exact skin pose.
+void flexFin(Vertex v,Pose fish,float time,float wave,thread float3& p,thread float3& n) {
+    float reach=v.uv.y, beat=fish.attitude.w;
+    bool angel=v.tint.x==7.;
+    float ripple=sin(3.2*time+float(v.animal)-2.7*reach+3.*p.y);
+    if(v.tint.y==1.) {
+        float lobe=(v.uv.x-9.)/9.;
+        float load=reach*reach*(.34+.66*lobe*lobe);
+        float curl=.043*beat*sin(wave-1.32*reach+.3*lobe)+.009*ripple-.011*fish.breathing.z;
+        p.z+=load*curl;
+        p.y+=(angel?.017:.011)*load*lobe*beat*cos(wave-reach);
+        n.x+=n.z*load*curl*6.;
+        n.y+=n.z*reach*reach*lobe*curl*(angel?4.:7.);
+    } else if(v.tint.y==0.) {
+        float free=angel?smoothstep(.0,.47,v.motion):reach*reach;
+        float curl=(angel?.037:.009)*free*(.51*ripple+beat*sin(wave-1.8*reach)-.53*fish.breathing.z);
+        p.z+=curl;
+        n.y-=sign(p.y)*n.z*curl*(angel?3.8:16.);
+    } else if(v.tint.y==4.) {
+        float side=sign(v.position.z);
+        float spread=fish.breathing.w+.14*ripple-.17*side*fish.breathing.z;
+        p.z+=side*reach*(.033*spread-.011);
+        p.y-=reach*(.024*spread-.008);
+        n.y+=n.z*side*.30*spread;
+    }
+}
+
 // Both passes rotate with the current. A stem node and its leaf bases
 // use exactly the same term. The second pulse trails along each blade.
 float2 currentAt(float phase) {
@@ -282,6 +310,7 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
             p.z+=tail*tail*offset;
             float dz=4.1*k*tail*tail*cos(wave)-1.905*tail*offset;
             if(paired) pectoral(v,animal,f.eyeTime.w,p,n);
+            else if(v.material==8. && v.tint.y!=3.) flexFin(v,animal,f.eyeTime.w,wave,p,n);
             n.x-=dz*n.z;
         }
         p=turn(p*animal.center.w,animal.attitude)+animal.center.xyz;
@@ -594,20 +623,34 @@ float rummyMidline(float2 p) {
     return (1.-smoothstep(width-aa,width+aa,abs(y)))*smoothstep(-.094,-.049,d);
 }
 
-float4 rummyTail(Surface in) {
+// u counts the intervals built by fins::membrane. Keep the two
+// branches of a soft ray together near its base. Filter both the fine
+// segments and the ray itself as the fish recedes.
+float finRays(float ray,float v,float seed,float soft) {
+    float q=ray+(.098*sin(2.17*ray+seed)+.14*sin(.39*ray))*sin(3.14159*v);
+    float split=soft*.216*smoothstep(.37+.107*sin(1.4*ray+seed),.94,v);
+    float width=mix(.151,.083,v)/(1.+4.63*split);
+    float px=fwidth(q), aa=max(.032,.52*px);
+    float dist=abs(abs(fract(q+.5)-.5)-split);
+    float rib=(1.-smoothstep(width-aa,width+aa,dist))*min(1.,1.64*width/aa);
+    float joint=21.*v+.47*sin(ray*2.41+seed);
+    float notch=pow(.5+.5*cos(6.283185*joint),5.);
+    rib*=1.-.28*soft*notch*(1.-smoothstep(.19,.58,fwidth(joint)));
+    return mix(rib,.26-.11*v,smoothstep(.26,.84,px));
+}
+
+float4 rummyTail(Surface in,float ribs) {
     float2 p=in.restPosition.xy;
-    float u=in.uv.x, reach=in.uv.y;
+    float ray=in.uv.x, reach=in.uv.y;
     float d=-p.x-.51, y=abs(p.y-.002);
-    float ray=19.*u+.09*sin(17.*u+in.tint.z)*reach;
     float detail=1.-smoothstep(.25,.85,fwidth(ray));
-    float ribs=mix(.22,pow(.5+.5*cos(6.283185*ray),6.),detail);
     float grain=(noise3(float3(p*156.,in.tint.z))-.5)*detail;
 
     // Each lobe carries a separate dark oval bordered by milky, broken
     // patches of white. Leave the last few rays almost clear.
     float shift=.006*sin(in.tint.z+sign(p.y));
-    float2 oval=float2(d-.142-shift,y-.087-.46*(d-.142));
-    float radius=length(oval/float2(.054,.030+shift*.37))+.19*grain;
+    float2 oval=float2(d-.129-shift,y-.083-.46*(d-.129));
+    float radius=length(oval/float2(.053,.028+shift*.37))+.19*grain;
     float aa=.15+.44*fwidth(radius);
     float ink=max(rummyMidline(p),1.-smoothstep(1.-aa,1.+aa,radius));
     float streak=noise3(float3(ray*1.87,reach*3.,in.tint.z))-.5;
@@ -1169,24 +1212,66 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         float ribs=pow(.5+.5*cos(uv.x*35.),6.);
         base=mix(in.tint+float3(.085*ribs),float3(.24,.255,.19),tip*.84);
         shellAlpha=.52+.14*ribs+.20*tip;
-    } else if(thinPass && median) {
-        float bars;
-        base=angelPigment(in.restPosition.xy,in.tint.z,bars);
-        float exposed=smoothstep(.0,.19,in.surfaceDetail);
-        attachment=1.-exposed;
-        float ray=uv.x*23.+.19*sin(7.*uv.x+uv.y);
-        float ribs=mix(pow(.5+.5*cos(6.283185*ray),5.),.25,smoothstep(.2,.86,fwidth(ray)));
-        float lace=.5+.5*cos(uv.y*44.+uv.x*19.);
-        float3 web=mix(float3(.43,.365,.33),float3(.79,.67,.52),ribs);
-        web*=.87+.18*lace;
-        base=mix(base,web,exposed*(1.-.83*bars));
-        shellAlpha=mix(.995,.32+.32*ribs+.11*lace,exposed*(1.-.86*bars));
-        gloss=.10+.13*ribs;
-    } else if(thinPass && fin && in.tint.y==1.) {
-        float4 tail=rummyTail(in);
-        base=tail.rgb;
-        shellAlpha=tail.a;
-        gloss=.08;
+    } else if(thinPass && fin && in.tint.y==5.) {
+        // The fleshy adipose has a clear rim, with no supporting rays.
+        base=mix(float3(.47,.49,.36),float3(.77,.78,.65),uv.y);
+        gloss=.26;
+        shellAlpha=.47-.32*uv.y;
+    } else if(thinPass && fin && in.tint.y!=2.) {
+        bool caudal=in.tint.y==1., angel=in.tint.x==7.;
+        float ray=uv.x, reach=uv.y;
+        float edge=caudal?min(ray,18.-ray):ray;
+        float soft=median?smoothstep(10.,13.,ray):smoothstep(.0,1.,edge);
+        float ribs=finRays(ray,reach,in.tint.z,soft);
+        float leading=1.-smoothstep(.02,.31,edge);
+        float rim=smoothstep(.968,1.,reach);
+        float root=1.-smoothstep(.07,.43,reach);
+        float sheen=pow(1.-saturate(dot(n,view)),3.);
+        float grain=noise3(float3(ray*1.61,reach*3.,in.tint.z))-.5;
+        float strength=max(ribs*(.92-.25*reach+.34*grain),leading);
+        // Delicate folds catch light between adjacent rays.
+        float fold=sin(ray*6.283185+.41*sin(ray*2.3)+reach*2.1);
+        fold*=1.-smoothstep(.16,.55,fwidth(ray));
+        float pearl=fold*.074+.095*grain;
+        gloss=.18+.56*strength+.19*rim;
+        shine=36.;
+        if(median) {
+            float bars;
+            base=angelPigment(in.restPosition.xy,in.tint.z,bars);
+            float exposed=smoothstep(.0,.19,in.surfaceDetail);
+            attachment=1.-exposed;
+            float3 web=mix(float3(.55,.47,.4),float3(.87,.755,.58),strength);
+            web*=1.+pearl+.17*grain;
+            base=mix(base,web,exposed*(1.-.84*bars));
+            float alpha=.32+.28*strength+.065*rim+.12*sheen+.14*grain;
+            shellAlpha=mix(.995,alpha,exposed*(1.-.87*bars));
+        } else if(caudal && in.tint.x==6.) {
+            float4 tail=rummyTail(in,strength);
+            base=tail.rgb;
+            shellAlpha=tail.a;
+            gloss*=.61;
+        } else {
+            float3 web=angel?float3(.63,.54,.47):float3(.63,.68,.62);
+            float3 bone=angel?float3(.89,.735,.55):float3(.91,.875,.69);
+            base=mix(web,bone,.73*strength+.15*root)*(1.+pearl);
+            float coverage=angel?.315:.172;
+            shellAlpha=coverage+.13*sheen+.28*strength+.082*rim+.22*root+.13*grain;
+            if(angel) {
+                // Muted broken crossbands through the broad caudal fan.
+                float arc=-in.restPosition.x*21.+abs(in.restPosition.y)*5.4+.36*grain;
+                float band=pow(.5+.5*cos(6.283185*arc),3.)*(1.-smoothstep(.2,.6,fwidth(arc)));
+                base*=1.-float3(.28,.34,.37)*band;
+                shellAlpha+=.16*band;
+            } else if(caudal) {
+                float red=exp(-abs(in.restPosition.y)*73.)*root;
+                base=mix(base,float3(.64,.17,.09),red);
+                shellAlpha+=.18*red;
+            }
+        }
+        // Thin membranes still receive light from the opposite side
+        // beneath the belly, away from the direct reflection.
+        if(!caudal && !angel) base+=float3(.13,.15,.16);
+        shellAlpha=saturate(shellAlpha);
     } else if(thinPass && fin) {
         float u=uv.x, reach=uv.y;
         float ray=(in.tint.x==7.?13.:10.)*(u+.024*sin(3.14159*u));
@@ -1215,15 +1300,6 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         base=mix(float3(1.03,1.01,.94),float3(.105,.105,.095),blade*(1.-smoothstep(.20,.73,pale)));
         gloss=.32;
         shine=18.;
-    } else if(fin) {
-        float rays=pow(.5+.5*cos(uv.x*100.),6.);
-        float species=in.tint.x;
-        base=mix(float3(.48,.50,.386),float3(.71,.68,.48),rays);
-        if(species==7.) {
-            base=mix(float3(.295,.323,.268),float3(.69,.62,.425),rays*.48+uv.y*.41);
-            base+=.042*pow(.5+.5*cos(uv.y*25.+uv.x*4.),4.);
-        }
-        gloss=.09;
     } else { base=in.tint; gloss=.18; }
     if(thinPass && m>=15 && m<=18) {
         float density;
@@ -1308,7 +1384,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         rgb+=float3(1.,.975,.82)*flash*visibility*(.32+.42*rim+.52*gloss)*base;
     }
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.)*(1.-attachment);
-    float alpha=fin&&!thinPass?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
+    float alpha=shellAlpha;
     if(fin && in.tint.y==3.) alpha=.975;
     float3 color=throughWater(rgb,p,f,volume);
     if(m==0 && any(uv!=0.)) {

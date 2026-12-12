@@ -1,0 +1,25 @@
+# #41 ひれの根元、尾の切れ込みと黒斑、縞と膜のつながり
+0 fish 1 3
+0 camera 74 -41 31
+0 mark
+1.25 mark
+2 R
+2 fish 2 12
+2 camera 74 -41 31
+2.5 mark
+4 mark
+5 camera 146 36 0
+6 mark
+7 R
+7 fish 3 3
+7 camera 74 -41 49
+9.5 mark
+10.5 mark
+11 camera 186 27 -6
+11.5 mark
+12 mark
+14 R
+14 fish 1 3
+14 camera 220 -5 28
+15.5 mark
+17.5 mark
