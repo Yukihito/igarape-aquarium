@@ -118,7 +118,7 @@ impl State {
         let (fish, floor) = self.poses.split_at_mut(first);
         self.aquarium.update(time, fish);
         let (shrimp, grains) = floor.split_at_mut(shrimp::COUNT);
-        (self.legs, self.shrimp_track) = self.aquarium.sample_floor(time, shrimp, grains);
+        (self.legs, self.shrimp_track) = self.aquarium.sample_floor(time, fish, shrimp, grains);
     }
 
     // Only the fixed camera clock commits filter history. A draw between ticks
@@ -278,7 +278,7 @@ unsafe extern "C" fn aqua_camera(state: *mut Session, dx: f32, dy: f32, zoom: f3
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_food_count(state: *const Session) -> u32 {
-    unsafe { (*state).state.aquarium.food().count as u32 }
+    unsafe { (*state).state.aquarium.food().visible_count() as u32 }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_feed(state: *mut Session) -> u32 {

@@ -295,14 +295,10 @@ impl Angels {
         for (i, a) in self.fish.iter_mut().enumerate() {
             if a.chase == 0.
                 && let Some(id) = a.meal
-                && food.bite(
-                    id,
-                    a.body.p + a.body.forward() * (0.45 * a.traits.scale),
-                    0.15,
-                    Eater::Angel,
-                )
+                && food.bite(id, super::Species::Angel, i, |g| {
+                    a.body.can_take(super::Species::Angel, a.traits.scale, g)
+                })
             {
-                food.bites.push((super::Species::Angel, i, id));
                 a.chew = 4.8;
                 a.meal = None;
             }

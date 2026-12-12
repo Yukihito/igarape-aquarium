@@ -150,7 +150,7 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
             include_str!("../../scenes/tetra.scene"),
             if reference { 6.375 } else { 20. },
             if reference {
-                &["6.25,bite,Cardinal,1,"][..]
+                &["6.375,bite,Cardinal,1,"][..]
             } else {
                 &[",bite,"][..]
             },
@@ -198,6 +198,74 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         for event in events {
             assert!(csv.contains(event), "{event}");
         }
-        assert!(csv.lines().all(|r| r.split(',').count() == 11));
+        for line in csv.lines() {
+            let fields = line.split(',').collect::<Vec<_>>();
+            assert_eq!(fields.len(), 11);
+            if matches!(fields[1], "bite" | "grasp" | "finish") {
+                assert_eq!(fields[0], fields[6], "{line}");
+            }
+        }
     }
+}
+
+#[test]
+fn a_paused_refill_cannot_replace_a_grain_on_its_way_to_the_lips() {
+    use crate::aquarium::RATE;
+    let mut s = session("0 F");
+    let (start, (kind, i, slot)) = (0..240)
+        .find_map(|tick| {
+            let time = tick as f64 / RATE;
+            s.seek(time);
+            s.state
+                .aquarium
+                .food()
+                .pending_bites()
+                .find(|&(kind, _, _)| kind != Species::Angel)
+                .map(|bite| (time, bite))
+        })
+        .expect("a tetra takes a grain");
+    let fish = s.state.aquarium.group(kind).start + i;
+    let index = s.state.poses.len() - food::SLOTS + slot;
+    let count = |s: &Session| {
+        let drawn = s
+            .state
+            .poses
+            .iter()
+            .rev()
+            .take(food::SLOTS)
+            .filter(|p| p.center[3] > 0.)
+            .count();
+        assert_eq!(s.state.aquarium.food().visible_count(), drawn);
+        drawn
+    };
+    let before = count(&s);
+    let radius = s.state.poses[index].center[3];
+    assert!(radius > 0.);
+    let end = start + 1. / RATE;
+    s.seek(start + 0.5 / RATE);
+    assert_eq!(before, count(&s));
+    assert_eq!(s.state.poses[index].center[3], radius);
+    let mid = s.state.poses[index].center;
+    for _ in 0..3 {
+        s.input(Action::Feed);
+        s.advance(0.);
+        assert_eq!(s.state.poses[index].center, mid);
+    }
+    assert_eq!(count(&s), food::SLOTS);
+    let retiring = s.state.aquarium.food().pending_bites().count();
+    s.seek(start + 0.8 / RATE);
+    assert!(s.state.poses[fish].breathing[0] > 0.04);
+    assert!(s.state.poses[index].center[3] < radius);
+    s.seek(end - 1e-9);
+    assert_eq!(count(&s), food::SLOTS);
+    s.seek(end);
+    assert_eq!(s.state.poses[index].center[3], 0.);
+    assert_eq!(count(&s), food::SLOTS - retiring);
+    assert!(s.state.aquarium.food().bites.contains(&(kind, i, slot)));
+    s.advance(1. / RATE);
+    assert_eq!(s.state.poses[index].center[3], 0.);
+    assert!(s.state.poses[fish].breathing[0] <= 0.016);
+    s.input(Action::Feed);
+    assert!(s.state.poses[index].center[1] > 5.);
+    assert_eq!(count(&s), food::SLOTS);
 }

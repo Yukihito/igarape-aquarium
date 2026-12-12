@@ -12,10 +12,17 @@ use crate::{
 pub const RATE: f64 = 8.;
 pub const DT: f32 = 1. / RATE as f32;
 
+// A sample just before a tick must stay inside the half-open interval even
+// when narrowing from the replay clock to GPU precision.
+fn fraction(time: f64) -> f32 {
+    ((time * RATE).fract() as f32).min(1_f32.next_down())
+}
+
 pub struct Aquarium {
     tick: u64,
     food: Food,
     shrimp: Foragers,
+    displayed_meals: [Option<usize>; shrimp::COUNT],
     fish: Shoal,
     angels: Angels,
     tetras: Tetras,
@@ -41,6 +48,7 @@ impl Aquarium {
             tick: 0,
             food: Food::default(),
             shrimp,
+            displayed_meals: [None; shrimp::COUNT],
             fish,
             angels,
             tetras,
@@ -51,6 +59,7 @@ impl Aquarium {
         (self.angels, self.tetras) = self.fish.swimmers();
         self.food = Food::default();
         self.shrimp.reset();
+        self.displayed_meals.fill(None);
         self.tick = 0;
     }
 
@@ -71,14 +80,12 @@ impl Aquarium {
     }
 
     pub fn shrimp_meals(&self) -> [Option<usize>; shrimp::COUNT] {
-        self.shrimp.meals()
+        self.displayed_meals
     }
 
     fn step(&mut self) {
-        self.food.bites.clear();
-        if self.food.count > 0 {
-            self.food.step(DT);
-        }
+        self.displayed_meals = self.shrimp.meals();
+        self.food.step(DT);
 
         // Food priority is intentional. Angels see contenders at tick start.
         // Tetras react to the angels' completed paths, then shrimp see both.
@@ -111,13 +118,29 @@ impl Aquarium {
         while self.tick < target {
             self.step();
         }
+        let blend = fraction(time);
         self.fish
-            .sample(time, clock.fract() as f32, &self.tetras, &self.angels, fish);
+            .sample(time, blend, &self.tetras, &self.angels, fish);
+        for (kind, i, _) in self.food.pending_bites() {
+            kind.feed_pose(&mut fish[self.group(kind).start + i], blend);
+        }
+        for &(kind, i, _) in &self.food.bites {
+            kind.feed_pose(&mut fish[self.group(kind).start + i], 1. + blend);
+        }
     }
 
-    pub fn sample_floor(&self, time: f64, shrimp: &mut [Pose], grains: &mut [Pose]) -> (LegRig, V) {
-        let blend = (time * RATE).fract() as f32;
+    pub fn sample_floor(
+        &self,
+        time: f64,
+        fish: &[Pose],
+        shrimp: &mut [Pose],
+        grains: &mut [Pose],
+    ) -> (LegRig, V) {
+        let blend = fraction(time);
         self.food.sample(blend, grains);
+        for (kind, i, id) in self.food.pending_bites() {
+            kind.draw_in(&fish[self.group(kind).start + i], &mut grains[id], blend);
+        }
         self.shrimp.sample(blend, shrimp)
     }
 }

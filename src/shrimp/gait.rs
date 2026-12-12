@@ -718,7 +718,7 @@ mod tests {
         for step in 0..60 * 8 * SUBSTEPS {
             let time = step as f64 / (crate::aquarium::RATE * SUBSTEPS as f64);
             tank.update(time, &mut fish);
-            tank.sample_floor(time, &mut shrimp, &mut grains);
+            tank.sample_floor(time, &fish, &mut shrimp, &mut grains);
             for (i, a) in shrimp.iter().enumerate() {
                 for b in &shrimp[..i] {
                     let [x, _, z, scale] = a.center;

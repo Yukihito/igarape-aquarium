@@ -55,12 +55,11 @@ impl Session {
         )?;
         for tick in 0..=(end * aquarium::RATE) as u64 {
             let t = tick as f64 / aquarium::RATE;
-            let step_end = (tick + 1) as f64 / aquarium::RATE;
+            let step_end = t;
             self.seek(t);
             let aquarium = &self.state.aquarium;
-            let n = aquarium.food().count;
-            // Report when a transition is visible AND the logical step end.
-            // The aquarium interpolates from the start of that interval.
+            let n = aquarium.food().visible_count();
+            // Events are committed at the end of the previous interval.
             for &(kind, i, id) in &aquarium.food().bites {
                 writeln!(
                     out,
@@ -100,7 +99,7 @@ impl Session {
             }
         }
         self.seek(end);
-        let n = self.state.aquarium.food().count;
+        let n = self.state.aquarium.food().visible_count();
         for (i, id) in ids.iter().enumerate() {
             let pose = self.state.poses[i];
             let [x, y, z, _] = pose.center;

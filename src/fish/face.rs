@@ -1,12 +1,13 @@
 //! The eye and the head use the same surface. This keeps the iris seated in
 //! the cheek even at the oblique viewing angles encountered during a turn.
-use super::{Species, flank};
+use super::{Pose, Species, flank};
 use crate::{
     math::V,
     mesh::{Mesh, Skin, Vertex},
 };
 use std::f32::consts::TAU;
 
+const LIP_INSET: f32 = 0.043;
 const NECK: f32 = 0.64;
 const MOUTH_HINGE: f32 = 0.854;
 
@@ -99,7 +100,7 @@ impl Head {
             } else {
                 smooth(0.854, 0.940, u)
             };
-        let x = self.axis(u) - self.width * 0.043 * lip;
+        let x = self.axis(u) - self.width * LIP_INSET * lip;
         // x increases toward the snout. Both ends sweep forward of the
         // trailing edge at mid-height. Keep the pigment on this same ridge.
         let cover = cover_edge(s);
@@ -133,6 +134,45 @@ impl Head {
             (x - center.0) / self.eye_radius,
             (y - center.1) / (0.95 * self.eye_radius),
         ]
+    }
+}
+
+impl Species {
+    // Centre of the split at the terminal ring. The lip weights are +0.15
+    // and -0.85; water.metal advances each edge by 0.23 * abs(excursion).
+    pub(super) fn lips(self, centre: V, yaw: f32, pitch: f32, scale: f32, jaw: f32) -> V {
+        let head = Head::for_species(self);
+        let x = head.axis(1.) - LIP_INSET * head.width + 0.115 * jaw;
+        let y = head.lip_y - 0.35 * jaw;
+        let (s, c) = yaw.sin_cos();
+        let (up, flat) = pitch.sin_cos();
+        let horizontal = x * flat - y * up;
+        centre + V(horizontal * c, x * up + y * flat, horizontal * s) * scale
+    }
+
+    // Phase 0..1 is the approach, 1..2 the swallow. The operculum
+    // follows the jaw with a slight lag before respiration takes over.
+    pub(crate) fn feed_pose(self, fish: &mut Pose, phase: f32) {
+        let gape = if self == Species::Angel { 0.076 } else { 0.052 };
+        let jaw = smooth(0., 0.76, phase) * (1. - smooth(0.84, 1.48, phase));
+        let gill = smooth(0.52, 1.19, phase) * (1. - smooth(1.19, 2., phase));
+        fish.breathing[0] += (gape - fish.breathing[0]) * jaw;
+        fish.breathing[1] += (0.31 * gape - fish.breathing[1]) * gill;
+    }
+
+    pub(crate) fn draw_in(self, fish: &Pose, grain: &mut Pose, blend: f32) {
+        let [x, y, z, scale] = fish.center;
+        let [yaw, pitch, ..] = fish.attitude;
+        let lips = self.lips(V(x, y, z), yaw, pitch, scale, fish.breathing[0]);
+        let [gx, gy, gz, r] = grain.center;
+        // Draw the near edge to the open mouth before occluding the morsel.
+        let (s, c) = yaw.sin_cos();
+        let (up, flat) = pitch.sin_cos();
+        let forward = V(c * flat, up, s * flat);
+        let remaining = smooth(1., 0.70, blend);
+        let at_lips = lips + forward * (0.66 * r * remaining - 0.012 * scale * (1. - remaining));
+        let p = V(gx, gy, gz).lerp(at_lips, smooth(0., 0.76, blend));
+        grain.center = [p.0, p.1, p.2, r * remaining];
     }
 }
 

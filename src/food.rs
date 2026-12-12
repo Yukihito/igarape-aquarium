@@ -1,5 +1,6 @@
 //! A grain remains in the same slot from the surface to the sand or a mouth.
 use crate::{
+    fish::Species,
     habitat::bed,
     math::{Rng, V},
     mesh::{Mesh, Pose, Skin},
@@ -22,6 +23,10 @@ pub struct Grain {
 }
 
 impl Grain {
+    pub fn in_front_of(&self, lips: V, forward: V) -> bool {
+        (self.p - lips).dot(forward) >= -0.5 * self.radius
+    }
+
     pub fn in_reach(&self, mouth: V, reach: f32) -> bool {
         (self.p - mouth).len() <= reach + self.radius
     }
@@ -34,12 +39,21 @@ pub enum Eater {
     Shrimp = 4,
 }
 
+// Consumed in the simulation, but still on screen until the step ends.
+// Reserve the slot so a paused refill cannot overwrite its final approach.
+struct Finishing {
+    id: usize,
+    grain: Grain,
+    fish: Option<(Species, usize)>,
+}
+
 pub struct Food {
     grains: [Option<Grain>; SLOTS],
     rng: Rng,
     pub count: usize,
-    // Successful bites in the latest step, in simulation order.
-    pub bites: Vec<(crate::fish::Species, usize, usize)>,
+    finishing: Vec<Finishing>,
+    // Completed bites at the displayed tick, in simulation order.
+    pub bites: Vec<(Species, usize, usize)>,
     #[cfg(test)]
     pub eaten: [usize; 4],
 }
@@ -49,6 +63,7 @@ impl Default for Food {
             grains: [None; SLOTS],
             rng: Rng::new(81377),
             count: 0,
+            finishing: Vec::new(),
             bites: Vec::new(),
             #[cfg(test)]
             eaten: [0; 4],
@@ -56,16 +71,29 @@ impl Default for Food {
     }
 }
 impl Food {
+    pub fn visible_count(&self) -> usize {
+        self.count + self.finishing.len()
+    }
+
+    fn vacancies(&self) -> impl Iterator<Item = usize> + use<> {
+        // Snapshot the free slots before mutating the grains or RNG.
+        let mut free = self.grains.each_ref().map(Option::is_none);
+        for f in &self.finishing {
+            free[f.id] = false;
+        }
+        (0..SLOTS).filter(move |&i| free[i])
+    }
+
     pub fn scatter(&mut self) -> usize {
         let x = self.rng.range(-0.35, 0.62);
         let mut added = 0;
-        for slot in self.grains.iter_mut().filter(|g| g.is_none()).take(PINCH) {
+        for id in self.vacancies().take(PINCH) {
             let p = V(
                 x + self.rng.range(-1.00, 1.00),
                 self.rng.range(5.03, 5.12),
                 self.rng.range(0.48, 1.55),
             );
-            *slot = Some(Grain {
+            self.grains[id] = Some(Grain {
                 p,
                 before: p,
                 sink: self.rng.range(0.18, 0.58),
@@ -84,10 +112,10 @@ impl Food {
     }
     // A sinking wafer released just above the sand for close observation.
     pub fn drop_wafer(&mut self, at: V) -> bool {
-        let Some(slot) = self.grains.iter_mut().find(|g| g.is_none()) else {
+        let Some(id) = self.vacancies().next() else {
             return false;
         };
-        *slot = Some(Grain {
+        self.grains[id] = Some(Grain {
             p: at,
             before: at,
             radius: 0.051,
@@ -116,14 +144,36 @@ impl Food {
     }
     pub fn finish_meal(&mut self, id: usize) {
         debug_assert!(self.grains[id].is_some_and(|g| g.held));
-        self.grains[id] = None;
-        self.count -= 1;
+        self.consume(id, None);
         #[cfg(test)]
         {
             self.eaten[3] += 1;
         }
     }
+    fn consume(&mut self, id: usize, fish: Option<(Species, usize)>) {
+        let grain = self.grains[id]
+            .take()
+            .expect("a meal consumes a live grain");
+        self.finishing.push(Finishing { id, grain, fish });
+        self.count -= 1;
+    }
+
+    pub fn pending_bites(&self) -> impl Iterator<Item = (Species, usize, usize)> + '_ {
+        self.finishing
+            .iter()
+            .filter_map(|f| f.fish.map(|(kind, i)| (kind, i, f.id)))
+    }
+
     pub fn step(&mut self, dt: f32) {
+        self.bites.clear();
+        for f in self.finishing.drain(..) {
+            if let Some((kind, i)) = f.fish {
+                self.bites.push((kind, i, f.id));
+            }
+        }
+        if self.count == 0 {
+            return;
+        }
         for g in self.grains.iter_mut().flatten() {
             g.claims = 0;
             g.before = g.p;
@@ -179,15 +229,25 @@ impl Food {
         }
         best
     }
-    pub fn bite(&mut self, id: usize, mouth: V, reach: f32, who: Eater) -> bool {
+    pub fn bite(
+        &mut self,
+        id: usize,
+        kind: Species,
+        individual: usize,
+        can_take: impl FnOnce(&Grain) -> bool,
+    ) -> bool {
+        let who = if kind == Species::Angel {
+            Eater::Angel
+        } else {
+            Eater::Tetra
+        };
         let Some(g) = self.grains[id] else {
             return false;
         };
-        if g.held || g.claims & who as u8 == 0 || !g.in_reach(mouth, reach) {
+        if g.held || g.claims & who as u8 == 0 || !can_take(&g) {
             return false;
         }
-        self.grains[id] = None;
-        self.count -= 1;
+        self.consume(id, Some((kind, individual)));
         #[cfg(test)]
         {
             self.eaten[match who {
@@ -200,17 +260,22 @@ impl Food {
         true
     }
     pub fn sample(&self, blend: f32, poses: &mut [Pose]) {
+        let pose = |g: &Grain| {
+            let p = g.before.lerp(g.p, blend);
+            Pose {
+                center: [p.0, p.1, p.2, g.radius],
+                attitude: [g.phase, 0.28 * g.phase.sin(), 0., 0.],
+                ..Pose::default()
+            }
+        };
         for (out, g) in poses.iter_mut().zip(&self.grains) {
-            *out = if let Some(g) = g {
-                let p = g.before.lerp(g.p, blend);
-                Pose {
-                    center: [p.0, p.1, p.2, g.radius],
-                    attitude: [g.phase, 0.28 * g.phase.sin(), 0., 0.],
-                    ..Pose::default()
-                }
-            } else {
-                Pose::default()
-            };
+            *out = g.as_ref().map_or_else(Pose::default, pose);
+        }
+        for f in &self.finishing {
+            poses[f.id] = pose(&f.grain);
+            if f.fish.is_none() {
+                poses[f.id].center[3] *= 1. - blend;
+            }
         }
     }
 }
@@ -246,10 +311,15 @@ mod tests {
         let (id, grain) = food
             .target(Eater::Tetra, first, 1., None, |_| true)
             .unwrap();
-        assert!(!food.bite(id, first + V::UP, 0.1, Eater::Tetra));
-        assert!(food.bite(id, grain.p, 0.1, Eater::Tetra));
-        assert!(!food.bite(id, grain.p, 0.1, Eater::Angel));
+        assert!(!food.bite(id, Species::Cardinal, 0, |g| g.in_reach(first + V::UP, 0.1)));
+        assert!(food.bite(id, Species::Cardinal, 0, |g| g.in_reach(grain.p, 0.1)));
+        assert!(!food.bite(id, Species::Angel, 0, |_| true));
+        assert_eq!(food.scatter(), 0);
+        assert_eq!(food.visible_count(), SLOTS);
+        food.step(crate::aquarium::DT);
+        assert_eq!(food.visible_count(), SLOTS - 1);
         assert_eq!(food.scatter(), 1);
+        assert_eq!(food.bites, [(Species::Cardinal, 0, id)]);
     }
 
     #[test]
