@@ -37,11 +37,20 @@ impl Skin {
 impl Mesh {
     // A patch has independent vertices at UV seams and may be double sided.
     pub fn patch(&mut self, cols: usize, rows: usize, mut vertex: impl FnMut(f32, f32) -> Vertex) {
+        self.grid(cols, rows, |i, j| {
+            vertex(i as f32 / cols as f32, j as f32 / rows as f32)
+        });
+    }
+    pub fn grid(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        mut vertex: impl FnMut(usize, usize) -> Vertex,
+    ) {
         let base = self.vertices.len() as u32;
         for j in 0..=rows {
             for i in 0..=cols {
-                self.vertices
-                    .push(vertex(i as f32 / cols as f32, j as f32 / rows as f32));
+                self.vertices.push(vertex(i, j));
             }
         }
         let stride = cols as u32 + 1;

@@ -280,7 +280,7 @@ float3 waterTint(float h) {
 }
 constant float waterSurfaceY=5.14;
 float3 throughWater(float3 rgb,float3 point,constant Frame& f) {
-    // Clip the eye-to-surface segment to the sand bed's footprint and the
+    // Clip the eye-to-surface segment to the tank's footprint and the
     // waterline. The overview camera can be outside the front of the tank.
     float3 eye=f.eyeTime.xyz, ray=point-eye;
     float3 invRay=1./copysign(max(abs(ray),float3(1e-6)),ray);
@@ -402,6 +402,8 @@ float filteredLeafRibs(float phase) {
     }
     return max(0.,sum);
 }
+
+float3 waterBackground(float3 dir,constant Frame& f);
 
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
@@ -674,6 +676,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     }
     float ndl=dot(n,l);
     float visibility=shadowAt(p,ndl,f,shadow);
+    // Don't stretch the last shadow-map texel across distant sand.
+    if(m==0) visibility=mix(visibility,1.,smoothstep(0.,.18,length(uv)));
     float diffuse=leaf||fin?.30+.70*abs(ndl):max(ndl,0.);
     float amb=.44+.16*n.y;
     if(leaf)amb=.43+.08*n.y;
@@ -683,7 +687,13 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
     float alpha=fin?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
-    return float4(throughWater(rgb,p,f),alpha);
+    float3 color=throughWater(rgb,p,f);
+    if(m==0 && any(uv!=0.)) {
+        // Match the background along this exact ray before the last row
+        // of triangles, including when looking across a corner.
+        color=mix(color,waterBackground(-view,f),smoothstep(0.,.88,length(uv)));
+    }
+    return float4(color,alpha);
 }
 
 fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
@@ -924,8 +934,7 @@ fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(
     return float4(sum/total,center.a);
 }
 
-fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]) {
-    float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
+float3 waterBackground(float3 dir,constant Frame& f) {
     float3 p=f.eyeTime.xyz+dir*17.;
     float sun=beams(p,f.eyeTime.w);
     float3 bg=waterTint(p.y)+sun*float3(.19,.207,.135)*smoothstep(-2.,6.,p.y);
@@ -945,7 +954,12 @@ fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]])
             bg=mix(bg,throughWater(surface,f.eyeTime.xyz+hit*dir,f),.53*(1.-smoothstep(11.,23.,hit)));
         }
     }
-    return float4(bg,1.);
+    return bg;
+}
+
+fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]) {
+    float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
+    return float4(waterBackground(dir,f),1.);
 }
 
 struct Mote {float4 position [[position]]; float2 uv;float opacity;float3 tint;};

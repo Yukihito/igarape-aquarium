@@ -277,24 +277,56 @@ fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     shelters(mesh);
 }
 
+// Continue the same grid past the habitat. Keep every interior sample in
+// place for sand_height, then gradually widen the cells in the distance.
+const SAND_MARGIN: usize = 16;
+fn sand_axis(i: usize, cells: usize) -> (f32, f32) {
+    let edge = i.clamp(SAND_MARGIN, SAND_MARGIN + cells);
+    let t = (i as f32 - edge as f32) / SAND_MARGIN as f32;
+    (
+        (edge - SAND_MARGIN) as f32 / cells as f32,
+        t * (0.4 + 0.6 * t.abs()),
+    )
+}
+
 fn sand(mesh: &mut Mesh) {
+    const WIDTH: f32 = 8.;
     let sand = Skin::new(0, V(1., 1., 1.));
-    mesh.patch(SAND_COLS, SAND_ROWS, |u, v| {
-        let x = (u - 0.5) * 22.;
-        let z = v * 15. - 9.;
-        sand.v(
-            on_bed(x, z),
-            V(
-                bed(x - 0.01, z) - bed(x + 0.01, z),
-                0.02,
-                bed(x, z - 0.01) - bed(x, z + 0.01),
+    mesh.grid(
+        SAND_COLS + 2 * SAND_MARGIN,
+        SAND_ROWS + 2 * SAND_MARGIN,
+        |i, j| {
+            let (u, dx) = sand_axis(i, SAND_COLS);
+            let (v, dz) = sand_axis(j, SAND_ROWS);
+            let x = (u - 0.5) * 22. + WIDTH * dx;
+            let z = v * 15. - 9. + WIDTH * dz;
+            // Ease out the ridges before the coarse cells can silhouette
+            // against the water at grazing angles.
+            let height = |ox: f32, oz: f32| {
+                let (x, z) = (x + ox, z + oz);
+                if dx == 0. && dz == 0. {
+                    return bed(x, z);
+                }
+                let r2 = (dx + ox / WIDTH).powi(2) + (dz + oz / WIDTH).powi(2);
+                let relief = (1. - 6. * r2).max(0.).powi(2);
+                bed(x, z) * relief + (-0.12 - 0.04 * z) * (1. - relief)
+            };
+            sand.v(
+                V(x, height(0., 0.), z),
+                V(
+                    height(-0.01, 0.) - height(0.01, 0.),
+                    0.02,
+                    height(0., -0.01) - height(0., 0.01),
+                )
+                .unit(),
+                // Sand grain uses world space. UV measures the fraction of
+                // the margin traversed on each axis, zero inside the tank.
+                dx,
+                dz,
+                0.,
             )
-            .unit(),
-            x,
-            z,
-            0.,
-        )
-    });
+        },
+    );
 }
 
 // Each outcrop has its own rock and plant seeds, sharing only its site and size.
@@ -531,5 +563,29 @@ mod tests {
         }
         assert!(extra.indices.len() > original.indices.len());
         assert!(non_gravel_corners(&original).eq(non_gravel_corners(&extra)));
+    }
+
+    #[test]
+    fn sand_margin_preserves_the_contact_grid_and_fades_on_all_sides() {
+        let mut mesh = Mesh::default();
+        sand(&mut mesh);
+        let cols = SAND_COLS + 2 * SAND_MARGIN;
+        let rows = SAND_ROWS + 2 * SAND_MARGIN;
+        for j in 0..=rows {
+            for i in 0..=cols {
+                let v = &mesh.vertices[j * (cols + 1) + i];
+                if i == 0 || i == cols || j == 0 || j == rows {
+                    assert!(v.uv[0].abs() == 1. || v.uv[1].abs() == 1.);
+                }
+                if (SAND_MARGIN..=SAND_MARGIN + SAND_COLS).contains(&i)
+                    && (SAND_MARGIN..=SAND_MARGIN + SAND_ROWS).contains(&j)
+                {
+                    let x = ((i - SAND_MARGIN) as f32 / SAND_COLS as f32 - 0.5) * 22.;
+                    let z = (j - SAND_MARGIN) as f32 / SAND_ROWS as f32 * 15. - 9.;
+                    assert_eq!(v.p, on_bed(x, z));
+                    assert_eq!(v.uv, [0., 0.]);
+                }
+            }
+        }
     }
 }

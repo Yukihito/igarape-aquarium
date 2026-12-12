@@ -118,6 +118,7 @@ target/release/igarape --replay scenes/tetra.scene --time 6.35 \
 | [angel.scene](scenes/angel.scene) | エンゼル1匹目が葉の前に留まり、泳ぎ出す | 22.125、30、39.625 |
 | [branch.scene](scenes/branch.scene) | 流木のそばでエンゼル1匹目の顔を追う | 74.5、76、80 |
 | [leaf.scene](scenes/leaf.scene) | 手前の葉を越えてエビの口元を追う | 52、55、59 |
+| [horizon.scene](scenes/horizon.scene) | カージナル、ラミーノーズ、エンゼルの順に追い、砂床と遠景のつながりを見る | 7、12、24.5 |
 | [angel2.scene](scenes/angel2.scene) | エンゼル2匹目がゆっくり降りて葉に顔を向ける | 67.375、75、82.625 |
 
 ### 変更前後を一括比較する
