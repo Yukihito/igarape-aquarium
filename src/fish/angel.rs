@@ -74,6 +74,10 @@ impl Angel {
         self.time_left = self.traits.cruise_seconds * self.rng.range(0.65, 1.4);
     }
 
+    fn station_floor(&self) -> f32 {
+        0.82 * self.traits.scale + 0.48
+    }
+
     fn inspect(&mut self, sites: &[V; 4], claimed: &[bool; 4]) {
         let scale = self.traits.scale;
         // Nearby and unoccupied features catch attention more often.
@@ -100,14 +104,25 @@ impl Angel {
         // Stop on the open-channel side. Leave room for the high fins and trailing filaments.
         self.goal = V(
             feature.0 - feature.0.signum() * (0.62 * scale + self.rng.range(0.12, 0.38)),
-            (feature.1 + self.rng.range(0.15, 0.43)).max(0.82 * scale + 0.48),
+            (feature.1 + self.rng.range(0.15, 0.43)).max(self.station_floor()),
             (feature.2 + 0.45 + scale * 0.45).max(0.80),
         );
         self.activity = Activity::Approach(site);
         self.time_left = 35.;
     }
 
-    fn step(&mut self, sites: &[V; 4], claimed: &[bool; 4], avoid: V, feeding: Option<V>) {
+    // A point directly above or below the fish has no reliable bearing.
+    // Fade from forward swimming to station keeping over half a body length.
+    fn sculling(&self, delta: V) -> f32 {
+        if matches!(self.activity, Activity::Linger(_)) {
+            return 1.;
+        }
+        let horizontal = delta.0.hypot(delta.2) / self.traits.scale;
+        let t = ((0.60 - horizontal) / (0.60 - 0.14)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+
+    fn step(&mut self, sites: &[V; 4], claimed: &[bool; 4], mut avoid: V, feeding: Option<V>) {
         // Once it has left its station for food, swim back normally instead
         // of applying a station-keeping correction from across the tank.
         if feeding.is_some() && matches!(self.activity, Activity::Linger(_)) {
@@ -131,27 +146,47 @@ impl Angel {
                 _ => {}
             }
         }
+        let delta = feeding.unwrap_or(self.goal) - self.body.p;
+        // Sinking grains and chases still require a head-on approach.
+        let scull = if feeding.is_some() {
+            0.
+        } else {
+            self.sculling(delta)
+        };
+        // When another angel passes overhead, taper downward avoidance near
+        // the lowest inspection height so a passing fish can level off.
+        if feeding.is_none() && avoid.1 < 0. {
+            avoid.1 *=
+                ((self.body.p.1 - self.station_floor()) / (0.5 * self.traits.scale)).clamp(0., 1.);
+        }
         let b = &mut self.body;
-        let delta = feeding.unwrap_or(self.goal) - b.p;
-        let holding = feeding.is_none() && matches!(self.activity, Activity::Linger(_));
-        let aim = if feeding.is_some() {
-            delta.unit() + avoid
-        } else if let Activity::Linger(site) = self.activity {
-            // Inspect a leaf face-on, or rest broadside along the branch.
+        let aim = delta.unit() + avoid;
+        let turn = shortest(aim.2.atan2(aim.0) - b.yaw);
+        let turn_rate = if feeding.is_some() { 1.75 } else { 0.95 };
+        let mut yaw_rate = (turn / DT).clamp(-turn_rate, turn_rate) * (1. - scull);
+        let limit = if feeding.is_some() { 0.96 } else { 0.42 };
+        let mut pitch = aim.1.atan2(aim.0.hypot(aim.2)).clamp(-limit, limit);
+        if scull > 0.
+            && let Activity::Approach(site) | Activity::Linger(site) = self.activity
+        {
+            // Blend angular rates, so opposing travel and viewing directions
+            // cannot cancel and flip the heading. Rest broadside along wood.
             let look = sites[site] - b.p;
-            if site < 2 {
+            let facing = if site < 2 {
                 V(look.0, look.1 * 0.15, look.2 * 0.27)
             } else {
                 look
-            }
-        } else {
-            delta.unit() + avoid
-        };
-        let turn = shortest(aim.2.atan2(aim.0) - b.yaw);
-        let turn_rate = if feeding.is_some() { 1.75 } else { 0.95 };
-        b.yaw += turn.clamp(-turn_rate * DT, turn_rate * DT);
-        let limit = if feeding.is_some() { 0.96 } else { 0.42 };
-        let pitch = aim.1.atan2(aim.0.hypot(aim.2)).clamp(-limit, limit);
+            };
+            let angle = shortest(facing.2.atan2(facing.0) - b.yaw);
+            yaw_rate += (angle * 2.).clamp(-0.80, 0.80) * scull * scull;
+            let look_pitch = facing
+                .1
+                .atan2(facing.0.hypot(facing.2))
+                .clamp(-limit, limit);
+            let settle = (1. - delta.1.abs() / self.traits.scale).clamp(0., 1.);
+            pitch += (look_pitch - pitch) * scull * settle;
+        }
+        b.yaw += yaw_rate * DT;
         b.pitch += (pitch - b.pitch).clamp(-0.48 * DT, 0.48 * DT);
         let pace = if self.chase > 0. {
             0.96
@@ -161,16 +196,15 @@ impl Angel {
             self.traits.pace
         };
         let pace = pace * (0.93 + 0.07 * b.beat.cos());
-        let speed = if holding {
-            0.
-        } else {
-            pace.min(delta.len() * 0.75) * (0.20 + 0.80 * turn.cos().max(0.))
-        };
+        let speed =
+            pace.min(delta.len() * 0.75) * (0.20 + 0.80 * turn.cos().max(0.)) * (1. - scull);
         b.speed += (speed - b.speed).clamp(-0.58 * DT, 0.32 * DT);
         let mut velocity = b.forward() * b.speed;
-        if holding {
-            // Pectoral sculling corrects station without turning the body into the correction.
-            velocity = velocity + delta * 0.70 + avoid * 0.12;
+        if scull > 0. {
+            // Height correction continues even with no forward speed.
+            let mut correction = delta * 0.70;
+            correction.1 = correction.1.clamp(-0.60 * pace, 0.60 * pace);
+            velocity = velocity + (correction + avoid * 0.12) * scull;
         }
         b.p = b.p + velocity * DT;
         b.beat += DT * (2.4 + 6.2 * b.speed);
@@ -308,6 +342,57 @@ mod tests {
             assert_eq!(a.traits.scale, p.scale);
             assert!(a.time_left > 0.);
             assert_eq!((a.goal - Angel::new(*p).goal).len(), 0.);
+        }
+    }
+
+    #[test]
+    fn a_vertical_approach_settles_facing_the_leaf_from_either_side() {
+        let sites = habitat::angelfish_landmarks();
+        for height in [-1., 1.] {
+            let mut a = Angel::new(ANGELS[0]);
+            a.activity = Activity::Approach(2);
+            a.goal = V(-1.25, 1.85, 1.65);
+            a.time_left = 35.;
+            a.body.p = a.goal + V(0., height, 0.);
+            a.body.speed = a.traits.pace;
+            for _ in 0..(8 * 12) {
+                a.step(&sites, &[false; 4], V::default(), None);
+                let d = a.goal - a.body.p;
+                assert!(d.0.hypot(d.2) < 0.20);
+                if a.activity == Activity::Linger(2) {
+                    break;
+                }
+            }
+            assert!(a.activity == Activity::Linger(2));
+            let look = sites[2] - a.body.p;
+            assert!(shortest(look.2.atan2(look.0) - a.body.yaw).abs() < 0.15);
+        }
+    }
+
+    #[test]
+    fn unfed_angels_do_not_circle_at_the_end_of_an_approach() {
+        let mut angels = Angels::new();
+        let mut food = Food::default();
+        let mut rotation = [0.; COUNT];
+        for _ in 0..(8 * 600) {
+            angels.step(&mut food, |_, _| None);
+            for (i, a) in angels.fish.iter().enumerate() {
+                if !matches!(a.activity, Activity::Approach(_)) {
+                    rotation[i] = 0.;
+                    continue;
+                }
+                // Count both directions so reversing a turn cannot hide a loop.
+                let prev = angels.previous[i];
+                let d = a.goal - prev.p;
+                if d.0.hypot(d.2) < 0.45 * a.traits.scale {
+                    rotation[i] += shortest(a.body.yaw - prev.yaw).abs();
+                    assert!(
+                        rotation[i] < std::f32::consts::TAU,
+                        "fish {i} near {:?}",
+                        a.goal
+                    );
+                }
+            }
         }
     }
 
