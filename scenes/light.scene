@@ -1,0 +1,21 @@
+# #20 光を横切る群れ、エンゼルの鱗とひれ、テトラの反射、底の葉陰
+0.5 mark
+4 mark
+7 camera 0 0 -24
+8 mark
+9 mark
+10 mark
+12 R
+12 fish 3 3
+12 camera 0 -26 33
+13 mark
+17 R
+17 fish 1 24
+17 camera 60 5 5
+20 mark
+21.625 mark
+23 mark
+25 R
+25 E
+25 camera 338 -81 56
+26 mark

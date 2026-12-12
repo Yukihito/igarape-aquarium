@@ -27,7 +27,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
     id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
-    id<MTLComputePipelineState> _ssao, _filterAO;
+    id<MTLComputePipelineState> _ssao, _filterAO, _lightShafts;
+    id<MTLTexture> _volume;
     id<MTLRenderPipelineState> _occludedWorld;
     id<MTLTexture> _aoDepth, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
@@ -100,6 +101,16 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(!_ssao){report(error.localizedDescription);return nil;}
     _filterAO=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"filterOcclusion"] error:&error];
     if(!_filterAO){report(error.localizedDescription);return nil;}
+    _lightShafts=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"lightShafts"] error:&error];
+    if(!_lightShafts){report(error.localizedDescription);return nil;}
+    MTLTextureDescriptor *volume=[MTLTextureDescriptor new];
+    volume.textureType=MTLTextureType3D;
+    volume.pixelFormat=MTLPixelFormatR16Float;
+    volume.width=208; volume.height=128; volume.depth=41;
+    volume.storageMode=MTLStorageModePrivate;
+    volume.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+    _volume=[_device newTextureWithDescriptor:volume];
+    if(!_volume){report(@"水中の光を記録するテクスチャを作成できません。");return nil;}
     _transmit=[self pipeline:lib vertex:@"habitatVertex" fragment:@"transmitFragment" blend:Transmit];
     _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
     _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
@@ -152,6 +163,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setFragmentTexture:_shadow atIndex:0];
     [enc setFragmentTexture:_shellDepth atIndex:1];
     [enc setFragmentTexture:_pigment atIndex:4];
+    [enc setFragmentTexture:_volume atIndex:6];
+    [enc setVertexTexture:_volume atIndex:6];
 }
 - (void)draw:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)first to:(NSUInteger)end {
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:end-first indexType:MTLIndexTypeUInt32
@@ -246,6 +259,17 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self bindMesh:enc draw:&draw];
     [self draw:enc from:0 to:_scene->shellStart];
     [enc endEncoding];
+
+    id<MTLComputeCommandEncoder> light=[cmd computeCommandEncoder];
+    if(!light)return nil;
+    light.label=@"Sunlight along view rays";
+    [light setComputePipelineState:_lightShafts];
+    [light setTexture:_shadow atIndex:0];
+    [light setTexture:_volume atIndex:1];
+    [light setBytes:&draw.frame length:sizeof(draw.frame) atIndex:1];
+    [light dispatchThreadgroups:MTLSizeMake((_volume.width+7)/8,(_volume.height+7)/8,1)
+          threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [light endEncoding];
 
     pass.depthAttachment.texture=_shellDepth;
     enc=[cmd renderCommandEncoderWithDescriptor:pass];

@@ -339,45 +339,89 @@ float shadowAt(float3 p,float ndl,constant Frame& f,depth2d<float> shadow) {
     return .25*(shadow.sample_compare(s,uv+px*float2(-.8,-.45),depth)+shadow.sample_compare(s,uv+px*float2(.5,-.8),depth)
         +shadow.sample_compare(s,uv+px*float2(.8,.55),depth)+shadow.sample_compare(s,uv+px*float2(-.5,.8),depth));
 }
+constant float waterSurfaceY=5.14;
+// Follow the shadow camera's light direction up to the ripples. All surfaces
+// along one light ray see the same opening in the canopy above the tank.
+float2 surfacePoint(float3 p,constant Frame& f) {
+    return p.xz+(waterSurfaceY-p.y)*f.light.xz/f.light.y;
+}
+float sunPool(float2 q,float t) {
+    float wave=.15*sin(q.y*1.42+t*.38)+.09*sin(q.y*3.9-t*.55+q.x);
+    float x=q.x+wave+.20*cos(q.y*.76+t*.19);
+    float gap=exp(-1.32*(x+1.44)*(x+1.44))+.74*exp(-2.3*(x-1.38)*(x-1.38))
+             +.62*exp(-1.84*(x+4.74)*(x+4.74));
+    float leaf=noise3(float3(q*float2(.96,.66),t*.063));
+    // Uneven slits break a broad pool into narrower shafts. Retain a
+    // common direction over a run of water while the wave fronts travel.
+    float ripple=q.x+.052*sin(q.y*1.2+t*.61)+.073*sin(q.x*3.7-t*.38);
+    float strand=.55*sin(ripple*10.+.15*q.y+leaf*1.1)+.45*sin(ripple*17.1-.29*q.y+.43*t);
+    return smoothstep(.18,1.12,gap*(.75+.43*leaf+.35*strand)+.64*(leaf-.44)+.13*strand);
+}
 // Refracted light concentrates along moving, intersecting wave fronts.
-float caustic(float3 p,float t) {
-    float2 q=p.xz+.36*p.y;
+float caustic(float2 q,float t) {
     q+=float2(.22*sin(q.y*2.2+t*.59),.24*cos(q.x*1.7-t*.48));
     float a=sin(q.x*5.2+q.y*1.4+t*.55)+.66*sin(q.y*6.0-q.x*2.3-t*.72);
     float b=sin(q.y*4.4+q.x*2.3-t*.52)+.71*cos(q.x*6.3-q.y*1.5+t*.39);
     return pow(saturate(1.-abs(a*b)*2.4),4.);
 }
-float beams(float3 p,float t) {
-    float2 q=p.xz+float2(.39,-.24)*p.y;
-    float b=noise3(float3(q*.82,t*.055))+0.28*noise3(float3(q*2.45,t*.088));
-    return smoothstep(.53,.98,b);
-}
 float3 waterTint(float h) {
     return mix(float3(.025,.107,.10),float3(.27,.435,.365),smoothstep(-.8,6.3,h));
 }
-constant float waterSurfaceY=5.14;
-float3 throughWater(float3 rgb,float3 point,constant Frame& f) {
-    // Clip the eye-to-surface segment to the tank's footprint and the
-    // waterline. The overview camera can be outside the front of the tank.
-    float3 eye=f.eyeTime.xyz, ray=point-eye;
+float2 waterInterval(float3 eye,float3 ray) {
     float3 invRay=1./copysign(max(abs(ray),float3(1e-6)),ray);
     float3 a=(float3(-11.,-1.5,-9.)-eye)*invRay;
     float3 b=(float3(11.,waterSurfaceY,6.)-eye)*invRay;
     float3 entry=min(a,b), exit=max(a,b);
-    float nearT=max(0.,max(entry.x,max(entry.y,entry.z)));
-    float farT=min(1.,min(exit.x,min(exit.y,exit.z)));
+    return float2(max(0.,max(entry.x,max(entry.y,entry.z))),min(exit.x,min(exit.y,exit.z)));
+}
+
+// Store the accumulated sunlit part of each view ray. Sampling at the
+// fragment's own distance keeps light behind a fish out of its silhouette.
+constant float shaftRange=20.;
+kernel void lightShafts(uint2 id [[thread_position_in_grid]],constant Frame& f [[buffer(1)]],
+                        depth2d<float> shadow [[texture(0)]],
+                        texture3d<half,access::write> volume [[texture(1)]]) {
+    if(id.x>=volume.get_width() || id.y>=volume.get_height()) return;
+    float2 size=float2(volume.get_width(),volume.get_height());
+    float2 ndc=(float2(id)+.5)/size*float2(2.,-2.)+float2(-1.,1.);
+    float3 dir=normalize(f.forward.xyz+(ndc.x*f.rightAspect.w*f.rightAspect.xyz+ndc.y*f.upTan.xyz)*f.upTan.w);
+    float3 eye=f.eyeTime.xyz;
+    float2 interval=waterInterval(eye,dir);
+    float step=shaftRange/float(volume.get_depth()-1);
+    float sum=0.;
+    constexpr sampler compare(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    volume.write(half4(0.),uint3(id,0));
+    for(uint i=1;i<volume.get_depth();i++){
+        float start=max(interval.x,float(i-1)*step);
+        float end=min(interval.y,float(i)*step);
+        if(end>start) {
+            float3 p=eye+dir*((start+end)*.5);
+            float3 light=lightClip(p,f);
+            float visible=shadow.sample_compare(compare,light.xy*float2(.5,-.5)+.5,light.z);
+            float lit=sunPool(surfacePoint(p,f),f.eyeTime.w);
+            sum+=visible*lit*lit*(end-start)*exp(-.065*(start-interval.x));
+        }
+        volume.write(half4(half(sum)),uint3(id,i));
+    }
+}
+
+float3 throughWater(float3 rgb,float3 point,constant Frame& f,texture3d<half> volume) {
+    float3 eye=f.eyeTime.xyz, ray=point-eye;
+    float2 interval=waterInterval(eye,ray);
+    float nearT=interval.x,farT=min(1.,interval.y);
     float distance=length(ray)*max(0.,farT-nearT);
     if(distance<=0.) return rgb;
-
-    // Coefficients per scene unit, tuned for a clear planted tank.
     float3 transmitted=exp(-distance*float3(.080,.070,.064));
     float scatter=1.-exp(-distance*.065);
     float3 mid=eye+ray*mix(nearT,farT,.5);
-    float shafts=.5*(beams(eye+ray*mix(nearT,farT,.25),f.eyeTime.w)
-                    +beams(eye+ray*mix(nearT,farT,.75),f.eyeTime.w));
-    float3 veilingLight=mix(float3(.17,.235,.20),waterTint(mid.y),.45)
-                      +float3(.14,.15,.105)*shafts;
-    return rgb*transmitted+veilingLight*scatter;
+    float4 clip=cameraClip(point,f);
+    float2 uv=clip.xy/max(clip.w,1.e-6)*float2(.5,-.5)+.5;
+    float slices=float(volume.get_depth());
+    float z=(.5+(slices-1.)*length(ray)/shaftRange)/slices;
+    constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+    float shafts=float(volume.sample(linear,float3(uv,z),level(0.)).x);
+    float3 veilingLight=mix(float3(.17,.235,.20),waterTint(mid.y),.45);
+    return rgb*transmitted+veilingLight*scatter+float3(.022,.023,.016)*shafts;
 }
 float2 shellPigment(Surface in, texture2d_array<float> shells) {
     constexpr sampler tissue(coord::normalized,s_address::clamp_to_edge,t_address::repeat,
@@ -480,7 +524,7 @@ float filteredLeafRibs(float phase) {
     return max(0.,sum);
 }
 
-float3 waterBackground(float3 dir,constant Frame& f);
+float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume);
 
 // A patch of iridophores has a preferred reflection angle. Vary the
 // tilt along the flank, with smaller deviations fixed to the skin.
@@ -841,7 +885,7 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
 }
 
 template<bool thinPass>
-float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
+float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
     int m=int(in.material+.5);
@@ -1183,26 +1227,42 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         base*=1.+thin*float3(.09,.11,-.025);
     }
     amb*=ambientOcclusion*screenVisibility;
-    float ca=caustic(p,t)*(.35+.65*beams(p,t));
-    float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
-    rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
-    if(m>=5&&m<=7) rgb+=reflectedScales*(.35*screenVisibility+.65*visibility)*(1.-.62*saturate(rgb));
+    float2 q=surfacePoint(p,f);
+    float pool=sunPool(q,t);
+    float ca=caustic(q,t);
+    float direct=.433+.46*pool+(.16+.36*pool)*ca;
+    float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*direct);
+    float flash=pool*(.26+.74*sqrt(ca));
+    rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility*(.82+1.61*flash);
+    if(m>=5&&m<=7) {
+        rgb+=reflectedScales*(.35*screenVisibility+(.54+1.63*flash)*visibility)*(1.-.62*saturate(rgb));
+        float silver=smoothstep(.18,.66,min(base.r,base.g));
+        rgb+=float3(.94,.99,1.)*silver*flash*visibility*(.23+.62*pow(saturate(dot(n,h)),12.));
+    }
+    if(fin) {
+        float rim=pow(1.-saturate(dot(n,view)),2.);
+        rgb+=float3(1.,.975,.82)*flash*visibility*(.32+.42*rim+.52*gloss)*base;
+    }
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.)*(1.-attachment);
     float alpha=fin&&!thinPass?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
     if(fin && in.tint.y==3.) alpha=.975;
-    float3 color=throughWater(rgb,p,f);
+    float3 color=throughWater(rgb,p,f,volume);
     if(m==0 && any(uv!=0.)) {
         // Match the background along this exact ray before the last row
         // of triangles, including when looking across a corner.
-        color=mix(color,waterBackground(-view,f),smoothstep(0.,.88,length(uv)));
+        color=mix(color,waterBackground(-view,f,volume),smoothstep(0.,.88,length(uv)));
     }
+    // Roll off the brightest channel and keep the colour of iridescent scales.
+    float peak=max(color.r,max(color.g,color.b));
+    if(peak>.79) color*=(.79+.205*(1.-exp(-4.88*(peak-.79))))/peak;
     return float4(color,alpha);
 }
 
 fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
                                 depth2d<float> shadow [[texture(0)]],
-                                texture2d_array<float> shells [[texture(4)]]) {
-    return habitatColor<false>(in,f,shadow,shellPigment(in,shells));
+                                texture2d_array<float> shells [[texture(4)]],
+                                texture3d<half> volume [[texture(6)]]) {
+    return habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells));
 }
 
 // Half-resolution SSAO. Positions are reconstructed in camera space (+Z is
@@ -1292,7 +1352,8 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
                                          depth2d<float> shadow [[texture(0)]],
                                          texture2d_array<float> shells [[texture(4)]],
                                          texture2d<half,access::read> ao [[texture(5)]],
-                                         constant float2& viewport [[buffer(2)]]) {
+                                         constant float2& viewport [[buffer(2)]],
+                                         texture3d<half> volume [[texture(6)]]) {
     int2 size=int2(ao.get_width(),ao.get_height());
     float2 q=in.position.xy/viewport*float2(size)-.5,frac=fract(q);
     float z=aoViewZ(in.position.z), amount=0.;
@@ -1303,7 +1364,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
         float w=(x?frac.x:1.-frac.x)*(y?frac.y:1.-frac.y);
         amount+=w*(1.-sample.x)*(1.-smoothstep(.015,.055+.01*z,abs(z-sample.y)));
     }
-    return habitatColor<false>(in,f,shadow,shellPigment(in,shells),1.-amount);
+    return habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells),1.-amount);
 }
 
 // The first shell encountered by the camera separates suspended particles
@@ -1316,13 +1377,14 @@ bool inFrontOfShell(float4 position, depth2d<float,access::read> shellDepth) {
 fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
                                     depth2d<float> shadow [[texture(0)]],
                                     depth2d<float,access::read> shellDepth [[texture(1)]],
-                                    texture2d_array<float> shells [[texture(4)]]) {
+                                    texture2d_array<float> shells [[texture(4)]],
+                                    texture3d<half> volume [[texture(6)]]) {
     float3 opticalNormal=cuticleNormal(in);
     float tolerance=2.*fwidth(in.position.z)+.000015;
     if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
        in.position.z<=shellDepth.read(uint2(in.position.xy))+tolerance) discard_fragment();
     in.normal=opticalNormal;
-    float4 surface=habitatColor<false>(in,f,shadow,shellPigment(in,shells));
+    float4 surface=habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells));
     // The buried base blends into the tissue under the carapace.
     if(in.material==23. || in.material==24.) surface.a*=smoothstep(.06,.49,in.uv.x);
     return surface;
@@ -1332,7 +1394,8 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
                               depth2d<float> shadow [[texture(0)]],
                               texture2d<float> scene [[texture(2)]],
                               depth2d<float,access::read> opaqueDepth [[texture(3)]],
-                              texture2d_array<float> shells [[texture(4)]]) {
+                              texture2d_array<float> shells [[texture(4)]],
+                              texture3d<half> volume [[texture(6)]]) {
     float3 n=normalize(in.normal);
     float3 opticalNormal=cuticleNormal(in);
     float facing=dot(n,normalize(f.eyeTime.xyz-in.world));
@@ -1365,7 +1428,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     }
     float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
     in.normal=opticalNormal;
-    float4 cuticle=habitatColor<false>(in,f,shadow,shellPigment(in,shells));
+    float4 cuticle=habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells));
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
 
@@ -1376,18 +1439,20 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
 fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
                                  depth2d<float> shadow [[texture(0)]],
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
-                                 constant uint& foreground [[buffer(0)]]) {
+                                 constant uint& foreground [[buffer(0)]],
+                                 texture3d<half> volume [[texture(6)]]) {
     if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,shadow));
+    float4 layer=saturate(habitatColor<true>(in,f,shadow,volume));
     float3 light=layer.a*layer.rgb;
     return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
 }
 fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
                                 depth2d<float> shadow [[texture(0)]],
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
-                                 constant uint& foreground [[buffer(0)]]) {
+                                 constant uint& foreground [[buffer(0)]],
+                                 texture3d<half> volume [[texture(6)]]) {
     if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,shadow));
+    float4 layer=saturate(habitatColor<true>(in,f,shadow,volume));
     return float4(layer.rgb*layer.a,1.);
 }
 
@@ -1441,13 +1506,13 @@ fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(
     return float4(sum/total,center.a);
 }
 
-float3 waterBackground(float3 dir,constant Frame& f) {
+float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume) {
     float3 p=f.eyeTime.xyz+dir*17.;
-    float sun=beams(p,f.eyeTime.w);
-    float3 bg=waterTint(p.y)+sun*float3(.19,.207,.135)*smoothstep(-2.,6.,p.y);
+    float sun=sunPool(surfacePoint(p,f),f.eyeTime.w);
+    float3 bg=waterTint(p.y)+sun*float3(.07,.082,.055)*smoothstep(-2.,6.,p.y);
     float farBank=fbm(float3(p.x*.54,p.y*.6,p.z*.42));
     bg*=.68+.32*smoothstep(.33,.78,farBank+.052*p.y);
-    bg=throughWater(bg,p,f);
+    bg=throughWater(bg,p,f,volume);
     // At a grazing angle the underside of the surface reflects the deeper water.
     if(dir.y>.045){
         float hit=(waterSurfaceY-f.eyeTime.y)/dir.y;
@@ -1458,27 +1523,31 @@ float3 waterBackground(float3 dir,constant Frame& f) {
             float ripple=pow(saturate(1.-abs(wave)),3.);
             float3 surface=mix(float3(.125,.26,.218),float3(.53,.63,.46),
                                .32+.32*noise3(float3(q*.72,f.eyeTime.w*.08))+.34*ripple);
-            bg=mix(bg,throughWater(surface,f.eyeTime.xyz+hit*dir,f),.53*(1.-smoothstep(11.,23.,hit)));
+            surface*=.78+.51*sunPool(q,f.eyeTime.w);
+            bg=mix(bg,throughWater(surface,f.eyeTime.xyz+hit*dir,f,volume),.53*(1.-smoothstep(11.,23.,hit)));
         }
     }
     return bg;
 }
 
-fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]) {
+fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]],
+                            texture3d<half> volume [[texture(6)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
-    return float4(waterBackground(dir,f),1.);
+    return float4(waterBackground(dir,f,volume),1.);
 }
 
 struct Mote {float4 position [[position]]; float2 uv;float opacity;float3 tint;};
-vertex Mote particleVertex(uint i [[vertex_id]], uint instance [[instance_id]],constant Frame& f [[buffer(1)]]) {
+vertex Mote particleVertex(uint i [[vertex_id]], uint instance [[instance_id]],constant Frame& f [[buffer(1)]],
+                           texture3d<half> volume [[texture(6)]]) {
     const float2 corners[6]={float2(-1,-1),float2(1,-1),float2(-1,1),float2(1,-1),float2(1,1),float2(-1,1)};
     float s=float(instance)+1., t=f.eyeTime.w;
     float3 p=float3(hash3(float3(s,1,1))*15.-7.5, .2+hash3(float3(s,2,1))*5., hash3(float3(s,3,1))*9.-5.);
     p+=float3(.15*sin(t*.22+s),.13*sin(t*.21+s*2.),.2*cos(t*.16+s));
     float r=.004+.007*hash3(float3(s,4,1));
-    float3 tint=throughWater(float3(.76,.83,.67),p,f);
+    float sun=sunPool(surfacePoint(p,f),t);
+    float3 tint=throughWater(float3(.76,.83,.67)*(.77+.54*sun),p,f,volume);
     float2 uv=corners[i];p+=r*(f.rightAspect.xyz*uv.x+f.upTan.xyz*uv.y);
-    return {cameraClip(p,f),uv,.13+.18*hash3(float3(s,5,1)),tint};
+    return {cameraClip(p,f),uv,(.11+.16*hash3(float3(s,5,1)))*(.62+1.28*sun),tint};
 }
 fragment float4 particleFragment(Mote in [[stage_in]],depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& foreground [[buffer(0)]]) {
