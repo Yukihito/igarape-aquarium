@@ -11,40 +11,8 @@ use crate::{
 pub use gait::{Foragers, LegRig};
 use std::f32::consts::{PI, TAU};
 
-struct Patch {
-    x: f32,
-    z: f32,
-    scale: f32,
-    phase: f32,
-}
-const PATCHES: [Patch; 4] = [
-    Patch {
-        x: 0.54,
-        z: 0.40,
-        scale: 0.65,
-        phase: 0.0,
-    },
-    Patch {
-        x: 1.48,
-        z: -0.36,
-        scale: 0.50,
-        phase: 2.5,
-    },
-    Patch {
-        x: -0.48,
-        z: -1.12,
-        scale: 0.56,
-        phase: 4.1,
-    },
-    Patch {
-        x: 0.68,
-        z: -2.16,
-        scale: 0.45,
-        phase: 1.6,
-    },
-];
-
-pub const COUNT: usize = PATCHES.len();
+use crate::population::{SHRIMP, ShrimpProfile};
+pub const COUNT: usize = SHRIMP.len();
 const SHELL: u8 = 13;
 const COMPOUND_EYE: u8 = 14;
 const FEELER: u8 = 15;
@@ -378,7 +346,7 @@ fn carapace(mesh: &mut Mesh, shell: Skin) {
 }
 
 pub fn build_shells(mesh: &mut Mesh, first: usize) {
-    for (i, patch) in PATCHES.iter().enumerate() {
+    for (i, patch) in SHRIMP.iter().enumerate() {
         let shell = Skin {
             mat: SHELL,
             animal: (first + i) as i16,

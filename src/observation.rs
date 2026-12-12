@@ -222,7 +222,7 @@ impl Session {
             self.next = 0;
             self.ssao = self.initial_ssao;
             self.state.reset();
-            self.state.individuals = [0; 3];
+            self.state.individuals = [0; Species::ALL.len()];
             self.state.shoal.restart();
             self.state.sample(0.);
         }

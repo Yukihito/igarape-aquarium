@@ -1,7 +1,7 @@
 //! Foot contacts live in tank coordinates. The rendered hip is solved against
 //! the same contact after interpolating the body, even between simulation ticks.
 use super::{
-    COUNT, PATCHES, Patch,
+    COUNT, SHRIMP, ShrimpProfile,
     refuge::{Keepout, RefugeMap, radius},
 };
 use crate::{
@@ -160,7 +160,7 @@ struct Walker {
 }
 
 impl Walker {
-    fn new(patch: &Patch) -> Self {
+    fn new(patch: &ShrimpProfile) -> Self {
         let angle = patch.phase;
         let position = Self::waypoint(patch, angle);
         let yaw = (-0.28 * angle.sin()).atan2(0.54 * angle.cos());
@@ -329,7 +329,7 @@ impl Walker {
             }
         }
     }
-    fn waypoint(patch: &Patch, angle: f32) -> V {
+    fn waypoint(patch: &ShrimpProfile, angle: f32) -> V {
         V(
             patch.x + 0.54 * angle.sin(),
             0.,
@@ -337,7 +337,7 @@ impl Walker {
         )
     }
 
-    fn swim_step(&mut self, mut trip: Swim, patch: &Patch, time: f32, dt: f32, sub: usize) {
+    fn swim_step(&mut self, mut trip: Swim, patch: &ShrimpProfile, time: f32, dt: f32, sub: usize) {
         trip.elapsed = (trip.elapsed + dt).min(trip.duration);
         let t = trip.elapsed / trip.duration;
         let scale = patch.scale;
@@ -414,7 +414,7 @@ impl Walker {
 
     fn advance(
         &mut self,
-        patch: &Patch,
+        patch: &ShrimpProfile,
         meal: Option<V>,
         time: f32,
         dt: f32,
@@ -657,12 +657,12 @@ pub struct Foragers {
 impl Foragers {
     pub fn new(mesh: &crate::mesh::Mesh) -> Self {
         Self {
-            walkers: std::array::from_fn(|i| Walker::new(&PATCHES[i])),
+            walkers: std::array::from_fn(|i| Walker::new(&SHRIMP[i])),
             map: RefugeMap::from_mesh(mesh),
         }
     }
     pub fn reset(&mut self) {
-        self.walkers = std::array::from_fn(|i| Walker::new(&PATCHES[i]));
+        self.walkers = std::array::from_fn(|i| Walker::new(&SHRIMP[i]));
     }
     pub fn meals(&self) -> [Option<usize>; COUNT] {
         self.walkers
@@ -672,7 +672,7 @@ impl Foragers {
     pub fn feeding_spot(&self) -> V {
         let w = &self.walkers[0];
         let p = w.swim.map_or(w.position, |trip| trip.end)
-            + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.32 * PATCHES[0].scale);
+            + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.32 * SHRIMP[0].scale);
         V(p.0, bed(p.0, p.2) + 0.20, p.2)
     }
 
@@ -694,7 +694,7 @@ impl Foragers {
         let dining = self.walkers.iter().any(|w| w.supper.is_some());
         let mut occupied: [_; COUNT] = std::array::from_fn(|i| {
             if dining {
-                self.walkers[i].occupied_space(PATCHES[i].scale)
+                self.walkers[i].occupied_space(SHRIMP[i].scale)
             } else {
                 Vec::new()
             }
@@ -704,7 +704,7 @@ impl Foragers {
                 .as_ref()
                 .is_some_and(|m| !matches!(m.site, Dining::Open))
         });
-        for (i, (w, patch)) in self.walkers.iter_mut().zip(&PATCHES).enumerate() {
+        for (i, (w, patch)) in self.walkers.iter_mut().zip(SHRIMP).enumerate() {
             let p = w.position;
             let meal = if w.supper.is_none() {
                 food.target(
@@ -777,7 +777,7 @@ impl Foragers {
     }
 
     pub fn sample(&self, blend: f32, out: &mut [Pose]) -> (LegRig, V) {
-        let mut rig = LegRig::default();
+        let mut rig = [crate::abi::ShrimpRig::default(); COUNT];
         let at = blend * SUBSTEPS as f32;
         let i = (at as usize).min(SUBSTEPS - 1);
         let u = at - i as f32;
@@ -823,7 +823,7 @@ impl Foragers {
         let p = tracked[i].track.lerp(tracked[i + 1].track, u);
         (
             rig,
-            V(p.0, bed(p.0, p.2) + p.1 + 0.22 * PATCHES[0].scale, p.2),
+            V(p.0, bed(p.0, p.2) + p.1 + 0.22 * SHRIMP[0].scale, p.2),
         )
     }
 }
@@ -845,12 +845,13 @@ mod tests {
             V(-0.12, 0., -1.62),
         ];
         let mut rivals = Vec::new();
-        for (i, start) in starts.into_iter().enumerate() {
-            let patch = Patch {
+        let participants = starts.len().min(COUNT);
+        for (i, start) in starts.into_iter().take(participants).enumerate() {
+            let patch = ShrimpProfile {
                 x: start.0,
                 z: start.2 - 0.28,
-                scale: PATCHES[i].scale,
                 phase: 0.,
+                ..SHRIMP[i]
             };
             let w = Walker::new(&patch);
             let claws = world_point(V(0.31, 0.025, 0.), &w.samples[0].pose);
@@ -868,14 +869,14 @@ mod tests {
                 if let Some(m) = &w.supper
                     && let Dining::CarryTo(site) | Dining::Covered(site) = m.site
                 {
-                    let room = radius(PATCHES[i].scale);
+                    let room = radius(SHRIMP[i].scale);
                     for &(j, other) in &sites {
                         let gap: V = site - other;
-                        assert!(gap.len() >= room + radius(PATCHES[j].scale));
+                        assert!(gap.len() >= room + radius(SHRIMP[j].scale));
                         for sub in 1..=SUBSTEPS {
                             let here = w.samples[sub].track;
                             let there = colony.walkers[j].samples[sub].track;
-                            assert!((here - there).len() >= room + radius(PATCHES[j].scale) - 0.03);
+                            assert!((here - there).len() >= room + radius(SHRIMP[j].scale) - 0.03);
                         }
                     }
                     sites.push((i, site));
@@ -892,9 +893,9 @@ mod tests {
             }
             simultaneous = simultaneous.max(sites.len());
         }
-        assert_eq!(simultaneous, COUNT);
-        assert_eq!(settled, [true; COUNT]);
-        assert_eq!(food.eaten[3], COUNT);
+        assert_eq!(simultaneous, participants);
+        assert!(settled[..participants].iter().all(|v| *v));
+        assert_eq!(food.eaten[3], participants);
     }
 
     #[test]
@@ -965,7 +966,7 @@ mod tests {
                         let clearance = toe.1 - sand_height(toe.0, toe.2);
                         assert!(clearance >= -0.0001);
                         if (a.toes[leg] - b.toes[leg]).len() < 1e-7
-                            && clearance < 0.004 * PATCHES[i].scale
+                            && clearance < 0.004 * SHRIMP[i].scale
                         {
                             planted += 1;
                             assert!((toe - a.toes[leg]).len() < 1e-7);
@@ -973,8 +974,8 @@ mod tests {
                             swings += 1;
                         }
                         for segment in chain[..3].windows(2) {
-                            largest_link = largest_link
-                                .max((segment[0] - segment[1]).len() / PATCHES[i].scale);
+                            largest_link =
+                                largest_link.max((segment[0] - segment[1]).len() / SHRIMP[i].scale);
                         }
                     }
                     if a.pose.attitude[3] == 0. && b.pose.attitude[3] == 0. {
@@ -989,7 +990,7 @@ mod tests {
 
     #[test]
     fn a_food_target_behind_the_shrimp_causes_a_braked_turn_and_tail_lag() {
-        let patch = &PATCHES[0];
+        let patch = &SHRIMP[0];
         let mut w = Walker::new(patch);
         let dt = 1. / 32.;
         let map = RefugeMap::from_mesh(&crate::mesh::Mesh::default());
@@ -1028,7 +1029,7 @@ mod swim_tests {
     use super::*;
 
     #[test]
-    fn all_four_leave_the_bed_row_and_land_before_resuming_their_walk() {
+    fn all_shrimp_leave_the_bed_row_and_land_before_resuming_their_walk() {
         let mut foragers = Foragers::new(&crate::mesh::Mesh::default());
         let mut food = Food::default();
         let mut completed = [0; COUNT];
@@ -1047,8 +1048,7 @@ mod swim_tests {
                     assert!((0.0..=1.).contains(&row));
                     if i == 0 {
                         assert!(
-                            (camera.1 - bed(camera.0, camera.2) - 0.22 * PATCHES[i].scale - h)
-                                .abs()
+                            (camera.1 - bed(camera.0, camera.2) - 0.22 * SHRIMP[i].scale - h).abs()
                                 < 0.0001
                         );
                     }
@@ -1065,7 +1065,7 @@ mod swim_tests {
                             assert!(b.toes.iter().all(|p| p.1 > sand_height(p.0, p.2) + 0.12));
                         }
                     } else if let Some(start) = since_launch[i].take() {
-                        assert!((b.track - start).len() > 1.15 * PATCHES[i].scale);
+                        assert!((b.track - start).len() > 1.15 * SHRIMP[i].scale);
                         assert!(peak[i] > 0.36);
                         assert!(
                             b.toes

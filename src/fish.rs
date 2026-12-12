@@ -6,6 +6,7 @@ mod face;
 use crate::{
     math::{Rng, V},
     mesh::{Mesh, Pose, Skin},
+    population::{ANGELS, CARDINAL, RUMMY, School},
 };
 use std::f32::consts::{PI, TAU};
 
@@ -30,7 +31,7 @@ pub struct Shoal {
     angels: angel::Angels,
     tick: u64,
     fish: Vec<Fish>,
-    groups: [std::ops::Range<usize>; 3],
+    groups: [std::ops::Range<usize>; Species::ALL.len()],
 }
 
 fn flank(t: f32, kind: Species) -> (f32, f32, f32) {
@@ -194,15 +195,29 @@ impl Fish {
     }
 }
 impl Species {
+    pub const ALL: [Self; 3] = [Self::Cardinal, Self::Rummy, Self::Angel];
+
     pub fn from_key(key: u32) -> Option<Self> {
-        match key {
-            1 => Some(Self::Cardinal),
-            2 => Some(Self::Rummy),
-            3 => Some(Self::Angel),
-            _ => None,
+        Self::ALL.get(key.checked_sub(1)? as usize).copied()
+    }
+}
+
+impl Fish {
+    fn tetra(kind: Species, rng: &mut Rng) -> Self {
+        Self {
+            kind,
+            offset: V(
+                rng.range(-0.22, 0.22),
+                rng.range(-0.47, 0.47),
+                rng.range(-0.62, 0.62),
+            ),
+            scale: rng.range(0.42, 0.55),
+            phase: rng.f() * TAU,
+            boldness: rng.f(),
         }
     }
 }
+
 impl Shoal {
     pub fn group(&self, kind: Species) -> std::ops::Range<usize> {
         self.groups[kind as usize].clone()
@@ -210,49 +225,33 @@ impl Shoal {
 
     pub fn new(mesh: &mut Mesh) -> Self {
         let shrimp = crate::shrimp::Foragers::new(mesh);
-        let mut rng = Rng::new(82943);
         let mut fish = Vec::new();
-        let groups = [
-            (Species::Cardinal, 26),
-            (Species::Rummy, 18),
-            (Species::Angel, 3),
-        ]
-        .map(|(kind, n)| {
+        let groups = Species::ALL.map(|kind| {
             let first = fish.len();
-            for i in 0..n {
-                let angel = kind == Species::Angel;
-                let f = Fish {
+            let mut school = |plan: &School| {
+                let mut rng = Rng::new(plan.appearance_seed);
+                fish.extend((0..plan.count).map(|_| Fish::tetra(kind, &mut rng)));
+            };
+            match kind {
+                Species::Cardinal => school(&CARDINAL),
+                Species::Rummy => school(&RUMMY),
+                Species::Angel => fish.extend(ANGELS.iter().map(|profile| Fish {
                     kind,
-                    offset: if angel {
-                        V::default()
-                    } else {
-                        V(
-                            rng.range(-0.22, 0.22),
-                            rng.range(-0.47, 0.47),
-                            rng.range(-0.62, 0.62),
-                        )
-                    },
-                    scale: if angel {
-                        [1.02, 0.80, 0.69][i]
-                    } else {
-                        rng.range(0.42, 0.55)
-                    },
-                    phase: if angel {
-                        [-0.57, 1.24, 3.65][i]
-                    } else {
-                        rng.f() * TAU
-                    },
-                    boldness: if angel { 0. } else { rng.f() },
-                };
-                f.model(mesh, fish.len());
-                fish.push(f);
+                    offset: V::default(),
+                    scale: profile.scale,
+                    phase: profile.phase,
+                    boldness: 0.,
+                })),
             }
             first..fish.len()
         });
-        let angels = angel::Angels::new(&fish[groups[2].clone()]);
+        for (id, f) in fish.iter().enumerate() {
+            f.model(mesh, id);
+        }
+        let angels = angel::Angels::new();
         let tetras = behaviour::Tetras::new(
-            &fish[groups[0].clone()],
-            &fish[groups[1].clone()],
+            &fish[groups[Species::Cardinal as usize].clone()],
+            &fish[groups[Species::Rummy as usize].clone()],
             &angels.passages(),
         );
         Self {
@@ -287,8 +286,7 @@ impl Shoal {
         poses
     }
     pub fn restart(&mut self) {
-        let angels = self.group(Species::Angel);
-        self.angels = angel::Angels::new(&self.fish[angels.clone()]);
+        self.angels = angel::Angels::new();
         self.tetras = behaviour::Tetras::new(
             &self.fish[self.group(Species::Cardinal)],
             &self.fish[self.group(Species::Rummy)],
@@ -338,7 +336,7 @@ mod breathing_tests {
     fn gill_peak_follows_the_jaw_at_each_fishs_own_period() {
         let shoal = Shoal::new(&mut Mesh::default());
         let mut mean_periods = Vec::new();
-        for kind in [Species::Cardinal, Species::Rummy, Species::Angel] {
+        for kind in Species::ALL {
             let mut periods = Vec::new();
             for fish in &shoal.fish[shoal.group(kind)] {
                 let mut jaw = Vec::new();

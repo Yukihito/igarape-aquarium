@@ -8,6 +8,7 @@ use crate::food::{Eater, Food};
 use crate::{
     habitat,
     math::{Rng, V, shortest},
+    population::{ANGELS, AngelProfile},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,37 +18,7 @@ enum Activity {
     Linger(usize),
 }
 
-#[derive(Clone, Copy)]
-struct Temperament {
-    pace: f32,
-    cruise_seconds: f32,
-    wood_preference: f32,
-    linger_seconds: f32,
-}
-
-const INDIVIDUALS: [Temperament; 3] = [
-    // The first often interrupts a glide to inspect leaves.
-    Temperament {
-        pace: 0.32,
-        cruise_seconds: 6.,
-        wood_preference: 0.19,
-        linger_seconds: 4.6,
-    },
-    // The second settles by wood and waits longer before venturing out again.
-    Temperament {
-        pace: 0.24,
-        cruise_seconds: 7.,
-        wood_preference: 0.92,
-        linger_seconds: 12.5,
-    },
-    // The third spends more time crossing the channel between short visits.
-    Temperament {
-        pace: 0.40,
-        cruise_seconds: 16.,
-        wood_preference: 0.48,
-        linger_seconds: 2.8,
-    },
-];
+const COUNT: usize = ANGELS.len();
 
 struct Angel {
     meal: Option<usize>,
@@ -56,7 +27,7 @@ struct Angel {
     chase_cooldown: f32,
     intruder: V,
     body: Body,
-    traits: Temperament,
+    traits: AngelProfile,
     activity: Activity,
     goal: V,
     time_left: f32,
@@ -65,6 +36,32 @@ struct Angel {
 }
 
 impl Angel {
+    fn new(profile: AngelProfile) -> Self {
+        let mut angel = Self {
+            meal: None,
+            chew: 0.,
+            chase: 0.,
+            chase_cooldown: 0.,
+            intruder: V::default(),
+            body: Body {
+                p: profile.start,
+                yaw: profile.yaw,
+                pitch: 0.,
+                speed: 0.20,
+                beat: profile.phase,
+            },
+            traits: profile,
+            activity: Activity::Cruise,
+            goal: profile.start,
+            time_left: 0.,
+            last_site: None,
+            rng: Rng::new(profile.seed),
+        };
+        angel.cruise();
+        angel.time_left *= profile.initial_cruise;
+        angel
+    }
+
     fn cruise(&mut self) {
         self.activity = Activity::Cruise;
         // Swim out from the bank; a new point can be noticed along the way.
@@ -77,7 +74,8 @@ impl Angel {
         self.time_left = self.traits.cruise_seconds * self.rng.range(0.65, 1.4);
     }
 
-    fn inspect(&mut self, sites: &[V; 4], claimed: &[bool; 4], scale: f32) {
+    fn inspect(&mut self, sites: &[V; 4], claimed: &[bool; 4]) {
+        let scale = self.traits.scale;
         // Nearby and unoccupied features catch attention more often.
         let mut weights = [0.; 4];
         for (i, weight) in weights.iter_mut().enumerate() {
@@ -109,14 +107,7 @@ impl Angel {
         self.time_left = 35.;
     }
 
-    fn step(
-        &mut self,
-        sites: &[V; 4],
-        claimed: &[bool; 4],
-        avoid: V,
-        scale: f32,
-        feeding: Option<V>,
-    ) {
+    fn step(&mut self, sites: &[V; 4], claimed: &[bool; 4], avoid: V, feeding: Option<V>) {
         // Once it has left its station for food, swim back normally instead
         // of applying a station-keeping correction from across the tank.
         if feeding.is_some() && matches!(self.activity, Activity::Linger(_)) {
@@ -127,7 +118,7 @@ impl Angel {
             let distance = (self.goal - self.body.p).len();
             match self.activity {
                 Activity::Cruise if self.time_left <= 0. || distance < 0.26 => {
-                    self.inspect(sites, claimed, scale)
+                    self.inspect(sites, claimed)
                 }
                 Activity::Approach(site) if distance < 0.22 => {
                     self.activity = Activity::Linger(site);
@@ -195,56 +186,24 @@ pub(super) struct Passage {
 }
 
 pub(super) struct Angels {
-    fish: [Angel; 3],
-    previous: [Body; 3],
-    scales: [f32; 3],
+    fish: [Angel; COUNT],
+    previous: [Body; COUNT],
     sites: [V; 4],
 }
 
 impl Angels {
-    pub fn new(fish: &[Fish]) -> Self {
-        let starts = [
-            V(-1.35, 2.05, 1.90),
-            V(-2.1, 1.85, 1.15),
-            V(2.65, 2.45, 2.05),
-        ];
-        let previous = std::array::from_fn(|i| Body {
-            p: starts[i],
-            yaw: [0.08, -0.15, 3.05][i],
-            pitch: 0.,
-            speed: 0.20,
-            beat: fish[i].phase,
-        });
-        let individuals = std::array::from_fn(|i| {
-            let mut a = Angel {
-                meal: None,
-                chew: 0.,
-                chase: 0.,
-                chase_cooldown: 0.,
-                intruder: V::default(),
-                body: previous[i],
-                traits: INDIVIDUALS[i],
-                activity: Activity::Cruise,
-                goal: starts[i],
-                time_left: 0.,
-                last_site: None,
-                rng: Rng::new([43591, 72853, 18397][i]),
-            };
-            a.cruise();
-            a.time_left *= [0.48, 0.25, 0.80][i];
-            a
-        });
+    pub fn new() -> Self {
+        let fish = std::array::from_fn(|i| Angel::new(ANGELS[i]));
         Self {
-            fish: individuals,
-            previous,
-            scales: std::array::from_fn(|i| fish[i].scale),
+            previous: fish.each_ref().map(|a| a.body),
+            fish,
             sites: habitat::angelfish_landmarks(),
         }
     }
 
     pub fn step(&mut self, food: &mut Food, tetras: &Tetras) {
         self.previous = self.fish.each_ref().map(|a| a.body);
-        let activities = self.fish.each_ref().map(|a| a.activity);
+        let neighbours = self.fish.each_ref().map(|a| (a.activity, a.traits.scale));
         for (i, a) in self.fish.iter_mut().enumerate() {
             let mut claimed = [false; 4];
             let mut avoid = V::default();
@@ -252,11 +211,11 @@ impl Angels {
                 if i == j {
                     continue;
                 }
-                if let Activity::Approach(site) | Activity::Linger(site) = activities[j] {
+                if let Activity::Approach(site) | Activity::Linger(site) = neighbours[j].0 {
                     claimed[site] = true;
                 }
                 let gap = a.body.p - body.p;
-                let clearance = 0.80 * (self.scales[i] + self.scales[j]);
+                let clearance = 0.80 * (a.traits.scale + neighbours[j].1);
                 avoid = avoid + gap.unit() * (1. - gap.len() / clearance).max(0.) * 2.1;
             }
             a.chew = (a.chew - DT).max(0.);
@@ -284,7 +243,7 @@ impl Angels {
             if meal.is_none() {
                 a.chase = 0.;
             }
-            a.step(&self.sites, &claimed, avoid, self.scales[i], feeding);
+            a.step(&self.sites, &claimed, avoid, feeding);
         }
 
         for i in 1..self.fish.len() {
@@ -293,7 +252,7 @@ impl Angels {
                 let shift = closing_excess(
                     self.previous[i].p - self.previous[j].p,
                     rest[0].body.p - other.body.p,
-                    0.55 * (self.scales[i] + self.scales[j]),
+                    0.55 * (rest[0].traits.scale + other.traits.scale),
                 );
                 rest[0].body.p = rest[0].body.p + shift * 0.5;
                 other.body.p = other.body.p - shift * 0.5;
@@ -304,7 +263,7 @@ impl Angels {
                 && let Some(id) = a.meal
                 && food.bite(
                     id,
-                    a.body.p + a.body.forward() * (0.45 * self.scales[i]),
+                    a.body.p + a.body.forward() * (0.45 * a.traits.scale),
                     0.15,
                     Eater::Angel,
                 )
@@ -316,11 +275,11 @@ impl Angels {
         }
     }
 
-    pub fn passages(&self) -> [Passage; 3] {
+    pub fn passages(&self) -> [Passage; COUNT] {
         std::array::from_fn(|i| Passage {
             start: self.previous[i].p,
             end: self.fish[i].body.p,
-            scale: self.scales[i],
+            scale: self.fish[i].traits.scale,
             threat: (self.fish[i].chase > 0.).then_some(self.fish[i].intruder),
         })
     }
@@ -340,13 +299,27 @@ mod tests {
     use crate::{fish::Shoal, mesh::Mesh};
 
     #[test]
+    fn appended_profile_initializes_without_a_parallel_table() {
+        let mut profiles = ANGELS.to_vec();
+        profiles.push(AngelProfile::new(V(3.65, 1.5, 1.4), 51017));
+        let fish: Vec<_> = profiles.iter().copied().map(Angel::new).collect();
+        for (a, p) in fish.iter().zip(&profiles) {
+            assert_eq!((a.body.p - p.start).len(), 0.);
+            assert_eq!(a.body.beat, p.phase);
+            assert_eq!(a.traits.scale, p.scale);
+            assert!(a.time_left > 0.);
+            assert_eq!((a.goal - Angel::new(*p).goal).len(), 0.);
+        }
+    }
+
+    #[test]
     fn individuals_reach_features_and_keep_their_distinct_habits() {
         let mut shoal = Shoal::new(&mut Mesh::default());
         let angels = &mut shoal.angels;
-        let mut visits = [[0; 4]; 3];
-        let mut cruising = [0; 3];
-        let mut long_stays = [0; 3];
-        let mut still_ticks = [0; 3];
+        let mut visits = [[0; 4]; COUNT];
+        let mut cruising = [0; COUNT];
+        let mut long_stays = [0; COUNT];
+        let mut still_ticks = [0; COUNT];
         for _ in 0..(8 * 600) {
             let previous = angels.fish.each_ref().map(|a| a.activity);
             angels.step(&mut shoal.food, &shoal.tetras);

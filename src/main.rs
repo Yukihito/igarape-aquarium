@@ -5,6 +5,7 @@ mod habitat;
 mod math;
 mod mesh;
 mod observation;
+mod population;
 mod shrimp;
 
 use abi::{Draw, FishSelection, Frame, Scene};
@@ -32,7 +33,7 @@ struct State {
     shoal: Shoal,
     poses: Vec<Pose>,
     view: View,
-    individuals: [usize; 3],
+    individuals: [usize; Species::ALL.len()],
     follow_heading: Option<f32>,
     follow_time: f64,
     legs: shrimp::LegRig,
@@ -48,14 +49,14 @@ impl State {
             shoal,
             poses,
             view: View::Tank,
-            individuals: [0; 3],
+            individuals: [0; Species::ALL.len()],
             follow_heading: None,
             follow_time: 0.,
             time: 0.,
             yaw: 0.,
             elevation: 0.,
             distance: 0.,
-            legs: Default::default(),
+            legs: [abi::ShrimpRig::default(); shrimp::COUNT],
             shrimp_track: V::default(),
         };
         state.reset();
@@ -541,7 +542,7 @@ mod tests {
         let mut state = State::new(shoal, poses);
         state.reset();
         assert_eq!(state.frame(1.6).focus[1], 0.);
-        for kind in [Species::Cardinal, Species::Rummy, Species::Angel] {
+        for kind in Species::ALL {
             state.focus_fish(kind);
             let group = state.shoal.group(kind);
             state.step_fish(false);

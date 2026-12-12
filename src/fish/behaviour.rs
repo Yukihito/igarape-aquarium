@@ -240,7 +240,12 @@ struct Group {
 impl Group {
     fn new(kind: Species, fish: &[Fish]) -> Self {
         let cardinal = kind == Species::Cardinal;
-        let mut rng = Rng::new(if cardinal { 83419 } else { 319731 });
+        let plan = if cardinal {
+            crate::population::CARDINAL
+        } else {
+            crate::population::RUMMY
+        };
+        let mut rng = Rng::new(plan.behaviour_seed);
         let level = if cardinal { 1.85 } else { 2.65 };
         let depth = if cardinal { 1.65 } else { 0.85 };
         let mut agents = Vec::with_capacity(fish.len());
@@ -660,7 +665,7 @@ mod tests {
         let mut poses = shoal.poses(0.);
         let centre = |p: &Pose| V(p.center[0], p.center[1], p.center[2]);
         let mut previous: Vec<_> = poses.iter().map(centre).collect();
-        let mut passed_nearby = [false; 3];
+        let mut passed_nearby = vec![false; poses.len() - split];
         for frame in 1..=300 * 32 {
             shoal.update(frame as f64 / 32., &mut poses);
             for (i, p) in poses.iter().enumerate() {

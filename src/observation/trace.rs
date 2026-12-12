@@ -39,7 +39,7 @@ impl Session {
     }
     pub(super) fn write_trace(&mut self, out: &mut impl Write, end: f64) -> io::Result<()> {
         let mut ids = Vec::new();
-        for k in [Species::Cardinal, Species::Rummy, Species::Angel] {
+        for k in Species::ALL {
             for i in 1..=self.state.shoal.group(k).len() {
                 ids.push(format!("{k:?},{i}"));
             }

@@ -97,6 +97,30 @@ fn recording_round_trips_paused_inputs_in_order() {
 }
 
 #[test]
+fn selection_and_rig_ranges_match_population() {
+    use crate::population::{ANGELS, CARDINAL, RUMMY, SHRIMP};
+    let mut s = session("");
+    for (kind, count) in Species::ALL
+        .into_iter()
+        .zip([CARDINAL.count, RUMMY.count, ANGELS.len()])
+    {
+        let select = format!("0 fish {} {count}", kind as usize + 1);
+        let action = parse(&select, &s.state).unwrap()[0].1;
+        s.input(action);
+        assert_eq!(s.state.selection().number as usize, count);
+        assert_eq!(s.state.selection().count as usize, count);
+        s.input(Action::Step(true));
+        assert_eq!(s.state.selection().number, 1);
+    }
+    let first = CARDINAL.count + RUMMY.count + ANGELS.len();
+    assert_eq!(s.state.poses.len(), first + SHRIMP.len() + food::SLOTS);
+    assert_eq!(s.state.legs.len(), SHRIMP.len());
+    for (i, profile) in SHRIMP.iter().enumerate() {
+        assert_eq!(s.state.poses[first + i].center[3], profile.scale);
+    }
+}
+
+#[test]
 fn invalid_scripts_are_rejected_before_playback() {
     let s = session("");
     for bad in [
@@ -104,8 +128,8 @@ fn invalid_scripts_are_rejected_before_playback() {
         "NaN F",
         "1 G\n0 F",
         "0 fish 1 0",
-        "0 fish 3 4",
-        "0 fish 4 1",
+        &format!("0 fish 3 {}", crate::population::ANGELS.len() + 1),
+        &format!("0 fish {} 1", Species::ALL.len() + 1),
         "0 camera nan 0 0",
         "0 F extra",
     ] {
@@ -115,11 +139,22 @@ fn invalid_scripts_are_rejected_before_playback() {
 
 #[test]
 fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
+    use crate::{
+        fish::RATE,
+        population::{ANGELS, CARDINAL, RUMMY, SHRIMP},
+    };
+    // The reference shots have a particular winner at the first meal and
+    // a particular direction of travel. More neighbours can change both.
+    let reference = [CARDINAL.count, RUMMY.count, ANGELS.len(), SHRIMP.len()] == [26, 18, 3, 4];
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            6.5,
-            &[",bite,Cardinal,5,"][..],
+            if reference { 6.5 } else { 20. },
+            if reference {
+                &["6.375,bite,Cardinal,5,"][..]
+            } else {
+                &[",bite,"][..]
+            },
         ),
         (
             include_str!("../../scenes/shrimp.scene"),
@@ -129,16 +164,38 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         (
             include_str!("../../scenes/angel.scene"),
             39.625,
-            &[",turn+90,Angel,1,"][..],
+            if reference {
+                &[",turn+90,Angel,1,"][..]
+            } else {
+                &["90,Angel,1,"][..]
+            },
         ),
     ] {
         let mut s = session(source);
+        let mut bites = Vec::new();
+        for tick in 0..=(end * RATE) as u64 {
+            let time = tick as f64 / RATE;
+            s.seek(time);
+            for &(species, individual, slot) in &s.state.shoal.food.bites {
+                bites.push(format!(
+                    "{time},bite,{species:?},{},{}",
+                    individual + 1,
+                    slot + 1
+                ));
+            }
+        }
         s.seek(end);
         let frame = s.state.frame(1.6);
         let mut buf = Vec::new();
         s.write_trace(&mut buf, end).unwrap();
         assert_eq!(frame, s.state.frame(1.6));
         let csv = String::from_utf8(buf).unwrap();
+        let recorded: Vec<_> = csv
+            .lines()
+            .filter(|line| line.contains(",bite,"))
+            .map(|line| line.split(',').take(5).collect::<Vec<_>>().join(","))
+            .collect();
+        assert_eq!(recorded, bites);
         for event in events {
             assert!(csv.contains(event), "{event}");
         }

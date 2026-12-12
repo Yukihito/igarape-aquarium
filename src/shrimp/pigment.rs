@@ -1,6 +1,9 @@
 //! A two-colour pigment map wrapped around each shell. Cluster positions follow the
 //! adult markings; the fine structure is inspired by caridean chromatophores.
-use crate::math::Rng;
+use crate::{
+    math::Rng,
+    population::{SHRIMP, ShrimpProfile},
+};
 use std::f32::consts::TAU;
 
 pub const WIDTH: usize = 1024;
@@ -49,12 +52,11 @@ fn chromatosome(flank: &mut [u8], rng: &mut Rng, x: f32, y: f32, size: f32) {
     }
 }
 
-fn flank_marks(side: usize) -> Vec<u8> {
+fn flank_marks(side: u64, dash_bias: f32) -> Vec<u8> {
     let mut flank = vec![0; WIDTH * FLANK_HEIGHT];
-    let mut rng = Rng::new(0xa771_da00 + side as u64);
+    let mut rng = Rng::new(0xa771_da00 + side);
     // Both sides share an individual's tendency to form dashes, but the
     // local positions and extent of individual clusters are independent.
-    let dash_bias = [0.81, 0.21, 0.64, 0.34][side / 2];
     for (row, band) in [0.24, 0.45, 0.66].into_iter().enumerate() {
         let phase = rng.range(0., TAU);
         let mut x = rng.range(33., 60.);
@@ -127,7 +129,7 @@ fn fleck(
     }
 }
 
-fn stipple(map: &mut [[u8; 2]], individual: usize) {
+fn stipple(map: &mut [[u8; 2]], individual: u32) {
     let mut rng = Rng::new(0xcab1_53ed + individual as u64);
     let mut joint_rng = Rng::new(0x9a31 + individual as u64);
     let phase = rng.range(0., TAU);
@@ -193,10 +195,15 @@ fn stipple(map: &mut [[u8; 2]], individual: usize) {
 }
 
 pub fn generate() -> Vec<[u8; 2]> {
-    let mut pixels = vec![[0; 2]; WIDTH * HEIGHT * super::COUNT];
-    for (i, map) in pixels.chunks_exact_mut(WIDTH * HEIGHT).enumerate() {
-        stipple(map, i);
-        let sides = [flank_marks(2 * i), flank_marks(2 * i + 1)];
+    generate_for(SHRIMP)
+}
+
+fn generate_for(profiles: &[ShrimpProfile]) -> Vec<[u8; 2]> {
+    let mut pixels = vec![[0; 2]; WIDTH * HEIGHT * profiles.len()];
+    for (profile, map) in profiles.iter().zip(pixels.chunks_exact_mut(WIDTH * HEIGHT)) {
+        stipple(map, profile.pattern);
+        let first = 2 * u64::from(profile.pattern);
+        let sides = [first, first + 1].map(|side| flank_marks(side, profile.dash_bias));
         // Resample the original lateral spots into the same cylindrical map
         // as the stipple. Preserve the distinctive dashes on each flank.
         for (row, ring) in map.chunks_exact_mut(WIDTH).enumerate() {
@@ -222,10 +229,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adding_a_profile_keeps_existing_markings_and_adds_a_distinct_layer() {
+        let mut profiles = SHRIMP.to_vec();
+        let next = (0..)
+            .find(|&seed| profiles.iter().all(|s| s.pattern != seed))
+            .unwrap();
+        profiles.push(ShrimpProfile::new(2.5, 0., next));
+        let original = generate();
+        let expanded = generate_for(&profiles);
+        let (old, extra) = expanded.split_at(original.len());
+        assert!(old == original);
+        assert_eq!(extra.len(), WIDTH * HEIGHT);
+        assert!(extra.iter().any(|p| p[0] > 0));
+        assert!(
+            original
+                .chunks_exact(WIDTH * HEIGHT)
+                .all(|layer| layer != extra)
+        );
+    }
+
+    #[test]
     fn both_pigments_thin_out_at_each_abdominal_joint() {
-        for i in 0..super::super::COUNT {
+        for profile in SHRIMP {
             let mut map = vec![[0; 2]; WIDTH * HEIGHT];
-            stipple(&mut map, i);
+            stipple(&mut map, profile.pattern);
             let mut joint_sum = 0;
             let mut plate_sum = 0;
             for back in [0.132, 0.219, 0.309, 0.407, 0.510, 0.606] {
@@ -251,9 +278,9 @@ mod tests {
 
     #[test]
     fn pale_grains_resolve_into_a_band_along_the_back() {
-        for i in 0..super::super::COUNT {
+        for profile in SHRIMP {
             let mut map = vec![[0; 2]; WIDTH * HEIGHT];
-            stipple(&mut map, i);
+            stipple(&mut map, profile.pattern);
             // Average contiguous patches as a distant camera would. At full
             // resolution each patch must still contain clear gaps and dense grains.
             for start in (96..900).step_by(64) {
