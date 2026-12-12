@@ -1,6 +1,6 @@
 //! Rooted blades and opposite leaf pairs. The same node drives both the
 //! stem ring and the attached blades, including in the shadow pass.
-use super::{Mesh, PI, Rng, Skin, TAU, V, on_bed};
+use super::{Mesh, PI, Rng, Skin, TAU, V, on_bed, rock::Relief};
 use crate::mesh::Vertex;
 
 #[derive(Clone, Copy)]
@@ -40,13 +40,44 @@ pub(super) struct Blade {
 }
 
 impl Blade {
+    // A blade rooted beside a boulder can pass through the sloping face
+    // even when its root and tip are both clear. Try steeper arcs before
+    // giving up on the blade. Use its original length for every candidate.
+    fn clear_rock(&mut self, root: V, relief: &Relief) -> bool {
+        let reach = self.reach;
+        let length = reach.len();
+        let hook = self.hook(length);
+        for scale in [1., 0.6, 0.25] {
+            if scale != 1. {
+                self.reach = reach.lerp(V::UP * length, 1. - scale).unit() * length;
+            }
+            if (2..=9).all(|i| {
+                let t = i as f32 * 0.1;
+                relief.cover(self.midrib(root, t, hook)) < 0.045
+            }) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn midrib(&self, root: V, t: f32, hook: f32) -> V {
+        root + self.reach * t + V::UP * (self.arch * (PI * t).sin() + hook * t.powi(4))
+    }
+
+    fn hook(&self, length: f32) -> f32 {
+        let young = (1. - self.age * 2.4).max(0.);
+        let wear = ((self.age - 0.58) * 2.38).max(0.);
+        (0.065 * young - 0.11 * wear) * length
+    }
+
     pub(super) fn draw(&self, mesh: &mut Mesh, node: Node) {
         let Self {
             kind,
             reach,
             width,
-            arch,
             twist,
+            arch: _,
             age,
             seed,
         } = *self;
@@ -59,6 +90,7 @@ impl Blade {
         let curl = (speck - 0.5) * 0.8 + 0.48 * wear;
         let notch = 0.42 + 0.43 * (speck * 11.7).fract();
         let phase = TAU * speck;
+        let hook = self.hook(length);
         let surface = |u: f32, t: f32| {
             let x = u * 2. - 1.;
             let profile = (PI * t)
@@ -72,10 +104,7 @@ impl Blade {
             let w = width * x * (profile + 0.015) * edge * (1. - 0.22 * young);
             let angle = twist * t + 0.22 * (4.4 * t).sin() + curl * t * t;
             let cup = (0.54 * young - 0.30 + 0.12 * (phase + t * 8.).sin()) * w * x;
-            let hook = (0.065 * young - 0.11 * wear) * t.powi(4) * length;
-            node.position
-                + reach * t
-                + V::UP * (arch * (PI * t).sin() + hook)
+            self.midrib(node.position, t, hook)
                 + side * (w * angle.cos() - cup * angle.sin())
                 + V::UP * (w * angle.sin() + cup * angle.cos())
                 + flat * (0.095 * w.abs() * (1. - t * t))
@@ -108,12 +137,14 @@ impl Blade {
 
 pub(super) fn rosette(
     mesh: &mut Mesh,
+    relief: Option<&Relief>,
     rng: &mut Rng,
     root: V,
     scale: f32,
     kind: u8,
     number: usize,
 ) {
+    let cover = relief.map_or(0., |map| map.cover(root));
     let phase = rng.f() * TAU;
     for j in 0..number {
         let a = phase + j as f32 * 2.40 + rng.range(-0.20, 0.2);
@@ -137,7 +168,7 @@ pub(super) fn rosette(
         let variation = rng.range(0.89, 1.09);
         let bud = (1. - age * 2.5).max(0.);
         let spread = spread * (1. - 0.33 * bud);
-        Blade {
+        let mut blade = Blade {
             kind,
             reach: V(
                 a.cos() * spread,
@@ -149,14 +180,23 @@ pub(super) fn rosette(
             twist: rng.range(-1.3, 1.3),
             age,
             seed,
+        };
+        // Keep the RNG sequence even for buried plants. Crowns partly
+        // inside crevices can still emerge, so only bend blades on open sand.
+        if cover > scale * 0.55 {
+            continue;
         }
-        .draw(mesh, Node::root(root));
+        if cover <= 0.045 && relief.is_some_and(|map| !blade.clear_rock(root, map)) {
+            continue;
+        }
+        blade.draw(mesh, Node::root(root));
     }
 }
 
 // Opposite pairs of leaves grow from each node on the smaller stem plants.
 pub(super) fn stem_patch(
     mesh: &mut Mesh,
+    relief: Option<&Relief>,
     rng: &mut Rng,
     center: V,
     spread: f32,
@@ -171,7 +211,18 @@ pub(super) fn stem_patch(
         let bend = V(a.cos() * 0.21, 0., a.sin() * 0.21) + V(0.12, 0., 0.04);
         let at = |v: f32| root + V::UP * h * v + bend * v * v * h;
         let stem = Skin::new(11, V(0.8, 0.91, 0.72));
-        let nodes = (h / 0.13).clamp(5., 16.) as usize;
+        const MAX_NODES: usize = 16;
+        let nodes = (h / 0.13).clamp(5., MAX_NODES as f32) as usize;
+        // Sample the whole shoot before testing its root, so hidden stems
+        // do not change the position of the next plant in the patch.
+        let phase = rng.f() * TAU;
+        let mut sizes = [0.; MAX_NODES];
+        for size in &mut sizes[..nodes] {
+            *size = rng.range(0.76, 1.12);
+        }
+        if relief.is_some_and(|map| map.cover(root) > h * 0.65) {
+            continue;
+        }
         let node = |t: f32| Node {
             position: at(t),
             sway: t * t * h * 0.29,
@@ -181,10 +232,9 @@ pub(super) fn stem_patch(
             let n = V((TAU * u).cos(), 0., (TAU * u).sin());
             node(t).attach(stem.v(at(t) + n * (0.009 - 0.005 * t), n, u, t, 0.))
         });
-        let phase = rng.f() * TAU;
         for j in 1..=nodes {
             let t = j as f32 / nodes as f32;
-            let size = (0.23 + 0.11 * h) * (1. - 0.65 * t * t) * rng.range(0.76, 1.12);
+            let size = (0.23 + 0.11 * h) * (1. - 0.65 * t * t) * sizes[j - 1];
             let angle = phase + j as f32 * 1.72;
             for flip in [-1., 1.] {
                 let reach = V(
@@ -213,10 +263,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_blade_can_clear_a_rock_between_its_root_and_tip() {
+        let mut mesh = Mesh::default();
+        let skin = Skin::new(1, V::UP);
+        mesh.patch(1, 1, |u, v| {
+            skin.v(V(0.4 + 0.2 * u, 0.5, v - 0.5), V::UP, u, v, 0.)
+        });
+        let map = super::super::rock::weather(&mut mesh, 0, 0);
+        let root = V::default();
+        let mut blade = Blade {
+            kind: 3,
+            reach: V(1., 0.55, 0.),
+            width: 0.03,
+            arch: 0.08,
+            twist: 0.,
+            age: 0.5,
+            seed: 0.2,
+        };
+        let length = blade.reach.len();
+        let hook = blade.hook(length);
+        assert!(map.cover(blade.midrib(root, 0.5, hook)) > 0.1);
+        assert!(blade.clear_rock(root, &map));
+        assert!((blade.reach.len() - length).abs() < 1e-5);
+        for i in 0..=50 {
+            assert_eq!(map.cover(blade.midrib(root, i as f32 / 50., hook)), 0.);
+        }
+    }
+
+    #[test]
     fn a_crown_has_fixed_roots_and_distinct_leaf_responses() {
         let mut mesh = Mesh::default();
         let root = V(0.3, 0., 1.4);
-        rosette(&mut mesh, &mut Rng::new(73), root, 1., 4, 9);
+        rosette(&mut mesh, None, &mut Rng::new(73), root, 1., 4, 9);
         let axis: Vec<_> = mesh.vertices.iter().filter(|v| v.uv[0] == 0.5).collect();
         let mut tips = Vec::new();
         let mut previous = 0.;
@@ -245,7 +323,15 @@ mod tests {
     #[test]
     fn each_leaf_pair_moves_with_its_own_stem_ring() {
         let mut mesh = Mesh::default();
-        stem_patch(&mut mesh, &mut Rng::new(8), V::default(), 0.37, 1.5, true);
+        stem_patch(
+            &mut mesh,
+            None,
+            &mut Rng::new(8),
+            V::default(),
+            0.37,
+            1.5,
+            true,
+        );
         let mut rings = Vec::new();
         let mut bases = 0;
         for v in &mesh.vertices {

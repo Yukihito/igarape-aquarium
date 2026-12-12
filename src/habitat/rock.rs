@@ -5,7 +5,7 @@ use super::{Mesh, V, sand_height};
 
 const STEP: f32 = 0.05;
 
-struct Relief {
+pub(super) struct Relief {
     origin: V,
     width: usize,
     heights: Vec<f32>,
@@ -43,6 +43,16 @@ impl Relief {
             });
         }
         relief
+    }
+
+    pub(super) fn cover(&self, p: V) -> f32 {
+        let d = (p - self.origin) / STEP;
+        if d.0 < 0. || d.2 < 0. || d.0.round() as usize >= self.width {
+            return 0.;
+        }
+        self.heights
+            .get(self.at(p))
+            .map_or(0., |h| (h - p.1).max(0.))
     }
 
     fn shelter(&self, p: V) -> f32 {
@@ -83,13 +93,14 @@ impl Relief {
     }
 }
 
-pub(super) fn weather(mesh: &mut Mesh, start: usize, first_index: usize) {
+pub(super) fn weather(mesh: &mut Mesh, start: usize, first_index: usize) -> Relief {
     let relief = Relief::new(mesh, start, first_index);
     for v in &mut mesh.vertices[start..] {
         // Material 1 has no UV atlas. Both fields are continuous across
         // the longitude seam and shared by all views of this stone.
         v.uv = [relief.shelter(v.p), v.p.1 - sand_height(v.p.0, v.p.2)];
     }
+    relief
 }
 
 #[cfg(test)]

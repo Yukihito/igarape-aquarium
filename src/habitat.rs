@@ -150,13 +150,13 @@ pub fn build(mesh: &mut Mesh) {
 fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     sand(mesh);
     let first_solid = mesh.indices.len();
-    rocks(mesh);
+    let relief = rocks(mesh);
     driftwood(mesh);
     gravel::scatter(mesh, first_solid, count);
-    background_plants(mesh);
-    outcrop_plants(mesh);
-    carpet(mesh);
-    stems(mesh);
+    background_plants(mesh, &relief);
+    outcrop_plants(mesh, &relief);
+    carpet(mesh, &relief);
+    stems(mesh, &relief);
     shelters(mesh);
 }
 
@@ -256,7 +256,7 @@ const OUTCROPS: &[Outcrop] = &[
     },
 ];
 
-fn rocks(mesh: &mut Mesh) {
+fn rocks(mesh: &mut Mesh) -> rock::Relief {
     let start = mesh.vertices.len();
     let first_index = mesh.indices.len();
     for group in OUTCROPS {
@@ -286,7 +286,7 @@ fn rocks(mesh: &mut Mesh) {
             );
         }
     }
-    rock::weather(mesh, start, first_index);
+    rock::weather(mesh, start, first_index)
 }
 
 fn driftwood(mesh: &mut Mesh) {
@@ -314,7 +314,15 @@ fn driftwood(mesh: &mut Mesh) {
     }
 }
 
-fn background_plants(mesh: &mut Mesh) {
+// Keep the channel visible above the sand. Tall blades return gradually
+// on the banks, with the opening bending away behind the two rock groups.
+fn background_scale(x: f32, z: f32) -> f32 {
+    let lateral = (x - 0.72 * channel(z)).abs();
+    let t = ((lateral - 1.05) / 2.5).clamp(0., 1.);
+    0.21 + 0.79 * t * t * (3. - 2. * t)
+}
+
+fn background_plants(mesh: &mut Mesh, relief: &rock::Relief) {
     let mut rng = Rng::new(BACKGROUND_SEED);
     for _ in 0..245 {
         let (x, z) = (rng.range(-8., 8.), rng.range(-7.3, 1.5));
@@ -322,15 +330,15 @@ fn background_plants(mesh: &mut Mesh) {
             continue;
         }
         let h = if z < -3.0 {
-            rng.range(1.35, 4.45)
+            rng.range(1.35, 4.45) * background_scale(x, z)
         } else {
             rng.range(0.6, 1.7)
         };
-        rosette(mesh, &mut rng, on_bed(x, z), h, 3, 8);
+        rosette(mesh, Some(relief), &mut rng, on_bed(x, z), h, 3, 8);
     }
 }
 
-fn outcrop_plants(mesh: &mut Mesh) {
+fn outcrop_plants(mesh: &mut Mesh, relief: &rock::Relief) {
     for group in OUTCROPS {
         let (x, z, s) = group.site;
         let mut rng = Rng::new(group.plants);
@@ -339,12 +347,12 @@ fn outcrop_plants(mesh: &mut Mesh) {
             let d = s * rng.range(0.62, 1.47);
             let root = on_bed(x + d * a.cos(), z + d * a.sin());
             let h = rng.range(0.35, 0.87);
-            rosette(mesh, &mut rng, root, h, 4, 7);
+            rosette(mesh, Some(relief), &mut rng, root, h, 4, 7);
         }
     }
 }
 
-fn carpet(mesh: &mut Mesh) {
+fn carpet(mesh: &mut Mesh, relief: &rock::Relief) {
     let mut rng = Rng::new(CARPET_SEED);
     for _ in 0..750 {
         let (x, z) = (rng.range(-7.8, 7.8), rng.range(-4.0, 4.2));
@@ -353,24 +361,32 @@ fn carpet(mesh: &mut Mesh) {
             continue;
         }
         let h = rng.range(0.12, 0.42);
-        rosette(mesh, &mut rng, on_bed(x, z), h, 3, 5);
+        rosette(mesh, Some(relief), &mut rng, on_bed(x, z), h, 3, 5);
     }
 }
 
-fn stems(mesh: &mut Mesh) {
+fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
     for ((x, z, r, h, warm), seed) in [
         ((-3.4, -0.80, 0.84, 1.95, true), 0x1c5a_e9a7_4fab_69cd),
         ((-2.36, -1.04, 0.81, 1.46, false), 0x3f87_9e73_6250_92b3),
         ((3.05, -1.46, 0.89, 1.94, true), 0x0951_a57f_85a3_fc33),
         ((4.07, -0.21, 0.67, 1.30, false), 0xff02_99df_8e38_d43c),
-        ((-1.83, -3.7, 0.90, 1.91, false), 0x4b39_33a7_e21f_2043),
-        ((1.23, -4.8, 1.08, 2.72, false), 0x1773_fec9_3da5_e9dc),
+        ((-1.83, -3.7, 0.90, 0.98, false), 0x4b39_33a7_e21f_2043),
+        ((1.23, -4.8, 1.08, 1.28, false), 0x1773_fec9_3da5_e9dc),
         ((-5.9, -2.3, 0.8, 2.12, false), 0xe3bb_359c_5e11_cdfa),
         ((5.8, -2.7, 0.80, 2.40, false), 0x79b7_87b4_db79_3b53),
         (LEFT_PLANTS, 0x490e_4a15_d473_2bac),
         (RIGHT_PLANTS, 0x34a6_13d3_5622_7b2e),
     ] {
-        stem_patch(mesh, &mut Rng::new(seed), V(x, 0., z), r, h, warm);
+        stem_patch(
+            mesh,
+            Some(relief),
+            &mut Rng::new(seed),
+            V(x, 0., z),
+            r,
+            h,
+            warm,
+        );
     }
 }
 
@@ -379,7 +395,7 @@ fn shelters(mesh: &mut Mesh) {
     // above bare sand, while the crown remains dense.
     for (site, spread, seed) in SHELTERS {
         let root = on_bed(site.0, site.2);
-        rosette(mesh, &mut Rng::new(seed), root, 0.59, 4, 9);
+        rosette(mesh, None, &mut Rng::new(seed), root, 0.59, 4, 9);
         let side = V(-spread.2, 0., spread.0).unit();
         for offset in [-0.21, 0.18] {
             Blade {
@@ -400,6 +416,34 @@ fn shelters(mesh: &mut Mesh) {
 mod tests {
     use super::*;
     use crate::mesh::Vertex;
+
+    #[test]
+    fn the_school_has_open_water_between_two_planted_banks() {
+        let mut mesh = Mesh::default();
+        build(&mut mesh);
+        // Project resting leaves and branches onto the front view. Count
+        // occupied cells, not vertices, so tessellation has little influence.
+        let mut occupied = [[false; 90]; 20];
+        for v in &mesh.vertices {
+            if !matches!(v.material as u8, 2..=4 | 11 | 12) {
+                continue;
+            }
+            let scale = 11.5 / (11.5 - v.p.2);
+            let x = v.p.0 * scale;
+            let y = 2.45 + (v.p.1 - 2.45) * scale;
+            if (-4.5..4.5).contains(&x) && (1.6..3.6).contains(&y) {
+                occupied[((y - 1.6) * 10.) as usize][((x + 4.5) * 10.) as usize] = true;
+            }
+        }
+        let count = |start: usize| {
+            occupied
+                .iter()
+                .map(|row| row[start..start + 20].iter().filter(|&&b| b).count())
+                .sum::<usize>()
+        };
+        assert!(count(5) > 200 && count(65) > 200);
+        assert!(count(35) < 100);
+    }
 
     #[test]
     fn same_layout_reproduces_the_whole_mesh() {

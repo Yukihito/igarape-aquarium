@@ -45,15 +45,17 @@ fn limb(mesh: &mut Mesh, rng: &mut Rng, start: V, dir: V, radius: f32, depth: u8
             rng.range(-0.04, 0.58) * dir.len(),
             dir.2 * 0.30 + rng.range(-0.7, 0.7),
         );
+        let origin = branch.center(t);
+        // Thin shoots on the inner bank end sooner. Shorten the whole
+        // shoot before branching so all its forks stay attached.
+        let inward = (1. - (origin.0 + v.0).abs() / 1.85).clamp(0., 1.);
+        let v = if origin.1 > 1.3 {
+            v * (1. - 0.88 * inward.sqrt())
+        } else {
+            v
+        };
         let child_radius = radius * (1. - t) * rng.range(0.40, 0.67);
-        forks.push(limb(
-            mesh,
-            rng,
-            branch.center(t),
-            v,
-            child_radius,
-            depth - 1,
-        ));
+        forks.push(limb(mesh, rng, origin, v, child_radius, depth - 1));
     }
     branch.sweep(mesh, &forks, depth == TRUNK_DEPTH);
     branch
