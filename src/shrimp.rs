@@ -4,6 +4,7 @@ mod mouth;
 
 pub mod pigment;
 mod refuge;
+mod retreat;
 use crate::{
     math::V,
     mesh::{Mesh, Skin},

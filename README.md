@@ -153,6 +153,7 @@ open target/after/comparison.html
 - `src/fish/angel.rs` でエンゼルフィッシュの巡泳、流木や水草への接近、その場に留まる動きを定義しています。
 - `src/food.rs` で餌の落下、着底、個々の粒への接近と摂食を管理しています。
 - `src/shrimp.rs` でヤマトヌマエビの体節、脚と触角の形状を定義し、`src/shrimp/gait.rs` で歩行・採餌と接地した歩脚の関節位置を計算します。
+- `src/shrimp/refuge.rs` が水景から通れる経路を探し、`src/shrimp/retreat.rs` が退避の開始・進捗と他個体に知らせる予約を管理します。到着すると通り道の予約を解き、食べ終わると隠れ場所の予約も解きます。途中で進めなくなった場合は両方の予約を解き、同じ餌を食べながら再び退避の機会を待ちます。
 - `src/habitat.rs` で砂床、石、分岐する流木、複数の形の水草を生成します。
 - `src/main.rs` でシミュレーションの時刻とカメラを管理します。
 - `src/observation.rs` で入力の記録・再生を行い、`src/observation/trace.rs` で行動を集計します。
