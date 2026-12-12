@@ -1,3 +1,5 @@
+mod wood;
+
 use crate::{
     math::{Rng, V},
     mesh::{Mesh, Skin},
@@ -106,54 +108,6 @@ fn stone(mesh: &mut Mesh, c: V, r: V, seed: f32, skin: Skin, detail: usize) {
             .unit();
         skin.v(point(u, v), n, u, v, 0.)
     });
-}
-
-// Tapering wood follows a crooked centreline. Child branches begin inside their parent.
-fn limb(mesh: &mut Mesh, rng: &mut Rng, start: V, dir: V, radius: f32, depth: u8) {
-    let side = V(
-        rng.range(-0.4, 0.4),
-        rng.range(-0.28, 0.34),
-        rng.range(-0.5, 0.5),
-    ) * dir.len()
-        * 0.35;
-    let q = rng.range(0., TAU);
-    let center = |t: f32| {
-        start
-            + dir * t
-            + side * (PI * t).sin()
-            + V(0.08, 0.12, 0.08) * ((t * TAU + q).sin() - q.sin()) * dir.len() * 0.66
-    };
-    let skin = Skin::new(2, V(rng.range(0.76, 1.04), 0.91, 0.81));
-    mesh.patch(13, 13, |u, t| {
-        let axis = (center(t + 0.002) - center(t - 0.002)).unit();
-        let b = axis
-            .cross(if axis.1.abs() > 0.95 {
-                V(1., 0., 0.)
-            } else {
-                V::UP
-            })
-            .unit();
-        let a = axis.cross(b);
-        let angle = TAU * u + 0.6 * t;
-        let normal = b * angle.cos() + a * angle.sin();
-        let ridges =
-            1. + 0.10 * (angle * 5. + q + t * 2.).sin() + 0.055 * (angle * 9. - 3. * t).cos();
-        let rad = radius * (1. - 0.985 * t).powf(0.70) * ridges;
-        skin.v(center(t) + normal * rad, normal, u, t, 0.)
-    });
-    if depth == 0 {
-        return;
-    }
-    for j in 0..if depth >= 2 { 4 } else { 2 } {
-        let t = 0.19 + (j as f32 + rng.range(0., 0.40)) * if depth >= 2 { 0.19 } else { 0.32 };
-        let v = V(
-            dir.0 * rng.range(0.17, 0.57) + rng.range(-0.53, 0.53),
-            rng.range(-0.04, 0.58) * dir.len(),
-            dir.2 * 0.30 + rng.range(-0.7, 0.7),
-        );
-        let child_radius = radius * (1. - t) * rng.range(0.40, 0.67);
-        limb(mesh, rng, center(t), v, child_radius, depth - 1);
-    }
 }
 
 fn leaf(mesh: &mut Mesh, root: V, reach: V, width: f32, arch: f32, twist: f32, skin: Skin) {
@@ -439,14 +393,7 @@ fn driftwood(mesh: &mut Mesh) {
             0xd5e0_6bd2_ad80_a826,
         ),
     ] {
-        limb(
-            mesh,
-            &mut Rng::new(seed),
-            on_bed(x, z) - V::UP * 0.16,
-            d,
-            r,
-            2,
-        );
+        wood::trunk(mesh, &mut Rng::new(seed), on_bed(x, z) - V::UP * 0.16, d, r);
     }
 }
 

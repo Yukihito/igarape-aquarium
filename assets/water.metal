@@ -688,6 +688,44 @@ void flankScales(Surface in,int species,float gill,float attachment,float3 view,
     reflected=reflected*(1.+facetWeight*(.17*roll+.12*tilt))+glint*float3(.93,.97,1.);
 }
 
+// The sweep supplies coordinates across and along the fibres. Varying their
+// spacing around a fork keeps a split attached to the ridge underneath it.
+float3 driftwood(float3 p, float3 section, float2 uv, thread float3& n) {
+    float3 wood=float3(section.xy,uv.x*.095);
+    float2 warp=float2(noise3(wood*12.),noise3(wood*15.+13.))-.5;
+    wood.xy+=warp*.045+.008*(noise3(wood*42.)-.5);
+    float stepSize=max(length(dfdx(wood)),length(dfdy(wood)));
+    float fine=1.-smoothstep(.001,.005,stepSize);
+    float figure=noise3(wood*26.);
+    float fib=mix(.5,noise3(wood*float3(104.,104.,72.)),1.-smoothstep(.004,.013,stepSize));
+    float strands=(noise3(wood*float3(264.,264.,146.))-.5)*fine;
+    // Interrupt the longitudinal fibres with patches of worn grain and
+    // small pits. Accumulated deposits soften the edges on the upper face.
+    float footprint=max(length(dfdx(p)),length(dfdy(p)));
+    float grit=(noise3(p*178.)-.5)*(1.-smoothstep(.002,.008,footprint));
+    float pits=(noise3(p*53.)-.5)*(1.-smoothstep(.007,.023,footprint));
+    float stain=.60*noise3(p*4.5)+.40*noise3(p*17.)+.39*pits+.24*grit;
+    float scar=1.-smoothstep(.14,.35,figure+.29*(fib-.5)+.19*strands+.22*pits);
+    float wear=smoothstep(.27,.79,.38*figure+.22*fib+.40*stain);
+    float3 base=mix(float3(.218,.137,.089),float3(.49,.354,.225),wear);
+    base*=.84+.32*fib+.51*strands+.40*grit+.27*pits;
+    base*=1.-.36*scar-.32*uv.y;
+    float moss=smoothstep(.52,.86,stain+.18*n.y-.09*wear);
+    base=mix(base,float3(.291,.306,.178)*(.61+.71*fib+.51*grit),moss*.71);
+    if(section.z>.5) {
+        float rings=length(wood.xy)*186.+4.*figure;
+        base=float3(.49,.316,.181)*(.69+.27*stain+.12*sin(rings)+.24*fib+.31*grit-.32*scar);
+    }
+    // Surface gradient of the finer weathering, in world units.
+    float height=.005*figure+.0026*fib+.0009*strands-.0025*scar+.004*pits+.0013*grit;
+    float3 dx=dfdx(p),dy=dfdy(p);
+    float3 a=cross(dy,n),b=cross(n,dx);
+    float det=dot(dx,a);
+    float3 slope=(a*dfdx(height)+b*dfdy(height))*sign(det)/max(abs(det),1e-9);
+    n=normalize(n-slope/max(1.,length(slope)*2.));
+    return base;
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -727,12 +765,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         n=normalize(n+float3(dfdx(crag),0.,dfdy(crag))*.75);
         gloss=.055;
     } else if(m==2) {
-        float grain=fbm(float3(uv.x*68.,uv.y*5.7,p.y*.95));
-        float splits=pow(.5+.5*sin(uv.x*203.+grain*7.+uv.y*4.),4.);
-        base=mix(float3(.135,.097,.069),float3(.49,.326,.195),grain);
-        base*=.80+.30*splits+.12*noise3(p*78.);
-        base=mix(base,float3(.255,.31,.174),smoothstep(.63,.89,grain+.13*n.y)*.6);
-        gloss=.055;
+        base=driftwood(p,in.tint,uv,n);
+        gloss=.028;
     } else if(leaf) {
         float u=uv.x*2.-1.,v=uv.y;
         float mid=filteredMidrib(u);

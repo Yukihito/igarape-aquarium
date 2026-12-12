@@ -54,6 +54,7 @@ fn along(a: V, b: V, mut clear: impl FnMut(V) -> bool) -> bool {
 
 pub(super) struct RefugeMap {
     ground: Vec<f32>,
+    solid: Vec<f32>,
     water: Vec<f32>,
     foliage: Vec<f32>,
 }
@@ -61,6 +62,7 @@ impl RefugeMap {
     pub fn from_mesh(mesh: &Mesh) -> Self {
         let mut low = vec![false; CELLS];
         let mut high = low.clone();
+        let mut solid = low.clone();
         let mut foliage = low.clone();
         // Conservative footprints of the actual rendered triangles. Ignore sand
         // and gravel; include the lateral displacement of swaying leaf tips.
@@ -94,6 +96,7 @@ impl RefugeMap {
                     high[i] = true;
                     foliage[i] |= leafy && (0.26..1.05).contains(&bottom);
                     low[i] |= bottom < 0.31;
+                    solid[i] |= bottom < 0.31 && matches!(v[0].material as u8, 1 | 2);
                 }
             }
         }
@@ -115,15 +118,21 @@ impl RefugeMap {
         };
         Self {
             ground: distances(&low),
+            solid: distances(&solid),
             water: distances(&high),
             foliage: distances(&foliage),
         }
     }
     pub(super) fn clearance(&self, p: V, swim: bool) -> f32 {
+        Self::distance(p, if swim { &self.water } else { &self.ground })
+    }
+    pub(super) fn solid_clearance(&self, p: V) -> f32 {
+        Self::distance(p, &self.solid)
+    }
+    fn distance(p: V, field: &[f32]) -> f32 {
         let Some(i) = cell(p) else {
             return -1.;
         };
-        let field = if swim { &self.water } else { &self.ground };
         let c = center(i);
         let dx = if p.0 >= c.0 { 1 } else { -1 };
         let dz = if p.2 >= c.2 { 1 } else { -1 };

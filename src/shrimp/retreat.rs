@@ -192,7 +192,7 @@ impl Reservation {
 }
 
 pub(super) struct Passage<'a> {
-    map: &'a RefugeMap,
+    pub(super) map: &'a RefugeMap,
     room: f32,
     occupied: Vec<Keepout>,
     traffic: Vec<Keepout>,

@@ -246,6 +246,28 @@ impl Walker {
         )
     }
 
+    // An entire grazing circuit must fit beside low branches and rocks.
+    // Slide the destination towards the open channel before taking off.
+    fn grazing_offset(patch: &ShrimpProfile, map: &RefugeMap) -> V {
+        let x = if patch.x > 1.0 { -1.52 } else { 1.52 };
+        let z = 1.35 + 0.18 * patch.phase.cos();
+        let room = radius(patch.scale);
+        let lateral = patch.x + x;
+        for i in 0..=(lateral.abs() / 0.10).ceil() as usize {
+            let shift = lateral.signum() * (0.10 * i as f32).min(lateral.abs());
+            let offset = V(x - shift, 0., z);
+            if map.solid_clearance(V(patch.x, 0., patch.z) + offset) >= room
+                && (0..16).all(|j| {
+                    let point = Self::waypoint(patch, j as f32 * PI / 8.) + offset;
+                    map.solid_clearance(point) >= room
+                })
+            {
+                return offset;
+            }
+        }
+        V::default()
+    }
+
     fn swim_step(&mut self, mut trip: Swim, patch: &ShrimpProfile, time: f32, dt: f32, sub: usize) {
         trip.elapsed = (trip.elapsed + dt).min(trip.duration);
         let t = trip.elapsed / trip.duration;
@@ -346,11 +368,7 @@ impl Walker {
             self.patch_offset = if self.patch_offset.len() > 0.1 {
                 V::default()
             } else {
-                V(
-                    if patch.x > 1.0 { -1.52 } else { 1.52 },
-                    0.,
-                    1.35 + 0.18 * patch.phase.cos(),
-                )
+                Self::grazing_offset(patch, passage.map)
             };
             self.relocation_in = 30. + 3. * patch.phase;
         }
@@ -923,6 +941,21 @@ mod tests {
 #[cfg(test)]
 mod swim_tests {
     use super::*;
+
+    #[test]
+    fn alternate_grazing_patches_clear_the_low_branches() {
+        let mut mesh = crate::mesh::Mesh::default();
+        crate::habitat::build(&mut mesh);
+        let map = RefugeMap::from_mesh(&mesh);
+        for patch in SHRIMP {
+            let offset = Walker::grazing_offset(patch, &map);
+            assert!(offset.len() > 1.2 * patch.scale);
+            for i in 0..128 {
+                let p = Walker::waypoint(patch, i as f32 * PI / 64.) + offset;
+                assert!(map.solid_clearance(p) >= 0.55 * patch.scale);
+            }
+        }
+    }
 
     #[test]
     fn all_shrimp_leave_the_bed_row_and_land_before_resuming_their_walk() {
