@@ -708,6 +708,66 @@ void flankScales(Surface in,int species,float gill,float attachment,float3 view,
     reflected=reflected*(1.+facetWeight*(.17*roll+.12*tilt))+glint*float3(.93,.97,1.);
 }
 
+// Convert the screen derivatives of relief to a slope on the surface.
+float3 weatheredNormal(float3 p,float3 n,float height) {
+    float3 dx=dfdx(p),dy=dfdy(p);
+    float3 a=cross(dy,n),b=cross(n,dx);
+    float det=dot(dx,a);
+    float3 slope=(a*dfdx(height)+b*dfdy(height))*sign(det)/max(abs(det),1e-9);
+    return normalize(n-slope/max(1.,length(slope)*2.));
+}
+
+// A pair of broken joint systems runs through each boulder. Domain warp
+// and mineral variation live in stone space, not on a spherical UV seam.
+float3 rockSkin(Surface in, thread float3& n, thread float& gloss) {
+    float3 p=in.world;
+    float2 seed=fract(in.tint.xy*float2(32.7,85.9));
+    float3 q=p+float3(seed.x,seed.y,seed.x-seed.y)*11.;
+    float shelter=in.uv.x;
+    float aboveBed=in.uv.y;
+    float footprint=max(length(dfdx(p)),length(dfdy(p)));
+    float cloud=noise3(q*2.9);
+    float rough=noise3(q*12.6)-.5;
+    float pits=(noise3(q*54.)-.5)*(1.-smoothstep(.007,.022,footprint));
+    float grit=(noise3(q*172.)-.5)*(1.-smoothstep(.002,.008,footprint));
+    float3 axis=normalize(float3(1.35*seed.x-.60,1.,seed.y-.48));
+    float across=dot(q,axis)+.18*cloud+.034*rough+.009*pits;
+    float shear=dot(q,float3(axis.y,-axis.x,.33))+.32*noise3(q*.93)+.039*rough;
+    float beds=noise3(float3(across*12.,shear*2.7,q.z*3.1));
+    // Discontinuous, tilted fracture planes. Vary the opening independently
+    // of the direction to keep the cracks thin even on a nearly flat patch.
+    float j=1.74*across+.37*noise3(q*1.16)+.024*pits;
+    float k=1.32*shear+.51*noise3(q*1.57)+.014*pits;
+    float joint=abs(j-round(j)),split=abs(k-round(k));
+    float a=smoothstep(.30,.70,cloud+.33*rough);
+    float b=smoothstep(.22,.58,beds-.24*rough)*(1.-smoothstep(.06,.42,joint));
+    float width=.018+.012*rough+.010*pits;
+    float fj=fwidth(j),fk=fwidth(k);
+    float crack=max(a*(1.-smoothstep(0.,width+.55*fj,joint))*width/(width+.35*fj),
+                    b*(1.-smoothstep(0.,width*.64+.55*fk,split))*width/(width+.61*fk));
+    float rim=max(a*(1.-smoothstep(0.,.082,joint)),b*(1.-smoothstep(0.,.048,split)));
+    float feldspar=smoothstep(.63,.89,beds+.12*rough+.15*pits);
+    float up=smoothstep(.05,.97,n.y);
+    float hollow=smoothstep(.05,.58,shelter);
+    float tooth=.23*rough+.19*pits+.12*grit;
+    float growth=smoothstep(.53,.86,.58*up+.38*cloud+tooth-.31*hollow+.19*rim);
+    float film=smoothstep(.31,.86,hollow*.64+rim*.45+.30*cloud+tooth);
+    float3 stone=mix(float3(.24,.236,.238),float3(.594,.565,.532),
+                     saturate(.11+.39*cloud+.38*beds+.33*rough));
+    stone*=float3(.76+.28*in.tint.x,.78+.22*in.tint.y,1.);
+    stone+=feldspar*float3(.137,.125,.101);
+    float3 algae=mix(float3(.184,.215,.098),float3(.427,.450,.216),saturate(.19+.66*cloud+.44*rough+.27*pits));
+    float3 base=mix(stone,algae,.86*growth);
+    base=mix(base,float3(.197,.159,.115),.47*film);
+    float sand=1.-smoothstep(.0,.21,aboveBed+.084*rough+.044*pits);
+    base=mix(base,float3(.48,.396,.284),sand*.51);
+    base*=(1.+.25*pits+.35*grit+.16*rough)*(1.-.13*rim-.53*crack);
+    float height=.028*cloud+.011*rough+.004*pits+.0011*grit+.003*feldspar-.009*rim-.006*crack+.004*growth;
+    n=weatheredNormal(p,n,height);
+    gloss=mix(.049,.019,growth)*(1.-.80*crack);
+    return base;
+}
+
 // The sweep supplies coordinates across and along the fibres. Varying their
 // spacing around a fork keeps a split attached to the ridge underneath it.
 float3 driftwood(float3 p, float3 section, float2 uv, thread float3& n) {
@@ -738,11 +798,7 @@ float3 driftwood(float3 p, float3 section, float2 uv, thread float3& n) {
     }
     // Surface gradient of the finer weathering, in world units.
     float height=.005*figure+.0026*fib+.0009*strands-.0025*scar+.004*pits+.0013*grit;
-    float3 dx=dfdx(p),dy=dfdy(p);
-    float3 a=cross(dy,n),b=cross(n,dx);
-    float det=dot(dx,a);
-    float3 slope=(a*dfdx(height)+b*dfdy(height))*sign(det)/max(abs(det),1e-9);
-    n=normalize(n-slope/max(1.,length(slope)*2.));
+    n=weatheredNormal(p,n,height);
     return base;
 }
 
@@ -809,20 +865,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float banks=min(length(p.xz-float2(-3.4,.1)),length(p.xz-float2(3.8,.16)));
         ambientOcclusion=mix(.59,1.,smoothstep(.63,2.8,banks));
     } else if(m==1) {
-        float crag=fbm(p*6.8);
-        float layer=p.y*12.+p.x*5.3-p.z*1.5+3.8*noise3(p*2.6);
-        float seam=pow(.5+.5*sin(layer),10.);
-        float grit=noise3(p*77.);
-        float moss=smoothstep(.57,.83,crag*.55+n.y*.42+noise3(p*2.)*.23);
-        base=mix(float3(.235,.263,.241),float3(.54,.535,.455),crag);
-        base+=seam*(.20+crag)*float3(.09,.085,.072);
-        base=mix(base,float3(.265,.337,.173),moss*.73);
-        float fracture=noise3(float3(p.x*17.+p.y*13.,p.y*39.,p.z*20.));
-        base*=in.tint*(.60+.50*crag+.32*grit)*(.85+.20*fracture);
-        base+=float3(.12,.111,.096)*pow(saturate(1.-abs(layer+1.4*crag-round(layer+1.4*crag))*7.),4.);
+        base=rockSkin(in,n,gloss);
         ambientOcclusion=.74+.26*smoothstep(-.12,.68,p.y);
-        n=normalize(n+float3(dfdx(crag),0.,dfdy(crag))*.75);
-        gloss=.055;
     } else if(m==2) {
         base=driftwood(p,in.tint,uv,n);
         gloss=.028;
@@ -1083,7 +1127,16 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         shellAlpha=clamp(shellAlpha+.66*cover.x,0.,.97);
     }
     float ndl=dot(n,l);
-    float visibility=shadowAt(p,ndl,f,shadow);
+    float3 receiver=p;
+    if(m==1) {
+        // The shadow map contains the actual triangles, not the fine pores.
+        // Offset towards the light by the depth crossed by the filter taps.
+        float3 plane=cross(dfdx(p),dfdy(p));
+        float cosine=abs(dot(plane,l))/max(length(plane),1e-12);
+        float slope=sqrt(saturate(1.-cosine*cosine))/max(.15,cosine);
+        receiver+=l*min(.046,.022*slope);
+    }
+    float visibility=shadowAt(receiver,ndl,f,shadow);
     // Don't stretch the last shadow-map texel across distant sand.
     if(m==0) visibility=mix(visibility,1.,smoothstep(0.,.18,length(uv)));
     float diffuse=fin?.30+.70*abs(ndl):max(ndl,0.);

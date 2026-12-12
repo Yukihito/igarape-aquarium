@@ -1,4 +1,5 @@
 mod plants;
+mod rock;
 mod wood;
 use plants::{Blade, Node, rosette, stem_patch};
 
@@ -108,7 +109,16 @@ fn stone(mesh: &mut Mesh, c: V, r: V, seed: f32, skin: Skin, detail: usize) {
         let n = (point(u, v + 0.0005) - point(u, v - 0.0005))
             .cross(point(u + 0.0005, v) - point(u - 0.0005, v))
             .unit();
-        skin.v(point(u, v), n, u, v, 0.)
+        // A longitude collapses at each pole. All copies there must
+        // agree on the slope used by the weathering pass.
+        let n = if v == 1. {
+            V::UP
+        } else if v == 0. {
+            -V::UP
+        } else {
+            n
+        };
+        skin.v(point(u, v), n, 0., 0., 0.)
     });
 }
 
@@ -225,6 +235,8 @@ const OUTCROPS: &[Outcrop] = &[
 ];
 
 fn rocks(mesh: &mut Mesh) {
+    let start = mesh.vertices.len();
+    let first_index = mesh.indices.len();
     for group in OUTCROPS {
         let (x, z, s) = group.site;
         let mut rng = Rng::new(group.rocks);
@@ -252,6 +264,7 @@ fn rocks(mesh: &mut Mesh) {
             );
         }
     }
+    rock::weather(mesh, start, first_index);
 }
 
 fn gravel(mesh: &mut Mesh, count: usize) {
