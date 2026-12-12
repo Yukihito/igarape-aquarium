@@ -89,7 +89,7 @@ impl Aquarium {
 
     fn step(&mut self) {
         self.displayed_meals = self.shrimp.meals();
-        self.food.step(DT);
+        self.food.step_on(DT, |p| self.shrimp.floor().height(p));
 
         // Food priority is intentional. Angels see contenders at tick start.
         // Tetras react to the angels' completed paths, then shrimp see both.

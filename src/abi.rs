@@ -49,7 +49,7 @@ pub const JOINTS: usize = 4;
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct ShrimpRig {
     pub walking: [[[f32; 4]; JOINTS]; LEGS],
-    // Food position in shell coordinates, meal blend, grip and remaining radius.
+    // Food position in shell coordinates, meal blend, grip, radius and left/right brush heights.
     pub feeding: [[f32; 4]; 2],
 }
 

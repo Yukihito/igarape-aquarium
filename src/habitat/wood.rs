@@ -11,6 +11,30 @@ struct Limb {
     fracture: f32,
 }
 
+// A worn root in the foreground. Both ends disappear into the sand.
+// Keep the original flutes, weathering coordinates and broken fibres.
+pub(super) fn fallen_root(mesh: &mut Mesh) {
+    let root = Limb {
+        start: V(2.96, 0., 2.28),
+        dir: V(-1.78, 0., -0.23),
+        side: V(-0.08, -0.065, -0.13),
+        phase: -PI * 0.5,
+        radius: 0.34,
+        fracture: 0.83,
+    };
+    let start = mesh.vertices.len();
+    root.sweep(mesh, &[], true);
+    let (cols, rows) = root.resolution();
+    for (i, v) in mesh.vertices[start..].iter_mut().enumerate() {
+        let t = ((i / (cols + 1)) as f32 / rows as f32).min(1.);
+        let V(x, y, z) = v.p;
+        v.p.1 = super::sand_height(x, z) + 0.55 * y - 0.285
+            + 0.145 * t
+            + 0.120 * (PI * t).sin().powi(6);
+    }
+    root.normals(mesh, start);
+}
+
 const TRUNK_DEPTH: u8 = 2;
 pub(super) fn trunk(mesh: &mut Mesh, rng: &mut Rng, start: V, dir: V, radius: f32) {
     limb(mesh, rng, start, dir, radius, TRUNK_DEPTH);
@@ -181,7 +205,7 @@ impl Limb {
         self.finish(mesh, first, axis, length);
     }
 
-    fn finish(&self, mesh: &mut Mesh, first: usize, axis: V, length: f32) {
+    fn normals(&self, mesh: &mut Mesh, first: usize) {
         let (cols, rows) = self.resolution();
         // Normals from the carved surface, including the wrap at the seam.
         let at = |i: usize, j: usize| first + j * (cols + 1) + i;
@@ -193,7 +217,12 @@ impl Limb {
                 mesh.vertices[at(i, j)].n = around.cross(along).unit();
             }
         }
+    }
 
+    fn finish(&self, mesh: &mut Mesh, first: usize, axis: V, length: f32) {
+        self.normals(mesh, first);
+        let (cols, rows) = self.resolution();
+        let at = |i: usize, j: usize| first + j * (cols + 1) + i;
         // Duplicate the rim for the change of normal at the fracture.
         let hub = mesh.vertices.len() as u32;
         let end = self.center(1.) - axis * (0.34 * self.radius_at(1.));

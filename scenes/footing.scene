@@ -1,0 +1,20 @@
+# #21 1匹目の着底、3匹目の歩脚と小石、1匹目の流木の登り降り
+0 shrimp 1
+0 camera -28 -20 3
+11 mark
+13.5 mark
+25 shrimp 3
+25 camera 255 -31 -24
+26.75 mark
+27.375 mark
+27.625 mark
+29 shrimp 1
+29 camera 150 -65 -34
+30.5 mark
+31.625 mark
+32.75 mark
+34 mark
+35 shrimp 1
+35 camera -50 -47 -16
+37.5 mark
+39 mark

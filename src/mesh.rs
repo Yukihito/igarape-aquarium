@@ -6,6 +6,8 @@ pub use crate::abi::{Pose, Vertex};
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    // Index span of relief that can support a foot or a sinking grain.
+    pub floor_detail: std::ops::Range<usize>,
 }
 #[derive(Clone, Copy)]
 pub struct Skin {

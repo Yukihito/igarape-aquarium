@@ -5,9 +5,11 @@ use super::{
     refuge::{RefugeMap, radius},
     retreat::{Passage, Reservation, Supper},
 };
+#[cfg(test)]
+use crate::habitat::sand_height;
 use crate::{
     food::{Eater, Food, Grain},
-    habitat::{bed, sand_height},
+    habitat::{Floor, bed},
     math::{V, shortest},
     mesh::Pose,
 };
@@ -55,14 +57,40 @@ fn hip(i: usize) -> V {
     V(0.095 - 0.073 * (i % 3) as f32, 0.190, side * 0.051)
 }
 
-fn ground_foot(i: usize, centre: V, yaw: f32, scale: f32) -> V {
+fn ground_foot(floor: &Floor, i: usize, centre: V, yaw: f32, scale: f32) -> V {
     let h = hip(i);
     let (s, c) = yaw.sin_cos();
     let x = h.0 - 0.015 - 0.061 * (i % 3) as f32;
     let z = h.2.signum() * 0.228;
     let xw = centre.0 + scale * (x * c - z * s);
     let zw = centre.2 + scale * (x * s + z * c);
-    V(xw, sand_height(xw, zw) + 0.003 * scale, zw)
+    V(xw, floor.height(V(xw, 0., zw)) + 0.003 * scale, zw)
+}
+
+// Fit the broad slope beneath the animal, not the facet under a single toe.
+// A chip may lift one leg without tipping the entire carapace onto its edge.
+struct Stance {
+    rise: f32,
+    pitch: f32,
+    roll: f32,
+}
+fn stance(floor: &Floor, p: V, forward: V, scale: f32) -> Stance {
+    let along = forward * (0.27 * scale);
+    let across = V(-forward.2, 0., forward.0) * (0.20 * scale);
+    let row = |centre: V| [centre - across, centre, centre + across].map(|q| floor.height(q));
+    let [rear, mid, front] = [p - along, p, p + along].map(row);
+    let average = |r: [f32; 3]| (r[0] + 2. * r[1] + r[2]) * 0.25;
+    let rise = average([average(rear), average(mid), average(front)]) - bed(p.0, p.2);
+    let side = |i: usize| average([rear[i], mid[i], front[i]]);
+    Stance {
+        rise: rise.max(mid[1] - bed(p.0, p.2) - 0.055 * scale),
+        pitch: ((average(front) - average(rear)) / (0.54 * scale))
+            .atan()
+            .clamp(-0.48, 0.48),
+        roll: ((side(0) - side(2)) / (0.40 * scale))
+            .atan()
+            .clamp(-0.40, 0.40),
+    }
 }
 
 fn world_vector(p: V, pose: &Pose) -> V {
@@ -75,11 +103,25 @@ fn world_vector(p: V, pose: &Pose) -> V {
     V(x * h - side * y, p.0 * s + up * c, x * y + side * h)
 }
 
-fn joints(pose: &Pose, leg: usize, toe: V) -> [[f32; 4]; JOINTS] {
+fn joints(floor: &Floor, pose: &Pose, leg: usize, toe: V) -> [[f32; 4]; JOINTS] {
     let [x, y, z, scale] = pose.center;
     let hip = V(x, y, z) + world_vector(hip(leg), pose) * scale;
-    let ankle =
+    let mut ankle =
         toe + world_vector(V(-0.030, 0.025, if leg < 3 { 0.012 } else { -0.012 }), pose) * scale;
+    // Fold the last joint upright against a chip's edge. Keep the toe
+    // planted and the distal link at its original length.
+    let link = ankle - toe;
+    for t in [0.5, 1.] {
+        let q = toe.lerp(ankle, t);
+        let gap = floor.height(q) + scale * 0.006 - q.1;
+        if gap > 0. {
+            let bent = ankle - toe + V::UP * (gap / t);
+            ankle = toe + bent.unit() * link.len();
+        }
+    }
+    if ankle.1 < floor.height(ankle) + scale * 0.006 {
+        ankle = toe + V::UP * link.len();
+    }
     let chord = ankle - hip;
     let d = chord.len().max(0.00001);
     let axis = chord / d;
@@ -101,6 +143,7 @@ fn joints(pose: &Pose, leg: usize, toe: V) -> [[f32; 4]; JOINTS] {
 #[derive(Clone, Copy, Default)]
 struct Sample {
     track: V,
+    rise: f32,
     pose: Pose,
     toes: [V; LEGS],
     feeding: FeedingPose,
@@ -140,27 +183,31 @@ struct Walker {
     duration: f32,
     from: [V; LEGS],
     land: [V; LEGS],
+    clearance: [f32; LEGS],
     samples: [Sample; SUBSTEPS + 1],
 }
 
 impl Walker {
-    fn new(patch: &ShrimpProfile) -> Self {
+    fn new(patch: &ShrimpProfile, floor: &Floor) -> Self {
         let angle = patch.phase;
         let position = Self::waypoint(patch, angle);
         let yaw = (-0.28 * angle.sin()).atan2(0.54 * angle.cos());
-        let toes = std::array::from_fn(|i| ground_foot(i, position, yaw, patch.scale));
+        let support = stance(floor, position, V(yaw.cos(), 0., yaw.sin()), patch.scale);
+        let toes = std::array::from_fn(|i| ground_foot(floor, i, position, yaw, patch.scale));
         let sample = Sample {
             feeding: FeedingPose::default(),
             track: position,
+            rise: support.rise,
             toes,
             pose: Pose {
                 center: [
                     position.0,
-                    bed(position.0, position.2) + 0.008,
+                    bed(position.0, position.2) + support.rise + 0.012 * patch.scale,
                     position.2,
                     patch.scale,
                 ],
-                attitude: [yaw, 0., angle, 0.],
+                attitude: [yaw, support.pitch, angle, 0.],
+                breathing: [support.roll, 0., 0., 0.],
                 ..Pose::default()
             },
         };
@@ -182,6 +229,7 @@ impl Walker {
             duration: 0.16,
             from: toes,
             land: toes,
+            clearance: [0.; LEGS],
             samples: [sample; SUBSTEPS + 1],
         }
     }
@@ -194,7 +242,14 @@ impl Walker {
         )
     }
 
-    fn handle_food(&mut self, sub: usize, h: f32, meal: Option<(usize, Grain)>, food: &mut Food) {
+    fn handle_food(
+        &mut self,
+        floor: &Floor,
+        sub: usize,
+        h: f32,
+        meal: Option<(usize, Grain)>,
+        food: &mut Food,
+    ) {
         let pose = self.samples[sub].pose;
         if self.supper.is_none()
             && self.swim.is_none()
@@ -219,12 +274,12 @@ impl Walker {
             } else if m.site().is_some() || grip > 0. {
                 grip = approach(grip, 0., 2. * h);
                 let mut resting = world_point(V(0.32, 0., 0.), &pose);
-                resting.1 = sand_height(resting.0, resting.2) + 0.6 * m.start_radius;
+                resting.1 = floor.height(resting) + 0.6 * m.start_radius;
                 m.point = m.point.lerp(resting, 1. - (-7. * h).exp());
             }
             let radius = m.radius();
             if m.target().is_none() && grip < 0.01 {
-                m.point.1 = sand_height(m.point.0, m.point.2) + radius * 0.60;
+                m.point.1 = floor.height(m.point) + radius * 0.60;
             }
             self.samples[sub].feeding = FeedingPose {
                 grain: m.point,
@@ -268,7 +323,15 @@ impl Walker {
         V::default()
     }
 
-    fn swim_step(&mut self, mut trip: Swim, patch: &ShrimpProfile, time: f32, dt: f32, sub: usize) {
+    fn swim_step(
+        &mut self,
+        floor: &Floor,
+        mut trip: Swim,
+        patch: &ShrimpProfile,
+        time: f32,
+        dt: f32,
+        sub: usize,
+    ) {
         trip.elapsed = (trip.elapsed + dt).min(trip.duration);
         let t = trip.elapsed / trip.duration;
         let scale = patch.scale;
@@ -279,12 +342,11 @@ impl Walker {
         let yaw = trip.start.pose.attitude[0]
             + shortest(delta.2.atan2(delta.0) - trip.start.pose.attitude[0]) * smooth(t / 0.25);
         let forward = V(yaw.cos(), 0., yaw.sin());
-        let along = forward * (0.26 * scale);
-        let slope = ((bed(p.0 + along.0, p.2 + along.2) - bed(p.0 - along.0, p.2 - along.2))
-            / (2. * along.len()))
-        .atan();
         let carry = 1. - smooth(t / 0.20);
-        let altitude = bed(p.0, p.2) + scale * 0.012 + lift;
+        let settle = smooth((t - 0.76) / 0.24);
+        let landing = stance(floor, trip.end, forward, scale);
+        let rise = carry * trip.start.rise + settle * landing.rise;
+        let altitude = bed(p.0, p.2) + scale * 0.012 + lift + rise;
         let pose = Pose {
             center: [
                 p.0,
@@ -292,18 +354,21 @@ impl Walker {
                     + carry
                         * (trip.start.pose.center[1]
                             - bed(trip.start.track.0, trip.start.track.2)
+                            - trip.start.rise
                             - scale * 0.012),
                 p.2,
                 scale,
             ],
             attitude: [
                 yaw,
-                slope + carry * (trip.start.pose.attitude[1] - slope) + 0.27 * (2. * PI * t).sin(),
+                carry * trip.start.pose.attitude[1]
+                    + settle * landing.pitch
+                    + 0.27 * (2. * PI * t).sin(),
                 time * 6.3 + patch.phase * 3.1,
                 power,
             ],
             breathing: [
-                carry * trip.start.pose.breathing[0],
+                carry * trip.start.pose.breathing[0] + settle * landing.roll,
                 carry * trip.start.pose.breathing[1],
                 carry * trip.start.pose.breathing[2] + (1. - carry) * (0.035 + power * 0.07),
                 carry * trip.start.pose.breathing[3] + 0.12 * power,
@@ -312,15 +377,22 @@ impl Walker {
         };
         let centre = V(p.0, pose.center[1], p.2);
         let toes = std::array::from_fn(|i| {
-            let mut extended = ground_foot(i, p, yaw, scale);
-            extended.1 += lift;
-            // Preserve the stance at release and extend the legs again on descent.
-            let release = trip.start.toes[i]
-                - ground_foot(i, trip.start.track, trip.start.pose.attitude[0], scale);
-            extended = extended + release * carry;
             let h = hip(i);
             let tucked =
                 centre + world_vector(V(h.0 - 0.15, 0.091, h.2.signum() * 0.105), &pose) * scale;
+            // Keep the exact landing coordinates thereafter. Reconstructing
+            // via a relative offset can cross a triangle edge by one ulp.
+            if t >= 1. {
+                return ground_foot(floor, i, p, yaw, scale);
+            }
+            if power >= 1. {
+                return tucked;
+            }
+            let extended = if t < 0.5 {
+                trip.start.toes[i] + (p - trip.start.track) + V::UP * lift
+            } else {
+                ground_foot(floor, i, trip.end, yaw, scale) + (p - trip.end) + V::UP * lift
+            };
             extended.lerp(tucked, power)
         });
         self.position = p;
@@ -328,6 +400,7 @@ impl Walker {
         self.samples[sub] = Sample {
             feeding: FeedingPose::default(),
             track: V(p.0, lift, p.2),
+            rise,
             pose,
             toes,
         };
@@ -354,10 +427,11 @@ impl Walker {
         passage: &Passage,
     ) {
         if let Some(trip) = self.swim {
-            self.swim_step(trip, patch, time, dt, sub);
+            self.swim_step(&passage.map.floor, trip, patch, time, dt, sub);
             return;
         }
         let scale = patch.scale;
+        let floor = &passage.map.floor;
         let carrying = matches!(goal, Target::Carry(_));
         let meal = match goal {
             Target::Grain(p) | Target::Carry(p) => Some(p),
@@ -440,7 +514,7 @@ impl Walker {
                     duration: 1.20 + distance / (1.20 * scale),
                     height: (distance * 0.43).clamp(0.38, 0.94),
                 };
-                self.swim_step(trip, patch, time, dt, sub);
+                self.swim_step(&passage.map.floor, trip, patch, time, dt, sub);
                 return;
             }
         }
@@ -486,7 +560,7 @@ impl Walker {
         if self.swing >= 1. {
             let next = 1 - self.group;
             let wants_step = (next..LEGS).step_by(2).any(|i| {
-                let neutral = ground_foot(i, self.position, self.yaw, scale);
+                let neutral = ground_foot(floor, i, self.position, self.yaw, scale);
                 (neutral - self.land[i]).len() > 0.061 * scale
             });
             if wants_step {
@@ -498,11 +572,20 @@ impl Walker {
                 for i in (next..LEGS).step_by(2) {
                     self.from[i] = self.land[i];
                     self.land[i] = ground_foot(
+                        floor,
                         i,
                         self.position + forward * (self.speed * lead),
                         self.yaw + self.turn * lead,
                         scale,
                     );
+                    // Anticipate the crest before lifting, even if the start
+                    // and end of the swing are on opposite sides of a stone.
+                    let mut ridge = 0_f32;
+                    for u in [0.2, 0.4, 0.6, 0.8] {
+                        let q = self.from[i].lerp(self.land[i], u);
+                        ridge = ridge.max(floor.height(q) - q.1);
+                    }
+                    self.clearance[i] = 0.060 * scale + ridge.min(0.09 * scale);
                 }
             }
         }
@@ -517,7 +600,7 @@ impl Walker {
                 let p = self.from[i].lerp(self.land[i], u * u * (3. - 2. * u));
                 toes[i] = V(
                     p.0,
-                    sand_height(p.0, p.2) + scale * (0.003 + 0.060 * lift * lift),
+                    (p.1 + self.clearance[i] * lift * lift).max(floor.height(p) + scale * 0.003),
                     p.2,
                 );
             }
@@ -529,16 +612,13 @@ impl Walker {
         };
         let activity = (self.speed / (0.30 * scale) + self.turn.abs() * 0.28).min(1.);
         let p = self.position + V(-s, 0., c) * (0.012 * scale * shifted);
-        let slope_at = |dir: V| {
-            let step = dir * (0.26 * scale);
-            ((bed(p.0 + step.0, p.2 + step.2) - bed(p.0 - step.0, p.2 - step.2))
-                / (2. * step.len()))
-            .atan()
-        };
+        let support = stance(floor, self.position, forward, scale);
+        let last = self.samples[sub - 1].rise;
+        let rise = last + (support.rise - last) * (1. - (-14. * dt).exp());
         let previous = self.samples[sub - 1].pose;
-        let roll = -slope_at(V(-s, 0., c)) + 0.055 * shifted + 0.025 * self.turn;
+        let roll = support.roll + 0.055 * shifted + 0.025 * self.turn;
         let pitch =
-            slope_at(forward) + 0.020 * arc * arc - 0.050 * (self.speed - old_speed) / (dt * scale);
+            support.pitch + 0.020 * arc * arc - 0.050 * (self.speed - old_speed) / (dt * scale);
         let brake = ((old_speed - self.speed) / (dt * scale)).clamp(0., 1.);
         // A short adjustment at rest and a trailing bend on turns; the
         // abdomen and tail fan relax over a longer interval than the legs.
@@ -549,11 +629,12 @@ impl Walker {
         self.samples[sub] = Sample {
             feeding: FeedingPose::default(),
             track: self.position,
+            rise,
             toes,
             pose: Pose {
                 center: [
                     p.0,
-                    bed(p.0, p.2) + scale * (0.012 + 0.014 * arc * arc),
+                    bed(p.0, p.2) + rise + scale * (0.012 + 0.014 * arc * arc),
                     p.2,
                     scale,
                 ],
@@ -584,24 +665,28 @@ pub struct Foragers {
 }
 impl Foragers {
     pub fn new(mesh: &crate::mesh::Mesh) -> Self {
+        let map = RefugeMap::from_mesh(mesh);
         Self {
-            walkers: std::array::from_fn(|i| Walker::new(&SHRIMP[i])),
-            map: RefugeMap::from_mesh(mesh),
+            walkers: std::array::from_fn(|i| Walker::new(&SHRIMP[i], &map.floor)),
+            map,
         }
     }
     pub fn reset(&mut self) {
-        self.walkers = std::array::from_fn(|i| Walker::new(&SHRIMP[i]));
+        self.walkers = std::array::from_fn(|i| Walker::new(&SHRIMP[i], &self.map.floor));
     }
     pub fn meals(&self) -> [Option<usize>; COUNT] {
         self.walkers
             .each_ref()
             .map(|w| w.supper.as_ref().map(|m| m.id))
     }
+    pub fn floor(&self) -> &Floor {
+        &self.map.floor
+    }
     pub fn feeding_spot(&self, index: usize) -> V {
         let w = &self.walkers[index];
         let p = w.swim.map_or(w.position, |trip| trip.end)
             + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.32 * SHRIMP[index].scale);
-        V(p.0, bed(p.0, p.2) + 0.20, p.2)
+        V(p.0, self.floor().height(p) + 0.20, p.2)
     }
 
     pub fn step(
@@ -663,7 +748,7 @@ impl Foragers {
                     sub,
                     &passage,
                 );
-                w.handle_food(sub, h, meal, food);
+                w.handle_food(&self.map.floor, sub, h, meal, food);
             }
             // Publish the reservation before the next animal chooses on this tick.
             reservations[i] = w.reservation(patch.scale);
@@ -681,7 +766,11 @@ impl Foragers {
             // Keep every steady camera anchor current for switches while
             // paused. Following shell sway would make planted feet slide.
             let p = a.track.lerp(b.track, u);
-            tracks[index] = V(p.0, bed(p.0, p.2) + p.1 + 0.22 * SHRIMP[index].scale, p.2);
+            tracks[index] = V(
+                p.0,
+                bed(p.0, p.2) + p.1 + a.rise + (b.rise - a.rise) * u + 0.22 * SHRIMP[index].scale,
+                p.2,
+            );
             *pose = a.pose;
             for k in 0..4 {
                 pose.center[k] += (b.pose.center[k] - a.pose.center[k]) * u;
@@ -702,18 +791,26 @@ impl Foragers {
             };
             let local = shell_coordinates(point, pose);
             let mix = |a: f32, b: f32| a + (b - a) * u;
+            // The short feeding brushes sweep the substrate independently
+            // of the six supporting feet. Pass a local height for each side.
+            let sweep = |side: f32| {
+                let q = world_point(V(0.335, 0., side * 0.105), pose);
+                ((self.floor().height(q) - q.1) / pose.center[3] + 0.014).clamp(-0.05, 0.14)
+            };
             rig[index].feeding = [
                 [local.0, local.1, local.2, mix(a_feed.weight, b_feed.weight)],
                 [
                     mix(a_feed.grip, b_feed.grip),
                     mix(a_feed.radius, b_feed.radius) / pose.center[3],
-                    0.,
-                    0.,
+                    sweep(-1.),
+                    sweep(1.),
                 ],
             ];
             for leg in 0..LEGS {
-                let toe = a.toes[leg] + (b.toes[leg] - a.toes[leg]) * u;
-                rig[index].walking[leg] = joints(pose, leg, toe);
+                let mut toe = a.toes[leg] + (b.toes[leg] - a.toes[leg]) * u;
+                // A short ridge can lie between two swing samples.
+                toe.1 = toe.1.max(self.floor().height(toe) + 0.003 * pose.center[3]);
+                rig[index].walking[leg] = joints(self.floor(), pose, leg, toe);
             }
         }
         (rig, tracks)
@@ -774,7 +871,7 @@ mod tests {
                 phase: 0.,
                 ..SHRIMP[i]
             };
-            let w = Walker::new(&patch);
+            let w = Walker::new(&patch, &colony.map.floor);
             let claws = world_point(V(0.31, 0.025, 0.), &w.samples[0].pose);
             food.drop_wafer(claws);
             rivals.push((claws + V(-0.33, 0., 0.05), V::default()));
@@ -906,12 +1003,87 @@ mod tests {
     }
 
     #[test]
+    fn planted_feet_hold_their_triangle_on_the_way_up_and_down() {
+        let mut mesh = crate::mesh::Mesh::default();
+        crate::habitat::build(&mut mesh);
+        let mut colony = Foragers::new(&mesh);
+        let mut food = Food::default();
+        let mut poses = [Pose::default(); COUNT];
+        let (mut pebbles, mut wood) = (0, 0);
+        let (mut up, mut summit, mut down, mut back) = (false, false, false, false);
+        for tick in 1..=8 * 41 {
+            colony.step(tick as f32 / 8., 0.125, &mut food, std::iter::empty());
+            let floor = colony.floor();
+            for sub in 0..SUBSTEPS {
+                let (rig, _) = colony.sample((sub as f32 + 0.5) / SUBSTEPS as f32, &mut poses);
+                for (i, w) in colony.walkers.iter().enumerate() {
+                    let [a, b] = [w.samples[sub], w.samples[sub + 1]];
+                    if b.pose.attitude[3] > 0. || a.pose.attitude[3] > 0. {
+                        continue;
+                    }
+                    let scale = SHRIMP[i].scale;
+                    let mut planted = 0;
+                    for (leg, chain) in rig[i].walking.iter().enumerate() {
+                        let [hip, knee, ankle, toe] = chain.map(|[x, y, z, _]| V(x, y, z));
+                        assert!(ankle.1 >= floor.height(ankle));
+                        assert!((knee - hip).len() < 0.19 * scale);
+                        let gap = toe.1 - floor.height(toe);
+                        assert!(gap >= 0.);
+                        if a.toes[leg] == b.toes[leg] {
+                            assert_eq!(a.toes[leg], toe);
+                            assert!((gap - 0.003 * scale).abs() < 1e-6);
+                            planted += 1;
+                            let height = toe.1 - sand_height(toe.0, toe.2);
+                            if i == 0 && height > 0.08 {
+                                wood += 1;
+                            }
+                            if i != 0 && height > 0.015 {
+                                pebbles += 1;
+                            }
+                        }
+                    }
+                    assert!(planted >= 3, "tick {tick}, shrimp {i}");
+                    if i == 0 && tick > 8 * 28 {
+                        up |= b.pose.attitude[1] > 0.15;
+                        summit |= up && b.rise > 0.095;
+                        down |= summit && b.pose.attitude[1] < -0.20;
+                        back |= down && b.rise < 0.01;
+                    }
+                }
+            }
+        }
+        assert!(back && pebbles > 10 && wood > 10);
+    }
+
+    #[test]
+    fn a_wafer_rests_on_the_root_within_reach_of_the_claws() {
+        let mut mesh = crate::mesh::Mesh::default();
+        crate::habitat::build(&mut mesh);
+        let mut colony = Foragers::new(&mesh);
+        let mut food = Food::default();
+        for tick in 1..=8 * 38 {
+            if tick == 252 {
+                let spot = colony.feeding_spot(0);
+                assert!(colony.floor().height(spot) > sand_height(spot.0, spot.2) + 0.08);
+                assert!(food.drop_wafer(spot));
+            }
+            food.step_on(0.125, |p| colony.floor().height(p));
+            colony.step(tick as f32 / 8., 0.125, &mut food, std::iter::empty());
+            if let Some(meal) = &colony.walkers[0].supper {
+                assert!(meal.point.1 > colony.floor().height(meal.point));
+                return;
+            }
+        }
+        panic!("missed wafer on the root");
+    }
+
+    #[test]
     fn a_food_target_behind_the_shrimp_causes_a_braked_turn_and_tail_lag() {
         let patch = &SHRIMP[0];
-        let mut w = Walker::new(patch);
         let dt = 1. / 32.;
         let map = RefugeMap::from_mesh(&crate::mesh::Mesh::default());
         let passage = Passage::new(&map, radius(patch.scale), &[], 0);
+        let mut w = Walker::new(patch, &map.floor);
         let start = w.position;
         let ahead = start + V(0.98, 0., 0.);
         for t in 0..48 {
@@ -976,7 +1148,9 @@ mod swim_tests {
                     let row = b.pose.attitude[3];
                     assert!((0.0..=1.).contains(&row));
                     let p = camera[i];
-                    assert!((p.1 - bed(p.0, p.2) - 0.22 * SHRIMP[i].scale - h).abs() < 0.0001);
+                    assert!(
+                        (p.1 - bed(p.0, p.2) - 0.22 * SHRIMP[i].scale - h - b.rise).abs() < 0.0001
+                    );
                     assert!((b.pose.center[1] - a.pose.center[1]).abs() < 0.055);
                     if row > 0. {
                         if since_launch[i].is_none() {

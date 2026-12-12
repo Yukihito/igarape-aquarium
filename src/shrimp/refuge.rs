@@ -1,7 +1,7 @@
 //! Plan a retreat across sand with clearance for the whole animal. The two
 //! clearance maps distinguish space to walk below a leaf from space to swim.
 use crate::{
-    habitat::{bed, shrimp_roots},
+    habitat::{Floor, bed, shrimp_roots},
     math::V,
     mesh::Mesh,
 };
@@ -53,6 +53,7 @@ fn along(a: V, b: V, mut clear: impl FnMut(V) -> bool) -> bool {
 }
 
 pub(super) struct RefugeMap {
+    pub floor: Floor,
     ground: Vec<f32>,
     solid: Vec<f32>,
     water: Vec<f32>,
@@ -66,7 +67,10 @@ impl RefugeMap {
         let mut foliage = low.clone();
         // Conservative footprints of the actual rendered triangles. Ignore sand
         // and gravel; include the lateral displacement of swaying leaf tips.
-        for triangle in mesh.indices.chunks_exact(3) {
+        for (index, triangle) in mesh.indices.chunks_exact(3).enumerate() {
+            if mesh.floor_detail.contains(&(index * 3)) {
+                continue;
+            }
             let v = [triangle[0], triangle[1], triangle[2]].map(|i| &mesh.vertices[i as usize]);
             if !matches!(v[0].material as u8, 1 | 2 | 3 | 4 | 11 | 12) {
                 continue;
@@ -124,6 +128,7 @@ impl RefugeMap {
             field
         };
         Self {
+            floor: Floor::new(mesh),
             ground: distances(&low),
             solid: distances(&solid),
             water: distances(&high),

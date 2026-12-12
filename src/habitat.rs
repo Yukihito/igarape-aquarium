@@ -1,3 +1,5 @@
+mod floor;
+pub use floor::Floor;
 mod gravel;
 mod plants;
 mod rock;
@@ -152,7 +154,10 @@ fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     let first_solid = mesh.indices.len();
     let relief = rocks(mesh);
     driftwood(mesh);
+    let first_detail = mesh.indices.len();
     gravel::scatter(mesh, first_solid, count);
+    wood::fallen_root(mesh);
+    mesh.floor_detail = first_detail..mesh.indices.len();
     background_plants(mesh, &relief);
     outcrop_plants(mesh, &relief);
     carpet(mesh, &relief);

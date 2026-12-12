@@ -66,7 +66,8 @@ void feedingClaw(Vertex v, Pose animal, device const AquaShrimpRig* rigs, thread
     float lift=smoothstep(.19,.50,phase)*(1.-smoothstep(.57,.97,phase));
     float pinch=smoothstep(.08,.19,phase)*(1.-smoothstep(.52,.59,phase));
     float3 root=float3(.188+.070*pair,.195,side*.039);
-    float3 sweep=float3(.31+.05*pair,.014,side*.105);
+    float floorY=side<0. ? rigs[index].feeding[1].z : rigs[index].feeding[1].w;
+    float3 sweep=float3(.31+.05*pair,floorY,side*.105);
     float3 touch=mix(sweep,food.xyz+float3(.12*radius,.19*radius,side*.76*radius),food.w);
     float activity=mouthActivity(animal,food.w,grip);
     float3 mouth=oralTip(2,phase,side,activity,1.);

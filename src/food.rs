@@ -1,7 +1,6 @@
 //! A grain remains in the same slot from the surface to the sand or a mouth.
 use crate::{
     fish::Species,
-    habitat::bed,
     math::{Rng, V},
     mesh::{Mesh, Pose, Skin},
 };
@@ -164,7 +163,11 @@ impl Food {
             .filter_map(|f| f.fish.map(|(kind, i)| (kind, i, f.id)))
     }
 
+    #[cfg(test)]
     pub fn step(&mut self, dt: f32) {
+        self.step_on(dt, |p| crate::habitat::bed(p.0, p.2));
+    }
+    pub fn step_on(&mut self, dt: f32, height: impl Fn(V) -> f32) {
         self.bites.clear();
         for f in self.finishing.drain(..) {
             if let Some((kind, i)) = f.fish {
@@ -180,7 +183,7 @@ impl Food {
             if !g.settled {
                 g.phase += dt * (1.7 + g.sink);
                 g.p = g.p + V(g.phase.sin() * 0.12, -g.sink, (g.phase * 0.8).cos() * 0.08) * dt;
-                let floor = bed(g.p.0, g.p.2) + g.radius * 0.6;
+                let floor = height(g.p) + g.radius * 0.6;
                 if g.p.1 <= floor {
                     g.p.1 = floor;
                     g.settled = true;
