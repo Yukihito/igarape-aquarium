@@ -11,6 +11,7 @@ fn native_compiler_rejects_layout_drift() {
         ("eyeTime, rightAspect", "rightAspect, eyeTime", "AquaFrame"),
         ("center, attitude", "attitude, center", "AquaPose"),
         ("position, normal", "normal, position", "AquaVertex"),
+        ("frames[35]", "frames[34]", "AquaBenchmark"),
         ("feeding[2]", "feeding[3]", "AquaShrimpRig"),
         (
             "AquaFrame frame;",

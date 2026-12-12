@@ -56,6 +56,9 @@ fn write_layout_checks(out: &std::path::Path) {
         index_count => indexCount, shell_start => shellStart, translucent_start => translucentStart,
         shader => shader, pigment => pigment, pigment_width => pigmentWidth,
         pigment_height => pigmentHeight, pigment_layers => pigmentLayers);
+    check!(Measurement, cpu_ms => cpuMS, gpu_ms => gpuMS, allocated => allocated);
+    check!(Benchmark, width => width, height => height, model => model,
+        gpu => gpu, os => os, frames => frames);
     check!(FishSelection, species => species, number => number, count => count);
     header.push_str("#endif\n#undef AQUA_CHECK\n");
     rust.push_str("};\n");

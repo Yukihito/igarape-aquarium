@@ -1,5 +1,6 @@
 mod abi;
 mod aquarium;
+mod benchmark;
 mod fish;
 mod food;
 mod habitat;
@@ -336,8 +337,13 @@ unsafe extern "C" fn aqua_toggle_ssao(state: *mut Session) {
     }
 }
 unsafe extern "C" {
-    fn aquarium_run(scene: *const Scene, snapshot: *const c_char, smoke: bool, ssao: bool)
-    -> c_int;
+    fn aquarium_run(
+        scene: *const Scene,
+        snapshot: *const c_char,
+        smoke: bool,
+        samples: u32,
+        benchmark: *mut abi::Benchmark,
+    ) -> c_int;
 }
 
 fn main() -> ExitCode {
@@ -376,6 +382,9 @@ fn validate_mesh(mesh: &Mesh, poses: &[Pose]) -> std::io::Result<()> {
 fn run() -> std::io::Result<ExitCode> {
     let (mut replay, mut record, mut trace) = (None, None, None);
     let mut args = std::env::args_os().skip(1);
+    let argc = args.len();
+    let mut benchmark = None;
+    let mut samples = 0;
     let mut snapshot = None;
     let mut time = 0.;
     let mut smoke = false;
@@ -394,6 +403,27 @@ fn run() -> std::io::Result<ExitCode> {
                 };
                 if slot.replace(PathBuf::from(path)).is_some() {
                     return usage();
+                }
+            }
+            Some("--compare-benchmarks") if argc == 3 => {
+                let (Some(before), Some(after)) = (args.next(), args.next()) else {
+                    return usage();
+                };
+                benchmark::compare(&PathBuf::from(before), &PathBuf::from(after))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Some("--benchmark") if argc == 2 => {
+                // This mode owns the time, camera, sample count and SSAO.
+                let Some(dir) = args.next() else {
+                    return usage();
+                };
+                benchmark = Some(PathBuf::from(dir));
+            }
+            Some("--msaa") => {
+                samples = match args.next().as_deref().and_then(|s| s.to_str()) {
+                    Some("1") => 1,
+                    Some("4") => 4,
+                    _ => return usage(),
                 }
             }
             Some("--snapshot") => {
@@ -510,12 +540,17 @@ fn run() -> std::io::Result<ExitCode> {
         pigment_layers: shrimp::COUNT,
         state: (&raw mut session).cast(),
     };
+    if let Some(dir) = benchmark {
+        benchmark::run(scene, &mut session, &dir)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let code = unsafe {
         aquarium_run(
             &scene,
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             smoke,
-            session.ssao,
+            samples,
+            std::ptr::null_mut(),
         )
     };
     session.finish_recording()?;
@@ -527,7 +562,7 @@ fn run() -> std::io::Result<ExitCode> {
 }
 fn usage() -> std::io::Result<ExitCode> {
     eprintln!(
-        "igarape [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--shrimp-view | --fish-view 1|2|3]"
+        "igarape --benchmark NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--msaa 1|4] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--shrimp-view | --fish-view 1|2|3]"
     );
     Ok(ExitCode::from(2))
 }

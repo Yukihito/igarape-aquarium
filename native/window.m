@@ -2,6 +2,7 @@
 #import <MetalKit/MetalKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import "scene.h"
+#include <sys/sysctl.h>
 
 static const MTLPixelFormat colorFormat = MTLPixelFormatBGRA8Unorm;
 static const MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
@@ -13,9 +14,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 @property(readonly) id<MTLDevice> device;
 @property(readonly) NSUInteger samples;
 @property(nonatomic) BOOL ssaoEnabled;
-- (instancetype)initWithScene:(const AquaScene *)scene;
+- (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples;
 - (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt;
-- (BOOL)snapshot:(NSString *)path;
+- (BOOL)snapshot:(NSString *)path benchmark:(AquaBenchmark *)benchmark;
 @end
 
 @implementation Renderer {
@@ -80,12 +81,15 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [cmd commit];[cmd waitUntilCompleted];
     return cmd.status==MTLCommandBufferStatusCompleted ? texture : nil;
 }
-- (instancetype)initWithScene:(const AquaScene *)scene {
+- (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples {
     if(!(self=[super init]))return nil;
     _scene=scene;
     _device=MTLCreateSystemDefaultDevice();
     if(!_device){report(@"Metal GPU が見つかりません。");return nil;}
-    _samples=[_device supportsTextureSampleCount:4]?4:1;
+    _samples=samples ?: ([_device supportsTextureSampleCount:4]?4:1);
+    if(![_device supportsTextureSampleCount:_samples]) {
+        report(@"指定したMSAAのサンプル数を利用できません。");return nil;
+    }
     _queue=[_device newCommandQueue];
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:@(scene->shader) options:nil error:&error];
@@ -357,8 +361,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(count==1 && !readback)d.usage|=MTLTextureUsageShaderRead;
     return [_device newTextureWithDescriptor:d];
 }
-- (BOOL)snapshot:(NSString *)path {
-    NSUInteger w=1600,h=1000;
+- (BOOL)snapshot:(NSString *)path benchmark:(AquaBenchmark *)benchmark {
+    NSUInteger w=benchmark?benchmark->width:1600,h=benchmark?benchmark->height:1000;
     id<MTLTexture> color=[self target:colorFormat width:w height:h samples:1 readback:YES];
     id<MTLTexture> multi=_samples>1?[self target:colorFormat width:w height:h samples:_samples readback:NO]:color;
     id<MTLTexture> depth=[self target:depthFormat width:w height:h samples:_samples readback:NO];
@@ -370,9 +374,35 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(_samples>1)d.colorAttachments[0].resolveTexture=color;
     d.depthAttachment.texture=depth; d.depthAttachment.clearDepth=1.;
     d.depthAttachment.loadAction=MTLLoadActionClear;d.depthAttachment.storeAction=MTLStoreActionDontCare;
-    id<MTLCommandBuffer> cmd=[self encode:d size:CGSizeMake(w,h) delta:0.];
-    [cmd commit];[cmd waitUntilCompleted];
-    if(!cmd||cmd.status!=MTLCommandBufferStatusCompleted){report(cmd.error.localizedDescription ?: @"Snapshot failed");return NO;}
+    NSUInteger frames=1;
+    if(benchmark) {
+        frames=sizeof(benchmark->frames)/sizeof(benchmark->frames[0]);
+        size_t len=sizeof(benchmark->model);
+        if(sysctlbyname("hw.model",benchmark->model,&len,NULL,0)!=0 ||
+           ![_device.name getCString:benchmark->gpu maxLength:sizeof(benchmark->gpu) encoding:NSUTF8StringEncoding] ||
+           ![NSProcessInfo.processInfo.operatingSystemVersionString getCString:benchmark->os maxLength:sizeof(benchmark->os) encoding:NSUTF8StringEncoding])return NO;
+    }
+    for(NSUInteger i=0;i<frames;i++) @autoreleasepool {
+        double start=benchmark?CACurrentMediaTime():0.;
+        id<MTLCommandBuffer> cmd=[self encode:d size:CGSizeMake(w,h) delta:i?1./60.:0.];
+        double cpu=benchmark?CACurrentMediaTime()-start:0.;
+        if(!cmd){report(@"Snapshot encoding failed");return NO;}
+        [cmd commit];[cmd waitUntilCompleted];
+        if(cmd.status!=MTLCommandBufferStatusCompleted){report(cmd.error.localizedDescription ?: @"Snapshot failed");return NO;}
+        if(benchmark) {
+            double gpu=cmd.GPUEndTime-cmd.GPUStartTime;
+            if(!(cmd.GPUStartTime>0. && gpu>0. && isfinite(gpu))) {
+                report(@"GPUの実行時間を取得できません。");return NO;
+            }
+            benchmark->frames[i]=(AquaMeasurement){cpu*1000.,gpu*1000.,_device.currentAllocatedSize};
+        }
+        // Read back the identical start frame, outside the timed interval.
+        if(i==0 && ![self save:color to:path])return NO;
+    }
+    return YES;
+}
+- (BOOL)save:(id<MTLTexture>)color to:(NSString *)path {
+    NSUInteger w=color.width,h=color.height;
     NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
                       samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
                       bitmapFormat:0 bytesPerRow:w*4 bitsPerPixel:32];
@@ -621,17 +651,42 @@ static NSArray<NSString *> *fishNames(void) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {(void)app;return YES;}
 @end
 
-int aquarium_run(const AquaScene *scene,const char *snapshot,bool smoke,bool ssao){
+int aquarium_run(const AquaScene *scene,const char *snapshot,bool smoke,uint32_t samples,AquaBenchmark *benchmark){
     @autoreleasepool {
-        Renderer *renderer=[[Renderer alloc]initWithScene:scene];
+        Renderer *renderer=[[Renderer alloc]initWithScene:scene samples:samples];
         if(!renderer)return 1;
-        renderer.ssaoEnabled=ssao;
-        if(snapshot)return [renderer snapshot:[NSString stringWithUTF8String:snapshot]]?0:1;
+        renderer.ssaoEnabled=aqua_ssao(scene->state);
+        if(snapshot)return [renderer snapshot:[NSString stringWithUTF8String:snapshot] benchmark:benchmark]?0:1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         __attribute__((objc_precise_lifetime)) Host *host=[Host new];
         host.renderer=renderer;host.scene=scene;host.smoke=smoke;NSApp.delegate=host;
         [NSApp run];
         return 0;
+    }
+}
+
+bool aqua_pixel_diff(const char *before,const char *after,uint64_t *pixels,uint8_t *maxDelta){
+    @autoreleasepool {
+        NSBitmapImageRep *a=[NSBitmapImageRep imageRepWithContentsOfFile:@(before)];
+        NSBitmapImageRep *b=[NSBitmapImageRep imageRepWithContentsOfFile:@(after)];
+        if(!a||!b||a.pixelsWide!=b.pixelsWide||a.pixelsHigh!=b.pixelsHigh||a.bitmapFormat!=b.bitmapFormat)return false;
+        for(NSBitmapImageRep *image in @[a,b]) {
+            if(image.isPlanar||image.bitsPerSample!=8||image.bitsPerPixel!=32||image.samplesPerPixel!=4||
+               !image.bitmapData||image.bytesPerRow<4*image.pixelsWide)return false;
+        }
+        uint64_t count=0;
+        uint8_t peak=0;
+        for(NSInteger y=0;y<a.pixelsHigh;y++) {
+            const uint8_t *left=a.bitmapData+y*a.bytesPerRow,*right=b.bitmapData+y*b.bytesPerRow;
+            for(NSInteger x=0;x<a.pixelsWide;x++,left+=4,right+=4) {
+                if(!memcmp(left,right,4))continue;
+                count++;
+                for(int k=0;k<4;k++)peak=MAX(peak,abs(left[k]-right[k]));
+            }
+        }
+        *pixels=count;
+        *maxDelta=peak;
+        return true;
     }
 }

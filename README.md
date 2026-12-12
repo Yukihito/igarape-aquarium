@@ -136,6 +136,28 @@ open target/after/comparison.html
 - CSVの `bite` は魚の摂食、`grasp` と `finish` はエビが餌を持ってから食べ終わるまでの両端です。`time` は判定が表示側で読み取れる時刻、`step_end` はその更新区間の終点です。現在は先読みのため両者に0.125秒の差があります。`slot` は再利用される餌の枠で、1から数えます。
 - `turn+90` / `turn-90` は毎秒8回の姿勢から、左右の回転を相殺した累積角が前回から±90度に達した目印です。`pose` と `grain` は撮影時の全個体と残った餌の位置です。エビが持つ粒には所有者も記載します。
 
+## 描画性能の計測と比較
+
+releaseビルドで次のように実行します。出力先は毎回新しいディレクトリにします。変更後は再ビルドしてください。
+
+```sh
+cargo build --release --locked --offline
+target/release/igarape --benchmark target/before-metal
+# 変更後
+cargo build --release --locked --offline
+target/release/igarape --benchmark target/after-metal
+target/release/igarape --compare-benchmarks target/before-metal target/after-metal
+open target/after-metal/comparison.html
+```
+
+全景とエビ接写を1600×1000と3200×2000で撮影します。各視点と解像度について4倍MSAA（SSAOオン・オフ）と1倍（SSAOオン）の計12条件です。条件ごとにレンダラーを作り直し、12秒のPNGを保存します。通常の撮影やウィンドウでも `--msaa 1` と `--msaa 4` を指定できます。既定は4倍、非対応の場合は1倍です。計測時は4倍非対応なら中止します。
+
+- 12秒から1/60秒刻みで35枚を描き、最初の5枚を除く30枚の中央値とp95（小さい順で29番目）を記録します。
+- CPUは水槽の更新とMetalの描画命令の準備、GPUはコマンドバッファの実行時間です。起動、PNG保存、CPUでの完了待ちは含みません。各フレームで完了を待つため通常表示のfpsには換算できません。
+- Metalは各フレーム完了時の `currentAllocatedSize` です。アプリ全体の使用メモリや瞬間的な最大値とは異なります。
+- `machine.txt` に機種・GPU・OS・ビルドと計測条件、`frames.csv` に全フレームの生データ、`summary.csv` に集計値を保存します。比較時は条件の一致を確かめ、変更後のフォルダに `comparison.html` を新規作成します。PNGのバイト列が違う場合は、異なる画素数と各成分の最大差（0〜255）も表示します。
+- 処理時間はほかのアプリや発熱の影響を受けます。小さな差を評価するときは同様の負荷で複数回計測してください。
+
 ## 個体の構成
 
 `src/population.rs` にテトラ2種の匹数と乱数の種、エンゼルとエビの個体別設定をまとめています。標準構成は従来通りです。変更はビルド時に反映されます。

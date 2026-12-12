@@ -81,3 +81,21 @@ pub struct Scene {
     pub pigment_height: usize,
     pub pigment_layers: usize,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Measurement {
+    pub cpu_ms: f64,
+    pub gpu_ms: f64,
+    pub allocated: u64,
+}
+
+#[repr(C)]
+pub struct Benchmark {
+    pub width: u32,
+    pub height: u32,
+    pub model: [u8; 128],
+    pub gpu: [u8; 128],
+    pub os: [u8; 128],
+    pub frames: [Measurement; 35],
+}
