@@ -11,7 +11,7 @@ mod observation;
 mod population;
 mod shrimp;
 
-use abi::{Draw, FishSelection, Frame, Scene};
+use abi::{Draw, Frame, Scene, Selection};
 use aquarium::Aquarium;
 use camera::{Follow, Scenery, Subject};
 use fish::Species;
@@ -41,10 +41,11 @@ struct State {
     poses: Vec<Pose>,
     view: View,
     individuals: [usize; Species::ALL.len()],
+    shrimp_index: usize,
     follow: Option<Follow>,
     scenery: Scenery,
     legs: shrimp::LegRig,
-    shrimp_track: V,
+    shrimp_tracks: [V; shrimp::COUNT],
     time: f64,
     yaw: f32,
     elevation: f32,
@@ -57,6 +58,7 @@ impl State {
             poses,
             view: View::Tank,
             individuals: [0; Species::ALL.len()],
+            shrimp_index: 0,
             follow: None,
             scenery: Scenery::new(mesh),
             time: 0.,
@@ -64,7 +66,7 @@ impl State {
             elevation: 0.,
             distance: 0.,
             legs: [abi::ShrimpRig::default(); shrimp::COUNT],
-            shrimp_track: V::default(),
+            shrimp_tracks: [V::default(); shrimp::COUNT],
         };
         state.reset();
         state.sample(0.);
@@ -80,10 +82,16 @@ impl State {
     }
     fn focus_shrimp(&mut self) {
         self.view = View::Shrimp;
-        self.follow = None;
         self.yaw = 0.;
         self.elevation = 0.26;
         self.distance = 1.48;
+        self.acquire_shrimp();
+    }
+    fn acquire_shrimp(&mut self) {
+        let subject = self.subject().expect("shrimp view");
+        let mut follow = Follow::new(self.time, subject.heading);
+        follow.acquire(&subject, self.yaw, self.elevation, &self.scenery);
+        self.follow = Some(follow);
     }
     fn focus_fish(&mut self, kind: Species) {
         if !matches!(self.view, View::Fish(_)) {
@@ -95,24 +103,39 @@ impl State {
         self.follow = None;
     }
 
-    fn step_fish(&mut self, next: bool) {
-        if let View::Fish(kind) = self.view {
-            let count = self.aquarium.group(kind).len();
-            let number = &mut self.individuals[kind as usize];
+    fn step_individual(&mut self, next: bool) {
+        let step = |number: &mut usize, count: usize| {
             *number = (*number + if next { 1 } else { count - 1 }) % count;
-            self.follow = None;
+        };
+        match self.view {
+            View::Tank => (),
+            View::Fish(kind) => {
+                step(
+                    &mut self.individuals[kind as usize],
+                    self.aquarium.group(kind).len(),
+                );
+                self.follow = None;
+            }
+            View::Shrimp => {
+                step(&mut self.shrimp_index, shrimp::COUNT);
+                self.acquire_shrimp();
+            }
         }
     }
 
-    fn selection(&self) -> FishSelection {
-        if let View::Fish(kind) = self.view {
-            FishSelection {
-                species: kind as u32 + 1,
+    fn selection(&self) -> Selection {
+        match self.view {
+            View::Tank => Selection::default(),
+            View::Shrimp => Selection {
+                fish_key: 0,
+                number: self.shrimp_index as u32 + 1,
+                count: shrimp::COUNT as u32,
+            },
+            View::Fish(kind) => Selection {
+                fish_key: kind as u32 + 1,
                 number: self.individuals[kind as usize] as u32 + 1,
                 count: self.aquarium.group(kind).len() as u32,
-            }
-        } else {
-            FishSelection::default()
+            },
         }
     }
 
@@ -122,7 +145,7 @@ impl State {
         let (fish, floor) = self.poses.split_at_mut(first);
         self.aquarium.update(time, fish);
         let (shrimp, grains) = floor.split_at_mut(shrimp::COUNT);
-        (self.legs, self.shrimp_track) = self.aquarium.sample_floor(time, fish, shrimp, grains);
+        (self.legs, self.shrimp_tracks) = self.aquarium.sample_floor(time, fish, shrimp, grains);
     }
 
     fn subject(&self) -> Option<Subject> {
@@ -132,23 +155,25 @@ impl State {
         match self.view {
             View::Tank => None,
             View::Shrimp => {
-                let heading = shrimp[0].attitude[0];
+                let pose = shrimp[self.shrimp_index];
+                let track = self.shrimp_tracks[self.shrimp_index];
+                let heading = pose.attitude[0];
+                let scale = pose.center[3];
                 // Ease the closest part of the zoom toward the ventral food basin.
                 let close = ((0.74 - self.distance) / 0.30).clamp(0., 1.);
                 let close = close * close * (3. - 2. * close);
                 let reach = 0.15 + 0.13 * close;
-                let target = self.shrimp_track
+                let target = track
                     + V(
                         reach * heading.cos(),
                         -0.033 - 0.036 * close,
                         reach * heading.sin(),
-                    ) * shrimp[0].center[3];
+                    ) * scale;
                 let front = V(heading.cos(), 0., heading.sin());
-                let scale = shrimp[0].center[3];
                 Some(Subject {
                     look: target,
-                    mouth: self.shrimp_track + (front * 0.32 - V::UP * 0.06) * scale,
-                    eye: self.shrimp_track + (front * 0.28 + V::UP * 0.05) * scale,
+                    mouth: track + (front * 0.32 - V::UP * 0.06) * scale,
+                    eye: track + (front * 0.28 + V::UP * 0.05) * scale,
                     heading: 0.54 * heading.cos(),
                     speed_limit: None,
                     distance: self.distance,
@@ -215,7 +240,7 @@ impl State {
             let follow = self.tracking(&subject);
             (
                 subject.look,
-                self.yaw + follow.heading,
+                follow.yaw(self.yaw),
                 follow.elevation(self.elevation),
                 subject.distance,
                 subject.focus_margin,
@@ -313,7 +338,7 @@ unsafe extern "C" fn aqua_feed_shrimp(state: *mut Session) -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_focus_shrimp(state: *mut Session) {
     unsafe {
-        (*state).input(Action::Shrimp);
+        (*state).input(Action::Shrimp(None));
     }
 }
 #[unsafe(no_mangle)]
@@ -325,13 +350,13 @@ unsafe extern "C" fn aqua_focus_fish(state: *mut Session, key: u32) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn aqua_step_fish(state: *mut Session, next: bool) {
+unsafe extern "C" fn aqua_step_individual(state: *mut Session, next: bool) {
     unsafe {
         (*state).input(Action::Step(next));
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn aqua_fish_selection(state: *const Session) -> FishSelection {
+unsafe extern "C" fn aqua_selection(state: *const Session) -> Selection {
     unsafe { (*state).state.selection() }
 }
 #[unsafe(no_mangle)]
@@ -533,7 +558,7 @@ fn run() -> std::io::Result<ExitCode> {
         match initial_view {
             View::Tank => (),
             View::Shrimp => {
-                session.input(Action::Shrimp);
+                session.input(Action::Shrimp(None));
             }
             View::Fish(k) => {
                 session.input(Action::Fish(k, None));
@@ -603,9 +628,9 @@ mod tests {
         for kind in Species::ALL {
             state.focus_fish(kind);
             let group = state.aquarium.group(kind);
-            state.step_fish(false);
+            state.step_individual(false);
             assert_eq!(state.selection().number, group.len() as u32);
-            state.step_fish(true);
+            state.step_individual(true);
             for (i, id) in group.clone().enumerate() {
                 assert_eq!(state.selection().number, i as u32 + 1);
                 // The final, separated position must be the camera's target
@@ -630,17 +655,17 @@ mod tests {
                             < 1e-4
                     );
                 }
-                state.step_fish(true);
+                state.step_individual(true);
             }
             assert_eq!(state.selection().number, 1);
-            state.step_fish(true);
+            state.step_individual(true);
         }
         state.focus_shrimp();
         let default_focus = state.frame(1.6).focus;
         state.distance = 0.44;
         let close_focus = state.frame(1.6).focus;
         assert!(close_focus[0] < default_focus[0] && close_focus[1] > default_focus[1]);
-        assert_eq!(state.selection().count, 0);
+        assert_eq!(state.selection().count as usize, shrimp::COUNT);
         state.focus_fish(Species::Cardinal);
         assert_eq!(state.selection().number, 2);
         state.reset();

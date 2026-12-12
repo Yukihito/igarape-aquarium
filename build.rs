@@ -59,7 +59,7 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(Measurement, cpu_ms => cpuMS, gpu_ms => gpuMS, allocated => allocated);
     check!(Benchmark, width => width, height => height, model => model,
         gpu => gpu, os => os, frames => frames);
-    check!(FishSelection, species => species, number => number, count => count);
+    check!(Selection, fish_key => fishKey, number => number, count => count);
     header.push_str("#endif\n#undef AQUA_CHECK\n");
     rust.push_str("};\n");
     std::fs::write(out.join("layout.h"), header).unwrap();

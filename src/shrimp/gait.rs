@@ -577,10 +577,10 @@ impl Foragers {
             .each_ref()
             .map(|w| w.supper.as_ref().map(|m| m.id))
     }
-    pub fn feeding_spot(&self) -> V {
-        let w = &self.walkers[0];
+    pub fn feeding_spot(&self, index: usize) -> V {
+        let w = &self.walkers[index];
         let p = w.swim.map_or(w.position, |trip| trip.end)
-            + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.32 * SHRIMP[0].scale);
+            + V(w.yaw.cos(), 0., w.yaw.sin()) * (0.32 * SHRIMP[index].scale);
         V(p.0, bed(p.0, p.2) + 0.20, p.2)
     }
 
@@ -650,13 +650,18 @@ impl Foragers {
         }
     }
 
-    pub fn sample(&self, blend: f32, out: &mut [Pose]) -> (LegRig, V) {
+    pub fn sample(&self, blend: f32, out: &mut [Pose]) -> (LegRig, [V; COUNT]) {
         let mut rig = [crate::abi::ShrimpRig::default(); COUNT];
+        let mut tracks = [V::default(); COUNT];
         let at = blend * SUBSTEPS as f32;
         let i = (at as usize).min(SUBSTEPS - 1);
         let u = at - i as f32;
         for (index, (w, pose)) in self.walkers.iter().zip(out).enumerate() {
             let (a, b) = (w.samples[i], w.samples[i + 1]);
+            // Keep every steady camera anchor current for switches while
+            // paused. Following shell sway would make planted feet slide.
+            let p = a.track.lerp(b.track, u);
+            tracks[index] = V(p.0, bed(p.0, p.2) + p.1 + 0.22 * SHRIMP[index].scale, p.2);
             *pose = a.pose;
             for k in 0..4 {
                 pose.center[k] += (b.pose.center[k] - a.pose.center[k]) * u;
@@ -691,14 +696,7 @@ impl Foragers {
                 rig[index].walking[leg] = joints(pose, leg, toe);
             }
         }
-        // Follow the route along the sand; rocking the camera with the shell
-        // would make planted feet and stones appear to shift together.
-        let tracked = &self.walkers[0].samples;
-        let p = tracked[i].track.lerp(tracked[i + 1].track, u);
-        (
-            rig,
-            V(p.0, bed(p.0, p.2) + p.1 + 0.22 * SHRIMP[0].scale, p.2),
-        )
+        (rig, tracks)
     }
 }
 
@@ -807,7 +805,7 @@ mod tests {
         crate::habitat::build(&mut mesh);
         let mut colony = Foragers::new(&mesh);
         let mut food = Food::default();
-        assert!(food.drop_wafer(colony.feeding_spot()));
+        assert!(food.drop_wafer(colony.feeding_spot(0)));
         let mut open = false;
         let mut carrying = false;
         let mut covered = false;
@@ -942,12 +940,8 @@ mod swim_tests {
                     let h = b.track.1;
                     let row = b.pose.attitude[3];
                     assert!((0.0..=1.).contains(&row));
-                    if i == 0 {
-                        assert!(
-                            (camera.1 - bed(camera.0, camera.2) - 0.22 * SHRIMP[i].scale - h).abs()
-                                < 0.0001
-                        );
-                    }
+                    let p = camera[i];
+                    assert!((p.1 - bed(p.0, p.2) - 0.22 * SHRIMP[i].scale - h).abs() < 0.0001);
                     assert!((b.pose.center[1] - a.pose.center[1]).abs() < 0.055);
                     if row > 0. {
                         if since_launch[i].is_none() {

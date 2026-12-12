@@ -428,8 +428,8 @@ static NSArray<NSString *> *fishNames(void) {
 @property(nonatomic) BOOL frozen,smoke;
 - (void)updateSubtitle;
 - (void)focusFish:(NSMenuItem *)item;
-- (void)previousFish:(id)sender;
-- (void)nextFish:(id)sender;
+- (void)previousIndividual:(id)sender;
+- (void)nextIndividual:(id)sender;
 - (void)focusShrimp:(id)sender;
 - (void)resetCamera:(id)sender;
 - (void)feed:(id)sender;
@@ -442,7 +442,7 @@ static NSArray<NSString *> *fishNames(void) {
 @implementation Tank {
     CFTimeInterval _lastFrame;
     unsigned _frames, _shownFood;
-    AquaFishSelection _shownFish;
+    AquaSelection _shownSelection;
     BOOL _shownSSAO;
 }
 - (BOOL)acceptsFirstResponder{return YES;}
@@ -461,14 +461,15 @@ static NSArray<NSString *> *fishNames(void) {
     if(self.paused)[self draw];
 }
 - (void)updateSubtitle {
-    AquaFishSelection fish=aqua_fish_selection(_scene->state);
-    _shownFish=fish;
+    AquaSelection selected=aqua_selection(_scene->state);
+    _shownSelection=selected;
     _shownSSAO=_renderer.ssaoEnabled;
     NSMutableArray<NSString *> *parts=[NSMutableArray array];
     if(aqua_recording(_scene->state))[parts addObject:@"記録中　M で目印"];
-    if(fish.species) {
+    if(selected.count) {
+        NSString *name=selected.fishKey?fishNames()[selected.fishKey-1]:@"ヤマトヌマエビ";
         [parts addObject:[NSString stringWithFormat:@"%@　%u / %u",
-            fishNames()[fish.species-1],fish.number,fish.count]];
+            name,selected.number,selected.count]];
     }
     _shownFood=aqua_food_count(_scene->state);
     if(_shownFood)[parts addObject:[NSString stringWithFormat:@"残り餌　%u 粒",_shownFood]];
@@ -484,11 +485,11 @@ static NSArray<NSString *> *fishNames(void) {
     aqua_focus_fish(_scene->state,(uint32_t)item.tag);
     [self selectionChanged];
 }
-- (void)previousFish:(id)sender {
-    (void)sender; aqua_step_fish(_scene->state,false); [self selectionChanged];
+- (void)previousIndividual:(id)sender {
+    (void)sender; aqua_step_individual(_scene->state,false); [self selectionChanged];
 }
-- (void)nextFish:(id)sender {
-    (void)sender; aqua_step_fish(_scene->state,true); [self selectionChanged];
+- (void)nextIndividual:(id)sender {
+    (void)sender; aqua_step_individual(_scene->state,true); [self selectionChanged];
 }
 - (void)focusShrimp:(id)sender {
     (void)sender; aqua_focus_shrimp(_scene->state); [self selectionChanged];
@@ -533,10 +534,12 @@ static NSArray<NSString *> *fishNames(void) {
     else [super keyDown:event];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if(item.action==@selector(previousFish:) || item.action==@selector(nextFish:))
-        return aqua_fish_selection(_scene->state).species!=0;
-    if(item.action==@selector(focusFish:))
-        item.state=aqua_fish_selection(_scene->state).species==item.tag?NSControlStateValueOn:NSControlStateValueOff;
+    if(item.action==@selector(previousIndividual:) || item.action==@selector(nextIndividual:))
+        return aqua_selection(_scene->state).count!=0;
+    if(item.action==@selector(focusFish:) || item.action==@selector(focusShrimp:)) {
+        AquaSelection selected=aqua_selection(_scene->state);
+        item.state=selected.count && selected.fishKey==item.tag?NSControlStateValueOn:NSControlStateValueOff;
+    }
     if(item.action==@selector(toggleSSAO:))item.state=_renderer.ssaoEnabled?NSControlStateValueOn:NSControlStateValueOff;
     if(item.action==@selector(toggleMotion:))item.title=self.frozen?@"遊泳を再開":@"遊泳を一時停止";
     return YES;
@@ -544,7 +547,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　エビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\n←・→　同じ魚種の前・次の個体\nE　ヤマトヌマエビを観察\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -557,9 +560,9 @@ static NSArray<NSString *> *fishNames(void) {
         _lastFrame=now;
         id<MTLCommandBuffer> cmd=[_renderer encode:drawable.texture delta:dt];
         if(!cmd)return;
-        AquaFishSelection fish=aqua_fish_selection(_scene->state);
+        AquaSelection selected=aqua_selection(_scene->state);
         if(_shownFood!=aqua_food_count(_scene->state) || _shownSSAO!=_renderer.ssaoEnabled ||
-           _shownFish.species!=fish.species || _shownFish.number!=fish.number)[self updateSubtitle];
+           _shownSelection.fishKey!=selected.fishKey || _shownSelection.number!=selected.number)[self updateSubtitle];
         [cmd presentDrawable:drawable];
         BOOL check=self.smoke&&++_frames==6;
         [cmd addCompletedHandler:^(id<MTLCommandBuffer> result){
@@ -611,7 +614,7 @@ static NSArray<NSString *> *fishNames(void) {
     [app addItemWithTitle:@"Igarapé を終了" action:@selector(terminate:) keyEquivalent:@"q"];
     NSMenuItem *feed=[view addItemWithTitle:@"餌をひとつまみ与える" action:@selector(feed:) keyEquivalent:@"f"];
     feed.keyEquivalentModifierMask=0;feed.target=_tank;
-    NSMenuItem *wafer=[view addItemWithTitle:@"エビの前に沈下餌を1粒落として接写" action:@selector(feedShrimp:) keyEquivalent:@"g"];
+    NSMenuItem *wafer=[view addItemWithTitle:@"選んだエビの前に沈下餌を1粒落として接写" action:@selector(feedShrimp:) keyEquivalent:@"g"];
     wafer.keyEquivalentModifierMask=0;wafer.target=_tank;
     NSMenuItem *ao=[view addItemWithTitle:@"SSAO を有効にする" action:@selector(toggleSSAO:) keyEquivalent:@"o"];
     ao.keyEquivalentModifierMask=0;ao.target=_tank;
@@ -625,12 +628,12 @@ static NSArray<NSString *> *fishNames(void) {
                                          action:@selector(focusFish:) keyEquivalent:key];
         item.tag=(NSInteger)i+1; item.keyEquivalentModifierMask=0; item.target=_tank;
     }
-    NSMenuItem *previous=[view addItemWithTitle:@"同じ魚種の前の個体" action:@selector(previousFish:) keyEquivalent:@"\uF702"];
-    NSMenuItem *next=[view addItemWithTitle:@"同じ魚種の次の個体" action:@selector(nextFish:) keyEquivalent:@"\uF703"];
-    previous.keyEquivalentModifierMask=0; previous.target=_tank;
-    next.keyEquivalentModifierMask=0; next.target=_tank;
     NSMenuItem *shrimp=[view addItemWithTitle:@"ヤマトヌマエビを観察" action:@selector(focusShrimp:) keyEquivalent:@"e"];
     shrimp.keyEquivalentModifierMask=0;shrimp.target=_tank;
+    NSMenuItem *previous=[view addItemWithTitle:@"同じ種類の前の個体" action:@selector(previousIndividual:) keyEquivalent:@"\uF702"];
+    NSMenuItem *next=[view addItemWithTitle:@"同じ種類の次の個体" action:@selector(nextIndividual:) keyEquivalent:@"\uF703"];
+    previous.keyEquivalentModifierMask=0; previous.target=_tank;
+    next.keyEquivalentModifierMask=0; next.target=_tank;
     NSMenuItem *reset=[view addItemWithTitle:@"最初の視点に戻る" action:@selector(resetCamera:) keyEquivalent:@"r"];
     reset.keyEquivalentModifierMask=0;reset.target=_tank;
     [view addItem:[NSMenuItem separatorItem]];

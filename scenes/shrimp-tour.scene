@@ -1,0 +1,18 @@
+# #9 4匹を順に選んで沈下餌を与える。3匹目は葉の反対側から口元を見る。
+0 E
+0 camera 0 18 -38
+0.6 G
+2 mark
+5 next
+5.6 G
+7 mark
+10 next
+10 camera -890 0 0
+10.6 G
+12 mark
+15 camera 890 0 0
+15 next
+15.6 G
+17 mark
+20 next
+20 mark

@@ -23,7 +23,8 @@ typedef struct {
     const AquaShrimpRig *rigs;
     size_t rigBytes;
 } AquaDraw;
-typedef struct { uint32_t species, number, count; } AquaFishSelection;
+// count == 0 for the overview. Otherwise fishKey is 1..3 for fish, 0 for shrimp.
+typedef struct { uint32_t fishKey, number, count; } AquaSelection;
 typedef struct { double cpuMS, gpuMS; uint64_t allocated; } AquaMeasurement;
 typedef struct {
     uint32_t width, height;
@@ -34,9 +35,9 @@ typedef struct {
 
 // Borrowed slices in out are valid until the next mutating call on state.
 bool aqua_frame(void *state, double dt, float aspect, AquaDraw *out, size_t capacity);
-AquaFishSelection aqua_fish_selection(const void *state);
+AquaSelection aqua_selection(const void *state);
 void aqua_focus_fish(void *state, uint32_t key);
-void aqua_step_fish(void *state, bool next);
+void aqua_step_individual(void *state, bool next);
 bool aqua_recording(const void *state);
 void aqua_finish_recording(void *state);
 bool aqua_mark(void *state);

@@ -75,8 +75,8 @@ impl Aquarium {
         self.food.scatter()
     }
 
-    pub fn feed_shrimp(&mut self) -> bool {
-        self.food.drop_wafer(self.shrimp.feeding_spot())
+    pub fn feed_shrimp(&mut self, index: usize) -> bool {
+        self.food.drop_wafer(self.shrimp.feeding_spot(index))
     }
 
     pub fn shrimp_meals(&self) -> [Option<usize>; shrimp::COUNT] {
@@ -135,7 +135,7 @@ impl Aquarium {
         fish: &[Pose],
         shrimp: &mut [Pose],
         grains: &mut [Pose],
-    ) -> (LegRig, V) {
+    ) -> (LegRig, [V; shrimp::COUNT]) {
         let blend = fraction(time);
         self.food.sample(blend, grains);
         for (kind, i, id) in self.food.pending_bites() {

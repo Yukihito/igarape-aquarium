@@ -103,7 +103,7 @@ pub fn run(mut scene: Scene, session: &mut Session, dir: &Path) -> io::Result<()
         session.seek(START);
         session.input(Action::Ssao(case.ssao));
         if case.shrimp {
-            session.input(Action::Shrimp);
+            session.input(Action::Shrimp(None));
         }
         let mut result = Benchmark {
             width: case.width,

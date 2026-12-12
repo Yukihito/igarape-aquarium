@@ -17,6 +17,7 @@ fn assert_same(a: &Session, b: &Session) {
     let (a, b) = (&a.state, &b.state);
     assert_eq!(a.time, b.time);
     assert_eq!(a.individuals, b.individuals);
+    assert_eq!(a.shrimp_index, b.shrimp_index);
     assert_eq!(a.view, b.view);
     assert_eq!(a.aquarium.food().count, b.aquarium.food().count);
     assert_eq!(a.aquarium.food().eaten, b.aquarium.food().eaten);
@@ -33,7 +34,7 @@ fn assert_same(a: &Session, b: &Session) {
 
 #[test]
 fn playback_is_independent_of_draws_pause_skip_and_rewind() {
-    let scene = "0 E\n0 G\n1.137 camera 1 -3 -9\n2.02 F\n2.02 fish 1 5\n2.02 next\n3.125 O\n4.42 fish 3 2\n6.85 G\n8.09 R";
+    let scene = "0 E\n0 G\n1.137 camera 1 -3 -9\n2.02 F\n2.02 fish 1 5\n2.02 next\n3.125 O\n4.42 fish 3 2\n6.85 G\n7.5 prev\n8.09 R";
     let mut direct = session(scene);
     let mut stepped = session(scene);
     for fps in [30, 60] {
@@ -73,7 +74,8 @@ fn recording_round_trips_paused_inputs_in_order() {
     a.input(Action::Feed);
     a.advance(0.4789);
     for action in [
-        Action::Shrimp,
+        Action::Shrimp(None),
+        Action::Step(false),
         Action::Wafer,
         Action::Toggle,
         Action::Reset,
@@ -136,6 +138,54 @@ fn selection_and_rig_ranges_match_population() {
 }
 
 #[test]
+fn paused_shrimp_switches_retarget_the_camera_and_wafer_together() {
+    use crate::V;
+    let mut s = session("0 E\n0 camera 24 10 -15");
+    let first = s.state.poses.len() - food::SLOTS - shrimp::COUNT;
+    let distance = s.state.distance;
+    for i in 0..shrimp::COUNT {
+        let selected = s.state.selection();
+        assert_eq!(selected.fish_key, 0);
+        assert_eq!(selected.number as usize, i + 1);
+        assert_eq!(selected.count as usize, shrimp::COUNT);
+        let pose = s.state.poses[first + i];
+        let [x, y, z, scale] = pose.center;
+        let yaw = pose.attitude[0];
+        let forward = V(yaw.cos(), 0., yaw.sin());
+        let frame = s.state.frame(1.6);
+        let [ex, ey, ez, _] = frame.eye_time;
+        let [fx, fy, fz, _] = frame.forward;
+        let look = V(ex, ey, ez) + V(fx, fy, fz) * distance;
+        assert!((look - V(x, y, z) - (forward * 0.15 + V::UP * 0.187) * scale).len() < 0.02);
+
+        assert_eq!(s.input(Action::Wafer), 1);
+        let [gx, _, gz, _] = s.state.poses[first + shrimp::COUNT + i].center;
+        assert!((V(gx - x, 0., gz - z) - forward * (0.32 * scale)).len() < 0.04);
+        assert_eq!(frame, s.state.frame(1.6));
+        s.input(Action::Step(true));
+        s.advance(0.);
+    }
+    assert_eq!(s.state.time, 0.);
+    assert_eq!(s.state.selection().number, 1);
+    s.input(Action::Step(false));
+    assert_eq!(s.state.selection().number as usize, shrimp::COUNT);
+    s.input(Action::Reset);
+    s.input(Action::Shrimp(None));
+    assert_eq!(s.state.selection().number as usize, shrimp::COUNT);
+}
+
+#[test]
+fn wafer_from_fish_view_restores_the_selected_shrimp() {
+    let mut s = session("0 shrimp 2\n0 fish 1 3\n0 G");
+    assert_eq!(s.state.view, View::Shrimp);
+    assert_eq!(s.state.selection().number, 2);
+    s.seek(2.);
+    assert_eq!(s.state.aquarium.shrimp_meals()[1], Some(0));
+    s.input(Action::Fish(Species::Cardinal, None));
+    assert_eq!(s.state.selection().number, 3);
+}
+
+#[test]
 fn invalid_scripts_are_rejected_before_playback() {
     let s = session("");
     for bad in [
@@ -143,6 +193,8 @@ fn invalid_scripts_are_rejected_before_playback() {
         "NaN F",
         "1 G\n0 F",
         "0 fish 1 0",
+        "0 shrimp 0",
+        &format!("0 shrimp {}", shrimp::COUNT + 1),
         &format!("0 fish 3 {}", crate::population::ANGELS.len() + 1),
         &format!("0 fish {} 1", Species::ALL.len() + 1),
         "0 camera nan 0 0",
@@ -267,7 +319,7 @@ fn feeding_preserves_the_camera_and_reset_restores_the_overview() {
     assert_ne!(s.state.frame(1.6), overview);
     s.input(Action::Camera(0., 0., 30.));
     assert_eq!(s.state.frame(1.6), overview);
-    for action in [Action::Fish(Species::Cardinal, None), Action::Shrimp] {
+    for action in [Action::Fish(Species::Cardinal, None), Action::Shrimp(None)] {
         s.input(action);
         s.input(Action::Camera(30., 25., -12.));
         let close = s.state.frame(1.6);

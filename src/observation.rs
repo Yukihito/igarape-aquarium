@@ -14,7 +14,7 @@ pub enum Action {
     Feed,
     Wafer,
     Reset,
-    Shrimp,
+    Shrimp(Option<usize>),
     Fish(Species, Option<usize>),
     Step(bool),
     Camera(f32, f32, f32),
@@ -29,7 +29,8 @@ impl fmt::Display for Action {
             Self::Feed => write!(f, "F"),
             Self::Wafer => write!(f, "G"),
             Self::Reset => write!(f, "R"),
-            Self::Shrimp => write!(f, "E"),
+            Self::Shrimp(None) => write!(f, "E"),
+            Self::Shrimp(Some(i)) => write!(f, "shrimp {}", i + 1),
             Self::Step(true) => write!(f, "next"),
             Self::Step(false) => write!(f, "prev"),
             Self::Fish(k, n) => {
@@ -49,11 +50,16 @@ impl fmt::Display for Action {
 
 fn parse_action(fields: &[&str], state: &State) -> Option<Action> {
     let finite = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite());
+    let index = |n: &str, count: usize| {
+        let id = n.parse::<usize>().ok()?.checked_sub(1)?;
+        (id < count).then_some(id)
+    };
     Some(match fields {
         ["F"] => Action::Feed,
         ["G"] => Action::Wafer,
         ["R"] => Action::Reset,
-        ["E"] => Action::Shrimp,
+        ["E"] => Action::Shrimp(None),
+        ["shrimp", n] => Action::Shrimp(Some(index(n, crate::shrimp::COUNT)?)),
         ["O"] => Action::Toggle,
         ["ssao", "on"] => Action::Ssao(true),
         ["ssao", "off"] => Action::Ssao(false),
@@ -64,11 +70,7 @@ fn parse_action(fields: &[&str], state: &State) -> Option<Action> {
         ["fish", k] => Action::Fish(Species::from_key(k.parse().ok()?)?, None),
         ["fish", k, n] => {
             let kind = Species::from_key(k.parse().ok()?)?;
-            let id = n.parse::<usize>().ok()?.checked_sub(1)?;
-            if id >= state.aquarium.group(kind).len() {
-                return None;
-            }
-            Action::Fish(kind, Some(id))
+            Action::Fish(kind, Some(index(n, state.aquarium.group(kind).len())?))
         }
         _ => return None,
     })
@@ -171,13 +173,18 @@ impl Session {
                     if s.view != View::Shrimp {
                         s.focus_shrimp();
                     }
-                    s.aquarium.feed_shrimp() as u32
+                    s.aquarium.feed_shrimp(s.shrimp_index) as u32
                 };
                 // Newly released grains are visible even while paused.
                 s.sample(s.time);
                 return count;
             }
-            Action::Shrimp => s.focus_shrimp(),
+            Action::Shrimp(n) => {
+                if let Some(id) = n {
+                    s.shrimp_index = id;
+                }
+                s.focus_shrimp();
+            }
             Action::Reset => s.reset(),
             Action::Fish(k, n) => {
                 if let Some(id) = n {
@@ -185,7 +192,7 @@ impl Session {
                 }
                 s.focus_fish(k);
             }
-            Action::Step(next) => s.step_fish(next),
+            Action::Step(next) => s.step_individual(next),
             Action::Toggle => self.ssao = !self.ssao,
             Action::Ssao(on) => self.ssao = on,
             Action::Mark => (),
@@ -232,6 +239,7 @@ impl Session {
             self.ssao = self.initial_ssao;
             self.state.reset();
             self.state.individuals = [0; Species::ALL.len()];
+            self.state.shrimp_index = 0;
             self.state.aquarium.restart();
             self.state.sample(0.);
         }

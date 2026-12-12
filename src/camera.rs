@@ -71,6 +71,25 @@ impl Scenery {
         }
         false
     }
+
+    fn obstruction(&self, subject: &Subject, yaw: f32, elevation: f32) -> usize {
+        let (s, c) = yaw.sin_cos();
+        let (e, k) = elevation.sin_cos();
+        let camera = subject.look + V(s * k, e, c * k) * subject.distance;
+        [subject.mouth, subject.eye, subject.look]
+            .into_iter()
+            .filter(|&p| self.blocked(p, camera))
+            .count()
+    }
+
+    // Leave steep overhead views to an explicit drag.
+    fn opening(&self, subject: &Subject, yaw: f32, elevation: f32, min_lift: f32) -> Option<f32> {
+        [0., 0.15, 0.29, 0.45, 0.64].into_iter().find(|&lift| {
+            lift >= min_lift
+                && (lift == 0. || elevation + lift <= 1.)
+                && self.obstruction(subject, yaw, elevation + lift) == 0
+        })
+    }
 }
 
 pub struct Subject {
@@ -86,7 +105,8 @@ pub struct Subject {
 #[derive(Clone, Copy, Default)]
 pub struct Follow {
     pub time: f64,
-    pub heading: f32,
+    heading: f32,
+    orbit_offset: f32,
     speed: f32,
     obstructed: f32,
     clear: f32,
@@ -101,6 +121,31 @@ impl Follow {
             heading,
             ..Self::default()
         }
+    }
+
+    // A cut to another animal has no previous shot to ease out of.
+    // Find a clear angle now, even if the simulation clock is paused.
+    pub fn acquire(&mut self, subject: &Subject, yaw: f32, elevation: f32, scenery: &Scenery) {
+        let yaw = yaw + self.heading;
+        if scenery.obstruction(subject, yaw, elevation) < 2 {
+            return;
+        }
+        // A leaf directly over the animal can block every vertical
+        // opening. Try both sides without changing the user's orbit for
+        // the next selection. Keep this offset stable throughout the shot.
+        for step in [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8] {
+            let offset = step as f32 * std::f32::consts::FRAC_PI_8;
+            if let Some(lift) = scenery.opening(subject, yaw + offset, elevation, 0.) {
+                self.orbit_offset = offset;
+                self.goal = lift;
+                self.lift = lift;
+                return;
+            }
+        }
+    }
+
+    pub fn yaw(&self, requested: f32) -> f32 {
+        requested + self.heading + self.orbit_offset
     }
 
     pub fn elevation(&self, requested: f32) -> f32 {
@@ -150,29 +195,17 @@ impl Follow {
     ) {
         let dt = (time - self.time) as f32;
         *self = self.sample(time, subject);
-        let (s, c) = (yaw + self.heading).sin_cos();
-        let obstruction = |lift: f32| {
-            let (e, k) = (elevation + lift).sin_cos();
-            let camera = subject.look + V(s * k, e, c * k) * subject.distance;
-            [subject.mouth, subject.eye, subject.look]
-                .into_iter()
-                .filter(|&p| scenery.blocked(p, camera))
-                .count()
-        };
+        let yaw = self.yaw(yaw);
         // Ignore brief crossings. Once raised, keep the chosen opening
         // until the original sight line has stayed clear for a while.
-        if obstruction(0.) >= 2 {
+        if scenery.obstruction(subject, yaw, elevation) >= 2 {
             self.clear = 0.;
             self.obstructed += dt;
-            if self.obstructed >= 0.18 && obstruction(self.goal) >= 2 {
-                // Stay inside the manual fish orbit. Steeper overhead
-                // views of a shrimp are left to an explicit drag.
-                for lift in [0.15, 0.29, 0.45, 0.64] {
-                    if lift > self.goal && elevation + lift <= 1.0 && obstruction(lift) == 0 {
-                        self.goal = lift;
-                        break;
-                    }
-                }
+            if self.obstructed >= 0.18
+                && scenery.obstruction(subject, yaw, elevation + self.goal) >= 2
+                && let Some(lift) = scenery.opening(subject, yaw, elevation, self.goal)
+            {
+                self.goal = lift;
             }
         } else {
             self.obstructed = 0.;
@@ -218,6 +251,26 @@ mod tests {
             previous = follow.speed;
         }
         assert!(shortest(shot.heading - follow.heading).abs() < 0.02);
+    }
+
+    #[test]
+    fn acquiring_a_hidden_subject_finds_a_side_view_without_advancing_time() {
+        let mut mesh = Mesh::default();
+        let leaf = Skin::new(3, V::UP);
+        mesh.patch(1, 1, |u, v| {
+            leaf.v(V(u * 0.6 - 0.3, v - 0.1, 0.5), V::UP, u, v, 0.)
+        });
+        let scenery = Scenery::new(&mesh);
+        let shot = subject();
+        let mut follow = Follow::new(3., 0.);
+        assert_eq!(scenery.obstruction(&shot, 0., 0.), 3);
+        follow.acquire(&shot, 0., 0., &scenery);
+        assert_eq!(follow.time, 3.);
+        assert_ne!(follow.yaw(0.), 0.);
+        assert_eq!(
+            scenery.obstruction(&shot, follow.yaw(0.), follow.elevation(0.)),
+            0
+        );
     }
 
     #[test]

@@ -61,8 +61,8 @@ pub struct Draw {
 
 #[repr(C)]
 #[derive(Default)]
-pub struct FishSelection {
-    pub species: u32,
+pub struct Selection {
+    pub fish_key: u32,
     pub number: u32,
     pub count: u32,
 }
