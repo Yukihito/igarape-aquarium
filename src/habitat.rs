@@ -1,4 +1,6 @@
+mod plants;
 mod wood;
+use plants::{Blade, Node, rosette, stem_patch};
 
 use crate::{
     math::{Rng, V},
@@ -108,111 +110,6 @@ fn stone(mesh: &mut Mesh, c: V, r: V, seed: f32, skin: Skin, detail: usize) {
             .unit();
         skin.v(point(u, v), n, u, v, 0.)
     });
-}
-
-fn leaf(mesh: &mut Mesh, root: V, reach: V, width: f32, arch: f32, twist: f32, skin: Skin) {
-    let flat = V(reach.0, 0., reach.2).unit();
-    let side = V(-flat.2, 0., flat.0);
-    let kind = skin.mat;
-    let surface = |u: f32, t: f32| {
-        let a = (2. * u - 1.) * width;
-        let profile = (PI * t)
-            .sin()
-            .max(0.)
-            .powf(if kind == 4 { 0.64 } else { 0.48 });
-        let w = a * (profile + 0.022) * (1. + 0.038 * (t * 38. + twist * 2.).sin());
-        let angle = twist * t + 0.22 * (4.4 * t).sin();
-        root + reach * t
-            + V::UP * (arch * (PI * t).sin())
-            + side * (w * angle.cos())
-            + V::UP * (w * angle.sin() - a.abs() * profile * 0.32)
-            + flat * (0.14 * a.abs() * profile)
-    };
-    mesh.patch(
-        if kind == 4 { 4 } else { 2 },
-        if kind == 4 { 7 } else { 8 },
-        |u, t| {
-            let n = (surface(u + 0.003, t) - surface(u - 0.003, t))
-                .cross(surface(u, (t + 0.002).min(1.)) - surface(u, (t - 0.002).max(0.)))
-                .unit();
-            skin.v(surface(u, t), n, u, t, t * t * reach.len().min(2.5))
-        },
-    );
-}
-
-fn rosette(mesh: &mut Mesh, rng: &mut Rng, root: V, scale: f32, kind: u8, number: usize) {
-    let phase = rng.f() * TAU;
-    for j in 0..number {
-        let a = phase + j as f32 * 2.40 + rng.range(-0.20, 0.2);
-        let length = scale * rng.range(0.55, 1.2);
-        let spread = length * rng.range(0.23, 0.83);
-        let height = length * rng.range(0.38, 1.);
-        let width = length
-            * if kind == 4 {
-                rng.range(0.095, 0.19)
-            } else {
-                rng.range(0.014, 0.048)
-            };
-        let tint = V(
-            rng.range(0.67, 1.24),
-            rng.range(0.78, 1.08),
-            rng.range(0.72, 1.08),
-        );
-        leaf(
-            mesh,
-            root,
-            V(a.cos() * spread, height, a.sin() * spread),
-            width,
-            length * rng.range(0.10, 0.34),
-            rng.range(-1.3, 1.3),
-            Skin::new(kind, tint),
-        );
-    }
-}
-
-// Opposite pairs of leaves grow from each node on the smaller stem plants.
-fn stem_patch(mesh: &mut Mesh, rng: &mut Rng, center: V, spread: f32, height: f32, warm: bool) {
-    for _ in 0..34 {
-        let a = rng.range(0., TAU);
-        let d = spread * rng.f().sqrt();
-        let root = on_bed(center.0 + d * a.cos(), center.2 + d * a.sin());
-        let h = height * (1. - 0.28 * d / spread) * rng.range(0.54, 1.14);
-        let bend = V(a.cos() * 0.21, 0., a.sin() * 0.21) + V(0.12, 0., 0.04);
-        let at = |v: f32| root + V::UP * h * v + bend * v * v * h;
-        let stem = Skin::new(11, V(0.8, 0.91, 0.72));
-        mesh.patch(4, 3, |u, t| {
-            let n = V((TAU * u).cos(), 0., (TAU * u).sin());
-            stem.v(at(t) + n * (0.009 - 0.005 * t), n, u, t, t * t * 0.13)
-        });
-        let nodes = (h / 0.13).clamp(5., 16.) as usize;
-        let phase = rng.f() * TAU;
-        for j in 1..=nodes {
-            let t = j as f32 / nodes as f32;
-            let size = (0.23 + 0.11 * h) * (1. - 0.65 * t * t) * rng.range(0.76, 1.12);
-            let angle = phase + j as f32 * 1.72;
-            for flip in [-1., 1.] {
-                let reach = V(
-                    flip * size * angle.cos(),
-                    size * (0.36 + 0.51 * t),
-                    flip * size * angle.sin(),
-                );
-                let tint = if warm {
-                    V(1.28 + t * 0.6, 0.72 + t * 0.07, 0.61)
-                } else {
-                    V(0.95 + t * 0.24, 1.03, 0.72)
-                };
-                leaf(
-                    mesh,
-                    at(t),
-                    reach,
-                    size * 0.25,
-                    size * 0.21,
-                    flip * 0.56,
-                    Skin::new(12, tint),
-                );
-            }
-        }
-    }
 }
 
 pub fn build(mesh: &mut Mesh) {
@@ -465,15 +362,16 @@ fn shelters(mesh: &mut Mesh) {
         rosette(mesh, &mut Rng::new(seed), root, 0.59, 4, 9);
         let side = V(-spread.2, 0., spread.0).unit();
         for offset in [-0.21, 0.18] {
-            leaf(
-                mesh,
-                root,
-                spread + side * offset,
-                0.105,
-                0.38,
-                offset * 2.,
-                Skin::new(4, V(0.84, 0.94, 0.79)),
-            );
+            Blade {
+                kind: 4,
+                reach: spread + side * offset,
+                width: 0.105,
+                arch: 0.38,
+                twist: offset * 2.,
+                age: 0.71 + offset,
+                seed: (site.0 * 1.37 + offset).rem_euclid(1.),
+            }
+            .draw(mesh, Node::root(root));
         }
     }
 }

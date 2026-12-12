@@ -161,6 +161,29 @@ void pelvicRay(Vertex v,Pose fish,float time,thread float3& p,thread float3& n) 
     n=across*n.x+lateral*n.z;
 }
 
+// Both passes rotate with the current. A stem node and its leaf bases
+// use exactly the same term. The second pulse trails along each blade.
+float2 currentAt(float phase) {
+    return float2(.057*sin(phase)+.022*sin(1.89*phase+.47),
+                  .021*sin(phase)+.023*cos(1.31*phase-.34));
+}
+void swayPlant(Vertex v,float time,thread float3& p,thread float3& n) {
+    float stem=v.jawGill.y;
+    float phase=time*1.13+v.jawGill.x-.95*stem;
+    if(stem>0.) p.xz+=stem*currentAt(phase);
+    if(v.material==11.)return;
+    float amount=max(0.,v.motion-stem);
+    float t=v.uv.y;
+    // amount = t^2 * flexible length. Delay grows down the leaf and
+    // reaches the tip last, including when the flow reverses.
+    float delay=.26*t+.99*sqrt(amount)+.31*t*abs(v.tint.y);
+    float2 flow=currentAt(phase-delay);
+    float3 bend=float3(flow.x,-.62*v.tint.z*flow.x,flow.y);
+    p+=amount*bend;
+    float3 rotation=float3(-flow.y,0.,flow.x)*t*1.65;
+    n+=cross(n,rotation);
+}
+
 void deform(Vertex v,constant Frame& f,device const Pose* poses,device const AquaShrimpRig* rigs,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
@@ -257,10 +280,7 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
         p=turn(p*animal.center.w,animal.attitude)+animal.center.xyz;
         n=turn(n,animal.attitude);
     } else if(v.motion>0.) {
-        float angle=f.eyeTime.w*.83+p.x*.92+p.z*.78;
-        p.x+=v.motion*(.056*sin(angle)+.025*sin(angle*1.61));
-        p.z+=v.motion*.045*cos(angle*.91);
-        n.x-=.065*v.motion*cos(angle);
+        swayPlant(v,f.eyeTime.w,p,n);
     }
 }
 float4 cameraClip(float3 p,constant Frame& f) {
@@ -726,6 +746,44 @@ float3 driftwood(float3 p, float3 section, float2 uv, thread float3& n) {
     return base;
 }
 
+// Thin leaves transmit coloured sunlight. Keep the depth surface intact
+// even with a stack of blades between the camera and a shaded stem.
+float3 leafPigment(Surface in,int kind,thread float& transmission) {
+    float u=2.*in.uv.x-1.,v=in.uv.y;
+    float age=in.tint.x,seed=abs(in.tint.y);
+    float shoot=1.-smoothstep(.04,.48,age),old=smoothstep(.58,.98,age);
+    float edge=smoothstep(.72,1.,abs(u));
+    float3 rest=in.restPosition;
+    float mottle=noise3(rest*11.7+seed*31.);
+    // Fine freckles only resolve up close. Anchor all scales of pigment
+    // to the unbent surface so they never slide through a moving blade.
+    float footprint=max(length(dfdx(rest)),length(dfdy(rest)));
+    float coarse=.5,fleck=0.;
+    if(footprint<.028) {
+        coarse=mix(noise3(rest*45.+seed),.5,smoothstep(.008,.028,footprint));
+        if(footprint<.007)
+            fleck=(noise3(rest*193.)-.5)*(1.-smoothstep(.002,.007,footprint));
+    }
+    float mid=filteredMidrib(u);
+    float vein=kind==3 ? u*21.+v*2. : (v-.19*abs(u)-.094*u*u)*(kind==4?82.:49.)+1.85*mottle;
+    float rib=filteredLeafRibs(vein)*(1.-.64*abs(u));
+    float amber=old*smoothstep(.43,.88,.32*mottle+.27*coarse+.39*v+.16*edge+.17*fleck);
+    float3 mature=kind==4?float3(.119,.315,.128):float3(.186,.394,.157);
+    if(kind==12) mature=float3(.205,.422,.127);
+    float3 base=mix(mature,float3(.395,.604,.228),.74*shoot);
+    base=mix(base,float3(.48,.353,.104),amber);
+    if(in.tint.y<0.) {
+        base=mix(float3(.397,.237,.102),float3(.693,.427,.152),.61*shoot+.21*v);
+        base=mix(base,float3(.303,.153,.073),amber);
+    }
+    float specks=old*smoothstep(.69,.92,.61*coarse+.31*mottle+.40*fleck+.14*edge);
+    base*=.57+.24*mottle+.17*coarse+.21*seed+.16*v+.16*fleck-.47*specks;
+    base+=float3(.148,.163,.057)*(mid+.47*rib+.43*edge);
+    transmission=(.39+.31*shoot+.19*edge+.135*v-.13*old)
+        *(1.-.66*mid-.34*rib)*(1.-.57*specks)*smoothstep(.0,.46,v);
+    return base;
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -736,6 +794,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float3 base;
     float3 reflectedScales=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
+    float transmission=0.;
     bool leaf=m==3||m==4||m==12, fin=m==8;
     bool median=fin && in.tint.x==7. && in.tint.y==0.;
     float attachment=0.;
@@ -768,17 +827,9 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         base=driftwood(p,in.tint,uv,n);
         gloss=.028;
     } else if(leaf) {
-        float u=uv.x*2.-1.,v=uv.y;
-        float mid=filteredMidrib(u);
-        float rib=filteredLeafRibs((v-.26*abs(u))*75.)*exp(-abs(u)*.7);
-        float age=noise3(p*9.);
-        base=m==4?mix(float3(.064,.202,.109),float3(.34,.50,.193),v*.42+age*.43):
-                  mix(float3(.087,.242,.134),float3(.49,.63,.255),v*.68+age*.23);
-        if(m==12)base=mix(float3(.145,.255,.096),float3(.43,.69,.251),.25*v+.65*age);
-        base*=in.tint*(.68+.19*(1.-abs(u))+.18*v);
-        ambientOcclusion=.66+.34*smoothstep(-.15,1.35,p.y);
-        base+=float3(.105,.13,.060)*(mid+rib*.27);
-        gloss=.085;shine=31.;
+        base=leafPigment(in,m,transmission);
+        ambientOcclusion=(.61+.39*smoothstep(-.16,1.,p.y))*(.57+.43*smoothstep(0.,.59,uv.y));
+        gloss=.066;shine=36.;
     } else if(m==11){base=float3(.29,.36,.17)*in.tint;
     } else if(m==5||m==6||m==7) {
         float x=uv.x,y=uv.y;
@@ -1035,7 +1086,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float visibility=shadowAt(p,ndl,f,shadow);
     // Don't stretch the last shadow-map texel across distant sand.
     if(m==0) visibility=mix(visibility,1.,smoothstep(0.,.18,length(uv)));
-    float diffuse=leaf||fin?.30+.70*abs(ndl):max(ndl,0.);
+    float diffuse=fin?.30+.70*abs(ndl):max(ndl,0.);
     float amb=.44+.16*n.y;
     if(median||m==7) {
         // Use the same two-sided lighting at the join from either side.
@@ -1043,7 +1094,18 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         amb=mix(amb,.44,attachment);
         gloss*=1.-attachment;
     }
-    if(leaf)amb=.43+.08*n.y;
+    if(leaf) {
+        // At grazing angles blend both sides before the normal flips.
+        float facing=smoothstep(.0,.14,dot(n,view));
+        float back=mix(.5,smoothstep(-.14,.50,-ndl),facing);
+        float against=pow(saturate(dot(-l,view)),3.);
+        float thin=transmission*(.36+.64*back);
+        float frontLight=.5*(abs(ndl)+facing*ndl);
+        diffuse=.20+.78*frontLight+thin*(.39+1.16*(abs(ndl)-frontLight)+.62*against);
+        amb=.46+.07*n.y*facing+.17*thin;
+        gloss*=facing;
+        base*=1.+thin*float3(.09,.11,-.025);
+    }
     amb*=ambientOcclusion*screenVisibility;
     float ca=caustic(p,t)*(.35+.65*beams(p,t));
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));

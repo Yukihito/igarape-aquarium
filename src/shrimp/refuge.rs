@@ -84,7 +84,14 @@ impl RefugeMap {
                 x1 = x1.max(x + sway);
                 z0 = z0.min(z - sway);
                 z1 = z1.max(z + sway);
-                bottom = bottom.min(y - bed(x, z));
+                // A bending blade also moves vertically by up to
+                // .62 * .079 of its own travel, excluding the stem.
+                let lift = if leafy {
+                    0.05 * (v.motion - v.jaw_gill[1])
+                } else {
+                    0.
+                };
+                bottom = bottom.min(y - lift - bed(x, z));
             }
             if bottom > 1.33 {
                 continue;

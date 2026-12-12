@@ -1,0 +1,269 @@
+//! Rooted blades and opposite leaf pairs. The same node drives both the
+//! stem ring and the attached blades, including in the shadow pass.
+use super::{Mesh, PI, Rng, Skin, TAU, V, on_bed};
+use crate::mesh::Vertex;
+
+#[derive(Clone, Copy)]
+pub(super) struct Node {
+    position: V,
+    phase: f32,
+    sway: f32,
+}
+
+impl Node {
+    pub(super) fn root(position: V) -> Self {
+        Self {
+            position,
+            phase: position.0 * 0.92 + position.2 * 0.78,
+            sway: 0.,
+        }
+    }
+
+    fn attach(self, mut vertex: Vertex) -> Vertex {
+        // Material 3/4/11/12. The extra pair stores root phase and stem
+        // travel, while motion bounds the combined travel for RefugeMap.
+        vertex.jaw_gill = [self.phase, self.sway];
+        vertex.motion += self.sway;
+        vertex
+    }
+}
+
+pub(super) struct Blade {
+    pub kind: u8,
+    pub reach: V,
+    pub width: f32,
+    pub arch: f32,
+    pub twist: f32,
+    pub age: f32,
+    // Negative for the copper-coloured stem variety.
+    pub seed: f32,
+}
+
+impl Blade {
+    pub(super) fn draw(&self, mesh: &mut Mesh, node: Node) {
+        let Self {
+            kind,
+            reach,
+            width,
+            arch,
+            twist,
+            age,
+            seed,
+        } = *self;
+        let flat = V(reach.0, 0., reach.2).unit();
+        let side = V(-flat.2, 0., flat.0);
+        let length = reach.len();
+        let speck = seed.abs();
+        let young = (1. - age * 2.4).max(0.);
+        let wear = ((age - 0.58) * 2.38).max(0.);
+        let curl = (speck - 0.5) * 0.8 + 0.48 * wear;
+        let notch = 0.42 + 0.43 * (speck * 11.7).fract();
+        let phase = TAU * speck;
+        let surface = |u: f32, t: f32| {
+            let x = u * 2. - 1.;
+            let profile = (PI * t)
+                .sin()
+                .max(0.)
+                .powf(if kind == 4 { 0.64 } else { 0.48 });
+            let mut edge = 1. + (0.022 + 0.065 * wear) * (t * 33. + phase + x * 2.1).sin();
+            if x * twist > 0. {
+                edge -= 0.47 * wear * x.abs() * (1. - (t - notch).abs() * 11.).max(0.);
+            }
+            let w = width * x * (profile + 0.015) * edge * (1. - 0.22 * young);
+            let angle = twist * t + 0.22 * (4.4 * t).sin() + curl * t * t;
+            let cup = (0.54 * young - 0.30 + 0.12 * (phase + t * 8.).sin()) * w * x;
+            let hook = (0.065 * young - 0.11 * wear) * t.powi(4) * length;
+            node.position
+                + reach * t
+                + V::UP * (arch * (PI * t).sin() + hook)
+                + side * (w * angle.cos() - cup * angle.sin())
+                + V::UP * (w * angle.sin() + cup * angle.cos())
+                + flat * (0.095 * w.abs() * (1. - t * t))
+        };
+        let (cols, rows) = match kind {
+            4 if length > 0.74 => (4, 16),
+            4 => (4, 11),
+            3 if length > 0.65 => (2, 14),
+            12 if age < 0.42 => (2, 10),
+            12 => (2, 8),
+            _ => (2, 7),
+        };
+        let flexible =
+            (0.76 + 0.55 * speck + 0.23 * young - 0.21 * age) * (if kind == 4 { 0.87 } else { 1. });
+        let travel = (length * flexible).min(2.65);
+        // tint carries age, signed pigment seed and the projection onto
+        // the flow direction. Horizontal blades lift as they bow.
+        let projection = reach.unit().dot(V(0.94, 0., 0.34));
+        let skin = Skin::new(kind, V(age, seed, projection));
+        mesh.patch(cols, rows, |u, t| {
+            // Concentrate rings near the pointed end, where width changes fastest.
+            let t = t + 0.76 * t * t * (1. - t);
+            let n = (surface(u + 0.003, t) - surface(u - 0.003, t))
+                .cross(surface(u, (t + 0.002).min(1.)) - surface(u, (t - 0.002).max(0.)))
+                .unit();
+            node.attach(skin.v(surface(u, t), n, u, t, t * t * travel))
+        });
+    }
+}
+
+pub(super) fn rosette(
+    mesh: &mut Mesh,
+    rng: &mut Rng,
+    root: V,
+    scale: f32,
+    kind: u8,
+    number: usize,
+) {
+    let phase = rng.f() * TAU;
+    for j in 0..number {
+        let a = phase + j as f32 * 2.40 + rng.range(-0.20, 0.2);
+        let length = scale * rng.range(0.55, 1.2);
+        let spread = length * rng.range(0.23, 0.83);
+        let height = length * rng.range(0.38, 1.);
+        let width = length
+            * if kind == 4 {
+                rng.range(0.095, 0.19)
+            } else {
+                rng.range(0.014, 0.048)
+            };
+        // Keep the three original tint draws local to each blade. Outer
+        // blades are generally older, with at least one bud per crown.
+        let seed = rng.f();
+        let age = if j == 0 {
+            rng.range(0.02, 0.17)
+        } else {
+            (spread / length - 0.23 + rng.range(0.09, 0.46)).min(1.)
+        };
+        let variation = rng.range(0.89, 1.09);
+        let bud = (1. - age * 2.5).max(0.);
+        let spread = spread * (1. - 0.33 * bud);
+        Blade {
+            kind,
+            reach: V(
+                a.cos() * spread,
+                height * (1. - 0.10 * bud),
+                a.sin() * spread,
+            ),
+            width: width * variation,
+            arch: length * rng.range(0.10, 0.34),
+            twist: rng.range(-1.3, 1.3),
+            age,
+            seed,
+        }
+        .draw(mesh, Node::root(root));
+    }
+}
+
+// Opposite pairs of leaves grow from each node on the smaller stem plants.
+pub(super) fn stem_patch(
+    mesh: &mut Mesh,
+    rng: &mut Rng,
+    center: V,
+    spread: f32,
+    height: f32,
+    warm: bool,
+) {
+    for _ in 0..34 {
+        let a = rng.range(0., TAU);
+        let d = spread * rng.f().sqrt();
+        let root = on_bed(center.0 + d * a.cos(), center.2 + d * a.sin());
+        let h = height * (1. - 0.28 * d / spread) * rng.range(0.54, 1.14);
+        let bend = V(a.cos() * 0.21, 0., a.sin() * 0.21) + V(0.12, 0., 0.04);
+        let at = |v: f32| root + V::UP * h * v + bend * v * v * h;
+        let stem = Skin::new(11, V(0.8, 0.91, 0.72));
+        let nodes = (h / 0.13).clamp(5., 16.) as usize;
+        let node = |t: f32| Node {
+            position: at(t),
+            sway: t * t * h * 0.29,
+            ..Node::root(root)
+        };
+        mesh.patch(4, nodes, |u, t| {
+            let n = V((TAU * u).cos(), 0., (TAU * u).sin());
+            node(t).attach(stem.v(at(t) + n * (0.009 - 0.005 * t), n, u, t, 0.))
+        });
+        let phase = rng.f() * TAU;
+        for j in 1..=nodes {
+            let t = j as f32 / nodes as f32;
+            let size = (0.23 + 0.11 * h) * (1. - 0.65 * t * t) * rng.range(0.76, 1.12);
+            let angle = phase + j as f32 * 1.72;
+            for flip in [-1., 1.] {
+                let reach = V(
+                    flip * size * angle.cos(),
+                    size * (0.36 + 0.51 * t),
+                    flip * size * angle.sin(),
+                );
+                let seed = (angle * 0.873 + flip * 0.34).rem_euclid(1.).max(0.001);
+                Blade {
+                    kind: 12,
+                    reach,
+                    width: size * 0.25,
+                    arch: size * 0.21,
+                    twist: flip * (0.34 + 0.44 * seed),
+                    age: (1. - t + 0.28 * (seed - 0.4)).clamp(0., 1.),
+                    seed: if warm { -seed } else { seed },
+                }
+                .draw(mesh, node(t));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crown_has_fixed_roots_and_distinct_leaf_responses() {
+        let mut mesh = Mesh::default();
+        let root = V(0.3, 0., 1.4);
+        rosette(&mut mesh, &mut Rng::new(73), root, 1., 4, 9);
+        let axis: Vec<_> = mesh.vertices.iter().filter(|v| v.uv[0] == 0.5).collect();
+        let mut tips = Vec::new();
+        let mut previous = 0.;
+        for v in axis {
+            assert_eq!(v.jaw_gill, [Node::root(root).phase, 0.]);
+            if v.uv[1] == 0. {
+                assert_eq!(v.p, root);
+                assert_eq!(v.motion, 0.);
+            } else {
+                assert!(v.motion > previous);
+            }
+            if v.uv[1] == 1. {
+                tips.push(v);
+            }
+            previous = v.motion;
+        }
+        assert_eq!(tips.len(), 9);
+        assert!(tips.iter().any(|v| v.tint.0 < 0.18));
+        assert!(tips.iter().any(|v| v.tint.0 > 0.70));
+        assert!(
+            tips.iter()
+                .any(|v| (v.motion - tips[0].motion).abs() > 0.15)
+        );
+    }
+
+    #[test]
+    fn each_leaf_pair_moves_with_its_own_stem_ring() {
+        let mut mesh = Mesh::default();
+        stem_patch(&mut mesh, &mut Rng::new(8), V::default(), 0.37, 1.5, true);
+        let mut rings = Vec::new();
+        let mut bases = 0;
+        for v in &mesh.vertices {
+            if v.material == 11. && v.uv[0] == 0. {
+                if v.uv[1] == 0. {
+                    assert_eq!(v.motion, 0.);
+                } else {
+                    rings.push(v);
+                }
+            } else if v.material == 12. && v.uv == [0.5, 0.] {
+                let ring = rings[bases / 2];
+                assert_eq!(v.jaw_gill, ring.jaw_gill);
+                assert_eq!(v.motion, ring.motion);
+                assert!((v.p - ring.p).len() < 0.01);
+                bases += 1;
+            }
+        }
+        assert!(!rings.is_empty());
+        assert_eq!(rings.len() * 2, bases);
+    }
+}
