@@ -10,8 +10,39 @@ const RIGHT_BRANCH: (f32, f32, V, f32) = (4.05, -0.67, V(-1.85, 1.10, 0.77), 0.1
 const LEFT_PLANTS: (f32, f32, f32, f32, bool) = (-2.2, 0.75, 0.42, 0.67, false);
 const RIGHT_PLANTS: (f32, f32, f32, f32, bool) = (3.52, 1.31, 0.54, 0.88, true);
 
-// Root positions shared by the rendered shelter plants and retreat navigation.
-pub const SHRIMP_ROOTS: [V; 3] = [V(1.95, 0., 0.86), V(-0.74, 0., 1.54), V(0.87, 0., -2.97)];
+const GRAVEL_COUNT: usize = 1250;
+const GRAVEL_MATERIAL: u8 = 10;
+
+// Each seed records the old generator state at the start of that feature
+// (7e76150). Keep it with the feature when moving or reordering the layout.
+// New features can use any fresh seed. Never advance another feature's RNG.
+const GRAVEL_SEED: u64 = 0x5c19_a547_fd7d_d1a1;
+const BACKGROUND_SEED: u64 = 0xcf81_ed79_69a4_d5c5;
+const CARPET_SEED: u64 = 0x0307_d4f8_ebab_d4fd;
+
+// Root, spread of the outer leaves, and seed of each shelter crown.
+const SHELTERS: [(V, V, u64); 3] = [
+    (
+        V(1.95, 0., 0.86),
+        V(-0.98, 0.48, 0.38),
+        0x1a81_a5a7_1f12_9d19,
+    ),
+    (
+        V(-0.74, 0., 1.54),
+        V(1.03, 0.53, 0.24),
+        0x1daf_ab4e_9cdb_f07e,
+    ),
+    (
+        V(0.87, 0., -2.97),
+        V(-0.35, 0.51, 0.95),
+        0x4d8a_f6b6_9dd4_8387,
+    ),
+];
+
+pub fn shrimp_roots() -> impl Iterator<Item = V> {
+    SHELTERS.iter().map(|&(root, _, _)| root)
+}
+
 pub fn angelfish_landmarks() -> [V; 4] {
     let tip = |(x, z, direction, _)| on_bed(x, z) - V::UP * 0.16 + direction;
     let foliage = |(x, z, _, height, _)| on_bed(x, z) + V::UP * height;
@@ -231,7 +262,22 @@ fn stem_patch(mesh: &mut Mesh, rng: &mut Rng, center: V, spread: f32, height: f3
 }
 
 pub fn build(mesh: &mut Mesh) {
-    let mut rng = Rng::new(0xada6_2026);
+    build_with_gravel(mesh, GRAVEL_COUNT);
+}
+
+fn build_with_gravel(mesh: &mut Mesh, count: usize) {
+    sand(mesh);
+    rocks(mesh);
+    gravel(mesh, count);
+    driftwood(mesh);
+    background_plants(mesh);
+    outcrop_plants(mesh);
+    carpet(mesh);
+    stems(mesh);
+    shelters(mesh);
+}
+
+fn sand(mesh: &mut Mesh) {
     let sand = Skin::new(0, V(1., 1., 1.));
     mesh.patch(SAND_COLS, SAND_ROWS, |u, v| {
         let x = (u - 0.5) * 22.;
@@ -249,17 +295,56 @@ pub fn build(mesh: &mut Mesh) {
             0.,
         )
     });
-    // Main outcrops flank a winding channel of open pale sand.
-    let groups = [
-        (-3.55, 0.2, 1.25),
-        (-2.25, -0.4, 0.87),
-        (-4.8, -1.7, 1.38),
-        (3.48, -0.72, 1.04),
-        (4.65, 0.70, 1.16),
-        (2.48, -1.68, 0.68),
-        (-0.9, -3.94, 0.64),
-    ];
-    for (x, z, s) in groups {
+}
+
+// Each outcrop has its own rock and plant seeds, sharing only its site and size.
+struct Outcrop {
+    site: (f32, f32, f32),
+    rocks: u64,
+    plants: u64,
+}
+const OUTCROPS: &[Outcrop] = &[
+    Outcrop {
+        site: (-3.55, 0.2, 1.25),
+        rocks: 0x0000_0000_ada6_2026,
+        plants: 0x8166_5a6a_f929_90e9,
+    },
+    Outcrop {
+        site: (-2.25, -0.4, 0.87),
+        rocks: 0xd782_32eb_c035_dfe7,
+        plants: 0x207b_3ab0_df7f_1075,
+    },
+    Outcrop {
+        site: (-4.8, -1.7, 1.38),
+        rocks: 0xb45c_0982_88b4_f25c,
+        plants: 0x781b_d8ec_f2f7_5641,
+    },
+    Outcrop {
+        site: (3.48, -0.72, 1.04),
+        rocks: 0x3b9c_35e0_45b3_ca15,
+        plants: 0x23ef_c1ff_320c_ce4d,
+    },
+    Outcrop {
+        site: (4.65, 0.70, 1.16),
+        rocks: 0x6d9f_849d_6844_d6e2,
+        plants: 0x03a9_c5c1_186a_2499,
+    },
+    Outcrop {
+        site: (2.48, -1.68, 0.68),
+        rocks: 0x13e3_184e_fbb5_56d3,
+        plants: 0x9705_7b5f_0f36_4525,
+    },
+    Outcrop {
+        site: (-0.9, -3.94, 0.64),
+        rocks: 0x0fa6_eff0_e2a8_1b38,
+        plants: 0x4f73_7057_87a0_5bf1,
+    },
+];
+
+fn rocks(mesh: &mut Mesh) {
+    for group in OUTCROPS {
+        let (x, z, s) = group.site;
+        let mut rng = Rng::new(group.rocks);
         for i in 0..13 {
             let a = rng.f() * TAU;
             let d = if i == 0 {
@@ -284,28 +369,57 @@ pub fn build(mesh: &mut Mesh) {
             );
         }
     }
-    for _ in 0..1250 {
+}
+
+fn gravel(mesh: &mut Mesh, count: usize) {
+    let mut rng = Rng::new(GRAVEL_SEED);
+    for _ in 0..count {
         let (x, z) = (rng.range(-8., 8.), rng.range(-7., 4.5));
         let s = rng.range(0.014, 0.13).powf(1.18);
         let tint = rng.range(0.60, 1.1);
         mesh.ellipsoid(
             on_bed(x, z),
             V(s, s * rng.range(0.35, 0.84), s * rng.range(0.60, 1.30)),
-            Skin::new(10, V(tint, rng.range(0.84, 1.08), 0.93)),
+            Skin::new(GRAVEL_MATERIAL, V(tint, rng.range(0.84, 1.08), 0.93)),
             8,
         );
     }
-    let wood = [
-        LEFT_BRANCH,
-        (-3.9, -0.69, V(1.83, 3.46, -0.42), 0.27),
-        (-3.15, 0.24, V(2.69, 0.73, 0.42), 0.18),
-        (4.14, -1.15, V(-2.99, 2.28, -0.70), 0.26),
-        RIGHT_BRANCH,
-        (-4.8, -2.9, V(2.18, 2.95, -0.35), 0.22),
-    ];
-    for (x, z, d, r) in wood {
-        limb(mesh, &mut rng, on_bed(x, z) - V::UP * 0.16, d, r, 2);
+}
+
+fn driftwood(mesh: &mut Mesh) {
+    for ((x, z, d, r), seed) in [
+        (LEFT_BRANCH, 0xa104_b64f_b9e6_c4c7),
+        (
+            (-3.9, -0.69, V(1.83, 3.46, -0.42), 0.27),
+            0x0b06_541a_1b7d_c9b2,
+        ),
+        (
+            (-3.15, 0.24, V(2.69, 0.73, 0.42), 0.18),
+            0x33cd_1ee2_fd0f_06e1,
+        ),
+        (
+            (4.14, -1.15, V(-2.99, 2.28, -0.70), 0.26),
+            0xdbbf_7f37_da8f_ae84,
+        ),
+        (RIGHT_BRANCH, 0x8980_ff74_1a66_410b),
+        (
+            (-4.8, -2.9, V(2.18, 2.95, -0.35), 0.22),
+            0xd5e0_6bd2_ad80_a826,
+        ),
+    ] {
+        limb(
+            mesh,
+            &mut Rng::new(seed),
+            on_bed(x, z) - V::UP * 0.16,
+            d,
+            r,
+            2,
+        );
     }
+}
+
+fn background_plants(mesh: &mut Mesh) {
+    let mut rng = Rng::new(BACKGROUND_SEED);
     for _ in 0..245 {
         let (x, z) = (rng.range(-8., 8.), rng.range(-7.3, 1.5));
         if z > -3.4 && (x - 0.7 - (z * 0.56).sin() * 1.35).abs() < 2.0 {
@@ -318,7 +432,12 @@ pub fn build(mesh: &mut Mesh) {
         };
         rosette(mesh, &mut rng, on_bed(x, z), h, 3, 8);
     }
-    for (x, z, s) in groups {
+}
+
+fn outcrop_plants(mesh: &mut Mesh) {
+    for group in OUTCROPS {
+        let (x, z, s) = group.site;
+        let mut rng = Rng::new(group.plants);
         for _ in 0..14 {
             let a = rng.f() * TAU;
             let d = s * rng.range(0.62, 1.47);
@@ -327,6 +446,10 @@ pub fn build(mesh: &mut Mesh) {
             rosette(mesh, &mut rng, root, h, 4, 7);
         }
     }
+}
+
+fn carpet(mesh: &mut Mesh) {
+    let mut rng = Rng::new(CARPET_SEED);
     for _ in 0..750 {
         let (x, z) = (rng.range(-7.8, 7.8), rng.range(-4.0, 4.2));
         let edge = (x - 0.7 - (z * 0.56).sin() * 1.35).abs();
@@ -336,29 +459,31 @@ pub fn build(mesh: &mut Mesh) {
         let h = rng.range(0.12, 0.42);
         rosette(mesh, &mut rng, on_bed(x, z), h, 3, 5);
     }
-    for (x, z, r, h, warm) in [
-        (-3.4, -0.80, 0.84, 1.95, true),
-        (-2.36, -1.04, 0.81, 1.46, false),
-        (3.05, -1.46, 0.89, 1.94, true),
-        (4.07, -0.21, 0.67, 1.30, false),
-        (-1.83, -3.7, 0.90, 1.91, false),
-        (1.23, -4.8, 1.08, 2.72, false),
-        (-5.9, -2.3, 0.8, 2.12, false),
-        (5.8, -2.7, 0.80, 2.40, false),
-        LEFT_PLANTS,
-        RIGHT_PLANTS,
+}
+
+fn stems(mesh: &mut Mesh) {
+    for ((x, z, r, h, warm), seed) in [
+        ((-3.4, -0.80, 0.84, 1.95, true), 0x1c5a_e9a7_4fab_69cd),
+        ((-2.36, -1.04, 0.81, 1.46, false), 0x3f87_9e73_6250_92b3),
+        ((3.05, -1.46, 0.89, 1.94, true), 0x0951_a57f_85a3_fc33),
+        ((4.07, -0.21, 0.67, 1.30, false), 0xff02_99df_8e38_d43c),
+        ((-1.83, -3.7, 0.90, 1.91, false), 0x4b39_33a7_e21f_2043),
+        ((1.23, -4.8, 1.08, 2.72, false), 0x1773_fec9_3da5_e9dc),
+        ((-5.9, -2.3, 0.8, 2.12, false), 0xe3bb_359c_5e11_cdfa),
+        ((5.8, -2.7, 0.80, 2.40, false), 0x79b7_87b4_db79_3b53),
+        (LEFT_PLANTS, 0x490e_4a15_d473_2bac),
+        (RIGHT_PLANTS, 0x34a6_13d3_5622_7b2e),
     ] {
-        stem_patch(mesh, &mut rng, V(x, 0., z), r, h, warm);
+        stem_patch(mesh, &mut Rng::new(seed), V(x, 0., z), r, h, warm);
     }
+}
+
+fn shelters(mesh: &mut Mesh) {
     // Mature outer leaves arch over the channel. Their high tips provide shade
     // above bare sand, while the crown remains dense.
-    for (site, spread) in SHRIMP_ROOTS.into_iter().zip([
-        V(-0.98, 0.48, 0.38),
-        V(1.03, 0.53, 0.24),
-        V(-0.35, 0.51, 0.95),
-    ]) {
+    for (site, spread, seed) in SHELTERS {
         let root = on_bed(site.0, site.2);
-        rosette(mesh, &mut rng, root, 0.59, 4, 9);
+        rosette(mesh, &mut Rng::new(seed), root, 0.59, 4, 9);
         let side = V(-spread.2, 0., spread.0).unit();
         for offset in [-0.21, 0.18] {
             leaf(
@@ -371,5 +496,40 @@ pub fn build(mesh: &mut Mesh) {
                 Skin::new(4, V(0.84, 0.94, 0.79)),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Vertex;
+
+    #[test]
+    fn same_layout_reproduces_the_whole_mesh() {
+        let mut a = Mesh::default();
+        let mut b = Mesh::default();
+        build(&mut a);
+        build(&mut b);
+        assert!(a.vertices == b.vertices);
+        assert!(a.indices == b.indices);
+    }
+
+    #[test]
+    fn another_pebble_leaves_every_other_triangle_unchanged() {
+        let mut original = Mesh::default();
+        let mut extra = Mesh::default();
+        build(&mut original);
+        build_with_gravel(&mut extra, GRAVEL_COUNT + 1);
+
+        // The extra pebble shifts all later indices. Compare the referenced
+        // vertices in drawing order, including normals, tints and leaf motion.
+        fn non_gravel_corners(mesh: &Mesh) -> impl Iterator<Item = &Vertex> {
+            mesh.indices
+                .iter()
+                .map(|&i| &mesh.vertices[i as usize])
+                .filter(|v| v.material != GRAVEL_MATERIAL as f32)
+        }
+        assert!(extra.indices.len() > original.indices.len());
+        assert!(non_gravel_corners(&original).eq(non_gravel_corners(&extra)));
     }
 }

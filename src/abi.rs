@@ -12,7 +12,7 @@ pub struct Pose {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Vertex {
     pub p: V,
     pub n: V,

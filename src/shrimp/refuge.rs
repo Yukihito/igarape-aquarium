@@ -1,7 +1,7 @@
 //! Plan a retreat across sand with clearance for the whole animal. The two
 //! clearance maps distinguish space to walk below a leaf from space to swim.
 use crate::{
-    habitat::{SHRIMP_ROOTS, bed},
+    habitat::{bed, shrimp_roots},
     math::V,
     mesh::Mesh,
 };
@@ -168,9 +168,8 @@ impl RefugeMap {
             if cost > best_cost + 1.5 {
                 break;
             }
-            let edge = SHRIMP_ROOTS
-                .iter()
-                .map(|r| (p - *r).len())
+            let edge = shrimp_roots()
+                .map(|r| (p - r).len())
                 .fold(f32::INFINITY, f32::min);
             // Settle beside the crown, with braking/turning room and space for
             // the carried grain. The same crown can offer several distinct sides.
