@@ -130,6 +130,7 @@ struct Walker {
     yaw: f32,
     speed: f32,
     turn: f32,
+    passing_side: f32,
     route: f32,
     rest: f32,
     supper: Option<Supper>,
@@ -171,6 +172,7 @@ impl Walker {
             yaw,
             speed: 0.,
             turn: 0.,
+            passing_side: 0.,
             route: angle + 1.30,
             rest: 0.12 + 0.19 * angle,
             supper: None,
@@ -369,21 +371,36 @@ impl Walker {
         }
         self.rest = (self.rest - dt).max(0.);
         let wait = matches!(goal, Target::Eat) || (self.rest > 0. && meal.is_none());
-        // Let a passing carrier or an animal already eating in cover have room.
-        // Turn before stepping into its space instead of pushing planted feet apart.
-        let ahead = self.position + delta.unit() * delta.len().min(0.7);
+        // Slow down before entering another animal's turning space. If
+        // the goal lies beyond it, commit to one side until the way clears.
+        let ahead = self.position + delta.unit() * delta.len().min(0.35);
         let mut yield_speed = 1.;
         if !carrying
             && !wait
             && let Some(obstacle) = passage.obstacle(self.position, ahead)
         {
-            let away = (self.position - obstacle.nearest(self.position)).unit();
-            let mut side = V(-away.2, 0., away.0);
-            if side.dot(delta) < 0. {
-                side = -side;
+            let offset = self.position - obstacle.nearest(self.position);
+            let room = passage.turning_room() + obstacle.radius;
+            let free = ((offset.len() - room - 0.04) / 0.35).clamp(0., 1.);
+            if (target - obstacle.nearest(target)).len() < room - reach {
+                // Wait facing the food instead of trying to push past its owner.
+                yield_speed = free;
+                if meal.is_none() && free < 0.1 {
+                    self.rest = 1.;
+                    self.route += 1.2;
+                }
+            } else {
+                let away = offset.unit();
+                let side = V(-away.2, 0., away.0);
+                if self.passing_side == 0. {
+                    self.passing_side = side.dot(delta).signum();
+                }
+                let tangent = side * self.passing_side + away * 0.18;
+                delta = tangent.lerp(delta.unit(), smooth(free)).unit() * delta.len();
+                yield_speed = 0.55 + 0.45 * free;
             }
-            delta = (side + away * 0.8).unit() * delta.len().min(0.85);
-            yield_speed = 0.65;
+        } else {
+            self.passing_side = 0.;
         }
         let angle = shortest(delta.2.atan2(delta.0) - self.yaw);
         if !wait
@@ -395,8 +412,8 @@ impl Walker {
             // Land on the open side, then walk the final stretch beneath the leaves.
             let approach = if carrying { 0.48 * scale + 0.28 } else { reach };
             let end = target - delta.unit() * approach;
-            let distance = (end - self.position).len();
-            if passage.can_swim(self.position, end, carrying) {
+            if let Some(end) = passage.landing(self.position, end, carrying, 1.2 * scale) {
+                let distance = (end - self.position).len();
                 let trip = Swim {
                     start: self.samples[sub - 1],
                     end,
@@ -582,14 +599,8 @@ impl Foragers {
             let p = V(b[0], b[1], b[2]);
             (p, (p - V(a[0], a[1], a[2])) / dt)
         });
-        let dining = self.walkers.iter().any(|w| w.supper.is_some());
-        let mut reservations: [_; COUNT] = std::array::from_fn(|i| {
-            if dining {
-                self.walkers[i].reservation(SHRIMP[i].scale)
-            } else {
-                Reservation::default()
-            }
-        });
+        let mut reservations: [_; COUNT] =
+            std::array::from_fn(|i| self.walkers[i].reservation(SHRIMP[i].scale));
         for (i, (w, patch)) in self.walkers.iter_mut().zip(SHRIMP).enumerate() {
             let p = w.position;
             let meal = if w.supper.is_none() {
@@ -635,9 +646,7 @@ impl Foragers {
                 w.handle_food(sub, h, meal, food);
             }
             // Publish the reservation before the next animal chooses on this tick.
-            if dining {
-                reservations[i] = w.reservation(patch.scale);
-            }
+            reservations[i] = w.reservation(patch.scale);
         }
     }
 
@@ -696,6 +705,35 @@ impl Foragers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_food_scatter_leaves_room_to_turn_throughout_the_approach() {
+        let mut tank = crate::aquarium::Aquarium::with_habitat(&mut crate::mesh::Mesh::default());
+        let mut fish = tank.poses(0.);
+        // Live input follows the initial one-tick lookahead.
+        tank.feed();
+        let mut shrimp = [Pose::default(); COUNT];
+        let mut grains = [Pose::default(); crate::food::SLOTS];
+        let mut closest = f32::INFINITY;
+        for step in 0..60 * 8 * SUBSTEPS {
+            let time = step as f64 / (crate::aquarium::RATE * SUBSTEPS as f64);
+            tank.update(time, &mut fish);
+            tank.sample_floor(time, &mut shrimp, &mut grains);
+            for (i, a) in shrimp.iter().enumerate() {
+                for b in &shrimp[..i] {
+                    let [x, _, z, scale] = a.center;
+                    let [bx, _, bz, other] = b.center;
+                    let distance = (x - bx).hypot(z - bz) / (scale + other);
+                    assert!(distance > 0.52, "shrimp {i} at {time}s, gap {distance}");
+                    closest = closest.min(distance);
+                }
+            }
+        }
+        // The scene must still exercise a close encounter.
+        if COUNT > 1 {
+            assert!(closest < 0.85);
+        }
+    }
 
     #[test]
     fn carriers_keep_room_for_each_other_and_finish_their_meals() {

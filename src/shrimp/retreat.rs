@@ -147,9 +147,8 @@ impl Supper {
     }
 }
 
-// Every body and landing site limits route selection. Only carriers and
-// animals already in cover have priority over other animals in transit.
-#[derive(Default)]
+// The first capsule includes the entire swim through touchdown. A carrier
+// also reserves its remaining route and the room to settle at the far end.
 pub(super) struct Reservation {
     space: Vec<Keepout>,
     guarded: bool,
@@ -196,18 +195,27 @@ pub(super) struct Passage<'a> {
     map: &'a RefugeMap,
     room: f32,
     occupied: Vec<Keepout>,
-    guarded: Vec<Keepout>,
+    traffic: Vec<Keepout>,
 }
+
+// Keep the full margin for planning a retreat. For passing, a disc of
+// 0.52 * scale + 0.028 covers the shell from head to tail in any heading.
+const TURNING_FRACTION: f32 = 0.8;
 
 impl<'a> Passage<'a> {
     pub fn new(map: &'a RefugeMap, room: f32, reservations: &[Reservation], index: usize) -> Self {
         let mut occupied = Vec::new();
-        let mut guarded = Vec::new();
+        let mut traffic = Vec::new();
         for (j, r) in reservations.iter().enumerate() {
             if j != index {
                 occupied.extend_from_slice(&r.space);
                 if r.guarded {
-                    guarded.extend_from_slice(&r.space);
+                    traffic.extend_from_slice(&r.space);
+                } else if let Some(&body) = r.space.first() {
+                    traffic.push(Keepout {
+                        radius: body.radius * TURNING_FRACTION,
+                        ..body
+                    });
                 }
             }
         }
@@ -215,27 +223,60 @@ impl<'a> Passage<'a> {
             map,
             room,
             occupied,
-            guarded,
+            traffic,
         }
     }
 
+    pub fn turning_room(&self) -> f32 {
+        self.room * TURNING_FRACTION
+    }
+
     pub fn obstacle(&self, start: V, ahead: V) -> Option<&Keepout> {
-        self.guarded
+        self.traffic
             .iter()
-            .find(|o| o.blocks(start, ahead, self.room + 0.08))
+            .filter(|o| o.blocks(start, ahead, self.turning_room() + 0.06))
+            .min_by(|a, b| {
+                (a.nearest(start) - start)
+                    .len()
+                    .total_cmp(&(b.nearest(start) - start).len())
+            })
     }
 
     pub fn can_swim(&self, start: V, end: V, carrying: bool) -> bool {
         (!carrying || self.map.can_swim(start, end, self.room))
             && !self
-                .guarded
+                .traffic
                 .iter()
-                .any(|o| o.blocks(start, end, self.room + 0.04))
+                .any(|o| o.blocks(start, end, self.turning_room() + 0.04))
+    }
+
+    // A swimming shrimp cannot change its landing once it has taken off.
+    // Shorten the approach before launch, leaving room for the walk in.
+    pub fn landing(&self, start: V, end: V, carrying: bool, minimum: f32) -> Option<V> {
+        if self.can_swim(start, end, carrying) {
+            return Some(end);
+        }
+        if carrying {
+            return None;
+        }
+        let (mut lo, mut hi) = (start, end);
+        for _ in 0..8 {
+            let mid = lo.lerp(hi, 0.5);
+            if self.can_swim(start, mid, false) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        ((lo - start).len() > minimum).then_some(lo)
     }
 
     pub fn can_walk(&self, start: V, end: V, carrying: bool) -> bool {
         (!carrying || self.map.walk_step(start, end, self.room))
-            && !self.guarded.iter().any(|o| o.blocks(start, end, self.room))
+            && !self
+                .traffic
+                .iter()
+                .any(|o| o.blocks(start, end, self.turning_room()))
     }
 }
 
@@ -274,6 +315,20 @@ mod tests {
     fn threatened(m: &mut Supper, passage: &Passage) {
         let rival = m.point - V(0.3, 0., 0.);
         m.find_cover(START, std::iter::once((rival, V::default())), passage);
+    }
+
+    #[test]
+    fn a_swimmer_reserves_its_approach_and_landing_even_before_a_grasp() {
+        let map = RefugeMap::from_mesh(&Mesh::default());
+        let end = V(1.8, 0., 0.);
+        let arrival = Reservation::new(end + V(0., 0., 1.), Some(end), ROOM, None);
+        let passage = Passage::new(&map, ROOM, &[arrival], 1);
+        let landing = passage.landing(START, end, false, 0.7).unwrap();
+        assert!(landing.0 > 0.7 && (end - landing).len() > 2. * passage.turning_room());
+        assert!(passage.landing(landing, end, false, 0.7).is_none());
+        assert!(!passage.can_walk(landing, end, false));
+        assert!(passage.can_walk(landing, START, false));
+        assert!(!passage.can_swim(V(0., 0., 0.5), V(3., 0., 0.5), false));
     }
 
     #[test]
@@ -419,7 +474,7 @@ mod tests {
         assert_eq!(released.space.len(), 1);
         // The former owner's body still takes up room until it moves away.
         let nearby = Passage::new(&map, ROOM, &[released], 1);
-        assert!(nearby.guarded.is_empty());
+        assert_eq!(nearby.traffic.len(), 1);
         let (_, mut next) = eating();
         let moved = Reservation::new(site + V(2., 0., 0.), None, ROOM, meal.as_ref());
         let vacant = Passage::new(&map, ROOM, &[moved], 1);
