@@ -1,0 +1,52 @@
+//! Mutate only the receiver, without linking or executing incompatible code.
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+#[test]
+fn native_compiler_rejects_layout_drift() {
+    let source = include_str!("../native/scene.h")
+        .replace("#pragma once", "")
+        .replace("#include \"gpu.h\"", include_str!("../native/gpu.h"));
+    for (old, new, ty) in [
+        ("eyeTime, rightAspect", "rightAspect, eyeTime", "AquaFrame"),
+        ("center, attitude", "attitude, center", "AquaPose"),
+        ("position, normal", "normal, position", "AquaVertex"),
+        ("feeding[2]", "feeding[3]", "AquaShrimpRig"),
+        (
+            "AquaFrame frame;",
+            "AquaFrame frame; float extra;",
+            "AquaDraw",
+        ),
+    ] {
+        let changed = source.replacen(old, new, 1);
+        assert_ne!(source, changed);
+        let mut clang = Command::new("xcrun")
+            .args([
+                "clang",
+                "-x",
+                "objective-c",
+                "-fsyntax-only",
+                "-I",
+                env!("OUT_DIR"),
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        clang
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(changed.as_bytes())
+            .unwrap();
+        let result = clang.wait_with_output().unwrap();
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success()
+                && diagnostic.contains("static assertion")
+                && diagnostic.contains(ty),
+            "{diagnostic}"
+        );
+    }
+}

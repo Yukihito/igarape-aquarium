@@ -149,6 +149,12 @@ open target/after/comparison.html
 - `assets/water.metal` で尾や水草を変形し、影、水中での光の減衰、水底に揺れる光紋を描画します。
 - `native/window.m` は AppKit ウィンドウ、入力、Metal への描画命令、PNG 出力を担当する Objective-C の接続部分です。
 
+### RustとMetalのデータ受け渡し
+
+Rust側の転送用の型は `src/abi.rs` に、Objective-CとMetalが共有する型は `native/gpu.h` にあります。`build.rs` はRustの型からサイズ、整列条件、各項目の開始位置の検査を生成します。RustとObjective-Cはビルド時、Metalはアプリ起動時のシェーダーコンパイルで照合します。項目の追加時は `build.rs` の検査対象にも追加します。
+
+カメラと照明の `Frame` は128バイトです。エビの脚と摂食情報は1匹416バイトの配列として毎フレーム一度だけMetalバッファへコピーし、影・深度・本描画で共有します。個体と餌の姿勢配列には引き続き4096バイトの転送上限があります。上限や頂点から参照する個体・関節番号は描画前に検査します。
+
 ## 確認
 
 ```sh

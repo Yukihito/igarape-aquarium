@@ -2,23 +2,32 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "gpu.h"
 
 typedef struct {
     void *state;
-    const void *vertices;
+    const AquaVertex *vertices;
     size_t vertexBytes;
     const uint32_t *indices;
     size_t indexCount;
     size_t shellStart;
     size_t translucentStart;
-    size_t poseBytes;
     const char *shader;
     const uint8_t *pigment;
     size_t pigmentWidth, pigmentHeight, pigmentLayers;
 } AquaScene;
-typedef struct { float values[28]; float focus[4]; float legs[24][4][4]; float feeding[4][2][4]; } AquaFrame;
-const void *aqua_frame(void *state, double dt, float aspect, AquaFrame *out);
+typedef struct {
+    AquaFrame frame;
+    const AquaPose *poses;
+    size_t poseBytes;
+    const AquaShrimpRig *rigs;
+    size_t rigBytes;
+} AquaDraw;
 typedef struct { uint32_t species, number, count; } AquaFishSelection;
+#include "layout.h"
+
+// Borrowed slices in out are valid until the next mutating call on state.
+bool aqua_frame(void *state, double dt, float aspect, AquaDraw *out, size_t capacity);
 AquaFishSelection aqua_fish_selection(const void *state);
 void aqua_focus_fish(void *state, uint32_t key);
 void aqua_step_fish(void *state, bool next);

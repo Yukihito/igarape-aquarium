@@ -1,0 +1,36 @@
+// Compiled by both Clang and Metal. The embedded shader starts with this
+// header followed by the checks generated from the Rust transfer types.
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+using namespace metal;
+typedef packed_float2 AquaFloat2;
+typedef packed_float3 AquaFloat3;
+typedef float4 AquaFloat4;
+#else
+typedef float AquaFloat2[2];
+typedef float AquaFloat3[3];
+typedef float AquaFloat4[4] __attribute__((aligned(16)));
+#endif
+
+typedef struct {
+    AquaFloat3 position, normal;
+    AquaFloat2 uv;
+    float material, animal;
+    AquaFloat3 tint;
+    float motion;
+    AquaFloat2 jawGill;
+} AquaVertex;
+
+typedef struct {
+    AquaFloat4 eyeTime, rightAspect, upTan, forward;
+    AquaFloat4 light, lightRight, lightUp;
+    AquaFloat4 focus;
+} AquaFrame;
+
+typedef struct { AquaFloat4 center, attitude, breathing; } AquaPose;
+
+enum { AquaLegs = 6, AquaJoints = 4 };
+typedef struct {
+    AquaFloat4 walking[AquaLegs][AquaJoints];
+    AquaFloat4 feeding[2];
+} AquaShrimpRig;

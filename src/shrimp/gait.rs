@@ -12,16 +12,9 @@ use crate::{
 };
 use std::f32::consts::PI;
 
-pub(super) const LEGS: usize = 6;
-pub(super) const JOINTS: usize = 4;
+pub(super) use crate::abi::{JOINTS, LEGS};
 const SUBSTEPS: usize = 4;
-#[repr(C)]
-#[derive(Default, Clone, Copy, Debug, PartialEq)]
-pub struct LegRig {
-    walking: [[[f32; 4]; JOINTS]; COUNT * LEGS],
-    // Food position in shell coordinates, meal blend, grip and remaining radius.
-    feeding: [[[f32; 4]; 2]; COUNT],
-}
+pub type LegRig = [crate::abi::ShrimpRig; COUNT];
 
 #[derive(Clone, Copy, Default)]
 struct FeedingPose {
@@ -810,7 +803,7 @@ impl Foragers {
             };
             let local = shell_coordinates(point, pose);
             let mix = |a: f32, b: f32| a + (b - a) * u;
-            rig.feeding[index] = [
+            rig[index].feeding = [
                 [local.0, local.1, local.2, mix(a_feed.weight, b_feed.weight)],
                 [
                     mix(a_feed.grip, b_feed.grip),
@@ -821,7 +814,7 @@ impl Foragers {
             ];
             for leg in 0..LEGS {
                 let toe = a.toes[leg] + (b.toes[leg] - a.toes[leg]) * u;
-                rig.walking[index * LEGS + leg] = joints(pose, leg, toe);
+                rig[index].walking[leg] = joints(pose, leg, toe);
             }
         }
         // Follow the route along the sand; rocking the camera with the shell
@@ -967,7 +960,7 @@ mod tests {
                     let (a, b) = (w.samples[sub], w.samples[sub + 1]);
                     let mut planted = 0;
                     for leg in 0..LEGS {
-                        let chain = rig.walking[LEGS * i + leg].map(|[x, y, z, _]| V(x, y, z));
+                        let chain = rig[i].walking[leg].map(|[x, y, z, _]| V(x, y, z));
                         let toe = chain[3];
                         let clearance = toe.1 - sand_height(toe.0, toe.2);
                         assert!(clearance >= -0.0001);

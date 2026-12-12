@@ -23,6 +23,7 @@ fn assert_same(a: &Session, b: &Session) {
     assert_eq!(a.shoal.food.eaten, b.shoal.food.eaten);
     assert_eq!(a.shoal.shrimp_meals(), b.shoal.shrimp_meals());
     assert_eq!(a.frame(1.6), b.frame(1.6));
+    assert_eq!(a.legs, b.legs);
     assert_eq!(a.poses.len(), b.poses.len());
     for (x, y) in a.poses.iter().zip(&b.poses) {
         assert_eq!(x.center, y.center);

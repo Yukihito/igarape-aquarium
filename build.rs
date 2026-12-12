@@ -1,5 +1,68 @@
 use std::{env, path::PathBuf, process::Command};
 
+#[path = "src/abi.rs"]
+mod abi;
+#[allow(dead_code)]
+#[path = "src/math.rs"]
+mod math;
+
+// build.rs runs on the host. Check the same values on the Rust target,
+// in the native bridge, and in the actual shader before its first draw.
+fn write_layout_checks(out: &std::path::Path) {
+    use std::{
+        fmt::Write,
+        mem::{align_of, offset_of, size_of},
+    };
+    let mut rust = String::from("const _: () = { use std::mem::{align_of, offset_of, size_of};\n");
+    let mut header = String::from(
+        "#ifdef __METAL_VERSION__\n#define AQUA_CHECK(t) static_assert(t, #t)\n#else\n#define AQUA_CHECK(t) _Static_assert(t, #t)\n#endif\n",
+    );
+    macro_rules! compare {
+        ($expr:expr, $native:expr) => {{
+            let value = $expr;
+            writeln!(rust, "assert!({} == {value});", stringify!($expr)).unwrap();
+            writeln!(header, "AQUA_CHECK({} == {value});", $native).unwrap();
+        }};
+    }
+    macro_rules! check {
+        ($ty:ident, $($field:ident => $member:ident),+ $(,)?) => {{
+            let name = concat!("Aqua", stringify!($ty));
+            compare!(size_of::<abi::$ty>(), format!("sizeof({name})"));
+            compare!(align_of::<abi::$ty>(), format!("__alignof__({name})"));
+            $(compare!(offset_of!(abi::$ty, $field),
+                format!("__builtin_offsetof({name}, {})", stringify!($member)));)+
+        }};
+    }
+    check!(Vertex,
+        p => position, n => normal, uv => uv, material => material,
+        animal => animal, tint => tint, motion => motion, jaw_gill => jawGill);
+    check!(Frame,
+        eye_time => eyeTime, right_aspect => rightAspect, up_tan => upTan, forward => forward,
+        light => light, light_right => lightRight, light_up => lightUp, focus => focus);
+    check!(Pose, center => center, attitude => attitude, breathing => breathing);
+    check!(ShrimpRig, walking => walking, feeding => feeding);
+    compare!(abi::LEGS, "AquaLegs");
+    compare!(abi::JOINTS, "AquaJoints");
+    compare!(
+        size_of::<[[f32; 4]; abi::JOINTS]>(),
+        "__builtin_offsetof(AquaShrimpRig, walking[1])"
+    );
+
+    header.push_str("AQUA_CHECK(sizeof(AquaFrame) <= 4096);\n#ifndef __METAL_VERSION__\n");
+    check!(Draw,
+        frame => frame, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
+    check!(Scene,
+        state => state, vertices => vertices, vertex_bytes => vertexBytes, indices => indices,
+        index_count => indexCount, shell_start => shellStart, translucent_start => translucentStart,
+        shader => shader, pigment => pigment, pigment_width => pigmentWidth,
+        pigment_height => pigmentHeight, pigment_layers => pigmentLayers);
+    check!(FishSelection, species => species, number => number, count => count);
+    header.push_str("#endif\n#undef AQUA_CHECK\n");
+    rust.push_str("};\n");
+    std::fs::write(out.join("layout.h"), header).unwrap();
+    std::fs::write(out.join("layout.rs"), rust).unwrap();
+}
+
 fn run(cmd: &mut Command) {
     let status = cmd.status().expect("Apple command line tools are required");
     assert!(status.success(), "native build failed: {cmd:?}");
@@ -8,6 +71,7 @@ fn run(cmd: &mut Command) {
 fn main() {
     assert_eq!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos"));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    write_layout_checks(&out);
     let object = out.join("window.o");
     let library = out.join("libaquaview.a");
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
@@ -26,15 +90,18 @@ fn main() {
             "-Wall",
             "-Wextra",
             "-Werror=return-type",
-            "-c",
-            "native/window.m",
-            "-o",
+            "-I",
         ])
+        .arg(&out)
+        .args(["-c", "native/window.m", "-o"])
         .arg(&object));
     run(Command::new("xcrun")
         .args(["libtool", "-static", "-o"])
         .arg(&library)
         .arg(&object));
+    println!("cargo:rerun-if-changed=src/abi.rs");
+    println!("cargo:rerun-if-changed=src/math.rs");
+    println!("cargo:rerun-if-changed=native/gpu.h");
     println!("cargo:rerun-if-changed=native/window.m");
     println!("cargo:rerun-if-changed=native/scene.h");
     println!("cargo:rustc-link-search=native={}", out.display());

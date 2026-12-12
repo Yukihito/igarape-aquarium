@@ -1,22 +1,7 @@
-#include <metal_stdlib>
-using namespace metal;
-
-struct Vertex {
-    packed_float3 position, normal;
-    packed_float2 uv;
-    float material, animal;
-    packed_float3 tint;
-    float motion;
-    packed_float2 jawGill;
-};
-struct Frame {
-    float4 eyeTime, rightAspect, upTan, forward;
-    float4 light, lightRight, lightUp;
-    float4 focus; // far edge of the sharp band, maximum blur radius / image height
-    float4 legs[24][4];
-    float4 feeding[4][2];
-};
-struct Pose { float4 center, attitude, breathing; };
+// native/gpu.h and its layout checks are prepended when embedding this shader.
+using Frame = AquaFrame;
+using Vertex = AquaVertex;
+using Pose = AquaPose;
 struct Surface {
     float4 position [[position]];
     float3 world, normal, tint;
@@ -71,11 +56,11 @@ float3 oralTip(int part,float phase,float side,float activity,float flex) {
 }
 // Two linked arms on each side. The front pair alternates half a cycle
 // apart. Each cycle has a contact, a loaded lift and an empty return.
-void feedingClaw(Vertex v, Pose animal, constant Frame& f, thread float3& p, thread float3& n) {
+void feedingClaw(Vertex v, Pose animal, device const AquaShrimpRig* rigs, thread float3& p, thread float3& n) {
     int slot=int(v.uv.x), index=slot/4, pair=slot%2;
     float side=slot%4<2 ? -1. : 1.;
-    float4 food=f.feeding[index][0];
-    float grip=f.feeding[index][1].x, radius=f.feeding[index][1].y;
+    float4 food=rigs[index].feeding[0];
+    float grip=rigs[index].feeding[1].x, radius=rigs[index].feeding[1].y;
     float phase=fract(clawPhase(animal,index,side)+.50*pair);
     float lift=smoothstep(.19,.50,phase)*(1.-smoothstep(.57,.97,phase));
     float pinch=smoothstep(.08,.19,phase)*(1.-smoothstep(.52,.59,phase));
@@ -123,16 +108,17 @@ void feedingClaw(Vertex v, Pose animal, constant Frame& f, thread float3& p, thr
     if(j==4) p+=v.jawGill.y*float3(-.005*v.jawGill.x+.005*spread,-.009,side*.004*spread);
 
 }
-void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p,thread float3& n) {
+void deform(Vertex v,constant Frame& f,device const Pose* poses,device const AquaShrimpRig* rigs,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
         Pose animal=poses[int(v.animal)];
         if(v.material==16.) {
-            int leg=int(v.uv.x), j=int(v.uv.y);
-            float3 axis=normalize(f.legs[leg][min(j+1,3)].xyz-f.legs[leg][max(j-1,0)].xyz);
+            int slot=int(v.uv.x), j=int(v.uv.y);
+            device const auto& chain=rigs[slot/AquaLegs].walking[slot%AquaLegs];
+            float3 axis=normalize(chain[min(j+1,int(AquaJoints)-1)].xyz-chain[max(j-1,0)].xyz);
             float3 side=normalize(cross(axis,abs(axis.z)<.9?float3(0,0,1):float3(0,1,0)));
             n=side*p.x+cross(axis,side)*p.y;
-            p=f.legs[leg][j].xyz+n*v.motion*animal.center.w;
+            p=chain[j].xyz+n*v.motion*animal.center.w;
             return;
         }
         if(v.material>=13.) {
@@ -144,10 +130,10 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,thread float3& p
                 int index=int(v.tint.x);
                 float side=v.tint.y;
                 float phase=clawPhase(animal,index,side);
-                float activity=mouthActivity(animal,f.feeding[index][0].w,f.feeding[index][1].x);
+                float activity=mouthActivity(animal,rigs[index].feeding[0].w,rigs[index].feeding[1].x);
                 p+=oralTip(int(v.tint.z),phase,side,activity,v.motion);
             } else if(v.material==17. || v.material==21.) {
-                feedingClaw(v,animal,f,p,n);
+                feedingClaw(v,animal,rigs,p,n);
             } else if(v.material==18.) {
                 float rowing=animal.attitude.w;
                 // Pair 0 is posterior. Its stroke leads the next pair toward the head.
@@ -229,13 +215,15 @@ float3 lightClip(float3 p,constant Frame& f) {
     return float3(dot(q,f.lightRight.xyz)/12.,dot(q,f.lightUp.xyz)/10.,.50-dot(q,f.light.xyz)/28.);
 }
 vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer(0)]],
-        constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
-    float3 p,n; deform(v[id],f,poses,p,n);
+        constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
+        device const AquaShrimpRig* rigs [[buffer(3)]]) {
+    float3 p,n; deform(v[id],f,poses,rigs,p,n);
     return float4(lightClip(p,f),1.);
 }
 vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
-        constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]]) {
-    Vertex v=vs[id]; Surface o; deform(v,f,poses,o.world,o.normal);
+        constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
+        device const AquaShrimpRig* rigs [[buffer(3)]]) {
+    Vertex v=vs[id]; Surface o; deform(v,f,poses,rigs,o.world,o.normal);
     o.restPosition=float3(v.position);
     if(v.material>=15. && v.material<=18.) {
         // Limb rings store a unit circle and a joint index, not a bind pose.

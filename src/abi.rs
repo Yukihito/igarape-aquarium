@@ -1,0 +1,83 @@
+//! CPU layouts shared with build.rs. Keep these independent of the simulation.
+use crate::math::V;
+use std::ffi::{c_char, c_void};
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    pub center: [f32; 4],
+    pub attitude: [f32; 4],
+    // Local-space jaw excursion and gill lift. Metal reads poses in float4 lanes.
+    pub breathing: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Vertex {
+    pub p: V,
+    pub n: V,
+    pub uv: [f32; 2],
+    pub material: f32,
+    pub animal: f32,
+    pub tint: V,
+    pub motion: f32,
+    pub jaw_gill: [f32; 2],
+}
+
+#[repr(C, align(16))]
+#[derive(Default, Debug, PartialEq)]
+pub struct Frame {
+    pub eye_time: [f32; 4],
+    pub right_aspect: [f32; 4],
+    pub up_tan: [f32; 4],
+    pub forward: [f32; 4],
+    pub light: [f32; 4],
+    pub light_right: [f32; 4],
+    pub light_up: [f32; 4],
+    pub focus: [f32; 4],
+}
+
+pub const LEGS: usize = 6;
+pub const JOINTS: usize = 4;
+
+/// Exactly one animal. The population is not part of the GPU element layout.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ShrimpRig {
+    pub walking: [[[f32; 4]; JOINTS]; LEGS],
+    // Food position in shell coordinates, meal blend, grip and remaining radius.
+    pub feeding: [[f32; 4]; 2],
+}
+
+#[repr(C)]
+pub struct Draw {
+    pub frame: Frame,
+    pub poses: *const Pose,
+    pub pose_bytes: usize,
+    pub rigs: *const ShrimpRig,
+    pub rig_bytes: usize,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct FishSelection {
+    pub species: u32,
+    pub number: u32,
+    pub count: u32,
+}
+
+#[repr(C)]
+pub struct Scene {
+    pub state: *mut c_void,
+    pub vertices: *const Vertex,
+    pub vertex_bytes: usize,
+    pub indices: *const u32,
+    pub index_count: usize,
+    pub shell_start: usize,
+    pub translucent_start: usize,
+    pub shader: *const c_char,
+    pub pigment: *const u8,
+    pub pigment_width: usize,
+    pub pigment_height: usize,
+    pub pigment_layers: usize,
+}

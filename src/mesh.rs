@@ -1,27 +1,7 @@
 use crate::math::V;
 use std::f32::consts::TAU;
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Pose {
-    pub center: [f32; 4],
-    pub attitude: [f32; 4],
-    // Local-space jaw excursion and gill lift. Metal reads poses in float4 lanes.
-    pub breathing: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Vertex {
-    pub p: V,
-    pub n: V,
-    pub uv: [f32; 2],
-    pub material: f32,
-    pub animal: f32,
-    pub tint: V,
-    pub motion: f32,
-    pub jaw_gill: [f32; 2],
-}
+pub use crate::abi::{Pose, Vertex};
 #[derive(Default)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,

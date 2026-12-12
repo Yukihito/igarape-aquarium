@@ -1,3 +1,4 @@
+mod abi;
 mod fish;
 mod food;
 mod habitat;
@@ -6,27 +7,17 @@ mod mesh;
 mod observation;
 mod shrimp;
 
+use abi::{Draw, FishSelection, Frame, Scene};
 use fish::{Shoal, Species};
 use math::V;
-use mesh::{Mesh, Pose, Vertex};
+use mesh::{Mesh, Pose};
 use observation::{Action, Session};
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::{CString, c_char, c_int};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[repr(C)]
-#[derive(Default, Debug, PartialEq)]
-struct Frame {
-    eye_time: [f32; 4],
-    right_aspect: [f32; 4],
-    up_tan: [f32; 4],
-    forward: [f32; 4],
-    light: [f32; 4],
-    light_right: [f32; 4],
-    light_up: [f32; 4],
-    focus: [f32; 4],
-    legs: shrimp::LegRig,
-}
+include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+
 fn vec4(v: V, w: f32) -> [f32; 4] {
     [v.0, v.1, v.2, w]
 }
@@ -35,14 +26,6 @@ enum View {
     Tank,
     Shrimp,
     Fish(Species),
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct FishSelection {
-    species: u32,
-    number: u32,
-    count: u32,
 }
 
 struct State {
@@ -233,7 +216,6 @@ impl State {
         let aperture = 0.007 * zoom * zoom * (3. - 2. * zoom);
         Frame {
             focus: [distance + focus_margin, aperture, 0., 0.],
-            legs: self.legs,
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
             up_tan: vec4(up, 0.294),
@@ -244,37 +226,41 @@ impl State {
         }
     }
 }
-#[repr(C)]
-struct Scene {
-    state: *mut c_void,
-    vertices: *const Vertex,
-    vertex_bytes: usize,
-    indices: *const u32,
-    index_count: usize,
-    shell_start: usize,
-    translucent_start: usize,
-    pose_bytes: usize,
-    shader: *const c_char,
-    pigment: *const u8,
-    pigment_width: usize,
-    pigment_height: usize,
-    pigment_layers: usize,
-}
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_frame(
     state: *mut Session,
     dt: f64,
     aspect: f32,
-    out: *mut Frame,
-) -> *const Pose {
-    // The native view invokes these callbacks serially on the main thread.
-    unsafe {
-        let session = &mut *state;
-        session.advance(dt);
-        out.write(session.state.frame(aspect));
-        session.state.poses.as_ptr()
+    out: *mut Draw,
+    capacity: usize,
+) -> bool {
+    // The main thread supplies an exclusive live Session and a separate
+    // writable output allocation. Reject stale layouts before advancing.
+    if state.is_null()
+        || !state.is_aligned()
+        || out.is_null()
+        || !out.is_aligned()
+        || capacity != size_of::<Draw>()
+    {
+        return false;
     }
+    let session = unsafe { &mut *state };
+    session.advance(dt);
+    let s = &session.state;
+    // Both slices stay live until the next mutable callback. Metal copies
+    // their bytes while encoding the current frame.
+    let draw = Draw {
+        frame: s.frame(aspect),
+        poses: s.poses.as_ptr(),
+        pose_bytes: std::mem::size_of_val(s.poses.as_slice()),
+        rigs: s.legs.as_ptr(),
+        rig_bytes: std::mem::size_of_val(&s.legs),
+    };
+    unsafe {
+        out.write(draw);
+    }
+    true
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_camera(state: *mut Session, dx: f32, dy: f32, zoom: f32, reset: bool) {
@@ -360,6 +346,33 @@ fn main() -> ExitCode {
         }
     }
 }
+fn validate_mesh(mesh: &Mesh, poses: &[Pose]) -> std::io::Result<()> {
+    let invalid = |message| std::io::Error::new(std::io::ErrorKind::InvalidData, message);
+    if std::mem::size_of_val(poses) > 4096 {
+        return Err(invalid("姿勢データがMetalの転送上限を超えています"));
+    }
+    let first = poses
+        .len()
+        .checked_sub(shrimp::COUNT + food::SLOTS)
+        .ok_or_else(|| invalid("姿勢データが不足しています"))?;
+    if mesh
+        .indices
+        .iter()
+        .any(|&i| i as usize >= mesh.vertices.len())
+    {
+        return Err(invalid("メッシュの頂点番号が範囲外です"));
+    }
+    for v in &mesh.vertices {
+        if !(-1.0..poses.len() as f32).contains(&v.animal)
+            || v.animal.fract() != 0.
+            || !shrimp::valid_indices(v, first)
+        {
+            return Err(invalid("頂点が参照する個体・関節番号が不正です"));
+        }
+    }
+    Ok(())
+}
+
 fn run() -> std::io::Result<ExitCode> {
     let (mut replay, mut record, mut trace) = (None, None, None);
     let mut args = std::env::args_os().skip(1);
@@ -476,7 +489,13 @@ fn run() -> std::io::Result<ExitCode> {
             }
         }
     }
-    let shader = CString::new(include_str!("../assets/water.metal")).unwrap();
+    validate_mesh(&mesh, &session.state.poses)?;
+    let shader = CString::new(concat!(
+        include_str!("../native/gpu.h"),
+        include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
+        include_str!("../assets/water.metal"),
+    ))
+    .unwrap();
     let pigment = shrimp::pigment::generate();
     let scene = Scene {
         vertices: mesh.vertices.as_ptr(),
@@ -485,7 +504,6 @@ fn run() -> std::io::Result<ExitCode> {
         index_count: mesh.indices.len(),
         shell_start,
         translucent_start,
-        pose_bytes: std::mem::size_of_val(&session.state.poses[..]),
         shader: shader.as_ptr(),
         pigment: pigment.as_ptr().cast(),
         pigment_width: shrimp::pigment::WIDTH,
@@ -573,11 +591,45 @@ mod tests {
         assert_eq!(state.selection().count, 0);
     }
     #[test]
+    fn frame_rejects_bad_output_before_writing_or_advancing() {
+        let mut shoal = Shoal::new(&mut Mesh::default());
+        let mut poses = shoal.poses(0.);
+        poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
+        let mut session = Session::new(State::new(shoal, poses), true);
+        const BYTES: usize = size_of::<Draw>();
+        #[repr(align(16))]
+        struct Storage([u8; BYTES + 16]);
+        let mut storage = Storage([0xa5; BYTES + 16]);
+        let dest = storage.0.as_mut_ptr().cast::<Draw>();
+        for (ptr, bytes) in [
+            (std::ptr::null_mut(), BYTES),
+            (dest, BYTES - 1),
+            (dest, BYTES + 1),
+            (dest.wrapping_byte_add(1), BYTES),
+        ] {
+            assert!(!unsafe { aqua_frame(&mut session, 0.125, 1.6, ptr, bytes) });
+        }
+        assert_eq!(storage.0, [0xa5; BYTES + 16]);
+        assert_eq!(session.state.time, 0.);
+        let mut draw = std::mem::MaybeUninit::<Draw>::uninit();
+        assert!(unsafe { aqua_frame(&mut session, 0.125, 1.6, draw.as_mut_ptr(), BYTES) });
+        let draw = unsafe { draw.assume_init() };
+        assert_eq!(draw.frame, session.state.frame(1.6));
+        assert_eq!(draw.rig_bytes, shrimp::COUNT * size_of::<abi::ShrimpRig>());
+        assert_eq!(draw.rigs, session.state.legs.as_ptr());
+        assert_eq!(
+            draw.pose_bytes,
+            session.state.poses.len() * size_of::<Pose>()
+        );
+        assert_eq!(draw.poses, session.state.poses.as_ptr());
+    }
+
+    #[test]
     fn generated_scene_matches_metal_layout_and_bounds() {
-        assert_eq!(size_of::<Vertex>(), 64);
+        assert_eq!(size_of::<abi::Vertex>(), 64);
         assert_eq!(size_of::<Pose>(), 48);
-        assert_eq!(size_of::<Frame>(), 128 + 24 * 4 * 16 + 4 * 2 * 16);
-        assert!(size_of::<Frame>() <= 4096);
+        assert_eq!(size_of::<Frame>(), 128);
+        assert_eq!(size_of::<abi::ShrimpRig>(), 416);
         let mut mesh = Mesh::default();
         habitat::build(&mut mesh);
         let mut shoal = Shoal::new(&mut mesh);
@@ -604,16 +656,20 @@ mod tests {
                 index >= translucent_start
             );
         }
-        // Both Metal passes bind the pose array with setVertexBytes.
-        assert!((fish_count + shrimp::COUNT + food::SLOTS) * size_of::<Pose>() <= 4096);
+        let poses = vec![Pose::default(); fish_count + shrimp::COUNT + food::SLOTS];
+        validate_mesh(&mesh, &poses).unwrap();
         assert!(
-            mesh.indices
+            mesh.vertices
                 .iter()
-                .all(|&i| (i as usize) < mesh.vertices.len())
+                .all(|v| v.p.len().is_finite() && v.n.len().is_finite())
         );
-        assert!(mesh.vertices.iter().all(|v| v.p.len().is_finite()
-            && v.n.len().is_finite()
-            && v.animal < (fish_count + shrimp::COUNT + food::SLOTS) as f32));
+        let leg = mesh
+            .vertices
+            .iter()
+            .position(|v| v.material == 16.)
+            .unwrap();
+        mesh.vertices[leg].uv[0] = (shrimp::COUNT * abi::LEGS) as f32;
+        assert!(validate_mesh(&mesh, &poses).is_err());
         for t in [0., 20., 125., 3200.] {
             assert!(
                 shoal.poses(t).iter().all(|p| p

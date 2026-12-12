@@ -20,6 +20,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 
 @implementation Renderer {
     const AquaScene *_scene;
+    id<MTLBuffer> _rigs;
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices, _indices;
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
@@ -135,14 +136,15 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(_samples>1)_multisampleColor=[self target:colorFormat width:width height:height samples:_samples readback:NO];
     return _backdrop && _shellDepth && _opaqueDepth && _sceneDepth && (_samples==1 || _multisampleColor);
 }
-- (void)bindMesh:(id<MTLRenderCommandEncoder>)enc frame:(const AquaFrame *)frame poses:(const void *)poses {
+- (void)bindMesh:(id<MTLRenderCommandEncoder>)enc draw:(const AquaDraw *)draw {
     [enc setVertexBuffer:_vertices offset:0 atIndex:0];
-    [enc setVertexBytes:frame length:sizeof(*frame) atIndex:1];
-    [enc setVertexBytes:poses length:_scene->poseBytes atIndex:2];
+    [enc setVertexBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
+    [enc setVertexBytes:draw->poses length:draw->poseBytes atIndex:2];
+    [enc setVertexBuffer:_rigs offset:0 atIndex:3];
 }
-- (void)bindSurfaces:(id<MTLRenderCommandEncoder>)enc frame:(const AquaFrame *)frame poses:(const void *)poses {
-    [self bindMesh:enc frame:frame poses:poses];
-    [enc setFragmentBytes:frame length:sizeof(*frame) atIndex:1];
+- (void)bindSurfaces:(id<MTLRenderCommandEncoder>)enc draw:(const AquaDraw *)draw {
+    [self bindMesh:enc draw:draw];
+    [enc setFragmentBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
     [enc setFragmentTexture:_shadow atIndex:0];
     [enc setFragmentTexture:_shellDepth atIndex:1];
     [enc setFragmentTexture:_pigment atIndex:4];
@@ -162,7 +164,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
 }
 - (BOOL)encodeOcclusion:(id<MTLCommandBuffer>)cmd width:(NSUInteger)width height:(NSUInteger)height
-                  frame:(const AquaFrame *)frame poses:(const void *)poses {
+                  draw:(const AquaDraw *)draw {
     NSUInteger w=(width+1)/2, h=(height+1)/2;
     if(!_aoRaw || !_aoMap || !_aoDepth || _aoDepth.width!=w || _aoDepth.height!=h) {
         _aoDepth=[self target:depthFormat width:w height:h samples:1 readback:NO];
@@ -183,7 +185,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     enc.label=@"Opaque camera depth for SSAO";
     [enc setRenderPipelineState:_shellDepthOnly];
     [enc setDepthStencilState:_depthWrite];
-    [self bindMesh:enc frame:frame poses:poses];
+    [self bindMesh:enc draw:draw];
     [self draw:enc from:0 to:_scene->shellStart];
     [enc endEncoding];
 
@@ -193,7 +195,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [ao setTexture:_aoDepth atIndex:0];
     [ao setTexture:_shellDepth atIndex:1];
     [ao setTexture:_aoRaw atIndex:2];
-    [ao setBytes:frame length:sizeof(*frame) atIndex:1];
+    [ao setBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
     MTLSize groups=MTLSizeMake((w+7)/8,(h+7)/8,1), threads=MTLSizeMake(8,8,1);
     [ao dispatchThreadgroups:groups threadsPerThreadgroup:threads];
     [ao endEncoding];
@@ -210,8 +212,19 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(!target||size.width<1||size.height<1)return nil;
     NSUInteger width=target.colorAttachments[0].texture.width,height=target.colorAttachments[0].texture.height;
     if(![self prepareSceneWidth:width height:height])return nil;
-    AquaFrame frame;
-    const void *poses=aqua_frame(_scene->state,dt,(float)(size.width/size.height),&frame);
+    AquaDraw draw;
+    if(!aqua_frame(_scene->state,dt,(float)(size.width/size.height),&draw,sizeof(draw))) {
+        report(@"Rust と描画側のデータ配置が一致しません。");return nil;
+    }
+    if(!draw.poses || !draw.poseBytes || draw.poseBytes>4096 || draw.poseBytes%sizeof(AquaPose) ||
+       !draw.rigs || draw.rigBytes%sizeof(AquaShrimpRig) ||
+       draw.rigBytes/sizeof(AquaShrimpRig)!=_scene->pigmentLayers) {
+        report(@"姿勢またはエビの描画データの長さが不正です。");return nil;
+    }
+    // Copy once for all passes. The command buffer retains its own buffer
+    // while subsequent frames update the simulation.
+    _rigs=[_device newBufferWithBytes:draw.rigs length:draw.rigBytes options:MTLResourceStorageModeShared];
+    if(!_rigs){report(@"エビの描画バッファを確保できません。");return nil;}
     _ssaoEnabled=aqua_ssao(_scene->state);
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -223,7 +236,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     enc.label=@"Light and silhouettes";
     [enc setRenderPipelineState:_depthOnly];
     [enc setDepthStencilState:_depthWrite];
-    [self bindMesh:enc frame:&frame poses:poses];
+    [self bindMesh:enc draw:&draw];
     [self draw:enc from:0 to:_scene->shellStart];
     [enc endEncoding];
 
@@ -232,11 +245,11 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     enc.label=@"Nearest cuticle from the camera";
     [enc setRenderPipelineState:_shellDepthOnly];
     [enc setDepthStencilState:_depthWrite];
-    [self bindMesh:enc frame:&frame poses:poses];
+    [self bindMesh:enc draw:&draw];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
     [enc endEncoding];
 
-    if(_ssaoEnabled && ![self encodeOcclusion:cmd width:width height:height frame:&frame poses:poses])return nil;
+    if(_ssaoEnabled && ![self encodeOcclusion:cmd width:width height:height draw:&draw])return nil;
 
     pass.colorAttachments[0].texture=_samples>1?_multisampleColor:_backdrop;
     pass.colorAttachments[0].loadAction=MTLLoadActionClear;
@@ -248,7 +261,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         pass.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMin;
         pass.depthAttachment.storeAction=MTLStoreActionStoreAndMultisampleResolve;
     }
-    BOOL focus=frame.focus[1]>0.;
+    BOOL focus=draw.frame.focus[1]>0.;
     MTLRenderPassDescriptor *opaquePass=pass;
     if(focus) {
         if(_focusColor.width!=width || _focusColor.height!=height || !_focusDepth) {
@@ -268,7 +281,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     }
     enc=[cmd renderCommandEncoderWithDescriptor:opaquePass];
     enc.label=@"Habitat and tissue behind the cuticle";
-    [self bindSurfaces:enc frame:&frame poses:poses];
+    [self bindSurfaces:enc draw:&draw];
     [enc setRenderPipelineState:_sky];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -291,7 +304,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         pass.depthAttachment.loadAction=MTLLoadActionLoad;
         enc=[cmd renderCommandEncoderWithDescriptor:pass];
         enc.label=@"Close-up focus and translucent detail";
-        [self bindSurfaces:enc frame:&frame poses:poses];
+        [self bindSurfaces:enc draw:&draw];
         [enc setRenderPipelineState:_focusBackground];
         [enc setDepthStencilState:_depthAlways];
         [enc setFragmentTexture:_focusColor atIndex:2];
@@ -318,7 +331,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     finish.depthAttachment.storeAction=MTLStoreActionDontCare;
     enc=[cmd renderCommandEncoderWithDescriptor:finish];
     enc.label=@"Diffuse shell transmission and foreground";
-    [self bindSurfaces:enc frame:&frame poses:poses];
+    [self bindSurfaces:enc draw:&draw];
     [enc setFragmentTexture:_backdrop atIndex:2];
     [enc setFragmentTexture:_opaqueDepth atIndex:3];
     if(_samples==1) {
