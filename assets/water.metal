@@ -616,6 +616,78 @@ float3 angelPigment(float2 p,float pigment,thread float& bars) {
     return mix(silver,charcoal,bars*(.89+.054*variation))*(1.+.078*patch+.105*grain);
 }
 
+// A longitudinal file of scales fans out with the depth of the flank.
+// Blend relative height with rest-space height to shed rows at the narrow
+// peduncle instead of squeezing every row through it. x points to the head.
+float2 scaleField(Surface in, int species) {
+    float x=in.uv.x, side=2.*in.uv.y-1.;
+    float depth=in.restPosition.y;
+    float columns=species==7?43.:(species==6?35.:32.);
+    float rows=species==7?32.:(species==6?34.:30.);
+    float u=columns*x-1.95*exp(-9.*x)+1.16*smoothstep(.52,.75,x);
+    float v=depth*rows+side*(species==7?3.1:1.45);
+    // Wrap finer scales around the back and belly, and sweep the rows
+    // aft toward the tail. Low-frequency warps keep neighbouring rims aligned.
+    u+=side*side*(3.6*x-.66)-.32*side;
+    v+=side*side*side*(species==7?2.7:1.35)-.49*sin(5.2*x);
+    float2 q=float2(u,v);
+    float seed=in.tint.x*37.;
+    return q+.43*(float2(noise3(float3(q*.42,seed)),noise3(float3(q*.36,seed+6.)))-.5);
+}
+
+// Find the foremost overlapping plate. Check the neighbouring, half-offset
+// row against the curved trailing edge, leaving just one exposed crescent.
+void flankScales(Surface in,int species,float gill,float attachment,float3 view,float3 h,
+                 thread float3& n,thread float3& base,thread float3& reflected) {
+    float2 q=scaleField(in,species);
+    float2 dx=dfdx(q),dy=dfdy(q);
+    float footprint=max(length(dx),length(dy));
+    float weight=(1.-smoothstep(.13,.42,footprint))*(1.-attachment);
+    weight*=smoothstep(.014,.087,in.uv.x)*(1.-smoothstep(-.093,.008,gill));
+    weight*=smoothstep(.04,.38,dot(n,view))*(1.-smoothstep(.79,.995,abs(2.*in.uv.y-1.)));
+    float3 dpdx=dfdx(in.world),dpdy=dfdy(in.world);
+    if(weight<=0.) return;
+
+    float row=floor(q.y+.5), y=q.y-row;
+    float curve=.79;
+    float col=floor(q.x-.5*row-curve*y*y)+.5*row;
+    float other=1.-abs(y);
+    if(q.x-col>.5+curve*other*other) {
+        row+=sign(y);
+        col+=.5;
+        y=q.y-row;
+    }
+    float edge=q.x-col-curve*y*y;
+    float seed=in.tint.x*37.;
+    float tilt=hash3(float3(col,row,seed))-.5;
+    float roll=hash3(float3(row,col,seed+9.))-.5;
+    // The visible area ends at either the next plate or the neighbouring
+    // row. Blend out individual slopes within a pixel of either boundary.
+    float span=min(1.,.5+curve*(1.-2.*abs(y)));
+    float distance=min(edge,span-edge);
+    float interior=smoothstep(.0,.033+footprint*.86,distance);
+    float rim=1.-smoothstep(.0,.082+.33*footprint,distance);
+    float lip=exp(-abs(edge-.14)*9.)*interior;
+    float relief=weight*(1.-smoothstep(.045,.27,footprint));
+    float facetWeight=weight*interior;
+    base*=1.+facetWeight*(.105*tilt-.038*y)+relief*(.055*lip-.078*rim);
+
+    // Reconstruct both tangent directions on the swimming surface. A plate
+    // tilts as a unit, then curls back along its exposed posterior edge.
+    float handed=sign(dx.x*dy.y-dx.y*dy.x);
+    float3 along=dpdx*dy.y-dpdy*dx.y, up=dpdy*dx.x-dpdx*dy.x;
+    along*=handed*rsqrt(max(dot(along,along),1e-18));
+    up*=handed*rsqrt(max(dot(up,up),1e-18));
+    float bend=.10*relief*interior*(1.-smoothstep(.0,.16,edge)-.54*lip);
+    float3 facet=normalize(n+along*(.20*tilt*facetWeight+bend)
+                            +up*((.23*roll+.093*y)*facetWeight-2.*curve*y*bend));
+    n=normalize(mix(n,facet,.50));
+    float sheen=pow(saturate(dot(facet,h)),29.);
+    float silver=smoothstep(.12,.73,min(base.r,base.g));
+    float glint=weight*(.056+.26*silver)*sheen*(.82+.88*roll*interior);
+    reflected=reflected*(1.+facetWeight*(.17*roll+.12*tilt))+glint*float3(.93,.97,1.);
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -676,10 +748,6 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     } else if(m==11){base=float3(.29,.36,.17)*in.tint;
     } else if(m==5||m==6||m==7) {
         float x=uv.x,y=uv.y;
-        float scaleRows=m==7?24.:16.;
-        float2 cell=float2(x*scaleRows,y*(m==7?16.:8.));
-        cell.x+=.5*fmod(floor(cell.y),2.);
-        float scales=pow(saturate(1.-abs(length((fract(cell)-.5)*float2(1.,1.3))-.47)*5.),2.);
         float back=smoothstep(.57,.99,y);
         base=mix(float3(.85,.80,.66),float3(.51,.57,.47),y);
         float3 irisTint=0.;
@@ -698,7 +766,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         }
 
         // The operculum catches light along its posterior edge. Fade the
-        // repeating flank scales into fine, irregular pigmentation on the head.
+        // overlapping flank scales into fine, irregular pigmentation on the head.
         float s=2.*y-1.;
         float face=smoothstep(.665,.79,x);
         // Same posterior edge as the cheek relief in fish/face.rs.
@@ -711,8 +779,9 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float nacre=smoothstep(.69,.76,x)*(1.-smoothstep(.84,.92,x))*
                     smoothstep(.10,.24,y)*(1.-smoothstep(.46,.65,y));
         base+=float3(.075,.105,.099)*nacre*(.32+.65*flecks);
-        float3 skinDetail=float3(in.tint.x,1.,1.)*mix(.94+.08*scales,.957+.060*flecks,face);
+        float3 skinDetail=float3(in.tint.x,1.,1.)*mix(.963,.957+.060*flecks,face);
         base*=mix(skinDetail,float3(1.),attachment);
+        flankScales(in,m,gill,attachment,view,h,n,base,reflectedScales);
 
         float width=m==7?.0045:.0028;
         float lip=m==7?smoothstep(.88,.967,x):smoothstep(.854,.940,x);
@@ -945,7 +1014,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float ca=caustic(p,t)*(.35+.65*beams(p,t));
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
-    if(m==5||m==6) rgb+=reflectedScales*(.35*screenVisibility+.65*visibility)*(1.-.62*saturate(rgb));
+    if(m>=5&&m<=7) rgb+=reflectedScales*(.35*screenVisibility+.65*visibility)*(1.-.62*saturate(rgb));
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.)*(1.-attachment);
     float alpha=fin&&!thinPass?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
     if(fin && in.tint.y==3.) alpha=.975;
