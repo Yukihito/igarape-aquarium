@@ -348,9 +348,6 @@ fn main() -> ExitCode {
 }
 fn validate_mesh(mesh: &Mesh, poses: &[Pose]) -> std::io::Result<()> {
     let invalid = |message| std::io::Error::new(std::io::ErrorKind::InvalidData, message);
-    if std::mem::size_of_val(poses) > 4096 {
-        return Err(invalid("姿勢データがMetalの転送上限を超えています"));
-    }
     let first = poses
         .len()
         .checked_sub(shrimp::COUNT + food::SLOTS)
@@ -622,6 +619,20 @@ mod tests {
             session.state.poses.len() * size_of::<Pose>()
         );
         assert_eq!(draw.poses, session.state.poses.as_ptr());
+    }
+
+    #[test]
+    fn pose_transfer_crosses_the_old_inline_limit() {
+        for slots in [85, 86] {
+            let poses = vec![Pose::default(); slots];
+            let mut mesh = Mesh::default();
+            let mut skin = mesh::Skin::new(0, V::UP);
+            skin.animal = (slots - 1) as i16;
+            mesh.vertices.push(skin.v(V::default(), V::UP, 0., 0., 0.));
+            validate_mesh(&mesh, &poses).unwrap();
+            mesh.vertices[0].animal = slots as f32;
+            assert!(validate_mesh(&mesh, &poses).is_err());
+        }
     }
 
     #[test]

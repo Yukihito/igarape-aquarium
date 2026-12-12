@@ -20,7 +20,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 
 @implementation Renderer {
     const AquaScene *_scene;
-    id<MTLBuffer> _rigs;
+    id<MTLBuffer> _poses, _rigs;
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices, _indices;
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
@@ -139,7 +139,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 - (void)bindMesh:(id<MTLRenderCommandEncoder>)enc draw:(const AquaDraw *)draw {
     [enc setVertexBuffer:_vertices offset:0 atIndex:0];
     [enc setVertexBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
-    [enc setVertexBytes:draw->poses length:draw->poseBytes atIndex:2];
+    [enc setVertexBuffer:_poses offset:0 atIndex:2];
     [enc setVertexBuffer:_rigs offset:0 atIndex:3];
 }
 - (void)bindSurfaces:(id<MTLRenderCommandEncoder>)enc draw:(const AquaDraw *)draw {
@@ -216,15 +216,16 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(!aqua_frame(_scene->state,dt,(float)(size.width/size.height),&draw,sizeof(draw))) {
         report(@"Rust と描画側のデータ配置が一致しません。");return nil;
     }
-    if(!draw.poses || !draw.poseBytes || draw.poseBytes>4096 || draw.poseBytes%sizeof(AquaPose) ||
-       !draw.rigs || draw.rigBytes%sizeof(AquaShrimpRig) ||
+    if(!draw.poses || !draw.poseBytes || draw.poseBytes>_device.maxBufferLength || draw.poseBytes%sizeof(AquaPose) ||
+       !draw.rigs || !draw.rigBytes || draw.rigBytes>_device.maxBufferLength || draw.rigBytes%sizeof(AquaShrimpRig) ||
        draw.rigBytes/sizeof(AquaShrimpRig)!=_scene->pigmentLayers) {
         report(@"姿勢またはエビの描画データの長さが不正です。");return nil;
     }
-    // Copy once for all passes. The command buffer retains its own buffer
-    // while subsequent frames update the simulation.
+    // All passes bind the same immutable pair. The default command buffer
+    // retains both resources until completion, including across view changes.
+    _poses=[_device newBufferWithBytes:draw.poses length:draw.poseBytes options:MTLResourceStorageModeShared];
     _rigs=[_device newBufferWithBytes:draw.rigs length:draw.rigBytes options:MTLResourceStorageModeShared];
-    if(!_rigs){report(@"エビの描画バッファを確保できません。");return nil;}
+    if(!_poses||!_rigs){report(@"姿勢と脚の描画バッファを確保できません。");return nil;}
     _ssaoEnabled=aqua_ssao(_scene->state);
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
