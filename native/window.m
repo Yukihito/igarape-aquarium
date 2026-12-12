@@ -15,7 +15,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 @property(readonly) NSUInteger samples;
 @property(nonatomic) BOOL ssaoEnabled;
 - (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples;
-- (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt;
+- (id<MTLCommandBuffer>)encode:(id<MTLTexture>)output delta:(double)dt;
 - (BOOL)snapshot:(NSString *)path benchmark:(AquaBenchmark *)benchmark;
 @end
 
@@ -212,12 +212,14 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [ao endEncoding];
     return YES;
 }
-- (id<MTLCommandBuffer>)encode:(MTLRenderPassDescriptor *)target size:(CGSize)size delta:(double)dt {
-    if(!target||size.width<1||size.height<1)return nil;
-    NSUInteger width=target.colorAttachments[0].texture.width,height=target.colorAttachments[0].texture.height;
+- (id<MTLCommandBuffer>)encode:(id<MTLTexture>)output delta:(double)dt {
+    // The caller owns a single resolved image. All intermediate color and
+    // depth attachments, including MSAA storage, belong to this renderer.
+    NSUInteger width=output.width,height=output.height;
+    if(!width||!height||output.sampleCount!=1||output.pixelFormat!=colorFormat)return nil;
     if(![self prepareSceneWidth:width height:height])return nil;
     AquaDraw draw;
-    if(!aqua_frame(_scene->state,dt,(float)(size.width/size.height),&draw,sizeof(draw))) {
+    if(!aqua_frame(_scene->state,dt,(float)((double)width/height),&draw,sizeof(draw))) {
         report(@"Rust と描画側のデータ配置が一致しません。");return nil;
     }
     if(!draw.poses || !draw.poseBytes || draw.poseBytes>_device.maxBufferLength || draw.poseBytes%sizeof(AquaPose) ||
@@ -322,11 +324,19 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self drawThinLayers:enc foreground:0];
     [enc endEncoding];
 
-    MTLRenderPassDescriptor *finish=[target copy];
+    MTLRenderPassDescriptor *finish=[MTLRenderPassDescriptor renderPassDescriptor];
+    MTLRenderPassColorAttachmentDescriptor *color=finish.colorAttachments[0];
     if(_samples>1) {
-        finish.colorAttachments[0].texture=_multisampleColor;
-        finish.colorAttachments[0].loadAction=MTLLoadActionLoad;
+        // Continue the multisampled scene, then resolve directly to the caller.
+        color.texture=_multisampleColor;
+        color.loadAction=MTLLoadActionLoad;
+        color.resolveTexture=output;
+        color.storeAction=MTLStoreActionMultisampleResolve;
     }else{
+        // _copyScene supplies the background before the foreground layers.
+        color.texture=output;
+        color.loadAction=MTLLoadActionClear;
+        color.storeAction=MTLStoreActionStore;
         id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
         [blit copyFromTexture:_sceneDepth toTexture:_opaqueDepth];
         [blit endEncoding];
@@ -364,16 +374,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 - (BOOL)snapshot:(NSString *)path benchmark:(AquaBenchmark *)benchmark {
     NSUInteger w=benchmark?benchmark->width:1600,h=benchmark?benchmark->height:1000;
     id<MTLTexture> color=[self target:colorFormat width:w height:h samples:1 readback:YES];
-    id<MTLTexture> multi=_samples>1?[self target:colorFormat width:w height:h samples:_samples readback:NO]:color;
-    id<MTLTexture> depth=[self target:depthFormat width:w height:h samples:_samples readback:NO];
-    if(!color||!multi||!depth)return NO;
-    MTLRenderPassDescriptor *d=[MTLRenderPassDescriptor renderPassDescriptor];
-    d.colorAttachments[0].texture=multi;
-    d.colorAttachments[0].loadAction=MTLLoadActionClear;
-    d.colorAttachments[0].storeAction=_samples>1?MTLStoreActionMultisampleResolve:MTLStoreActionStore;
-    if(_samples>1)d.colorAttachments[0].resolveTexture=color;
-    d.depthAttachment.texture=depth; d.depthAttachment.clearDepth=1.;
-    d.depthAttachment.loadAction=MTLLoadActionClear;d.depthAttachment.storeAction=MTLStoreActionDontCare;
+    if(!color)return NO;
     NSUInteger frames=1;
     if(benchmark) {
         frames=sizeof(benchmark->frames)/sizeof(benchmark->frames[0]);
@@ -384,7 +385,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     }
     for(NSUInteger i=0;i<frames;i++) @autoreleasepool {
         double start=benchmark?CACurrentMediaTime():0.;
-        id<MTLCommandBuffer> cmd=[self encode:d size:CGSizeMake(w,h) delta:i?1./60.:0.];
+        id<MTLCommandBuffer> cmd=[self encode:color delta:i?1./60.:0.];
         double cpu=benchmark?CACurrentMediaTime()-start:0.;
         if(!cmd){report(@"Snapshot encoding failed");return NO;}
         [cmd commit];[cmd waitUntilCompleted];
@@ -549,13 +550,12 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
 - (void)drawInMTKView:(MTKView *)view {
     @autoreleasepool {
-        MTLRenderPassDescriptor *pass=view.currentRenderPassDescriptor;
         id<CAMetalDrawable> drawable=view.currentDrawable;
-        if(!drawable||!pass)return;
+        if(!drawable)return;
         CFTimeInterval now=CACurrentMediaTime();
         double dt=(_lastFrame>0&&!self.frozen)?fmin(now-_lastFrame,.1):0.;
         _lastFrame=now;
-        id<MTLCommandBuffer> cmd=[_renderer encode:pass size:view.drawableSize delta:dt];
+        id<MTLCommandBuffer> cmd=[_renderer encode:drawable.texture delta:dt];
         if(!cmd)return;
         AquaFishSelection fish=aqua_fish_selection(_scene->state);
         if(_shownFood!=aqua_food_count(_scene->state) || _shownSSAO!=_renderer.ssaoEnabled ||
@@ -598,8 +598,11 @@ static NSArray<NSString *> *fishNames(void) {
     _window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];_window.delegate=self;
     _tank=[[Tank alloc]initWithFrame:rect device:_renderer.device];
     _tank.scene=_scene;_tank.renderer=_renderer;_tank.smoke=_smoke;
-    _tank.colorPixelFormat=colorFormat;_tank.depthStencilPixelFormat=depthFormat;
-    _tank.sampleCount=_renderer.samples;_tank.preferredFramesPerSecond=60;
+    // MTKView supplies only the drawable, regardless of the scene sample count.
+    _tank.colorPixelFormat=colorFormat;
+    _tank.depthStencilPixelFormat=MTLPixelFormatInvalid;
+    _tank.sampleCount=1;
+    _tank.preferredFramesPerSecond=60;
     _tank.delegate=_tank;
     _window.contentView=_tank;
     NSMenu *bar=[NSMenu new],*app=[[NSMenu alloc]initWithTitle:@"Igarapé"],*view=[[NSMenu alloc]initWithTitle:@"表示"];
