@@ -197,7 +197,7 @@ impl Session {
                     crate::math::shortest(yaw)
                 };
                 let (low, high, near, far) = match s.view {
-                    View::Tank => (-0.07, 0.32, 5.6, 10.1),
+                    View::Tank => (-0.07, 0.32, 5.6, crate::TANK_OVERVIEW),
                     View::Shrimp => (0.07, 1.50, 0.44, 4.2),
                     View::Fish(_) => (-0.67, 1.0, 0.68, 4.2),
                 };

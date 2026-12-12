@@ -32,6 +32,8 @@ enum View {
     Fish(Species),
 }
 
+const TANK_OVERVIEW: f32 = 11.5;
+
 struct State {
     aquarium: Aquarium,
     poses: Vec<Pose>,
@@ -72,7 +74,7 @@ impl State {
         self.view = View::Tank;
         self.yaw = 0.;
         self.elevation = 0.075;
-        self.distance = 8.65;
+        self.distance = TANK_OVERVIEW;
     }
     fn focus_shrimp(&mut self) {
         self.view = View::Shrimp;
@@ -167,7 +169,14 @@ impl State {
             .poses
             .split_at(self.poses.len() - shrimp::COUNT - food::SLOTS);
         let (look, yaw, distance, focus_margin) = match self.view {
-            View::Tank => (V(0., 1.80, -0.18), self.yaw, self.distance, 0.),
+            View::Tank => {
+                // Keep the original midwater framing up close. As the camera
+                // pulls back, give the extra room mostly to the waterline.
+                const MIDWATER: f32 = 8.65;
+                let wide = (self.distance - MIDWATER).max(0.) / (TANK_OVERVIEW - MIDWATER);
+                let look = V(0., 1.80 + 0.65 * wide, -0.18);
+                (look, self.yaw, self.distance, 0.)
+            }
             View::Shrimp => {
                 let heading = shrimp[0].attitude[0];
                 // Ease the closest part of the zoom toward the ventral food basin.

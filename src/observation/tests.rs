@@ -209,6 +209,60 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
 }
 
 #[test]
+fn overview_keeps_the_scatter_in_frame_until_the_first_bite() {
+    use crate::math::V;
+    let mut s = session(include_str!("../../scenes/feeding.scene"));
+    let initial = s.state.aquarium.food().visible_count();
+    assert!(initial > 0);
+    for step in 0..=10 * 32 {
+        s.seek(step as f64 / 32.);
+        if !s.state.aquarium.food().bites.is_empty() {
+            assert!(s.state.aquarium.food().visible_count() < initial);
+            return;
+        }
+        let grains = &s.state.poses[s.state.poses.len() - food::SLOTS..];
+        let visible = grains.iter().filter(|g| g.center[3] > 0.);
+        assert_eq!(visible.clone().count(), initial);
+        for aspect in [4. / 3., 1.6, 16. / 9., 21. / 9.] {
+            let frame = s.state.frame(aspect);
+            let xyz = |[x, y, z, _]: [f32; 4]| V(x, y, z);
+            // Same perspective as cameraClip in water.metal. Leave room
+            // for the entire grain, including just below the waterline.
+            for g in visible.clone() {
+                let delta = xyz(g.center) - xyz(frame.eye_time);
+                let half_height = delta.dot(xyz(frame.forward)) * frame.up_tan[3];
+                let radius = g.center[3];
+                let x = delta.dot(xyz(frame.right_aspect)).abs() + radius;
+                let y = delta.dot(xyz(frame.up_tan)).abs() + radius;
+                assert!(x < 0.96 * half_height * frame.right_aspect[3]);
+                assert!(y < 0.96 * half_height);
+            }
+        }
+    }
+    panic!("no first bite");
+}
+
+#[test]
+fn feeding_preserves_the_camera_and_reset_restores_the_overview() {
+    let mut s = session("");
+    s.seek(1.);
+    let overview = s.state.frame(1.6);
+    s.input(Action::Camera(0., 0., -20.));
+    assert_ne!(s.state.frame(1.6), overview);
+    s.input(Action::Camera(0., 0., 30.));
+    assert_eq!(s.state.frame(1.6), overview);
+    for action in [Action::Fish(Species::Cardinal, None), Action::Shrimp] {
+        s.input(action);
+        s.input(Action::Camera(30., 25., -12.));
+        let close = s.state.frame(1.6);
+        assert!(s.input(Action::Feed) > 0);
+        assert_eq!(s.state.frame(1.6), close);
+        s.input(Action::Reset);
+        assert_eq!(s.state.frame(1.6), overview);
+    }
+}
+
+#[test]
 fn a_paused_refill_cannot_replace_a_grain_on_its_way_to_the_lips() {
     use crate::aquarium::RATE;
     let mut s = session("0 F");
