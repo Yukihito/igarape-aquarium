@@ -16,8 +16,15 @@ pub struct Grain {
     radius: f32,
     pub settled: bool,
     claims: u8,
-    held: bool,
+    pub held: bool,
+    challenged: bool,
     concealed: bool,
+}
+
+impl Grain {
+    pub fn in_reach(&self, mouth: V, reach: f32) -> bool {
+        (self.p - mouth).len() <= reach + self.radius
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,6 +74,7 @@ impl Food {
                 settled: false,
                 claims: 0,
                 held: false,
+                challenged: false,
                 concealed: false,
             });
             added += 1;
@@ -92,7 +100,7 @@ impl Food {
     }
     pub fn grasp(&mut self, id: usize, claws: V, reach: f32) -> Option<f32> {
         let grain = self.grains[id].as_mut()?;
-        if grain.held || !grain.settled || (grain.p - claws).len() > reach + grain.radius {
+        if grain.held || !grain.settled || !grain.in_reach(claws, reach) {
             return None;
         }
         grain.held = true;
@@ -150,6 +158,11 @@ impl Food {
             if g.concealed || g.claims & who as u8 != 0 || !accepts(g) {
                 continue;
             }
+            // One continuous challenge per held grain. Only the previous
+            // claimant can continue it, even after this tick's claims reset.
+            if who == Eater::Tetra && g.challenged && previous != Some(id) {
+                continue;
+            }
             let gap = g.p - origin;
             let d = gap.dot(gap) * if previous == Some(id) { 0.60 } else { 1. };
             if d < score {
@@ -158,7 +171,11 @@ impl Food {
             }
         }
         if let Some((id, _)) = best {
-            self.grains[id].as_mut().unwrap().claims |= who as u8;
+            let grain = self.grains[id].as_mut().unwrap();
+            grain.claims |= who as u8;
+            if who == Eater::Tetra && grain.held {
+                grain.challenged = true;
+            }
         }
         best
     }
@@ -166,7 +183,7 @@ impl Food {
         let Some(g) = self.grains[id] else {
             return false;
         };
-        if g.held || g.claims & who as u8 == 0 || (g.p - mouth).len() > reach + g.radius {
+        if g.held || g.claims & who as u8 == 0 || !g.in_reach(mouth, reach) {
             return false;
         }
         self.grains[id] = None;

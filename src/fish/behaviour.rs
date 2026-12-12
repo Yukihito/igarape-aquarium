@@ -1,7 +1,7 @@
 use super::{Fish, Pose, Species, angel::Passage};
 use crate::math::{Rng, V, shortest};
 use crate::{
-    food::{Eater, Food},
+    food::{Eater, Food, Grain},
     habitat::bed,
 };
 
@@ -81,6 +81,7 @@ struct Stroke {
 
 struct Agent {
     meal: Option<usize>,
+    challenge_time: f32,
     chew: f32,
     retreat: f32,
     search_floor: f32,
@@ -102,7 +103,61 @@ struct Agent {
     previous_stroke: Stroke,
 }
 
+const BITE_REACH: f32 = 0.12;
+
 impl Agent {
+    fn mouth(&self) -> V {
+        self.body.p + self.body.forward() * (0.49 * self.scale)
+    }
+
+    fn find_food(&self, food: &mut Food) -> Option<(usize, Grain)> {
+        if self.chew > 0. || self.retreat > 0. {
+            return None;
+        }
+        let floor = self.search_floor > 0.;
+        let p = self.body.p;
+        food.target(
+            Eater::Tetra,
+            p,
+            if floor { 4.1 } else { 1.95 },
+            self.meal,
+            |g| {
+                if floor {
+                    (g.settled || g.p.1 < 1.15)
+                        && (!g.held || (g.p - p).len() < 1.6 + self.boldness * 0.5)
+                } else {
+                    !g.settled && g.p.1 > 0.48
+                }
+            },
+        )
+    }
+
+    fn choose_food(&mut self, food: &mut Food) -> Option<Grain> {
+        let target = self.find_food(food);
+        let elapsed = std::mem::take(&mut self.challenge_time);
+        let previous = self.meal.take();
+        let Some((id, grain)) = target else {
+            if elapsed > 0. {
+                self.mode = Activity::Return;
+            }
+            return None;
+        };
+        if grain.held {
+            // Allow one approach, even if the shrimp keeps the grain out of reach.
+            let continuing = previous == Some(id) && elapsed > 0.;
+            if continuing
+                && (grain.in_reach(self.mouth(), BITE_REACH)
+                    || elapsed >= 1.9 + self.boldness * 0.7)
+            {
+                self.mode = Activity::Return;
+                return None;
+            }
+            self.challenge_time = if continuing { elapsed + DT } else { DT };
+        }
+        self.meal = Some(id);
+        Some(grain)
+    }
+
     fn decide(&mut self, centre: V, nearest: f32, rng: &mut Rng) {
         let p = self.body.p;
         let group_distance = (centre - p).len();
@@ -317,6 +372,7 @@ impl Group {
             };
             agents.push(Agent {
                 meal: None,
+                challenge_time: 0.,
                 chew: 0.,
                 retreat: 0.,
                 search_floor: 0.,
@@ -423,24 +479,6 @@ impl Group {
             }
             a.yield_to_angels(angels);
             a.decide(centre, nearest.sqrt(), &mut self.rng);
-            let (desired, pace) = match a.mode {
-                Activity::Shoal => (
-                    travel * 0.62 + (centre - p) * 0.36 + local_velocity * (0.58 / weight.max(1.)),
-                    0.51,
-                ),
-                Activity::Return => ((centre - p).unit() + travel * 0.26, 0.96),
-                Activity::Explore => {
-                    let delta = a.goal - p;
-                    (delta, (delta.len() * 0.9).clamp(0.035, 0.72))
-                }
-                Activity::Hover => {
-                    let delta = a.goal - p;
-                    (
-                        delta + a.body.forward() * 0.15,
-                        (delta.len() * 0.34).min(0.12),
-                    )
-                }
-            };
             a.chew = (a.chew - DT).max(0.);
             a.retreat = (a.retreat - DT).max(0.);
             a.search_floor = (a.search_floor - DT).max(0.);
@@ -455,32 +493,34 @@ impl Group {
                     a.search_floor = 32.;
                 }
             }
-            let meal = if a.chew == 0. && a.retreat == 0. {
-                food.target(
-                    Eater::Tetra,
-                    p,
-                    if a.search_floor > 0. { 4.1 } else { 1.95 },
-                    a.meal,
-                    |g| {
-                        if a.search_floor > 0. {
-                            g.settled || g.p.1 < 1.15
-                        } else {
-                            !g.settled && g.p.1 > 0.48
-                        }
-                    },
-                )
-            } else {
-                None
-            };
-            a.meal = meal.map(|(id, _)| id);
-            a.diving = p.1 < 0.78 || meal.is_some_and(|(_, g)| g.p.1 < 1.05);
+            let meal = a.choose_food(food);
+            a.diving = p.1 < 0.78 || meal.is_some_and(|g| g.p.1 < 1.05);
             let (desired, pace) = if a.retreat > 0. {
                 ((flight + a.yielding + a.body.forward() * 0.55).unit(), 0.95)
-            } else if let Some((_, g)) = meal {
+            } else if let Some(g) = meal {
                 let d = g.p - p;
                 (d.unit() * 2.7, (d.len() * 1.25).clamp(0.26, 0.98))
             } else {
-                (desired, pace)
+                match a.mode {
+                    Activity::Shoal => (
+                        travel * 0.62
+                            + (centre - p) * 0.36
+                            + local_velocity * (0.58 / weight.max(1.)),
+                        0.51,
+                    ),
+                    Activity::Return => ((centre - p).unit() + travel * 0.26, 0.96),
+                    Activity::Explore => {
+                        let delta = a.goal - p;
+                        (delta, (delta.len() * 0.9).clamp(0.035, 0.72))
+                    }
+                    Activity::Hover => {
+                        let delta = a.goal - p;
+                        (
+                            delta + a.body.forward() * 0.15,
+                            (delta.len() * 0.34).min(0.12),
+                        )
+                    }
+                }
             };
             // Turn before the glass; the final clamp also covers a strong
             // avoidance impulse at the boundary.
@@ -648,12 +688,7 @@ impl Tetras {
         for group in &mut self.groups {
             for (i, a) in group.agents.iter_mut().enumerate() {
                 if let Some(id) = a.meal
-                    && food.bite(
-                        id,
-                        a.body.p + a.body.forward() * (0.49 * a.scale),
-                        0.12,
-                        Eater::Tetra,
-                    )
+                    && food.bite(id, a.mouth(), BITE_REACH, Eater::Tetra)
                 {
                     a.meal = None;
                     food.bites.push((group.kind, i, id));
@@ -682,6 +717,69 @@ impl Tetras {
 mod tests {
     use super::*;
     use crate::{aquarium::Aquarium, fish::Shoal, mesh::Mesh};
+
+    fn floor_contest(distance: f32) -> (Agent, Food, V) {
+        let fish = Fish::tetra(Species::Cardinal, &mut Rng::new(17));
+        let mut a = Group::new(Species::Cardinal, &[fish]).agents.pop().unwrap();
+        let p = V(0., bed(0., 0.), 0.);
+        a.search_floor = 32.;
+        a.body.yaw = 0.;
+        a.body.pitch = 0.;
+        a.body.p = p - V(0.49 * a.scale + distance, 0., 0.);
+        let mut food = Food::default();
+        assert!(food.drop_wafer(p));
+        food.step(DT);
+        food.grasp(0, p, 0.1).unwrap();
+        (a, food, p)
+    }
+
+    #[test]
+    fn one_failed_nip_leaves_the_grain_with_the_shrimp() {
+        let (mut a, mut food, p) = floor_contest(0.);
+        assert!(a.choose_food(&mut food).unwrap().held);
+        assert!(!food.bite(0, a.mouth(), BITE_REACH, Eater::Tetra));
+        food.step(DT);
+        assert!(a.choose_food(&mut food).is_none());
+        assert_eq!(a.mode, Activity::Return);
+        food.step(DT);
+        assert!(food.target(Eater::Tetra, p, 1., None, |_| true).is_none());
+
+        let q = V(0.8, bed(0.8, 0.), 0.);
+        assert!(food.drop_wafer(q));
+        food.step(DT);
+        assert!(!a.choose_food(&mut food).unwrap().held);
+        assert_eq!(a.meal, Some(1));
+        assert!(food.bite(1, q, BITE_REACH, Eater::Tetra));
+        food.finish_meal(0);
+        assert_eq!(food.count, 0);
+
+        // A new grain in the same slot is fair game.
+        assert!(food.drop_wafer(p));
+        food.step(DT);
+        food.grasp(0, p, 0.1).unwrap();
+        assert!(a.choose_food(&mut food).unwrap().held);
+    }
+
+    #[test]
+    fn even_a_bold_tetra_stops_chasing_an_unreachable_grain() {
+        let duration = |boldness| {
+            let (mut a, mut food, _) = floor_contest(1.);
+            a.boldness = boldness;
+            let mut ticks = 0;
+            for tick in 0..80 {
+                food.step(DT);
+                if a.choose_food(&mut food).is_some() {
+                    assert_eq!(ticks, tick, "resumed a failed pursuit");
+                    ticks += 1;
+                }
+            }
+            assert_eq!(a.mode, Activity::Return);
+            ticks as f32 * DT
+        };
+        let timid = duration(0.);
+        let bold = duration(1.);
+        assert!(0. < timid && timid < bold && bold < 3.);
+    }
 
     #[test]
     fn a_kick_is_followed_by_a_quiet_glide_and_fins_open_when_braking() {
