@@ -1,3 +1,4 @@
+mod gravel;
 mod plants;
 mod rock;
 mod wood;
@@ -15,7 +16,7 @@ const RIGHT_BRANCH: (f32, f32, V, f32) = (4.05, -0.67, V(-1.85, 1.10, 0.77), 0.1
 const LEFT_PLANTS: (f32, f32, f32, f32, bool) = (-2.2, 0.75, 0.42, 0.67, false);
 const RIGHT_PLANTS: (f32, f32, f32, f32, bool) = (3.52, 1.31, 0.54, 0.88, true);
 
-const GRAVEL_COUNT: usize = 1250;
+const GRAVEL_COUNT: usize = 3400;
 const GRAVEL_MATERIAL: u8 = 10;
 
 // Each seed records the old generator state at the start of that feature
@@ -59,8 +60,12 @@ pub fn angelfish_landmarks() -> [V; 4] {
     ]
 }
 
+fn channel(z: f32) -> f32 {
+    0.7 + (z * 0.56).sin() * 1.35
+}
+
 pub fn bed(x: f32, z: f32) -> f32 {
-    let path = 0.7 + (z * 0.56).sin() * 1.35;
+    let path = channel(z);
     let bank = 1. - (-((x - path) / 2.65).powi(2)).exp();
     -0.40 - 0.058 * z
         + bank * (0.36 + 0.19 * (x * 0.86 + z * 0.68).sin())
@@ -87,6 +92,22 @@ pub fn sand_height(x: f32, z: f32) -> f32 {
 }
 fn on_bed(x: f32, z: f32) -> V {
     V(x, bed(x, z), z)
+}
+
+// Sample a triangle in horizontal projection, including its boundary.
+fn sample_xz([a, b, c]: [V; 3], spacing: f32, mut visit: impl FnMut(V)) {
+    let steps = |v: V| ((v.0.abs().max(v.2.abs()) / spacing).ceil() as usize).max(1);
+    let rows = steps(b - a).max(steps(c - a));
+    for i in 0..=rows {
+        let t = i as f32 / rows as f32;
+        let left = a.lerp(b, t);
+        let right = a.lerp(c, t);
+        let cols = steps(right - left);
+        for j in 0..=cols {
+            let p = left.lerp(right, j as f32 / cols as f32);
+            visit(p);
+        }
+    }
 }
 
 fn stone(mesh: &mut Mesh, c: V, r: V, seed: f32, skin: Skin, detail: usize) {
@@ -128,9 +149,10 @@ pub fn build(mesh: &mut Mesh) {
 
 fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     sand(mesh);
+    let first_solid = mesh.indices.len();
     rocks(mesh);
-    gravel(mesh, count);
     driftwood(mesh);
+    gravel::scatter(mesh, first_solid, count);
     background_plants(mesh);
     outcrop_plants(mesh);
     carpet(mesh);
@@ -267,21 +289,6 @@ fn rocks(mesh: &mut Mesh) {
     rock::weather(mesh, start, first_index);
 }
 
-fn gravel(mesh: &mut Mesh, count: usize) {
-    let mut rng = Rng::new(GRAVEL_SEED);
-    for _ in 0..count {
-        let (x, z) = (rng.range(-8., 8.), rng.range(-7., 4.5));
-        let s = rng.range(0.014, 0.13).powf(1.18);
-        let tint = rng.range(0.60, 1.1);
-        mesh.ellipsoid(
-            on_bed(x, z),
-            V(s, s * rng.range(0.35, 0.84), s * rng.range(0.60, 1.30)),
-            Skin::new(GRAVEL_MATERIAL, V(tint, rng.range(0.84, 1.08), 0.93)),
-            8,
-        );
-    }
-}
-
 fn driftwood(mesh: &mut Mesh) {
     for ((x, z, d, r), seed) in [
         (LEFT_BRANCH, 0xa104_b64f_b9e6_c4c7),
@@ -311,7 +318,7 @@ fn background_plants(mesh: &mut Mesh) {
     let mut rng = Rng::new(BACKGROUND_SEED);
     for _ in 0..245 {
         let (x, z) = (rng.range(-8., 8.), rng.range(-7.3, 1.5));
-        if z > -3.4 && (x - 0.7 - (z * 0.56).sin() * 1.35).abs() < 2.0 {
+        if z > -3.4 && (x - channel(z)).abs() < 2.0 {
             continue;
         }
         let h = if z < -3.0 {
@@ -341,7 +348,7 @@ fn carpet(mesh: &mut Mesh) {
     let mut rng = Rng::new(CARPET_SEED);
     for _ in 0..750 {
         let (x, z) = (rng.range(-7.8, 7.8), rng.range(-4.0, 4.2));
-        let edge = (x - 0.7 - (z * 0.56).sin() * 1.35).abs();
+        let edge = (x - channel(z)).abs();
         if edge < 1.45 || (3.8 * x + 1.8 * z).sin() + 0.8 * (2.3 * z - x).cos() < -0.35 {
             continue;
         }

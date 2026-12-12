@@ -37,19 +37,10 @@ impl Relief {
         // broad faces on the largest boulders.
         for tri in mesh.indices[first_index..].chunks_exact(3) {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| mesh.vertices[i as usize].p);
-            let steps = |v: V| ((v.0.abs().max(v.2.abs()) / (STEP * 0.5)).ceil() as usize).max(1);
-            let rows = steps(b - a).max(steps(c - a));
-            for i in 0..=rows {
-                let t = i as f32 / rows as f32;
-                let left = a.lerp(b, t);
-                let right = a.lerp(c, t);
-                let cols = steps(right - left);
-                for j in 0..=cols {
-                    let p = left.lerp(right, j as f32 / cols as f32);
-                    let k = relief.at(p);
-                    relief.heights[k] = relief.heights[k].max(p.1);
-                }
-            }
+            super::sample_xz([a, b, c], STEP * 0.5, |p| {
+                let k = relief.at(p);
+                relief.heights[k] = relief.heights[k].max(p.1);
+            });
         }
         relief
     }

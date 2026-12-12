@@ -858,10 +858,33 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     
     if(m==0 || m==10) {
         float patch=fbm(p*1.64);
-        base=m==0?mix(float3(.45,.405,.296),float3(.81,.754,.59),patch):
-                   mix(float3(.27,.267,.201),float3(.67,.608,.458),patch);
+        float3 sand=mix(float3(.45,.405,.296),float3(.81,.754,.59),patch);
+        float footprint=max(length(dfdx(p)),length(dfdy(p)));
+        base=sand;
+        if(m==0) {
+            // Dark and pale mineral flecks become a uniform tint when the
+            // long axis of a projected pixel spans several grains.
+            float detail=1.-smoothstep(.001,.0048,footprint);
+            if(detail>0.) {
+                float2 q=p.xz*246.;
+                float2 r=float2(.8*q.x+.6*q.y,.8*q.y-.6*q.x);
+                float grain=.56*noise3(float3(r,11.2))+.44*noise3(float3(q*1.68,4.1));
+                float dark=1.-smoothstep(.17,.305,grain);
+                float pale=smoothstep(.69,.83,grain);
+                base+=detail*(pale*float3(.165,.16,.143)-dark*float3(.185,.173,.14));
+            }
+        } else {
+            // Mineral grains and the dust line stay fixed as the caustics pass.
+            float3 q=p+uv.y*float3(3.4,8.3,7.1);
+            float fleck=(noise3(q*94.)-.5)*(1.-smoothstep(.003,.012,footprint));
+            float vein=noise3(q*float3(36.,68.,23.))-.5;
+            float3 mineral=in.tint*(.92+.18*patch+.45*vein+.37*fleck);
+            mineral+=float3(.14,.13,.12)*smoothstep(.31,.5,vein+.19*fleck);
+            float dust=1.-smoothstep(.0,.014,uv.x+.007*fleck+.005*vein);
+            base=mix(mineral,sand,.36*dust)*(1.-.25*dust);
+            gloss=.027*(1.-dust);
+        }
         base*=filteredSandGrain(p);
-        base*=in.tint;
         float banks=min(length(p.xz-float2(-3.4,.1)),length(p.xz-float2(3.8,.16)));
         ambientOcclusion=mix(.59,1.,smoothstep(.63,2.8,banks));
     } else if(m==1) {
