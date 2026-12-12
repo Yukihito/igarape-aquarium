@@ -83,6 +83,16 @@
 
 エンゼルフィッシュが水草の密生する環境を利用することや、新しい環境での活動に個体の経験による違いが見られることを参考にしています。3匹の好みや滞在時間はこの水槽のために設定しました。[生息環境の記載](https://www.fishbase.se/summary/4717)・[新しい環境での行動の研究](https://pubmed.ncbi.nlm.nih.gov/12689421/)
 
+**魚の横顔と呼吸**　`1`、`2`、`3` で魚種を切り替え、スクロールで寄ってみてください。上顎が少し前に出ると下顎が下がり、少し遅れて頬の後ろの鰓蓋が浮きます。斜め前からは唇の厚み、横からは眼の下から鰓蓋の縁にかけての銀色の反射が見えます。
+
+頭長は吻端から鰓蓋後縁まで、吻長は吻端から眼の前縁までとして、側面の形を合わせました。下表はモデルの設計値です。カージナルは標本の計測表を、他の2種は写真から読み取った比率を目安にしています。個体差や写真の角度による誤差があります。
+
+| 魚種 | 眼の横径 / 頭長 | 吻長 / 頭長 | 形の参考 |
+| --- | ---: | ---: | --- |
+| カージナルテトラ | 約42% | 約19% | [Weitzman & Fink (1983) の計測表](https://www.biodiversitylibrary.org/part/28701)と[短い吻と眼の写真](https://aquariumbg.com/images/fish/Paracheirodon_axelrodi_pic.jpg) |
+| ラミーノーズテトラ | 約35% | 約30% | [Petitella bleheri の下顎と頬](https://commons.wikimedia.org/wiki/File:Petitella_bleheri.jpg) |
+| シルバーエンゼル | 約32% | 約33% | [額の輪郭](https://www.fishbase.org/physiology/Pterophyllum_scalare)、[横顔](https://commons.wikimedia.org/wiki/File:Angelfish023.jpg)、[口元の接写](https://aquainfo.nl/wp-content/uploads/2008/10/Pterophyllum-scalare-Maanvis-Zilver009.jpg) |
+
 **カージナルテトラの青い帯**　`1` で横顔を追い、スペースで一時停止して視点を左右に回すと、体側から虹彩の上部へ続く帯の中で、銀色に輝く場所が移ります。[光による青緑の色の変化](https://animaldiversity.org/accounts/Paracheirodon_axelrodi/)を参考に、体の場所ごとに光を強く返す角度を少しずつ変えて近似しています。
 
 **ラミーノーズテトラの尾**　`2` で追い、少し引いて横から見ると、尾の付け根（尾柄）から尾びれの中央まで黒い筋が続きます。[体側と尾柄の写真](https://commons.wikimedia.org/wiki/File:Petitella_bleheri.jpg)と[光を受けた尾びれの写真](https://commons.wikimedia.org/wiki/File:Petitella_bleheri_%28Hemigrammus_bleheri%29.jpg)を参考に、上下の黒斑の周りは白い筋の間から背景が透けるようにしました。向きを変えると、頬に残る赤の下から腹側にかけて銀色の反射が見えます。
@@ -143,6 +153,7 @@ target/release/igarape --replay scenes/tetra.scene --time 6.35 \
 
 | シーン | 観察する場面 | 撮影時刻（秒） |
 | --- | --- | --- |
+| [faces.scene](scenes/faces.scene) | 3種の横顔と呼吸、正面から見たエンゼルの口元 | 0、0.375、1.25、1.5、2、2.375、2.5、3、3.5、4 |
 | [feeding.scene](scenes/feeding.scene) | 初期全景で水面から最初の一口まで | 0、2、3.6、3.625 |
 | [tetra.scene](scenes/tetra.scene) | カージナル1匹目が餌を取る瞬間 | 6.25、6.35、6.375 |
 | [sand.scene](scenes/sand.scene) | カージナル3匹目が砂の上の餌を拾う瞬間 | 14.75、14.85、14.875 |

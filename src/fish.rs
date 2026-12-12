@@ -136,9 +136,9 @@ impl Fish {
         // Animation rates in cycles per second. The two valves follow one
         // oscillator, independent of the tail beat and camera selection.
         let (rate, jaw, gill) = match self.kind {
-            Species::Cardinal => (1.23, 0.016, 0.010),
-            Species::Rummy => (1.38, 0.015, 0.009),
-            Species::Angel => (0.90, 0.023, 0.016),
+            Species::Cardinal => (1.23, 0.009, 0.008),
+            Species::Rummy => (1.38, 0.008, 0.007),
+            Species::Angel => (0.90, 0.016, 0.014),
         };
         let rate = rate * (1. + 0.075 * (self.phase * 2.31).sin());
         let phase = TAU * t * rate + self.phase + 0.13 * (t * 0.74 + self.phase).sin();

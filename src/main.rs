@@ -194,12 +194,11 @@ impl State {
                 );
                 let cheek = V(x, y, z) + forward * (0.22 * scale) + V::UP * (0.025 * scale);
                 let angel = kind == Species::Angel;
-                let nose = if angel { 0.47 } else { 0.37 };
-                let eye_height = if angel { 0.11 } else { 0.047 };
+                let (eye, mouth) = kind.face_targets(pose);
                 Some(Subject {
                     look: cheek,
-                    mouth: V(x, y, z) + forward * (nose * scale),
-                    eye: V(x, y, z) + (forward * (nose - 0.085) + V::UP * eye_height) * scale,
+                    mouth,
+                    eye,
                     heading: -heading,
                     speed_limit: Some(if angel { 0.70 } else { 1.08 }),
                     distance: self.distance * scale,
