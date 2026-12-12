@@ -201,8 +201,12 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
         if(v.material>=13.) {
             float weight=v.motion;
             if(v.material==15.) {
-                p.z+=weight*.105*sin(.33*animal.attitude.z+v.uv.x);
-                p.y+=weight*.041*cos(.27*animal.attitude.z+v.uv.x);
+                int slot=int(v.jawGill.x), j=int(v.jawGill.y);
+                device const auto& chain=rigs[slot/AquaFeelers].feelers[slot%AquaFeelers];
+                float3 axis=normalize(chain[min(j+1,int(AquaFeelerNodes)-1)].xyz-chain[max(j-1,0)].xyz);
+                float3 side=normalize(cross(axis,float3(0.,1.,0.)));
+                n=cross(axis,side)*n.x-side*n.y;
+                p=chain[j].xyz+n*weight;
             } else if(v.material==25.) {
                 int index=int(v.tint.x);
                 float side=v.tint.y;

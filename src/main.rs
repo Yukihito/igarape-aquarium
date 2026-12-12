@@ -725,7 +725,10 @@ mod tests {
         assert_eq!(size_of::<abi::Vertex>(), 64);
         assert_eq!(size_of::<Pose>(), 64);
         assert_eq!(size_of::<Frame>(), 128);
-        assert_eq!(size_of::<abi::ShrimpRig>(), 416);
+        assert_eq!(
+            size_of::<abi::ShrimpRig>(),
+            416 + 16 * abi::FEELERS * abi::FEELER_NODES
+        );
         let mut mesh = Mesh::default();
         let mut aquarium = Aquarium::with_habitat(&mut mesh);
         let fish_count = aquarium.poses(0.).len();
@@ -765,6 +768,16 @@ mod tests {
                 .iter()
                 .all(|v| v.p.len().is_finite() && v.n.len().is_finite())
         );
+        let mut feeler = *mesh.vertices.iter().find(|v| v.material == 15.).unwrap();
+        let slot = feeler.jaw_gill[0];
+        for indices in [
+            [slot + abi::FEELERS as f32, 0.],
+            [slot, abi::FEELER_NODES as f32],
+            [slot, 1.5],
+        ] {
+            feeler.jaw_gill = indices;
+            assert!(!shrimp::valid_indices(&feeler, fish_count));
+        }
         let leg = mesh
             .vertices
             .iter()

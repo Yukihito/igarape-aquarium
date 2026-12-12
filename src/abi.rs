@@ -41,6 +41,8 @@ pub struct Frame {
     pub focus: [f32; 4],
 }
 
+pub const FEELERS: usize = 4;
+pub const FEELER_NODES: usize = 21;
 pub const LEGS: usize = 6;
 pub const JOINTS: usize = 4;
 
@@ -51,6 +53,7 @@ pub struct ShrimpRig {
     pub walking: [[[f32; 4]; JOINTS]; LEGS],
     // Food position in shell coordinates, meal blend, grip, radius and left/right brush heights.
     pub feeding: [[f32; 4]; 2],
+    pub feelers: [[[f32; 4]; FEELER_NODES]; FEELERS],
 }
 
 #[repr(C)]

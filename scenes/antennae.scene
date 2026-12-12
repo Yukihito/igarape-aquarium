@@ -1,0 +1,24 @@
+# #22 1匹目を正面から観察し、上から旋回、遊泳、流木で餌を探る様子を追う
+0 shrimp 1
+0 camera -410 52 -26
+1.5 mark
+3.5 mark
+4.5 mark
+5 shrimp 1
+5 camera 134 414 -4
+5.25 mark
+6 mark
+7.25 mark
+9 shrimp 1
+9 camera 67 60 -6
+11 mark
+13.5 mark
+29 shrimp 1
+29 camera -267 130 -13
+31 mark
+31.375 G
+32.5 mark
+34.25 mark
+35 shrimp 1
+35 camera -184 46 -40
+35.375 mark

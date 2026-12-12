@@ -1,4 +1,5 @@
 //! Amano shrimp graze in separate patches of the open sand channel.
+mod antennae;
 mod gait;
 mod mouth;
 
@@ -390,16 +391,21 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
     }
 }
 
-// UV and tint store discrete indices on these materials. Validate once when
+// Vertex attributes store discrete indices on these materials. Validate once when
 // the static mesh is built, before any pass can dereference the rig buffer.
 pub fn valid_indices(v: &crate::mesh::Vertex, first: usize) -> bool {
     let index = |x: f32, len: usize| (0.0..len as f32).contains(&x) && x.fract() == 0.;
     let owner = v.animal - first as f32;
-    let belongs = |per: usize| index(owner, COUNT) && index(v.uv[0] - owner * per as f32, per);
+    let belongs =
+        |slot: f32, per: usize| index(owner, COUNT) && index(slot - owner * per as f32, per);
     match v.material as u8 {
-        WALKING_LEG => belongs(gait::LEGS) && index(v.uv[1], gait::JOINTS),
-        FEEDING_LEG => belongs(4) && index(v.uv[1], 5),
-        FOOD_FLAKE => belongs(4) && v.uv[1] == 5.,
+        FEELER => {
+            belongs(v.jaw_gill[0], crate::abi::FEELERS)
+                && index(v.jaw_gill[1], crate::abi::FEELER_NODES)
+        }
+        WALKING_LEG => belongs(v.uv[0], gait::LEGS) && index(v.uv[1], gait::JOINTS),
+        FEEDING_LEG => belongs(v.uv[0], 4) && index(v.uv[1], 5),
+        FOOD_FLAKE => belongs(v.uv[0], 4) && v.uv[1] == 5.,
         MOUTH_CUTICLE => index(owner, COUNT) && v.tint.0 == owner && index(v.tint.2, 5),
         SHELL => index(owner, COUNT) && v.tint.1 == owner,
         _ => true,
@@ -418,29 +424,10 @@ pub fn build_appendages(mesh: &mut Mesh, first: usize) {
             tint,
         };
         for side in [-1., 1.] {
-            let point = |x, y, z| V(x, y, z * side);
             mouth::appendages(mesh, (first + index) as i16, index, side);
-            for short in [false, true] {
-                let (reach, rise) = if short { (0.43, 0.12) } else { (0.89, 0.25) };
-                let nodes: Vec<_> = (0..=14)
-                    .map(|i| {
-                        let t = i as f32 / 14.;
-                        (
-                            point(
-                                0.334 + reach * t,
-                                0.249 + rise * (PI * 0.85 * t).sin() - 0.044 * t,
-                                0.030 + t * if short { 0.14 } else { 0.30 },
-                            ),
-                            0.0046 * (1. - 0.74 * t),
-                        )
-                    })
-                    .collect();
-                filament(
-                    mesh,
-                    skin(FEELER, V(0.80, 0.76, 0.59)),
-                    &nodes,
-                    side * 0.75 + rise,
-                );
+            let first_slot = if side < 0. { 0 } else { 2 };
+            for slot in first_slot..first_slot + 2 {
+                antennae::build(mesh, skin(FEELER, V(0.80, 0.76, 0.59)), index, slot);
             }
             // Three pairs of walking legs and two smaller, brush-tipped feeding pairs.
             for j in 0..3 {

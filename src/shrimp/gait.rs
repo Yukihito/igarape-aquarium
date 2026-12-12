@@ -2,6 +2,7 @@
 //! the same contact after interpolating the body, even between simulation ticks.
 use super::{
     COUNT, SHRIMP, ShrimpProfile,
+    antennae::{Bend, Search},
     refuge::{RefugeMap, radius},
     retreat::{Passage, Reservation, Supper},
 };
@@ -34,7 +35,7 @@ enum Target {
     Carry(V),
 }
 
-fn world_point(p: V, pose: &Pose) -> V {
+pub(super) fn world_point(p: V, pose: &Pose) -> V {
     let [x, y, z, scale] = pose.center;
     V(x, y, z) + world_vector(p, pose) * scale
 }
@@ -93,7 +94,7 @@ fn stance(floor: &Floor, p: V, forward: V, scale: f32) -> Stance {
     }
 }
 
-fn world_vector(p: V, pose: &Pose) -> V {
+pub(super) fn world_vector(p: V, pose: &Pose) -> V {
     let (r, k) = pose.breathing[0].sin_cos();
     let (s, c) = pose.attitude[1].sin_cos();
     let (y, h) = pose.attitude[0].sin_cos();
@@ -147,6 +148,7 @@ struct Sample {
     pose: Pose,
     toes: [V; LEGS],
     feeding: FeedingPose,
+    feelers: [Bend; crate::abi::FEELERS],
 }
 
 // A short transfer between feeding sites. Store its destination at takeoff
@@ -184,6 +186,7 @@ struct Walker {
     from: [V; LEGS],
     land: [V; LEGS],
     clearance: [f32; LEGS],
+    search: Search,
     samples: [Sample; SUBSTEPS + 1],
 }
 
@@ -194,7 +197,9 @@ impl Walker {
         let yaw = (-0.28 * angle.sin()).atan2(0.54 * angle.cos());
         let support = stance(floor, position, V(yaw.cos(), 0., yaw.sin()), patch.scale);
         let toes = std::array::from_fn(|i| ground_foot(floor, i, position, yaw, patch.scale));
+        let search = Search::new(patch.pattern);
         let sample = Sample {
+            feelers: search.initial(),
             feeding: FeedingPose::default(),
             track: position,
             rise: support.rise,
@@ -230,6 +235,7 @@ impl Walker {
             from: toes,
             land: toes,
             clearance: [0.; LEGS],
+            search,
             samples: [sample; SUBSTEPS + 1],
         }
     }
@@ -398,6 +404,7 @@ impl Walker {
         self.position = p;
         self.yaw = yaw;
         self.samples[sub] = Sample {
+            feelers: self.samples[sub - 1].feelers,
             feeding: FeedingPose::default(),
             track: V(p.0, lift, p.2),
             rise,
@@ -627,6 +634,7 @@ impl Walker {
         let response = 1. - (-6. * dt).exp();
         let ease = |a: f32, b: f32| a + (b - a) * response;
         self.samples[sub] = Sample {
+            feelers: self.samples[sub - 1].feelers,
             feeding: FeedingPose::default(),
             track: self.position,
             rise,
@@ -749,6 +757,17 @@ impl Foragers {
                     &passage,
                 );
                 w.handle_food(&self.map.floor, sub, h, meal, food);
+                let before = w.samples[sub - 1];
+                let now = &mut w.samples[sub];
+                let turn = shortest(now.pose.attitude[0] - before.pose.attitude[0]) / h;
+                now.feelers = w.search.advance(
+                    before.feelers,
+                    h,
+                    (turn / 2.).clamp(-1., 1.),
+                    (w.speed / (0.32 * patch.scale)).min(1.),
+                    now.pose.attitude[3],
+                    now.feeding.weight * (1. - now.feeding.grip),
+                );
             }
             // Publish the reservation before the next animal chooses on this tick.
             reservations[i] = w.reservation(patch.scale);
@@ -780,6 +799,9 @@ impl Foragers {
                     (b.pose.attitude[k] - a.pose.attitude[k]) * u
                 };
                 pose.breathing[k] += (b.pose.breathing[k] - a.pose.breathing[k]) * u;
+            }
+            for (slot, curve) in rig[index].feelers.iter_mut().enumerate() {
+                *curve = a.feelers[slot].sample(b.feelers[slot], u, slot, pose, self.floor());
             }
             let (a_feed, b_feed) = (a.feeding, b.feeding);
             let point = if a_feed.weight <= 0. {

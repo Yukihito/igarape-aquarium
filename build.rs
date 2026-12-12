@@ -40,7 +40,13 @@ fn write_layout_checks(out: &std::path::Path) {
         eye_time => eyeTime, right_aspect => rightAspect, up_tan => upTan, forward => forward,
         light => light, light_right => lightRight, light_up => lightUp, focus => focus);
     check!(Pose, center => center, attitude => attitude, breathing => breathing, pelvic => pelvic);
-    check!(ShrimpRig, walking => walking, feeding => feeding);
+    check!(ShrimpRig, walking => walking, feeding => feeding, feelers => feelers);
+    compare!(abi::FEELERS, "AquaFeelers");
+    compare!(abi::FEELER_NODES, "AquaFeelerNodes");
+    compare!(
+        size_of::<[[f32; 4]; abi::FEELER_NODES]>(),
+        "__builtin_offsetof(AquaShrimpRig, feelers[1]) - __builtin_offsetof(AquaShrimpRig, feelers)"
+    );
     compare!(abi::LEGS, "AquaLegs");
     compare!(abi::JOINTS, "AquaJoints");
     compare!(

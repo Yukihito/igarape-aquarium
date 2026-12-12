@@ -13,6 +13,11 @@ fn native_compiler_rejects_layout_drift() {
         ("breathing, pelvic", "pelvic, breathing", "AquaPose"),
         ("position, normal", "normal, position", "AquaVertex"),
         ("frames[35]", "frames[34]", "AquaBenchmark"),
+        (
+            "feelers[AquaFeelers][AquaFeelerNodes]",
+            "feelers[AquaFeelerNodes][AquaFeelers]",
+            "AquaShrimpRig",
+        ),
         ("feeding[2]", "feeding[3]", "AquaShrimpRig"),
         (
             "AquaFrame frame;",
