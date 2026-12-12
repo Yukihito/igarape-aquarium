@@ -7,7 +7,7 @@ use std::ffi::{c_char, c_void};
 pub struct Pose {
     pub center: [f32; 4],
     pub attitude: [f32; 4],
-    // Fish: jaw excursion, gill lift, yaw rate and pectoral braking.
+    // Fish: jaw excursion, gill lift, yaw rate and pectoral spread.
     // Shrimp use the same four lanes for body and tail motion.
     pub breathing: [f32; 4],
 }

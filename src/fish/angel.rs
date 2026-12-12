@@ -1,7 +1,7 @@
 //! Angelfish alternate open-water glides with visits to particular branches and plants.
 use super::{
     Fish, Pose,
-    behaviour::{Body, closing_excess},
+    behaviour::{Body, Stroke, closing_excess},
 };
 use crate::aquarium::DT;
 use crate::food::{Eater, Food};
@@ -27,6 +27,8 @@ struct Angel {
     chase_cooldown: f32,
     intruder: V,
     body: Body,
+    stroke: Stroke,
+    previous_stroke: Stroke,
     traits: AngelProfile,
     activity: Activity,
     goal: V,
@@ -37,7 +39,13 @@ struct Angel {
 
 impl Angel {
     fn new(profile: AngelProfile) -> Self {
+        let stroke = Stroke {
+            amplitude: 0.10 + 1.32 * 0.20,
+            ..Stroke::default()
+        };
         let mut angel = Self {
+            stroke,
+            previous_stroke: stroke,
             meal: None,
             chew: 0.,
             chase: 0.,
@@ -198,7 +206,14 @@ impl Angel {
         let pace = pace * (0.93 + 0.07 * b.beat.cos());
         let speed =
             pace.min(delta.len() * 0.75) * (0.20 + 0.80 * turn.cos().max(0.)) * (1. - scull);
-        b.speed += (speed - b.speed).clamp(-0.58 * DT, 0.32 * DT);
+        let change = (speed - b.speed).clamp(-0.58 * DT, 0.32 * DT);
+        b.speed += change;
+        // Filter the visual response on the same clock as the manoeuvre.
+        self.previous_stroke = self.stroke;
+        self.stroke.yaw_rate += (yaw_rate - self.stroke.yaw_rate) * 0.65;
+        let brake = (-change / (0.58 * DT)).clamp(0., 1.);
+        self.stroke.brake += (brake - self.stroke.brake) * 0.60;
+        self.stroke.amplitude = 0.10 + 1.32 * b.speed;
         let mut velocity = b.forward() * b.speed;
         if scull > 0. {
             // Height correction continues even with no forward speed.
@@ -316,9 +331,14 @@ impl Angels {
 
     pub(super) fn sample(&self, time: f64, blend: f32, fish: &[Fish], out: &mut [Pose]) {
         for (i, (f, pose)) in fish.iter().zip(out).enumerate() {
-            *pose = self.previous[i].pose(self.fish[i].body, blend, f, time, |speed| {
-                0.10 + 1.32 * speed
-            });
+            let a = &self.fish[i];
+            *pose = self.previous[i].pose(
+                a.body,
+                blend,
+                f,
+                time,
+                a.previous_stroke.lerp(a.stroke, blend),
+            );
         }
     }
 }

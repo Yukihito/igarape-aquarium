@@ -71,6 +71,10 @@ impl Aquarium {
         &self.food
     }
 
+    pub fn build_pectorals(&self, mesh: &mut Mesh) {
+        self.fish.build_pectorals(mesh);
+    }
+
     pub fn feed(&mut self) -> usize {
         self.food.scatter()
     }

@@ -108,6 +108,33 @@ void feedingClaw(Vertex v, Pose animal, device const AquaShrimpRig* rigs, thread
     if(j==4) p+=v.jawGill.y*float3(-.005*v.jawGill.x+.005*spread,-.009,side*.004*spread);
 
 }
+// Rotate each ray about its own attachment. The outer fin sweeps wider
+// in a turn. The inner fin feathers back earlier in the stroke.
+void pectoral(Vertex v,Pose fish,float time,thread float3& p,thread float3& n) {
+    float side=n.z, u=v.uv.x, reach=v.uv.y, span=v.motion;
+    bool angel=v.tint.x==7.;
+    float steer=clamp(-side*fish.breathing.z*(angel?1.05:.62),-1.,1.);
+    float drive=fish.breathing.w;
+    float idle=4.*drive*(1.-drive);
+    float phase=v.tint.z;
+    float rate=(angel?10.6:(v.tint.x==6.?17.4:15.7))*(1.+.065*sin(phase*2.));
+    float stroke=time*rate+phase+.22*sin(time*1.6+phase)+.20*side-.52*steer;
+    // The base leads the tip and the leading rays lead the soft lower web.
+    float wave=stroke-1.28*reach-.85*u;
+    float sweep=.29+.84*drive+.46*max(steer,0.)+.22*min(steer,0.);
+    float power=(.075+.22*idle+.13*abs(steer))*(1.+.35*steer);
+    float angle=sweep+power*sin(wave)+.09*sin(3.14159*u);
+    float free=smoothstep(.14,.29,angle)*(1.-smoothstep(1.42,1.56,angle));
+    angle=clamp(angle,.14,1.56);
+    float pitch=.15-u*(.42+.21*drive)+(.07+.09*idle)*cos(wave)-.11+.12*drive;
+    float c=cos(angle), s=sin(angle), flat=cos(pitch);
+    p+=span*float3(1.-c*flat,sin(pitch),side*s*flat);
+    // Tilt the reflection with the delayed sweep and cupping of the fan.
+    float slope=angle-1.28*reach*power*cos(wave)*free;
+    float twist=(.28*cos(3.14159*u)-.85*power*cos(wave))*free;
+    n=normalize(float3(sin(slope),twist*reach,side*cos(slope)));
+}
+
 void deform(Vertex v,constant Frame& f,device const Pose* poses,device const AquaShrimpRig* rigs,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
@@ -185,8 +212,11 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
                 float cornea=1.-smoothstep(.62,1.04,length(eye));
                 n=normalize(n+float3(.55*eye.x,.64*eye.y,0.)*cornea);
             }
-            float a=animal.attitude.z, tail=saturate((.28-p.x)/1.05);
-            float wave=a+4.1*p.x;
+            bool paired=v.material==8. && v.tint.y==2.;
+            // Follow the body's bend only at the hinge of a pectoral.
+            float station=p.x+(paired?v.motion:0.);
+            float a=animal.attitude.z, tail=saturate((.28-station)/1.05);
+            float wave=a+4.1*station;
             float k=.155*animal.attitude.w;
             // The head leads into the turn. The tail follows the curved
             // path even as the travelling wave subsides between kicks.
@@ -194,13 +224,8 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
             float offset=k*sin(wave)+bend;
             p.z+=tail*tail*offset;
             float dz=4.1*k*tail*tail*cos(wave)-1.905*tail*offset;
+            if(paired) pectoral(v,animal,f.eyeTime.w,p,n);
             n.x-=dz*n.z;
-            if(v.material==8. && v.tint.y>1.5) {
-                // Spread the pectorals to brake, folding them back on release.
-                float brake=animal.breathing.w;
-                p.z+=sign(p.z)*v.uv.y*mix(.065*sin(a*1.47),.11,brake);
-                p.x+=v.uv.y*.08*brake;
-            }
         }
         p=turn(p*animal.center.w,animal.attitude)+animal.center.xyz;
         n=turn(n,animal.attitude);
@@ -630,6 +655,28 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float ribs=pow(.5+.5*cos(uv.x*35.),6.);
         base=mix(in.tint+float3(.085*ribs),float3(.24,.255,.19),tip*.84);
         shellAlpha=.52+.14*ribs+.20*tip;
+    } else if(thinPass && fin) {
+        float u=uv.x, reach=uv.y;
+        float ray=(in.tint.x==7.?13.:10.)*(u+.024*sin(3.14159*u));
+        ray+=.058*sin(ray*2.27+in.tint.z)*reach;
+        // Soft rays branch distally. Preserve the total width as the
+        // two daughters separate, then fade to their subpixel average.
+        float footprint=fwidth(ray), d=abs(fract(ray+.5)-.5);
+        float fork=.20*smoothstep(.46+.10*sin(1.8*ray),.93,reach)*smoothstep(.5,1.,ray);
+        float width=(.155-.073*reach)/(1.+5.*fork);
+        float feather=max(.48*footprint,.035);
+        float band=1.-smoothstep(width-feather,width+feather,abs(d-fork));
+        band*=min(1.,1.7*width/feather);
+        band=mix(band,.30-.145*reach,smoothstep(.27,.85,footprint));
+        float leading=1.-smoothstep(.006,.052,u);
+        float rim=smoothstep(.966,1.,reach);
+        float root=1.-smoothstep(.0,.3,reach);
+        float ribs=max(leading,band*(1.-.48*smoothstep(.69,1.,reach)));
+        float glancing=pow(1.-saturate(dot(n,view)),3.);
+        base=mix(float3(.46,.55,.49),float3(.86,.815,.64),.78*ribs+.18*root);
+        gloss=.19+.50*ribs+.32*rim;
+        shine=35.;
+        shellAlpha=.14+.12*glancing+.33*ribs+.11*rim+.25*root;
     } else if(fin) {
         float rays=pow(.5+.5*cos(uv.x*100.),6.);
         float species=in.tint.x;
@@ -686,7 +733,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
-    float alpha=fin?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
+    float alpha=fin&&!thinPass?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
     float3 color=throughWater(rgb,p,f);
     if(m==0 && any(uv!=0.)) {
         // Match the background along this exact ray before the last row

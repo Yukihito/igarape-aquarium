@@ -535,6 +535,7 @@ fn run() -> std::io::Result<ExitCode> {
     let shell_start = mesh.indices.len();
     shrimp::build_shells(&mut mesh, poses.len());
     let translucent_start = mesh.indices.len();
+    aquarium.build_pectorals(&mut mesh);
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
@@ -733,9 +734,10 @@ mod tests {
         let shell_start = mesh.indices.len();
         shrimp::build_shells(&mut mesh, fish_count);
         let translucent_start = mesh.indices.len();
+        aquarium.build_pectorals(&mut mesh);
         shrimp::build_appendages(&mut mesh, fish_count);
         shrimp::build_pleopods(&mut mesh, fish_count);
-        // Held morsels occlude the claws. Only translucent limb and mouthpart materials
+        // Held morsels occlude the claws. Only pectoral fins and translucent shrimp parts
         // belong to the read-only depth pass.
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let material = mesh.vertices[vertex as usize].material;
@@ -746,7 +748,9 @@ mod tests {
                 (shell_start..translucent_start).contains(&index)
             );
             assert_eq!(
-                (15.0..=18.0).contains(&material) || material == shrimp::MOUTH_CUTICLE as f32,
+                (15.0..=18.0).contains(&material)
+                    || material == shrimp::MOUTH_CUTICLE as f32
+                    || (material == 8. && mesh.vertices[vertex as usize].tint.1 == 2.),
                 index >= translucent_start
             );
         }

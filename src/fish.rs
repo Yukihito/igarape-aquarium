@@ -3,6 +3,7 @@ pub(crate) use behaviour::Tetras;
 mod angel;
 mod behaviour;
 mod face;
+mod pectoral;
 
 use crate::{
     math::{Rng, V},
@@ -59,11 +60,7 @@ fn fin(mesh: &mut Mesh, skin: Skin, root: [V; 2], edge: &[V]) {
 impl Fish {
     fn model(self, mesh: &mut Mesh, id: usize) {
         let angel = self.kind == Species::Angel;
-        let mat = match self.kind {
-            Species::Cardinal => 5,
-            Species::Rummy => 6,
-            Species::Angel => 7,
-        };
+        let mat = self.kind.material();
         let skin = Skin {
             mat,
             animal: id as i16,
@@ -153,23 +150,6 @@ impl Fish {
                 ],
             );
         }
-        for side in [-1., 1.] {
-            let (h, w, m) = flank(0.65, self.kind);
-            let root = V(0.14, m - h * 0.21, side * w * 0.98);
-            fin(
-                mesh,
-                Skin {
-                    tint: V(mat as f32, 2., 0.),
-                    ..fs
-                },
-                [root, root + V(-0.03, -0.039, 0.)],
-                &[
-                    root + V(-0.12, 0.005, side * 0.08),
-                    root + V(-0.23, -0.06, side * 0.13),
-                    root + V(-0.17, -0.11, side * 0.10),
-                ],
-            );
-        }
     }
     fn breathing(self, t: f32) -> [f32; 4] {
         // Animation rates in cycles per second. The two valves follow one
@@ -192,6 +172,14 @@ impl Fish {
 }
 impl Species {
     pub const ALL: [Self; 3] = [Self::Cardinal, Self::Rummy, Self::Angel];
+
+    fn material(self) -> u8 {
+        match self {
+            Self::Cardinal => 5,
+            Self::Rummy => 6,
+            Self::Angel => 7,
+        }
+    }
 
     pub fn from_key(key: u32) -> Option<Self> {
         Self::ALL.get(key.checked_sub(1)? as usize).copied()
@@ -244,6 +232,12 @@ impl Shoal {
             f.model(mesh, id);
         }
         Self { fish, groups }
+    }
+
+    pub(crate) fn build_pectorals(&self, mesh: &mut Mesh) {
+        for (id, fish) in self.fish.iter().enumerate() {
+            pectoral::build(mesh, id, *fish);
+        }
     }
 
     pub fn swimmers(&self) -> (Angels, Tetras) {

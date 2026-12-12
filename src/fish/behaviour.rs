@@ -41,25 +41,21 @@ impl Body {
         };
         g.in_front_of(lips, forward) && g.in_reach(self.p + forward * (scale * offset), reach)
     }
-    pub(super) fn pose(
-        self,
-        to: Body,
-        blend: f32,
-        fish: &Fish,
-        time: f64,
-        tail: impl FnOnce(f32) -> f32,
-    ) -> Pose {
+    pub(super) fn pose(self, to: Body, blend: f32, fish: &Fish, time: f64, stroke: Stroke) -> Pose {
         let p = self.p.lerp(to.p, blend);
         let speed = self.speed + (to.speed - self.speed) * blend;
+        let mut breathing = fish.breathing(time as f32);
+        breathing[2] = stroke.yaw_rate;
+        breathing[3] = super::pectoral::spread(fish.kind, speed, stroke.brake);
         Pose {
             center: [p.0, p.1, p.2, fish.scale],
             attitude: [
                 self.yaw + shortest(to.yaw - self.yaw) * blend,
                 self.pitch + (to.pitch - self.pitch) * blend,
                 self.beat + (to.beat - self.beat) * blend,
-                tail(speed),
+                stroke.amplitude,
             ],
-            breathing: fish.breathing(time as f32),
+            breathing,
         }
     }
 }
@@ -85,10 +81,20 @@ fn tank_bounds(p: V, diving: bool) -> V {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Stroke {
-    yaw_rate: f32,
-    amplitude: f32,
-    brake: f32,
+pub(super) struct Stroke {
+    pub(super) yaw_rate: f32,
+    pub(super) amplitude: f32,
+    pub(super) brake: f32,
+}
+impl Stroke {
+    pub(super) fn lerp(self, to: Self, blend: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * blend;
+        Self {
+            yaw_rate: mix(self.yaw_rate, to.yaw_rate),
+            amplitude: mix(self.amplitude, to.amplitude),
+            brake: mix(self.brake, to.brake),
+        }
+    }
 }
 
 struct Agent {
@@ -707,14 +713,8 @@ impl Tetras {
     pub(super) fn sample(&self, time: f64, blend: f32, shoal: &super::Shoal, out: &mut [Pose]) {
         for g in &self.groups {
             for (i, (from, a)) in shoal.group(g.kind).zip(g.previous.iter().zip(&g.agents)) {
-                let prev = a.previous_stroke;
-                let now = a.stroke;
-                let mix = |x: f32, y: f32| x + (y - x) * blend;
-                out[i] = from.pose(a.body, blend, &shoal.fish[i], time, |_| {
-                    mix(prev.amplitude, now.amplitude)
-                });
-                out[i].breathing[2] = mix(prev.yaw_rate, now.yaw_rate);
-                out[i].breathing[3] = mix(prev.brake, now.brake);
+                let stroke = a.previous_stroke.lerp(a.stroke, blend);
+                out[i] = from.pose(a.body, blend, &shoal.fish[i], time, stroke);
             }
         }
     }
