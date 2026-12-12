@@ -1,4 +1,5 @@
 mod abi;
+mod aquarium;
 mod fish;
 mod food;
 mod habitat;
@@ -9,7 +10,8 @@ mod population;
 mod shrimp;
 
 use abi::{Draw, FishSelection, Frame, Scene};
-use fish::{Shoal, Species};
+use aquarium::Aquarium;
+use fish::Species;
 use math::V;
 use mesh::{Mesh, Pose};
 use observation::{Action, Session};
@@ -30,7 +32,7 @@ enum View {
 }
 
 struct State {
-    shoal: Shoal,
+    aquarium: Aquarium,
     poses: Vec<Pose>,
     view: View,
     individuals: [usize; Species::ALL.len()],
@@ -44,9 +46,9 @@ struct State {
     distance: f32,
 }
 impl State {
-    fn new(shoal: Shoal, poses: Vec<Pose>) -> Self {
+    fn new(aquarium: Aquarium, poses: Vec<Pose>) -> Self {
         let mut state = State {
-            shoal,
+            aquarium,
             poses,
             view: View::Tank,
             individuals: [0; Species::ALL.len()],
@@ -90,7 +92,7 @@ impl State {
 
     fn step_fish(&mut self, next: bool) {
         if let View::Fish(kind) = self.view {
-            let count = self.shoal.group(kind).len();
+            let count = self.aquarium.group(kind).len();
             let number = &mut self.individuals[kind as usize];
             *number = (*number + if next { 1 } else { count - 1 }) % count;
             self.follow_heading = None;
@@ -102,7 +104,7 @@ impl State {
             FishSelection {
                 species: kind as u32 + 1,
                 number: self.individuals[kind as usize] as u32 + 1,
-                count: self.shoal.group(kind).len() as u32,
+                count: self.aquarium.group(kind).len() as u32,
             }
         } else {
             FishSelection::default()
@@ -113,9 +115,9 @@ impl State {
         self.time = time;
         let first = self.poses.len() - shrimp::COUNT - food::SLOTS;
         let (fish, floor) = self.poses.split_at_mut(first);
-        self.shoal.update(time, fish);
+        self.aquarium.update(time, fish);
         let (shrimp, grains) = floor.split_at_mut(shrimp::COUNT);
-        (self.legs, self.shrimp_track) = self.shoal.sample_floor(time, shrimp, grains);
+        (self.legs, self.shrimp_track) = self.aquarium.sample_floor(time, shrimp, grains);
     }
 
     // Only the fixed camera clock commits filter history. A draw between ticks
@@ -128,7 +130,7 @@ impl State {
                 (0.54 * self.poses[id].attitude[0].cos(), 3.)
             }
             View::Fish(k) => {
-                let id = self.shoal.group(k).start + self.individuals[k as usize];
+                let id = self.aquarium.group(k).start + self.individuals[k as usize];
                 (self.poses[id].attitude[0], 4.)
             }
         };
@@ -185,7 +187,7 @@ impl State {
                 )
             }
             View::Fish(kind) => {
-                let id = self.shoal.group(kind).start + self.individuals[kind as usize];
+                let id = self.aquarium.group(kind).start + self.individuals[kind as usize];
                 let pose = fish[id];
                 let [x, y, z, scale] = pose.center;
                 let [heading, pitch, ..] = pose.attitude;
@@ -275,7 +277,7 @@ unsafe extern "C" fn aqua_camera(state: *mut Session, dx: f32, dy: f32, zoom: f3
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_food_count(state: *const Session) -> u32 {
-    unsafe { (*state).state.shoal.food.count as u32 }
+    unsafe { (*state).state.aquarium.food().count as u32 }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_feed(state: *mut Session) -> u32 {
@@ -449,9 +451,8 @@ fn run() -> std::io::Result<ExitCode> {
         }
     }
     let mut mesh = Mesh::default();
-    habitat::build(&mut mesh);
-    let mut shoal = Shoal::new(&mut mesh);
-    let mut poses = shoal.poses(0.);
+    let mut aquarium = Aquarium::with_habitat(&mut mesh);
+    let mut poses = aquarium.poses(0.);
     shrimp::build(&mut mesh, poses.len());
     food::build(&mut mesh, poses.len() + shrimp::COUNT);
     let shell_start = mesh.indices.len();
@@ -460,7 +461,7 @@ fn run() -> std::io::Result<ExitCode> {
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-    let state = State::new(shoal, poses);
+    let state = State::new(aquarium, poses);
     let mut session = Session::new(state, ssao);
     if let Some(path) = replay {
         session.load(&path)?;
@@ -536,15 +537,15 @@ mod tests {
     use super::*;
     #[test]
     fn fish_camera_tracks_each_individual_and_wraps_within_its_species() {
-        let mut shoal = Shoal::new(&mut Mesh::default());
-        let mut poses = shoal.poses(0.);
+        let mut aquarium = Aquarium::without_obstacles();
+        let mut poses = aquarium.poses(0.);
         poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-        let mut state = State::new(shoal, poses);
+        let mut state = State::new(aquarium, poses);
         state.reset();
         assert_eq!(state.frame(1.6).focus[1], 0.);
         for kind in Species::ALL {
             state.focus_fish(kind);
-            let group = state.shoal.group(kind);
+            let group = state.aquarium.group(kind);
             state.step_fish(false);
             assert_eq!(state.selection().number, group.len() as u32);
             state.step_fish(true);
@@ -590,10 +591,10 @@ mod tests {
     }
     #[test]
     fn frame_rejects_bad_output_before_writing_or_advancing() {
-        let mut shoal = Shoal::new(&mut Mesh::default());
-        let mut poses = shoal.poses(0.);
+        let mut aquarium = Aquarium::without_obstacles();
+        let mut poses = aquarium.poses(0.);
         poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-        let mut session = Session::new(State::new(shoal, poses), true);
+        let mut session = Session::new(State::new(aquarium, poses), true);
         const BYTES: usize = size_of::<Draw>();
         #[repr(align(16))]
         struct Storage([u8; BYTES + 16]);
@@ -643,9 +644,8 @@ mod tests {
         assert_eq!(size_of::<Frame>(), 128);
         assert_eq!(size_of::<abi::ShrimpRig>(), 416);
         let mut mesh = Mesh::default();
-        habitat::build(&mut mesh);
-        let mut shoal = Shoal::new(&mut mesh);
-        let fish_count = shoal.poses(0.).len();
+        let mut aquarium = Aquarium::with_habitat(&mut mesh);
+        let fish_count = aquarium.poses(0.).len();
         shrimp::build(&mut mesh, fish_count);
         food::build(&mut mesh, fish_count + shrimp::COUNT);
         let shell_start = mesh.indices.len();
@@ -684,7 +684,7 @@ mod tests {
         assert!(validate_mesh(&mesh, &poses).is_err());
         for t in [0., 20., 125., 3200.] {
             assert!(
-                shoal.poses(t).iter().all(|p| p
+                aquarium.poses(t).iter().all(|p| p
                     .center
                     .into_iter()
                     .chain(p.attitude)

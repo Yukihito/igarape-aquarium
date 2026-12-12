@@ -5,8 +5,7 @@ use crate::{
     habitat::bed,
 };
 
-pub(crate) const RATE: f64 = 8.;
-pub(super) const DT: f32 = 1. / RATE as f32;
+use crate::aquarium::DT;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Activity {
@@ -302,7 +301,12 @@ impl Group {
         }
     }
 
-    fn step(&mut self, others: &[Body], angels: &[Passage], food: &mut Food) {
+    fn step(
+        &mut self,
+        others: impl Iterator<Item = V> + Clone,
+        angels: &[Passage],
+        food: &mut Food,
+    ) {
         let mut centre = V::default();
         let mut members = 0;
         for a in &self.agents {
@@ -354,8 +358,8 @@ impl Group {
                     weight += w;
                 }
             }
-            for b in others {
-                let delta = p - b.p;
+            for other in others.clone() {
+                let delta = p - other;
                 let distance = delta.len();
                 if distance < 0.90 {
                     avoid = avoid + delta.unit() * ((0.90 - distance) * 3.2);
@@ -458,16 +462,19 @@ fn share_clearance(a: &mut Agent, b: &mut Agent, start_a: V, start_b: V) {
     b.body.p = tank_bounds(b.body.p - correction, b.diving);
 }
 
-pub(super) struct Tetras {
-    groups: [Group; 2],
+pub(crate) struct Tetras {
+    groups: Vec<Group>,
 }
 impl Tetras {
-    pub fn new(cardinals: &[Fish], rummies: &[Fish], angels: &[Passage]) -> Self {
+    pub(super) fn new<'a>(
+        schools: impl IntoIterator<Item = (Species, &'a [Fish])>,
+        angels: &[Passage],
+    ) -> Self {
         let mut school = Self {
-            groups: [
-                Group::new(Species::Cardinal, cardinals),
-                Group::new(Species::Rummy, rummies),
-            ],
+            groups: schools
+                .into_iter()
+                .map(|(kind, fish)| Group::new(kind, fish))
+                .collect(),
         };
         // Reserve space before the first frame. A separate seed keeps
         // placement independent of each school's behavioural decisions.
@@ -533,15 +540,23 @@ impl Tetras {
             .min_by(|a, b| (*a - grain).len().total_cmp(&(*b - grain).len()))
     }
     pub fn step(&mut self, angels: &[Passage], food: &mut Food) {
-        let [first, second] = &mut self.groups;
-        first.snapshot();
-        second.snapshot();
-        first.step(&second.previous, angels, food);
-        second.step(&first.previous, angels, food);
+        for g in &mut self.groups {
+            g.snapshot();
+        }
+        // All groups see the same start positions, even those that move last.
+        for i in 0..self.groups.len() {
+            let (before, rest) = self.groups.split_at_mut(i);
+            let (group, after) = rest.split_first_mut().unwrap();
+            let others = before
+                .iter()
+                .chain(after.iter())
+                .flat_map(|g| g.previous.iter().map(|b| b.p));
+            group.step(others, angels, food);
+        }
         // Relaxation passes share the available room in a crowd. The
         // start positions stay fixed throughout, including across species.
         for _ in 0..3 {
-            for g in [&mut *first, &mut *second] {
+            for g in &mut self.groups {
                 for i in 1..g.agents.len() {
                     let (earlier, rest) = g.agents.split_at_mut(i);
                     for (j, b) in earlier.iter_mut().enumerate() {
@@ -549,12 +564,19 @@ impl Tetras {
                     }
                 }
             }
-            for (a, pa) in first.agents.iter_mut().zip(&first.previous) {
-                for (b, pb) in second.agents.iter_mut().zip(&second.previous) {
-                    share_clearance(a, b, pa.p, pb.p);
+            // Each unordered pair once, in species order.
+            for i in 1..self.groups.len() {
+                let (before, rest) = self.groups.split_at_mut(i);
+                let second = &mut rest[0];
+                for first in before {
+                    for (a, pa) in first.agents.iter_mut().zip(&first.previous) {
+                        for (b, pb) in second.agents.iter_mut().zip(&second.previous) {
+                            share_clearance(a, b, pa.p, pb.p);
+                        }
+                    }
                 }
             }
-            for g in [&mut *first, &mut *second] {
+            for g in &mut self.groups {
                 for (a, start) in g.agents.iter_mut().zip(&g.previous) {
                     for large in angels {
                         let shift = closing_excess(
@@ -584,12 +606,10 @@ impl Tetras {
             }
         }
     }
-    pub fn sample(&self, time: f64, blend: f32, fish: &[Fish], out: &mut [Pose]) {
-        let mut output = out.iter_mut().zip(fish);
+    pub(super) fn sample(&self, time: f64, blend: f32, shoal: &super::Shoal, out: &mut [Pose]) {
         for g in &self.groups {
-            for (from, a) in g.previous.iter().zip(&g.agents) {
-                let (pose, f) = output.next().unwrap();
-                *pose = from.pose(a.body, blend, f, time, |speed| {
+            for (i, (from, a)) in shoal.group(g.kind).zip(g.previous.iter().zip(&g.agents)) {
+                out[i] = from.pose(a.body, blend, &shoal.fish[i], time, |speed| {
                     (0.14 + speed * 1.08).min(1.2)
                 });
             }
@@ -600,23 +620,45 @@ impl Tetras {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{fish::Shoal, mesh::Mesh};
+    use crate::{aquarium::Aquarium, fish::Shoal, mesh::Mesh};
+
+    #[test]
+    fn a_third_school_shares_clearance_with_each_earlier_school() {
+        let mut rng = Rng::new(17);
+        let fish = [Fish::tetra(Species::Cardinal, &mut rng)];
+        for neighbour in [0, 1] {
+            let mut tetras = Tetras::new([(Species::Cardinal, &fish[..]); 3], &[]);
+            let start = V(0., 2., 1.);
+            tetras.groups[1 - neighbour].agents[0].body.p = V(3., 2., 1.);
+            tetras.groups[neighbour].agents[0].body.p = start;
+            tetras.groups[2].agents[0].body.p = start + V(0.1, 0., 0.);
+            tetras.step(&[], &mut Food::default());
+            let a = &tetras.groups[neighbour];
+            let b = &tetras.groups[2];
+            assert_eq!(a.previous[0].p, start);
+            let gap = b.agents[0].body.p - a.agents[0].body.p;
+            let allowed = (0.64 * 2. * fish[0].scale - 0.1) * (DT * 2.8);
+            assert!(gap.0 >= 0.1 + allowed - 1e-6);
+        }
+    }
 
     #[test]
     fn individuals_leave_hold_position_and_rejoin_in_each_species() {
-        for index in 0..2 {
-            let mut shoal = Shoal::new(&mut Mesh::default());
-            let group = &shoal.tetras.groups[index];
+        let shoal = Shoal::new(&mut Mesh::default());
+        for index in 0..Species::ALL.len() - 1 {
+            let (mut angels, mut tetras) = shoal.swimmers();
+            let mut food = Food::default();
+            let group = &tetras.groups[index];
             let mut explored = vec![false; group.agents.len()];
             let mut rested = explored.clone();
             let mut rejoined = explored.clone();
             let mut mixed_ticks = 0;
             for _ in 0..1440 {
-                let group = &shoal.tetras.groups[index];
+                let group = &tetras.groups[index];
                 let old_modes: Vec<_> = group.agents.iter().map(|a| a.mode).collect();
-                shoal.angels.step(&mut shoal.food, &shoal.tetras);
-                shoal.tetras.step(&shoal.angels.passages(), &mut shoal.food);
-                let group = &shoal.tetras.groups[index];
+                angels.step(&mut food, |g, a| tetras.contender(g, a));
+                tetras.step(&angels.passages(), &mut food);
+                let group = &tetras.groups[index];
                 let mut moving_group = V::default();
                 let mut count = 0;
                 for a in &group.agents {
@@ -660,14 +702,14 @@ mod tests {
 
     #[test]
     fn tetras_pass_large_fish_with_clearance_without_jolting_either_fish() {
-        let mut shoal = Shoal::new(&mut Mesh::default());
-        let split = shoal.group(Species::Angel).start;
-        let mut poses = shoal.poses(0.);
+        let mut aquarium = Aquarium::without_obstacles();
+        let split = aquarium.group(Species::Angel).start;
+        let mut poses = aquarium.poses(0.);
         let centre = |p: &Pose| V(p.center[0], p.center[1], p.center[2]);
         let mut previous: Vec<_> = poses.iter().map(centre).collect();
         let mut passed_nearby = vec![false; poses.len() - split];
         for frame in 1..=300 * 32 {
-            shoal.update(frame as f64 / 32., &mut poses);
+            aquarium.update(frame as f64 / 32., &mut poses);
             for (i, p) in poses.iter().enumerate() {
                 let position = centre(p);
                 let speed = (position - previous[i]).len() * 32.;
@@ -694,13 +736,13 @@ mod tests {
 
     #[test]
     fn playback_matches_after_pausing_skipping_and_rewinding() {
-        let mut shoal = Shoal::new(&mut Mesh::default());
-        let first = shoal.poses(36.6875);
+        let mut aquarium = Aquarium::without_obstacles();
+        let first = aquarium.poses(36.6875);
         for frame in 0..=1174 {
-            shoal.poses(frame as f64 / 32.);
+            aquarium.poses(frame as f64 / 32.);
         }
         for second in [36.6875, 36.6875, 48., 36.6875] {
-            let replay = shoal.poses(second);
+            let replay = aquarium.poses(second);
             if second == 36.6875 {
                 for (a, b) in first.iter().zip(replay) {
                     assert_eq!(a.center, b.center);

@@ -1,4 +1,5 @@
-pub(crate) use behaviour::RATE;
+pub(crate) use angel::Angels;
+pub(crate) use behaviour::Tetras;
 mod angel;
 mod behaviour;
 mod face;
@@ -25,11 +26,6 @@ struct Fish {
     boldness: f32,
 }
 pub struct Shoal {
-    pub food: crate::food::Food,
-    shrimp: crate::shrimp::Foragers,
-    tetras: behaviour::Tetras,
-    angels: angel::Angels,
-    tick: u64,
     fish: Vec<Fish>,
     groups: [std::ops::Range<usize>; Species::ALL.len()],
 }
@@ -224,7 +220,6 @@ impl Shoal {
     }
 
     pub fn new(mesh: &mut Mesh) -> Self {
-        let shrimp = crate::shrimp::Foragers::new(mesh);
         let mut fish = Vec::new();
         let groups = Species::ALL.map(|kind| {
             let first = fish.len();
@@ -248,83 +243,27 @@ impl Shoal {
         for (id, f) in fish.iter().enumerate() {
             f.model(mesh, id);
         }
-        let angels = angel::Angels::new();
-        let tetras = behaviour::Tetras::new(
-            &fish[groups[Species::Cardinal as usize].clone()],
-            &fish[groups[Species::Rummy as usize].clone()],
-            &angels.passages(),
-        );
-        Self {
-            angels,
-            food: Default::default(),
-            shrimp,
-            tick: 0,
-            fish,
-            groups,
-            tetras,
-        }
+        Self { fish, groups }
     }
-    pub fn shrimp_meals(&self) -> [Option<usize>; crate::shrimp::COUNT] {
-        self.shrimp.meals()
+
+    pub fn swimmers(&self) -> (Angels, Tetras) {
+        let angels = Angels::new();
+        let schools = Species::ALL
+            .into_iter()
+            .filter(|&kind| kind != Species::Angel)
+            .map(|kind| (kind, &self.fish[self.group(kind)]));
+        let tetras = Tetras::new(schools, &angels.passages());
+        (angels, tetras)
     }
-    pub fn feed_shrimp(&mut self) -> bool {
-        self.food.drop_wafer(self.shrimp.feeding_spot())
+
+    pub fn len(&self) -> usize {
+        self.fish.len()
     }
-    pub fn sample_floor(
-        &self,
-        time: f64,
-        shrimp: &mut [Pose],
-        grains: &mut [Pose],
-    ) -> (crate::shrimp::LegRig, V) {
-        let blend = (time * behaviour::RATE).fract() as f32;
-        self.food.sample(blend, grains);
-        self.shrimp.sample(blend, shrimp)
-    }
-    pub fn poses(&mut self, t: f64) -> Vec<Pose> {
-        let mut poses = vec![Pose::default(); self.fish.len()];
-        self.update(t, &mut poses);
-        poses
-    }
-    pub fn restart(&mut self) {
-        self.angels = angel::Angels::new();
-        self.tetras = behaviour::Tetras::new(
-            &self.fish[self.group(Species::Cardinal)],
-            &self.fish[self.group(Species::Rummy)],
-            &self.angels.passages(),
-        );
-        self.food = Default::default();
-        self.shrimp.reset();
-        self.tick = 0;
-    }
-    pub fn update(&mut self, t: f64, out: &mut [Pose]) {
-        let angels = self.group(Species::Angel);
-        let clock = t * behaviour::RATE;
-        let target = clock.floor() as u64 + 1;
-        if target < self.tick {
-            self.restart();
-        }
-        while self.tick < target {
-            self.food.bites.clear();
-            let dt = behaviour::DT;
-            if self.food.count > 0 {
-                self.food.step(dt);
-            }
-            self.angels.step(&mut self.food, &self.tetras);
-            let angels = self.angels.passages();
-            self.tetras.step(&angels, &mut self.food);
-            let neighbours = self
-                .tetras
-                .movements()
-                .chain(angels.iter().map(|a| (a.end, (a.end - a.start) / dt)));
-            self.shrimp
-                .step((self.tick + 1) as f32 * dt, dt, &mut self.food, neighbours);
-            self.tick += 1;
-        }
-        let blend = clock.fract() as f32;
-        let (small, large) = out.split_at_mut(angels.start);
-        self.tetras
-            .sample(t, blend, &self.fish[..angels.start], small);
-        self.angels.sample(t, blend, &self.fish[angels], large);
+
+    pub fn sample(&self, t: f64, blend: f32, tetras: &Tetras, angels: &Angels, out: &mut [Pose]) {
+        let range = self.group(Species::Angel);
+        tetras.sample(t, blend, self, out);
+        angels.sample(t, blend, &self.fish[range.clone()], &mut out[range]);
     }
 }
 

@@ -65,7 +65,7 @@ fn parse_action(fields: &[&str], state: &State) -> Option<Action> {
         ["fish", k, n] => {
             let kind = Species::from_key(k.parse().ok()?)?;
             let id = n.parse::<usize>().ok()?.checked_sub(1)?;
-            if id >= state.shoal.group(kind).len() {
+            if id >= state.aquarium.group(kind).len() {
                 return None;
             }
             Action::Fish(kind, Some(id))
@@ -166,12 +166,12 @@ impl Session {
         match action {
             Action::Feed | Action::Wafer => {
                 let count = if action == Action::Feed {
-                    s.shoal.food.scatter() as u32
+                    s.aquarium.feed() as u32
                 } else {
                     if s.view != View::Shrimp {
                         s.focus_shrimp();
                     }
-                    s.shoal.feed_shrimp() as u32
+                    s.aquarium.feed_shrimp() as u32
                 };
                 // Newly released grains are visible even while paused.
                 s.sample(s.time);
@@ -223,7 +223,7 @@ impl Session {
             self.ssao = self.initial_ssao;
             self.state.reset();
             self.state.individuals = [0; Species::ALL.len()];
-            self.state.shoal.restart();
+            self.state.aquarium.restart();
             self.state.sample(0.);
         }
         self.elapsed = time;

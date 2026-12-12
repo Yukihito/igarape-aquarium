@@ -215,7 +215,7 @@ pub fn build(mesh: &mut Mesh, first: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fish::Shoal;
+    use crate::aquarium::Aquarium;
 
     #[test]
     fn refilling_only_uses_empty_slots_and_one_grain_can_be_eaten_once() {
@@ -237,17 +237,17 @@ mod tests {
 
     #[test]
     fn meals_are_contested_in_midwater_and_cleaned_from_the_sand() {
-        let mut shoal = Shoal::new(&mut Mesh::default());
-        let mut poses = shoal.poses(0.);
+        let mut aquarium = Aquarium::without_obstacles();
+        let mut poses = aquarium.poses(0.);
         let mut last = poses.clone();
-        let angels = shoal.group(crate::fish::Species::Angel);
+        let angels = aquarium.group(crate::fish::Species::Angel);
         let pos = |p: &Pose| V(p.center[0], p.center[1], p.center[2]);
         let mut total = 0;
         for tick in 0..1200 {
             if [0, 400, 800].contains(&tick) {
-                total += shoal.food.scatter();
+                total += aquarium.feed();
             }
-            shoal.update(tick as f64 / 8., &mut poses);
+            aquarium.update(tick as f64 / 8., &mut poses);
             for (i, p) in poses.iter().enumerate() {
                 let speed = (pos(p) - pos(&last[i])).len() * 8.;
                 assert!(
@@ -264,15 +264,15 @@ mod tests {
             }
             last.copy_from_slice(&poses);
             assert_eq!(
-                shoal.food.count + shoal.food.eaten.iter().sum::<usize>(),
+                aquarium.food().count + aquarium.food().eaten.iter().sum::<usize>(),
                 total
             );
         }
         assert!(
-            shoal.food.eaten.iter().all(|&n| n > 0),
+            aquarium.food().eaten.iter().all(|&n| n > 0),
             "{:?}",
-            shoal.food.eaten
+            aquarium.food().eaten
         );
-        assert_eq!(shoal.food.count, 0);
+        assert_eq!(aquarium.food().count, 0);
     }
 }

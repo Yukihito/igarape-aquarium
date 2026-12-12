@@ -1,13 +1,12 @@
 use super::*;
-use crate::{Mesh, Pose, Shoal, food, habitat, shrimp};
+use crate::{Aquarium, Mesh, Pose, food, shrimp};
 
 fn session(source: &str) -> Session {
     let mut mesh = Mesh::default();
-    habitat::build(&mut mesh);
-    let mut shoal = Shoal::new(&mut mesh);
-    let mut poses = shoal.poses(0.);
+    let mut aquarium = Aquarium::with_habitat(&mut mesh);
+    let mut poses = aquarium.poses(0.);
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-    let mut s = Session::new(State::new(shoal, poses), true);
+    let mut s = Session::new(State::new(aquarium, poses), true);
     s.events = parse(source, &s.state).unwrap();
     s.seek(0.);
     s
@@ -19,9 +18,9 @@ fn assert_same(a: &Session, b: &Session) {
     assert_eq!(a.time, b.time);
     assert_eq!(a.individuals, b.individuals);
     assert_eq!(a.view, b.view);
-    assert_eq!(a.shoal.food.count, b.shoal.food.count);
-    assert_eq!(a.shoal.food.eaten, b.shoal.food.eaten);
-    assert_eq!(a.shoal.shrimp_meals(), b.shoal.shrimp_meals());
+    assert_eq!(a.aquarium.food().count, b.aquarium.food().count);
+    assert_eq!(a.aquarium.food().eaten, b.aquarium.food().eaten);
+    assert_eq!(a.aquarium.shrimp_meals(), b.aquarium.shrimp_meals());
     assert_eq!(a.frame(1.6), b.frame(1.6));
     assert_eq!(a.legs, b.legs);
     assert_eq!(a.poses.len(), b.poses.len());
@@ -48,7 +47,7 @@ fn playback_is_independent_of_draws_pause_skip_and_rewind() {
             direct.seek(second as f64);
             assert_same(&direct, &stepped);
             if second == 1 {
-                assert_eq!(direct.state.shoal.shrimp_meals()[0], Some(0));
+                assert_eq!(direct.state.aquarium.shrimp_meals()[0], Some(0));
             }
         }
         stepped.seek(0.0625);
@@ -140,7 +139,7 @@ fn invalid_scripts_are_rejected_before_playback() {
 #[test]
 fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
     use crate::{
-        fish::RATE,
+        aquarium::RATE,
         population::{ANGELS, CARDINAL, RUMMY, SHRIMP},
     };
     // The reference shots have a particular winner at the first meal and
@@ -176,7 +175,7 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         for tick in 0..=(end * RATE) as u64 {
             let time = tick as f64 / RATE;
             s.seek(time);
-            for &(species, individual, slot) in &s.state.shoal.food.bites {
+            for &(species, individual, slot) in &s.state.aquarium.food().bites {
                 bites.push(format!(
                     "{time},bite,{species:?},{},{}",
                     individual + 1,

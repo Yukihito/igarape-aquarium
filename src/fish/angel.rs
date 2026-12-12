@@ -1,9 +1,9 @@
 //! Angelfish alternate open-water glides with visits to particular branches and plants.
-use super::behaviour::Tetras;
 use super::{
     Fish, Pose,
-    behaviour::{Body, DT, closing_excess},
+    behaviour::{Body, closing_excess},
 };
+use crate::aquarium::DT;
 use crate::food::{Eater, Food};
 use crate::{
     habitat,
@@ -178,14 +178,14 @@ impl Angel {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Passage {
+pub(crate) struct Passage {
     pub start: V,
     pub end: V,
     pub scale: f32,
     pub threat: Option<V>,
 }
 
-pub(super) struct Angels {
+pub(crate) struct Angels {
     fish: [Angel; COUNT],
     previous: [Body; COUNT],
     sites: [V; 4],
@@ -201,7 +201,7 @@ impl Angels {
         }
     }
 
-    pub fn step(&mut self, food: &mut Food, tetras: &Tetras) {
+    pub fn step(&mut self, food: &mut Food, contender: impl Fn(V, V) -> Option<V>) {
         self.previous = self.fish.each_ref().map(|a| a.body);
         let neighbours = self.fish.each_ref().map(|a| (a.activity, a.traits.scale));
         for (i, a) in self.fish.iter_mut().enumerate() {
@@ -232,7 +232,7 @@ impl Angels {
             let feeding = meal.map(|(_, g)| {
                 if a.chase_cooldown == 0.
                     && (g.p - a.body.p).len() < 1.65
-                    && let Some(rival) = tetras.contender(g.p, a.body.p)
+                    && let Some(rival) = contender(g.p, a.body.p)
                 {
                     a.intruder = rival;
                     a.chase = 0.9;
@@ -284,7 +284,7 @@ impl Angels {
         })
     }
 
-    pub fn sample(&self, time: f64, blend: f32, fish: &[Fish], out: &mut [Pose]) {
+    pub(super) fn sample(&self, time: f64, blend: f32, fish: &[Fish], out: &mut [Pose]) {
         for (i, (f, pose)) in fish.iter().zip(out).enumerate() {
             *pose = self.previous[i].pose(self.fish[i].body, blend, f, time, |speed| {
                 0.10 + 1.32 * speed
@@ -296,7 +296,6 @@ impl Angels {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{fish::Shoal, mesh::Mesh};
 
     #[test]
     fn appended_profile_initializes_without_a_parallel_table() {
@@ -314,15 +313,15 @@ mod tests {
 
     #[test]
     fn individuals_reach_features_and_keep_their_distinct_habits() {
-        let mut shoal = Shoal::new(&mut Mesh::default());
-        let angels = &mut shoal.angels;
+        let mut angels = Angels::new();
+        let mut food = Food::default();
         let mut visits = [[0; 4]; COUNT];
         let mut cruising = [0; COUNT];
         let mut long_stays = [0; COUNT];
         let mut still_ticks = [0; COUNT];
         for _ in 0..(8 * 600) {
             let previous = angels.fish.each_ref().map(|a| a.activity);
-            angels.step(&mut shoal.food, &shoal.tetras);
+            angels.step(&mut food, |_, _| None);
             for (i, a) in angels.fish.iter().enumerate() {
                 let p = a.body.p;
                 assert!(

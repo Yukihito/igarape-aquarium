@@ -1,6 +1,6 @@
 //! Observe each simulation step exactly once, independent of the display rate.
 use super::Session;
-use crate::{Species, fish, food, math::shortest, shrimp};
+use crate::{Species, aquarium, food, math::shortest, shrimp};
 use std::{
     fs::File,
     io::{self, BufWriter, Write},
@@ -40,7 +40,7 @@ impl Session {
     pub(super) fn write_trace(&mut self, out: &mut impl Write, end: f64) -> io::Result<()> {
         let mut ids = Vec::new();
         for k in Species::ALL {
-            for i in 1..=self.state.shoal.group(k).len() {
+            for i in 1..=self.state.aquarium.group(k).len() {
                 ids.push(format!("{k:?},{i}"));
             }
         }
@@ -53,15 +53,15 @@ impl Session {
             out,
             "time,event,species,individual,slot,remaining,step_end,x,y,z,yaw"
         )?;
-        for tick in 0..=(end * fish::RATE) as u64 {
-            let t = tick as f64 / fish::RATE;
-            let step_end = (tick + 1) as f64 / fish::RATE;
+        for tick in 0..=(end * aquarium::RATE) as u64 {
+            let t = tick as f64 / aquarium::RATE;
+            let step_end = (tick + 1) as f64 / aquarium::RATE;
             self.seek(t);
-            let shoal = &self.state.shoal;
-            let n = shoal.food.count;
+            let aquarium = &self.state.aquarium;
+            let n = aquarium.food().count;
             // Report when a transition is visible AND the logical step end.
             // The aquarium interpolates from the start of that interval.
-            for &(kind, i, id) in &shoal.food.bites {
+            for &(kind, i, id) in &aquarium.food().bites {
                 writeln!(
                     out,
                     "{t},bite,{kind:?},{},{},{n},{step_end},,,,",
@@ -69,7 +69,7 @@ impl Session {
                     id + 1
                 )?;
             }
-            for (i, meal) in shoal.shrimp_meals().into_iter().enumerate() {
+            for (i, meal) in aquarium.shrimp_meals().into_iter().enumerate() {
                 if meals[i] != meal {
                     if let Some(id) = meals[i] {
                         writeln!(
@@ -100,7 +100,7 @@ impl Session {
             }
         }
         self.seek(end);
-        let n = self.state.shoal.food.count;
+        let n = self.state.aquarium.food().count;
         for (i, id) in ids.iter().enumerate() {
             let pose = self.state.poses[i];
             let [x, y, z, _] = pose.center;
