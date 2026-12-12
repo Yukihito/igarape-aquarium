@@ -20,10 +20,52 @@ pub(super) struct Body {
     pub(super) p: V,
     pub(super) yaw: f32,
     pub(super) pitch: f32,
+    pub(super) yaw_rate: f32,
+    pub(super) pitch_rate: f32,
     pub(super) speed: f32,
     pub(super) beat: f32,
 }
 impl Body {
+    // A target crossing directly behind the tail must not change the
+    // chosen side of a U-turn on every tick. Commit only while turning.
+    pub(super) fn bearing(self, direction: V) -> f32 {
+        let error = shortest(direction.2.atan2(direction.0) - self.yaw);
+        if error.abs() > 2.98 && self.yaw_rate.abs() > 0.35 && error * self.yaw_rate < 0. {
+            error - error.signum() * std::f32::consts::TAU
+        } else {
+            error
+        }
+    }
+
+    // Integrate a linear ramp in angular velocity. The simulator and the
+    // renderer use the very same curve, including when the rate crosses zero.
+    fn angles(self, yaw_rate: f32, pitch_rate: f32, t: f32) -> (f32, f32) {
+        let sweep = |start: f32, end: f32| DT * t * (start + 0.5 * t * (end - start));
+        (
+            self.yaw + sweep(self.yaw_rate, yaw_rate),
+            self.pitch + sweep(self.pitch_rate, pitch_rate),
+        )
+    }
+
+    pub(super) fn steer(
+        &mut self,
+        target_yaw_rate: f32,
+        target_pitch_rate: f32,
+        yaw_accel: f32,
+        pitch_accel: f32,
+    ) {
+        let approach = |rate: f32, target: f32, acceleration: f32| {
+            let change = (target - rate) * 0.55;
+            let limit = acceleration * DT;
+            rate + change * limit / change.hypot(limit)
+        };
+        let yaw_rate = approach(self.yaw_rate, target_yaw_rate, yaw_accel);
+        let pitch_rate = approach(self.pitch_rate, target_pitch_rate, pitch_accel);
+        (self.yaw, self.pitch) = self.angles(yaw_rate, pitch_rate, 1.);
+        self.yaw_rate = yaw_rate;
+        self.pitch_rate = pitch_rate;
+    }
+
     pub(super) fn forward(self) -> V {
         let (s, c) = self.yaw.sin_cos();
         let (up, flat) = self.pitch.sin_cos();
@@ -45,13 +87,14 @@ impl Body {
         let p = self.p.lerp(to.p, blend);
         let speed = self.speed + (to.speed - self.speed) * blend;
         let mut breathing = fish.breathing(time as f32);
-        breathing[2] = stroke.yaw_rate;
+        let (yaw, pitch) = self.angles(to.yaw_rate, to.pitch_rate, blend);
+        breathing[2] = self.yaw_rate + (to.yaw_rate - self.yaw_rate) * blend;
         breathing[3] = super::pectoral::spread(fish.kind, speed, stroke.brake);
         Pose {
             center: [p.0, p.1, p.2, fish.scale],
             attitude: [
-                self.yaw + shortest(to.yaw - self.yaw) * blend,
-                self.pitch + (to.pitch - self.pitch) * blend,
+                yaw,
+                pitch,
                 self.beat + (to.beat - self.beat) * blend,
                 stroke.amplitude,
             ],
@@ -83,7 +126,6 @@ fn tank_bounds(p: V, diving: bool) -> V {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Stroke {
-    pub(super) yaw_rate: f32,
     pub(super) amplitude: f32,
     pub(super) brake: f32,
 }
@@ -91,7 +133,6 @@ impl Stroke {
     pub(super) fn lerp(self, to: Self, blend: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * blend;
         Self {
-            yaw_rate: mix(self.yaw_rate, to.yaw_rate),
             amplitude: mix(self.amplitude, to.amplitude),
             brake: mix(self.brake, to.brake),
         }
@@ -107,6 +148,7 @@ struct Agent {
     diving: bool,
     scale: f32,
     yielding: V,
+    forward_speed: f32,
     body: Body,
     mode: Activity,
     goal: V,
@@ -131,7 +173,9 @@ impl Agent {
         let p = self.body.p;
         food.target(
             Eater::Tetra,
-            p,
+            // Prefer the next morsel ahead of the lips over an equally
+            // close one behind the tail after a missed bite.
+            p + self.body.forward() * (0.42 * self.scale),
             if floor { 4.1 } else { 1.95 },
             self.meal,
             |g| {
@@ -292,26 +336,39 @@ impl Agent {
         let b = &mut self.body;
         // Opposing neighbours or a nearly vertical goal give a poor bearing.
         // Let the fish finish its arc instead of snapping to a new heading.
-        let turn = shortest(direction.2.atan2(direction.0) - b.yaw) * (horizontal / 0.42).min(1.);
+        let turn = b.bearing(direction) * (horizontal / 0.42).min(1.);
         let hovering = self.meal.is_none() && self.mode == Activity::Hover && pressure < 0.20;
         // A firm tail stroke can redirect the body; a gliding fish holds
         // its course more readily unless a close pass demands a turn.
-        let agility = 1.04 + 0.74 * urgent + 1.05 * self.stroke.amplitude;
-        let target_rate = turn * agility / turn.hypot(0.94);
-        let limit = if hovering { 0.62 } else { 2.05 };
-        let change =
-            (target_rate.clamp(-limit, limit) - self.stroke.yaw_rate) * (0.38 + 0.18 * urgent);
-        self.stroke.yaw_rate += change.clamp(-7.5 * DT, 7.5 * DT);
-        b.yaw += self.stroke.yaw_rate * DT;
-        let tilt = if self.meal.is_some() { 1.16 } else { 0.52 };
-        let pitch = direction.1.atan2(horizontal).clamp(-tilt, tilt);
-        b.pitch += (pitch - b.pitch).clamp(-0.84 * DT, 0.84 * DT);
+        let agility = if hovering {
+            0.60
+        } else {
+            0.94 + 0.67 * urgent + 0.86 * self.stroke.amplitude
+        };
+        // The steering moment rises on a tail sweep, then slackens as
+        // the fish coasts. Keep this pulse tied to the visible tail beat.
+        let sweep = 1. + 0.14 * b.beat.cos();
+        let yaw = agility * sweep * turn / turn.hypot(0.84);
         let pace = pace.max((pressure * 0.37).min(0.94));
         let speed = (pace * self.thrust + 0.25 * repulsion.len()).min(1.45)
             * (1. - 0.52 * blocked.min(1.))
             * (1. - 0.65 * (turn.abs() / 2.).min(1.));
         self.propulsion(kind, speed);
         let b = &mut self.body;
+        // Use actual forward travel after crowd and wall corrections,
+        // not just the speed requested by a kick. A hovering fish levels
+        // gently instead of pivoting on the spot to follow a vertical goal.
+        let travel = self.forward_speed.min(b.speed) / self.scale;
+        let t = ((travel - 0.15) / 0.72).clamp(0., 1.);
+        let glide = t * t * (3. - 2. * t);
+        let feeding = self.meal.is_some();
+        let tilt = if feeding { 1.16 } else { 0.50 };
+        let target = direction.1.atan2(horizontal).clamp(-tilt, tilt);
+        let trim = if feeding { b.pitch } else { 0.06 * target };
+        let error = trim + glide * (target - trim) - b.pitch;
+        let pitch_limit = 0.15 + glide * if feeding { 0.92 } else { 0.64 };
+        let pitch = pitch_limit * error / error.hypot(0.31);
+        b.steer(yaw, pitch, 5.6 + 1.7 * urgent, 2.9 + 1.2 * urgent);
         b.p = tank_bounds(b.p + b.forward() * (DT * b.speed), self.diving);
     }
 
@@ -380,6 +437,8 @@ impl Group {
                 p,
                 yaw: if cardinal { 0.1 } else { 3.0 },
                 pitch: 0.,
+                yaw_rate: 0.,
+                pitch_rate: 0.,
                 speed: 0.34,
                 beat: f.phase,
             };
@@ -392,6 +451,7 @@ impl Group {
                 diving: false,
                 scale: f.scale,
                 yielding: V::default(),
+                forward_speed: body.speed,
                 body,
                 mode: Activity::Shoal,
                 goal: p,
@@ -700,6 +760,8 @@ impl Tetras {
         }
         for group in &mut self.groups {
             for (i, a) in group.agents.iter_mut().enumerate() {
+                let displacement = a.body.p - group.previous[i].p;
+                a.forward_speed = displacement.dot(a.body.forward()).max(0.) / DT;
                 if let Some(id) = a.meal
                     && food.bite(id, group.kind, i, |g| {
                         a.body.can_take(group.kind, a.scale, g)
@@ -732,6 +794,8 @@ mod tests {
             let body = Body {
                 p: V(0.8, 1., -0.4),
                 pitch: -0.57,
+                yaw_rate: 0.,
+                pitch_rate: 0.,
                 yaw: 1.25,
                 speed: 0.,
                 beat: 0.,
@@ -856,6 +920,55 @@ mod tests {
             longest
         };
         assert!(longest_glide(Species::Rummy) > longest_glide(Species::Cardinal));
+    }
+
+    #[test]
+    fn angular_velocity_stays_continuous_across_ticks_even_when_feeding() {
+        // Sample the actual display pose on each side of the tick. A
+        // linear interpolation of angles would jump here even if the
+        // simulation put a bound on acceleration.
+        let mut tank = Aquarium::without_obstacles();
+        let mut before = tank.poses(0.);
+        let mut at = before.clone();
+        let mut after = before.clone();
+        let epsilon = crate::aquarium::DT as f64 / 64.;
+        for tick in 1..=8 * 40 {
+            if tick == 64 || tick == 192 {
+                tank.feed();
+            }
+            let t = tick as f64 / crate::aquarium::RATE;
+            tank.update(t - epsilon, &mut before);
+            tank.update(t, &mut at);
+            tank.update(t + epsilon, &mut after);
+            for (id, pose) in at.iter().enumerate() {
+                for axis in 0..2 {
+                    let left = shortest(pose.attitude[axis] - before[id].attitude[axis]);
+                    let right = shortest(after[id].attitude[axis] - pose.attitude[axis]);
+                    let jump = (right - left).abs() / epsilon as f32;
+                    assert!(jump < 0.025, "fish {id} axis {axis} at {t}s: {jump} rad/s");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stationary_tetras_ignore_steep_goals_until_they_make_headway() {
+        for kind in [Species::Cardinal, Species::Rummy] {
+            let fish = Fish::tetra(kind, &mut Rng::new(17));
+            let mut a = Group::new(kind, &[fish]).agents.pop().unwrap();
+            // The tail may still be pushing when a neighbour blocks travel.
+            for i in 0..16 {
+                a.forward_speed = 0.;
+                let vertical = if i % 4 < 2 { 1. } else { -1. };
+                a.swim(kind, V(0.1, vertical, 0.), 0.55, V::default());
+                assert!(a.body.pitch.abs() < 0.04);
+            }
+            for _ in 0..8 {
+                a.forward_speed = a.body.speed;
+                a.swim(kind, V(0.1, 1., 0.), 0.65, V::default());
+            }
+            assert!(a.body.pitch > 0.25);
+        }
     }
 
     #[test]

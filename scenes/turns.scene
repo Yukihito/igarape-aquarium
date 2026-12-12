@@ -1,0 +1,13 @@
+# #43 給餌後の旋回。上から向き直るエンゼルを見て、テトラの旋回に移る。
+0 F
+0 fish 3 2
+0 camera 96 209 50
+5 mark
+6.5 mark
+8 mark
+8.25 R
+8.25 fish 2 1
+8.25 camera 74 185 33
+9 mark
+10 mark
+11 mark

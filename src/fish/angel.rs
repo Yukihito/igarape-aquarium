@@ -7,7 +7,7 @@ use crate::aquarium::DT;
 use crate::food::{Eater, Food};
 use crate::{
     habitat,
-    math::{Rng, V, shortest},
+    math::{Rng, V},
     population::{ANGELS, AngelProfile},
 };
 
@@ -89,6 +89,8 @@ impl Angel {
                 p: profile.start,
                 yaw: profile.yaw,
                 pitch: 0.,
+                yaw_rate: 0.,
+                pitch_rate: 0.,
                 speed,
                 beat: profile.phase,
             },
@@ -203,9 +205,21 @@ impl Angel {
         }
         let b = &mut self.body;
         let aim = delta.unit() + avoid;
-        let turn = shortest(aim.2.atan2(aim.0) - b.yaw);
-        let turn_rate = if feeding.is_some() { 1.75 } else { 0.95 };
-        let mut yaw_rate = (turn / DT).clamp(-turn_rate, turn_rate) * (1. - scull);
+        let horizontal = aim.0.hypot(aim.2);
+        let turn = b.bearing(aim) * (horizontal / 0.30).min(1.);
+        // Build speed through the arc and ease off before aligning with
+        // the food. Close to vertical the horizontal bearing fades out.
+        let sweep = 1. + 0.135 * b.beat.cos();
+        // Avoid spinning in place over a grain that has just passed
+        // under the chin. Faster approaches can use the full tail stroke.
+        let drive = (b.speed / 0.44).min(1.);
+        let turn_rate = sweep
+            * if feeding.is_some() {
+                0.84 + 0.90 * drive
+            } else {
+                1.04
+            };
+        let mut yaw_rate = turn_rate * turn / turn.hypot(0.63) * (1. - scull);
         let limit = if feeding.is_some() { 0.96 } else { 0.42 };
         let mut pitch = aim.1.atan2(aim.0.hypot(aim.2)).clamp(-limit, limit);
         if scull > 0.
@@ -219,8 +233,8 @@ impl Angel {
             } else {
                 look
             };
-            let angle = shortest(facing.2.atan2(facing.0) - b.yaw);
-            yaw_rate += (angle * 2.).clamp(-0.80, 0.80) * scull * scull;
+            let angle = b.bearing(facing);
+            yaw_rate += 0.88 * angle / angle.hypot(0.42) * scull * scull;
             let look_pitch = facing
                 .1
                 .atan2(facing.0.hypot(facing.2))
@@ -228,8 +242,14 @@ impl Angel {
             let settle = (1. - delta.1.abs() / self.traits.scale).clamp(0., 1.);
             pitch += (look_pitch - pitch) * scull * settle;
         }
-        b.yaw += yaw_rate * DT;
-        b.pitch += (pitch - b.pitch).clamp(-0.48 * DT, 0.48 * DT);
+        let error = pitch - b.pitch;
+        let pitch_rate = 0.51 * sweep * error / error.hypot(0.26);
+        b.steer(
+            yaw_rate,
+            pitch_rate,
+            if feeding.is_some() { 4.2 } else { 2.6 },
+            1.72,
+        );
         let pace = if self.chase > 0. {
             0.96
         } else if feeding.is_some() {
@@ -242,10 +262,9 @@ impl Angel {
             pace.min(delta.len() * 0.75) * (0.20 + 0.80 * turn.cos().max(0.)) * (1. - scull);
         let change = (speed - b.speed).clamp(-0.58 * DT, 0.32 * DT);
         b.speed += change;
-        self.pelvic.step(b.speed, yaw_rate);
+        self.pelvic.step(b.speed, b.yaw_rate);
         // Filter the visual response on the same clock as the manoeuvre.
         self.previous_stroke = self.stroke;
-        self.stroke.yaw_rate += (yaw_rate - self.stroke.yaw_rate) * 0.65;
         let brake = (-change / (0.58 * DT)).clamp(0., 1.);
         self.stroke.brake += (brake - self.stroke.brake) * 0.60;
         self.stroke.amplitude = 0.10 + 1.32 * b.speed;
@@ -306,7 +325,8 @@ impl Angels {
             a.chase = (a.chase - DT).max(0.);
             a.chase_cooldown = (a.chase_cooldown - DT).max(0.);
             let meal = if a.chew == 0. {
-                food.target(Eater::Angel, a.body.p, 4.0, a.meal, |g| {
+                let snout = a.body.p + a.body.forward() * (0.42 * a.traits.scale);
+                food.target(Eater::Angel, snout, 4.0, a.meal, |g| {
                     !g.settled && g.p.1 > 0.74
                 })
             } else {
@@ -382,6 +402,7 @@ impl Angels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::shortest;
 
     #[test]
     fn pelvic_tips_follow_starts_stops_and_reversals_with_a_delay() {

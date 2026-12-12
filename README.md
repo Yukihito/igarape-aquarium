@@ -76,6 +76,8 @@
 
 カージナルテトラとラミーノーズテトラは、ときどき仲間の進路を外れて泳ぎます。その場に留まって群れを見送ったり、少し速く泳いで群れに戻ったりする個体もいます。探索に出やすいか、どのくらい泳ぐと休むかは個体ごとに異なります。
 
+**向き直るときの緩急**　3種とも、尾のひと振りに合わせて旋回に勢いをつけ、目標の向きに近づくと減速します。餌を選び直したときも、いったん今の回転を緩めてから切り返します。テトラは実際に前進できた距離に応じて頭を上下に傾け、静止中は大きく振りません。エンゼルは胸びれでその場に留まりながら、葉や流木へ顔を向けられます。角速度や速度に応じた傾きは、観察時の印象に合わせた近似です。
+
 テトラはエンゼルフィッシュとの距離と進行方向からすれ違う位置を見越し、手前や上方の空いた水域にも回り込みます。群れの中で進路が重なると、小さい魚どうしも近づく速度を緩めます。
 
 尾を打って加速したあとは、尾の振りを小さくして惰性で進みます。曲がるときは頭に続いて尾が弧を描き、急に減速するときは胸びれが開きます。`2` で追えるラミーノーズでは、[加速と滑走を繰り返す泳ぎの研究](https://pubmed.ncbi.nlm.nih.gov/33164910/)を参考に、ひと蹴りと次のひと蹴りの間を長めに取りました。振幅や魚種間の差はこの水槽での見え方に合わせた設定です。
@@ -154,7 +156,7 @@ target/release/igarape --replay target/meal.scene
 ### 同じ瞬間を撮影する
 
 ```sh
-target/release/igarape --replay scenes/tetra.scene --time 6.35 \
+target/release/igarape --replay scenes/tetra.scene --time 9.6 \
   --snapshot target/bite.png --trace target/bite.csv
 ```
 
@@ -164,8 +166,9 @@ target/release/igarape --replay scenes/tetra.scene --time 6.35 \
 | --- | --- | --- |
 | [fins.scene](scenes/fins.scene) | テトラ2種の腹びれと脂びれ、尾の黒斑、エンゼルの縞と尾の上下端を横と斜め後ろから観察 | 0、1.25、2.5、4、6、9.5、10.5、11.5、12、15.5、17.5 |
 | [faces.scene](scenes/faces.scene) | 3種の横顔と呼吸、正面から見たエンゼルの口元 | 0、0.375、1.25、1.5、2、2.375、2.5、3、3.5、4 |
-| [feeding.scene](scenes/feeding.scene) | 初期全景で水面から最初の一口まで | 0、2、3.6、3.625 |
-| [tetra.scene](scenes/tetra.scene) | カージナル1匹目が餌を取る瞬間 | 6.25、6.35、6.375 |
+| [turns.scene](scenes/turns.scene) | 給餌後のエンゼル2匹目とラミーノーズ1匹目の旋回を斜め上から観察 | 5、6.5、8、9、10、11 |
+| [feeding.scene](scenes/feeding.scene) | 初期全景で水面から最初の一口まで | 0、2、2.6、2.625 |
+| [tetra.scene](scenes/tetra.scene) | カージナル2匹目が餌を取る瞬間 | 9.5、9.6、9.625 |
 | [sand.scene](scenes/sand.scene) | カージナル3匹目が砂の上の餌を拾う瞬間 | 14.75、14.85、14.875 |
 | [rummy.scene](scenes/rummy.scene) | ラミーノーズ12匹目の加速、滑走、方向転換 | 40.5、41.125、41.75 |
 | [shrimp.scene](scenes/shrimp.scene) | 手前のエビに沈下餌を与えて接写 | 2、5、16 |
@@ -173,7 +176,7 @@ target/release/igarape --replay scenes/tetra.scene --time 6.35 \
 | [shrimp-tour.scene](scenes/shrimp-tour.scene) | 4匹に順に沈下餌を与え、1匹目に戻る | 2、7、12、17、20 |
 | [footing.scene](scenes/footing.scene) | 1匹目の着底、3匹目が小石に掛ける歩脚、1匹目が流木を渡る姿勢 | 11、13.5、26.75、27.375、27.625、30.5、31.625、32.75、34、37.5、39 |
 | [antennae.scene](scenes/antennae.scene) | 正面から見た左右の触角、旋回、遊泳と着底、流木上での採餌と触角の付け根 | 1.5、3.5、4.5、5.25、6、7.25、11、13.5、31、32.5、34.25、35.375 |
-| [contest.scene](scenes/contest.scene) | エビが抱えた餌にカージナル1匹目が口を寄せて離れる | 21、22、26 |
+| [contest.scene](scenes/contest.scene) | エビ2匹目が抱えた餌にカージナル7匹目が近づいて離れる | 16.5、17.5、19.5 |
 | [angel.scene](scenes/angel.scene) | エンゼル1匹目が葉の前に留まり、泳ぎ出す | 22.125、30、39.625 |
 | [branch.scene](scenes/branch.scene) | 流木のそばでエンゼル1匹目の顔を追う | 74.5、76、80 |
 | [leaf.scene](scenes/leaf.scene) | 手前の葉を越えてエビの口元を追う | 52、55、59 |
@@ -212,9 +215,9 @@ open target/after/comparison.html
 
 ```text
 0 F
-0 fish 1 1
+0 fish 1 2
 0 camera 74 0 -20
-6.35 mark
+9.6 mark
 ```
 
 - `F`、`G`、`E`、`R`、`L`、`O` は通常操作と同じです。`lighting white` / `lighting evening` は照明を直接指定します。`ssao on` / `ssao off` は状態を直接指定します。

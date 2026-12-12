@@ -241,15 +241,15 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         aquarium::RATE,
         population::{ANGELS, CARDINAL, RUMMY, SHRIMP},
     };
-    // The reference shots have a particular winner at the first meal and
+    // The reference shots have a particular fish taking a grain and
     // a particular direction of travel. More neighbours can change both.
     let reference = [CARDINAL.count, RUMMY.count, ANGELS.len(), SHRIMP.len()] == [26, 18, 3, 4];
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            if reference { 6.375 } else { 20. },
+            if reference { 9.625 } else { 20. },
             if reference {
-                &["6.375,bite,Cardinal,1,"][..]
+                &["9.625,bite,Cardinal,2,"][..]
             } else {
                 &[",bite,"][..]
             },
