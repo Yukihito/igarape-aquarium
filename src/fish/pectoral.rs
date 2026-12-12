@@ -63,13 +63,13 @@ mod tests {
     fn every_fish_has_two_mirrored_fans_with_fixed_roots() {
         let tank = Aquarium::without_obstacles();
         let mut mesh = Mesh::default();
-        tank.build_pectorals(&mut mesh);
+        tank.build_translucent_fins(&mut mesh);
         for kind in Species::ALL {
             for id in tank.group(kind) {
                 let fins: Vec<_> = mesh
                     .vertices
                     .iter()
-                    .filter(|v| v.animal == id as f32)
+                    .filter(|v| v.animal == id as f32 && v.tint.1 == 2.)
                     .collect();
                 let (left, right) = fins.split_at(fins.len() / 2);
                 assert!(!left.is_empty());

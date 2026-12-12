@@ -39,6 +39,11 @@ fn flank(t: f32, kind: Species) -> (f32, f32, f32) {
     let w = (0.015 * (1. - t) + if kind == Species::Angel { 0.14 } else { 0.096 } * s.powf(0.66))
         * shoulder;
     let mid = 0.026 * s + (if kind == Species::Angel { 0.055 } else { 0.0 }) * (t - 0.5);
+    // Leave room for the dark caudal patch above and below the midline.
+    if kind == Species::Rummy {
+        let stem = (1. - t / 0.14).max(0.).powi(2);
+        return (h + 0.018 * stem, w + 0.004 * stem, mid);
+    }
     (h, w, mid)
 }
 
@@ -73,23 +78,25 @@ impl Fish {
             tint: V(mat as f32, 0., 0.),
             ..skin
         };
-        let tail = Skin {
-            tint: V(mat as f32, 1., 0.),
-            ..fs
-        };
-        let th = if angel { 0.31 } else { 0.185 };
-        fin(
-            mesh,
-            tail,
-            [V(-0.46, 0.038, 0.), V(-0.46, -0.031, 0.)],
-            &[
-                V(-0.77, th, 0.),
-                V(-0.745, th * 0.61, 0.),
-                V(if angel { -0.73 } else { -0.621 }, 0.012, 0.),
-                V(-0.76, -th * 0.79, 0.),
-                V(-0.77, -th * 0.96, 0.),
-            ],
-        );
+        if self.kind != Species::Rummy {
+            let tail = Skin {
+                tint: V(mat as f32, 1., 0.),
+                ..fs
+            };
+            let th = if angel { 0.31 } else { 0.185 };
+            fin(
+                mesh,
+                tail,
+                [V(-0.46, 0.038, 0.), V(-0.46, -0.031, 0.)],
+                &[
+                    V(-0.77, th, 0.),
+                    V(-0.745, th * 0.61, 0.),
+                    V(if angel { -0.73 } else { -0.621 }, 0.012, 0.),
+                    V(-0.76, -th * 0.79, 0.),
+                    V(-0.77, -th * 0.96, 0.),
+                ],
+            );
+        }
         if angel {
             fin(
                 mesh,
@@ -234,9 +241,34 @@ impl Shoal {
         Self { fish, groups }
     }
 
-    pub(crate) fn build_pectorals(&self, mesh: &mut Mesh) {
+    pub(crate) fn build_translucent_fins(&self, mesh: &mut Mesh) {
         for (id, fish) in self.fish.iter().enumerate() {
             pectoral::build(mesh, id, *fish);
+            if fish.kind == Species::Rummy {
+                // The fork and the clear tips share a membrane. Start its rays
+                // inside the last body rings so the root stays buried in a turn.
+                let skin = Skin {
+                    mat: 8,
+                    animal: id as i16,
+                    tint: V(fish.kind.material() as f32, 1., fish.phase),
+                };
+                fin(
+                    mesh,
+                    skin,
+                    [V(-0.48, 0.030, 0.), V(-0.48, -0.026, 0.)],
+                    &[
+                        V(-0.764, 0.176, 0.),
+                        V(-0.748, 0.126, 0.),
+                        V(-0.700, 0.075, 0.),
+                        V(-0.651, 0.033, 0.),
+                        V(-0.639, 0.002, 0.),
+                        V(-0.653, -0.030, 0.),
+                        V(-0.705, -0.072, 0.),
+                        V(-0.742, -0.119, 0.),
+                        V(-0.752, -0.164, 0.),
+                    ],
+                );
+            }
         }
     }
 
@@ -262,8 +294,28 @@ impl Shoal {
 }
 
 #[cfg(test)]
-mod breathing_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn translucent_tail_roots_stay_inside_each_rummy_peduncle() {
+        let shoal = Shoal::new(&mut Mesh::default());
+        let mut fins = Mesh::default();
+        shoal.build_translucent_fins(&mut fins);
+        let mut rooted = vec![false; shoal.len()];
+        for v in fins.vertices.iter().filter(|v| v.tint.1 == 1.) {
+            let id = v.animal as usize;
+            assert_eq!(shoal.fish[id].kind, Species::Rummy);
+            if v.uv[1] == 0. {
+                let station = v.p.0 + 0.51;
+                assert!((0.0..0.14).contains(&station));
+                let (h, w, mid) = flank(station, Species::Rummy);
+                assert!(((v.p.1 - mid) / h).powi(2) + (v.p.2 / w).powi(2) < 1.);
+                rooted[id] = true;
+            }
+        }
+        assert!(shoal.group(Species::Rummy).all(|id| rooted[id]));
+    }
 
     #[test]
     fn gill_peak_follows_the_jaw_at_each_fishs_own_period() {

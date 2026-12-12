@@ -484,6 +484,79 @@ float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
     return silver*reflection*mask*smoothstep(.02,.5,dot(n,view));
 }
 
+// Body and caudal membrane have different UVs. Anchor the central blotch
+// in their shared rest space so it stays continuous through the tail beat.
+float rummyMidline(float2 p) {
+    float d=-p.x-.51;
+    float y=p.y-.078*max(-d,0.)-.002;
+    float width=.017*smoothstep(-.089,-.016,d)+.002;
+    width-=.004*smoothstep(.042,.125,d);
+    float aa=.002+.004*smoothstep(.082,.135,d)+.48*fwidth(y);
+    return (1.-smoothstep(width-aa,width+aa,abs(y)))*smoothstep(-.094,-.049,d);
+}
+
+float4 rummyTail(Surface in) {
+    float2 p=in.restPosition.xy;
+    float u=in.uv.x, reach=in.uv.y;
+    float d=-p.x-.51, y=abs(p.y-.002);
+    float ray=19.*u+.09*sin(17.*u+in.tint.z)*reach;
+    float detail=1.-smoothstep(.25,.85,fwidth(ray));
+    float ribs=mix(.22,pow(.5+.5*cos(6.283185*ray),6.),detail);
+    float grain=(noise3(float3(p*156.,in.tint.z))-.5)*detail;
+
+    // Each lobe carries a separate dark oval bordered by milky, broken
+    // patches of white. Leave the last few rays almost clear.
+    float shift=.006*sin(in.tint.z+sign(p.y));
+    float2 oval=float2(d-.142-shift,y-.087-.46*(d-.142));
+    float radius=length(oval/float2(.054,.030+shift*.37))+.19*grain;
+    float aa=.15+.44*fwidth(radius);
+    float ink=max(rummyMidline(p),1.-smoothstep(1.-aa,1.+aa,radius));
+    float streak=noise3(float3(ray*1.87,reach*3.,in.tint.z))-.5;
+    float white=1.-smoothstep(.104,.143,y+.012*grain+.028*streak);
+    white*=1.-smoothstep(.20,.242,d);
+    white*=.30+.70*smoothstep(.006,.038,abs(oval.x+.32*oval.y)+.015*streak);
+    white=saturate(white*(.86+.32*grain+.36*streak+.24*ribs));
+    float3 color=mix(float3(.44,.51,.48),float3(1.04,1.07,1.15),white);
+    color=mix(color,float3(.034,.039,.057),ink)+(.078-.054*ink)*ribs;
+    float alpha=mix(.10+.24*ribs,.85,white);
+    return float4(color,mix(alpha,.96-.21*smoothstep(.099,.143,d)*(1.-smoothstep(.017,.039,y)),ink));
+}
+
+float3 rummyBody(Surface in,float3 n,float3 h,thread float3& base) {
+    float x=in.uv.x,y=in.uv.y,seed=31.*in.tint.x;
+    float2 pixel=fwidth(in.uv);
+    float detail=1.-smoothstep(.32,.94,max(84.*pixel.x,22.*pixel.y));
+    float patch=noise3(float3(in.uv*float2(26.,7.),seed))-.5;
+    float grain=(noise3(float3(in.uv*float2(84.,22.),seed))-.5)*detail;
+    float fleck=patch+.76*grain;
+    base=mix(float3(.84,.84,.81),float3(.43,.49,.36),smoothstep(.36,.94,y));
+    float line=y-.54+.017*patch;
+    base*=1.-.33*exp(-30.*abs(line))*(1.-smoothstep(.08,.55,x));
+
+    // Crimson extends behind the eye along the shoulder, thinning over
+    // the silver throat and the lower edge of the gill cover.
+    float crown=exp(-51.*(y-.65)*(y-.65));
+    float red=smoothstep(.618,.784,x+.116*crown+.064*fleck);
+    red*=smoothstep(.16,.44,y+.093*fleck+.32*smoothstep(.79,.96,x));
+    red*=.72+.28*smoothstep(.56,.705,x);
+    float3 cheek=mix(float3(.71,.058,.095),float3(.99,.102,.076),smoothstep(.71,.94,x));
+    base=mix(base,cheek*(1.+.31*fleck),red);
+    float stem=1.-smoothstep(.018,.105,x);
+    base=mix(base,float3(1.09,1.09,1.14),stem*.75);
+    float ink=rummyMidline(in.restPosition.xy);
+    base=mix(base,float3(.035,.038,.051),ink);
+
+    // Broad reflected light below the lateral line with small glints
+    // on the scales. Fade the fine variation as the school recedes.
+    float band=y-.39+.093*n.y+.043*fleck;
+    float silver=exp(-11.*band*band)*smoothstep(.03,.32,x)*(1.-smoothstep(.68,.815,x));
+    float shine=smoothstep(.41,.97,dot(n,h)+.15*fleck);
+    float glints=smoothstep(.13,.48,grain+.27*patch)*detail;
+    float gill=smoothstep(.63,.74,x)*(1.-smoothstep(.77,.865,x))*exp(-37.*(y-.32)*(y-.32));
+    return float3(.77,.89,1.)*(silver*(.19+.48*shine)*(1.-red)*(1.+.28*fleck+.44*glints)
+                            +gill*(.055+.38*glints));
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -492,7 +565,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float2 uv=in.uv;
     float t=f.eyeTime.w;
     float3 base;
-    float3 reflectedStripe=0.;
+    float3 reflectedScales=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     bool leaf=m==3||m==4||m==12, fin=m==8;
     if((leaf||fin)&&dot(n,view)<0.)n=-n;
@@ -551,11 +624,9 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float3 irisTint=0.;
         if(m==5) {
             base=mix(base,float3(.16,.26,.18),back);
-            reflectedStripe=cardinalStripe(in,n,view,l,h,base,irisTint);
+            reflectedScales=cardinalStripe(in,n,view,l,h,base,irisTint);
         } else if(m==6) {
-            base=mix(base,float3(.285,.375,.255),back*.87);
-            base=mix(base,float3(.85,.226,.14),smoothstep(.64,.85,x)*(.71+.29*y));
-            base+=float3(.17,.175,.12)*exp(-abs(y-.52)*19.);
+            reflectedScales=rummyBody(in,n,h,base);
         } else {
             float band=0.;
             for(int i=0;i<4;i++){
@@ -598,7 +669,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
             float pupil=smoothstep(.53,.62,radius);
             float angle=atan2(eye.y,eye.x);
             float fibers=cos(27.*angle+2.1*sin(7.*angle)+8.*radius);
-            float3 iris=m==5?float3(.48,.61,.55):m==6?float3(.66,.46,.32):float3(.78,.41,.19);
+            float3 iris=m==5?float3(.48,.61,.55):m==6?float3(.84,.15,.095):float3(.78,.41,.19);
             if(m==5) iris=mix(iris,irisTint,.85*smoothstep(-.28,.54,eye.y));
             iris*=.86+.17*eye.y+.047*fibers;
             iris+=float3(.13,.115,.076)*exp(-abs(radius-.63)*19.);
@@ -709,6 +780,11 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float ribs=pow(.5+.5*cos(uv.x*35.),6.);
         base=mix(in.tint+float3(.085*ribs),float3(.24,.255,.19),tip*.84);
         shellAlpha=.52+.14*ribs+.20*tip;
+    } else if(thinPass && fin && in.tint.y==1.) {
+        float4 tail=rummyTail(in);
+        base=tail.rgb;
+        shellAlpha=tail.a;
+        gloss=.08;
     } else if(thinPass && fin) {
         float u=uv.x, reach=uv.y;
         float ray=(in.tint.x==7.?13.:10.)*(u+.024*sin(3.14159*u));
@@ -738,8 +814,6 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         if(species==7.) {
             base=mix(float3(.295,.323,.268),float3(.69,.62,.425),rays*.48+uv.y*.41);
             base+=.042*pow(.5+.5*cos(uv.y*25.+uv.x*4.),4.);
-        } else if(species==6. && in.tint.y==1.) {
-            base=mix(float3(.79,.80,.66),float3(.101,.126,.105),smoothstep(.15,.65,cos(uv.x*22.)));
         }
         gloss=.09;
     } else { base=in.tint; gloss=.18; }
@@ -786,7 +860,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float ca=caustic(p,t)*(.35+.65*beams(p,t));
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
-    if(m==5) rgb+=reflectedStripe*(.35*screenVisibility+.65*visibility)*(1.-.62*saturate(rgb));
+    if(m==5||m==6) rgb+=reflectedScales*(.35*screenVisibility+.65*visibility)*(1.-.62*saturate(rgb));
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
     float alpha=fin&&!thinPass?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
     float3 color=throughWater(rgb,p,f);

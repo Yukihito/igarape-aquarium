@@ -201,6 +201,19 @@ pub(super) fn body_and_eyes(mesh: &mut Mesh, kind: Species, skin: Skin) {
     // A split along the curved opercular margin lets the plate lift away
     // from the trunk. Its anterior hinge and the region around the eye stay put.
     mesh.patch(24, 40, |t, v| surface(NECK * t, TAU * v, 0., 0.));
+    if kind == Species::Rummy {
+        // Close the thickened peduncle around the transparent tail. Match
+        // the terminal ring exactly and keep the midline centred on the fin.
+        mesh.patch(4, 40, |t, v| {
+            let mut end = surface(0., TAU * v, 0., 0.);
+            let (along, radius) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
+            end.p.0 -= 0.018 * along;
+            end.p.1 *= radius;
+            end.p.2 *= radius;
+            end.n = (end.n * radius - V(along, 0., 0.)).unit();
+            end
+        });
+    }
     for plate in [false, true] {
         mesh.patch(if plate { 26 } else { 12 }, 40, |t, v| {
             let angle = TAU * v;
