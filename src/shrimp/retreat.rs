@@ -24,6 +24,8 @@ pub(super) struct Supper {
     pub eaten: f32,
     pub duration: f32,
     state: Dining,
+    // Failed next waypoints for this meal, local to the current spot.
+    blocked: Vec<V>,
 }
 
 fn incoming(food: V, position: V, velocity: V) -> bool {
@@ -40,6 +42,7 @@ impl Supper {
             start_radius: radius,
             eaten: 0.,
             duration: 7.0 + radius * 100.,
+            blocked: Vec::new(),
             state: Dining::Open {
                 reconsider_after: 0.9,
             },
@@ -74,6 +77,11 @@ impl Supper {
                 passage
                     .map
                     .retreat(position, rival, passage.room, &passage.occupied)
+            && let Some(&next) = path.last()
+            && !self
+                .blocked
+                .iter()
+                .any(|&p| (next - p).len() < passage.room * 0.6)
         {
             self.state = Dining::Carrying {
                 path,
@@ -95,10 +103,15 @@ impl Supper {
             self.eaten += dt;
             return;
         };
-        if !swimming && path.len() > 1 && (position - *path.last().unwrap()).len() < 0.075 {
+        let next = *path.last().unwrap();
+        let distance = (next - position).len();
+        let reached_bend = !swimming && path.len() > 1 && distance < 0.075;
+        if reached_bend {
             path.pop();
         }
-        if (position - *progress_from).len() > 0.045 {
+        // Turning or shuffling sideways is not progress towards cover.
+        if reached_bend || (next - *progress_from).len() - distance > 0.045 {
+            self.blocked.clear();
             *progress_from = position;
             *stalled = 0.;
         } else {
@@ -107,6 +120,7 @@ impl Supper {
         if !swimming && path.len() == 1 && (path[0] - position).len() < 0.065 {
             self.state = Dining::Covered(path[0]);
         } else if !swimming && *stalled > 3.5 {
+            self.blocked.push(next);
             self.state = Dining::Open {
                 reconsider_after: self.eaten + 1.,
             };
@@ -280,6 +294,31 @@ mod tests {
         assert!(!r.guarded);
         assert_eq!(r.space.len(), 1); // Body only.
         assert_eq!(food.count, 1);
+    }
+
+    #[test]
+    fn a_persistent_rival_cannot_restart_the_same_stalled_trip() {
+        let map = shelter();
+        let free = Passage::new(&map, ROOM, &[], 0);
+        let (mut food, mut m) = eating();
+        threatened(&mut m, &free);
+        let next = m.target().unwrap();
+        // Sideways motion without getting any closer must not reset the timer.
+        let side = V(-next.2, 0., next.0).unit() * 0.06;
+        for tick in 0..30 {
+            m.progress(if tick % 2 == 0 { side } else { START }, false, 0.125);
+        }
+        assert!(m.site().is_none());
+        let mut meal = Some(m);
+        for _ in 0..120 {
+            let Some(m) = meal.as_mut() else { break };
+            threatened(m, &free);
+            assert!(m.target().is_none());
+            m.progress(START, false, 0.125);
+            Supper::update_grain(&mut meal, &mut food);
+        }
+        assert!(meal.is_none());
+        assert_eq!(food.eaten[3], 1);
     }
 
     #[test]

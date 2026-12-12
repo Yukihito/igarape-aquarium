@@ -147,6 +147,23 @@ impl RefugeMap {
     pub fn can_swim(&self, a: V, b: V, room: f32) -> bool {
         along(a, b, |p| self.clearance(p, true) >= room)
     }
+    // A shrimp can pick up food closer to a root than a carrier would
+    // normally walk. Check the way out, not just the two grid centres.
+    fn walkable(&self, start: V, end: V, room: f32) -> bool {
+        if self.clearance(start, false) >= room {
+            return along(start, end, |p| self.clearance(p, false) >= room);
+        }
+        // Near roots a grid edge can hide a dip in clearance. Sample at
+        // roughly the distance travelled during one walking substep.
+        let steps = ((end - start).len() / 0.01).ceil().max(1.) as usize;
+        let mut previous = start;
+        (1..=steps).all(|i| {
+            let p = start.lerp(end, i as f32 / steps as f32);
+            let clear = self.walk_step(previous, p, room);
+            previous = p;
+            clear
+        })
+    }
     // Returned in reverse order: the last waypoint is the next one to visit.
     pub fn retreat(&self, start: V, rival: V, room: f32, others: &[Keepout]) -> Option<Vec<V>> {
         let begin = cell(start)?;
@@ -222,15 +239,12 @@ impl RefugeMap {
         let mut path = Vec::new();
         let mut at = start;
         while !route.is_empty() {
-            let initial = self.clearance(at, false);
-            let limit = (room + 0.025).min(initial - 0.001);
-            let k = route
-                .iter()
-                .position(|&q| {
-                    along(at, q, |p| self.clearance(p, false) >= limit)
-                        && !others.iter().any(|o| o.blocks(at, q, room + 0.025))
-                })
-                .unwrap_or(route.len() - 1);
+            // The search grid is optimistic near obstacles. Even the nearest
+            // waypoint must be reachable before the shrimp lifts its meal.
+            let k = route.iter().position(|&q| {
+                self.walkable(at, q, room + 0.025)
+                    && !others.iter().any(|o| o.blocks(at, q, room + 0.025))
+            })?;
             at = route[k];
             path.push(at);
             route.truncate(k);
@@ -244,6 +258,20 @@ impl RefugeMap {
 mod tests {
     use super::*;
     use crate::mesh::Skin;
+
+    #[test]
+    fn a_grid_step_can_hide_an_impassable_dip_beside_a_root() {
+        let mut map = RefugeMap::from_mesh(&Mesh::default());
+        let i = cell(V::default()).unwrap();
+        // A carrier already inside the clearance margin can only move out.
+        // Both grid centres are equally clear, but the path dips between them.
+        map.ground.fill(0.15);
+        let a = center(i);
+        let b = center(i + 1);
+        assert!(map.walk_step(a, b, 0.36));
+        assert!(!map.walkable(a, b, 0.36));
+        assert!(map.walkable(a.lerp(b, 0.6), b, 0.36));
+    }
 
     #[test]
     fn detours_around_low_wood_and_walks_under_a_raised_leaf() {
