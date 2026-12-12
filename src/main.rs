@@ -1,6 +1,7 @@
 mod abi;
 mod aquarium;
 mod benchmark;
+mod camera;
 mod fish;
 mod food;
 mod habitat;
@@ -12,6 +13,7 @@ mod shrimp;
 
 use abi::{Draw, FishSelection, Frame, Scene};
 use aquarium::Aquarium;
+use camera::{Follow, Scenery, Subject};
 use fish::Species;
 use math::V;
 use mesh::{Mesh, Pose};
@@ -39,8 +41,8 @@ struct State {
     poses: Vec<Pose>,
     view: View,
     individuals: [usize; Species::ALL.len()],
-    follow_heading: Option<f32>,
-    follow_time: f64,
+    follow: Option<Follow>,
+    scenery: Scenery,
     legs: shrimp::LegRig,
     shrimp_track: V,
     time: f64,
@@ -49,14 +51,14 @@ struct State {
     distance: f32,
 }
 impl State {
-    fn new(aquarium: Aquarium, poses: Vec<Pose>) -> Self {
+    fn new(aquarium: Aquarium, poses: Vec<Pose>, mesh: &Mesh) -> Self {
         let mut state = State {
             aquarium,
             poses,
             view: View::Tank,
             individuals: [0; Species::ALL.len()],
-            follow_heading: None,
-            follow_time: 0.,
+            follow: None,
+            scenery: Scenery::new(mesh),
             time: 0.,
             yaw: 0.,
             elevation: 0.,
@@ -70,7 +72,7 @@ impl State {
     }
 
     fn reset(&mut self) {
-        self.follow_heading = None;
+        self.follow = None;
         self.view = View::Tank;
         self.yaw = 0.;
         self.elevation = 0.075;
@@ -78,7 +80,7 @@ impl State {
     }
     fn focus_shrimp(&mut self) {
         self.view = View::Shrimp;
-        self.follow_heading = None;
+        self.follow = None;
         self.yaw = 0.;
         self.elevation = 0.26;
         self.distance = 1.48;
@@ -90,7 +92,7 @@ impl State {
             self.distance = 1.45;
         }
         self.view = View::Fish(kind);
-        self.follow_heading = None;
+        self.follow = None;
     }
 
     fn step_fish(&mut self, next: bool) {
@@ -98,7 +100,7 @@ impl State {
             let count = self.aquarium.group(kind).len();
             let number = &mut self.individuals[kind as usize];
             *number = (*number + if next { 1 } else { count - 1 }) % count;
-            self.follow_heading = None;
+            self.follow = None;
         }
     }
 
@@ -123,60 +125,12 @@ impl State {
         (self.legs, self.shrimp_track) = self.aquarium.sample_floor(time, fish, shrimp, grains);
     }
 
-    // Only the fixed camera clock commits filter history. A draw between ticks
-    // evaluates the remainder without feeding it into the next frame.
-    fn heading(&self) -> f32 {
-        let (target, rate) = match self.view {
-            View::Tank => return 0.,
-            View::Shrimp => {
-                let id = self.poses.len() - food::SLOTS - shrimp::COUNT;
-                (0.54 * self.poses[id].attitude[0].cos(), 3.)
-            }
-            View::Fish(k) => {
-                let id = self.aquarium.group(k).start + self.individuals[k as usize];
-                (self.poses[id].attitude[0], 4.)
-            }
-        };
-        let Some(last) = self.follow_heading else {
-            return target;
-        };
-        let dt = (self.time - self.follow_time) as f32;
-        last + math::shortest(target - last) * -(-rate * dt).exp_m1()
-    }
-
-    fn advance_to(&mut self, time: f64) {
-        debug_assert!(time >= self.time);
-        if self.view != View::Tank {
-            if self.follow_heading.is_none() {
-                self.follow_heading = Some(self.heading());
-                self.follow_time = self.time;
-            }
-            const HZ: f64 = 32.;
-            for tick in (self.follow_time * HZ) as u64 + 1..=(time * HZ) as u64 {
-                self.sample(tick as f64 / HZ);
-                self.follow_heading = Some(self.heading());
-                self.follow_time = self.time;
-            }
-        }
-        if self.time != time {
-            self.sample(time);
-        }
-    }
-
-    fn frame(&self, aspect: f32) -> Frame {
-        let t = self.time as f32;
+    fn subject(&self) -> Option<Subject> {
         let (fish, shrimp) = self
             .poses
             .split_at(self.poses.len() - shrimp::COUNT - food::SLOTS);
-        let (look, yaw, distance, focus_margin) = match self.view {
-            View::Tank => {
-                // Keep the original midwater framing up close. As the camera
-                // pulls back, give the extra room mostly to the waterline.
-                const MIDWATER: f32 = 8.65;
-                let wide = (self.distance - MIDWATER).max(0.) / (TANK_OVERVIEW - MIDWATER);
-                let look = V(0., 1.80 + 0.65 * wide, -0.18);
-                (look, self.yaw, self.distance, 0.)
-            }
+        match self.view {
+            View::Tank => None,
             View::Shrimp => {
                 let heading = shrimp[0].attitude[0];
                 // Ease the closest part of the zoom toward the ventral food basin.
@@ -189,12 +143,17 @@ impl State {
                         -0.033 - 0.036 * close,
                         reach * heading.sin(),
                     ) * shrimp[0].center[3];
-                (
-                    target,
-                    self.yaw + self.heading(),
-                    self.distance,
-                    0.32 * shrimp[0].center[3],
-                )
+                let front = V(heading.cos(), 0., heading.sin());
+                let scale = shrimp[0].center[3];
+                Some(Subject {
+                    look: target,
+                    mouth: self.shrimp_track + (front * 0.32 - V::UP * 0.06) * scale,
+                    eye: self.shrimp_track + (front * 0.28 + V::UP * 0.05) * scale,
+                    heading: 0.54 * heading.cos(),
+                    speed_limit: None,
+                    distance: self.distance,
+                    focus_margin: 0.32 * scale,
+                })
             }
             View::Fish(kind) => {
                 let id = self.aquarium.group(kind).start + self.individuals[kind as usize];
@@ -207,16 +166,70 @@ impl State {
                     heading.sin() * pitch.cos(),
                 );
                 let cheek = V(x, y, z) + forward * (0.22 * scale) + V::UP * (0.025 * scale);
-                (
-                    cheek,
-                    self.yaw - self.heading(),
-                    self.distance * scale,
-                    0.40 * scale,
-                )
+                let angel = kind == Species::Angel;
+                let nose = if angel { 0.47 } else { 0.37 };
+                let eye_height = if angel { 0.11 } else { 0.047 };
+                Some(Subject {
+                    look: cheek,
+                    mouth: V(x, y, z) + forward * (nose * scale),
+                    eye: V(x, y, z) + (forward * (nose - 0.085) + V::UP * eye_height) * scale,
+                    heading: -heading,
+                    speed_limit: Some(if angel { 0.70 } else { 1.08 }),
+                    distance: self.distance * scale,
+                    focus_margin: 0.40 * scale,
+                })
             }
+        }
+    }
+
+    // Only the fixed camera clock commits filter history. A draw between ticks
+    // evaluates the remainder without feeding it into the next frame.
+    fn tracking(&self, subject: &Subject) -> Follow {
+        self.follow
+            .unwrap_or_else(|| Follow::new(self.time, subject.heading))
+            .sample(self.time, subject)
+    }
+
+    fn advance_to(&mut self, time: f64) {
+        debug_assert!(time >= self.time);
+        if let Some(subject) = self.subject() {
+            let mut follow = self
+                .follow
+                .unwrap_or_else(|| Follow::new(self.time, subject.heading));
+            const HZ: f64 = 32.;
+            for tick in (follow.time * HZ) as u64 + 1..=(time * HZ) as u64 {
+                self.sample(tick as f64 / HZ);
+                let subject = self.subject().expect("sampling preserves selection");
+                follow.advance(self.time, &subject, self.yaw, self.elevation, &self.scenery);
+            }
+            self.follow = Some(follow);
+        }
+        if self.time != time {
+            self.sample(time);
+        }
+    }
+
+    fn frame(&self, aspect: f32) -> Frame {
+        let t = self.time as f32;
+        let (look, yaw, elevation, distance, focus_margin) = if let Some(subject) = self.subject() {
+            let follow = self.tracking(&subject);
+            (
+                subject.look,
+                self.yaw + follow.heading,
+                follow.elevation(self.elevation),
+                subject.distance,
+                subject.focus_margin,
+            )
+        } else {
+            // Keep the original midwater framing up close. As the camera
+            // pulls back, give the extra room mostly to the waterline.
+            const MIDWATER: f32 = 8.65;
+            let wide = (self.distance - MIDWATER).max(0.) / (TANK_OVERVIEW - MIDWATER);
+            let look = V(0., 1.80 + 0.65 * wide, -0.18);
+            (look, self.yaw, self.elevation, self.distance, 0.)
         };
         let (s, c) = yaw.sin_cos();
-        let (e, k) = self.elevation.sin_cos();
+        let (e, k) = elevation.sin_cos();
         let back = V(s * k, e, c * k);
         let eye = look + back * distance;
         let right = V(c, 0., -s);
@@ -500,7 +513,7 @@ fn run() -> std::io::Result<ExitCode> {
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-    let state = State::new(aquarium, poses);
+    let state = State::new(aquarium, poses, &mesh);
     let mut session = Session::new(state, ssao);
     if let Some(path) = replay {
         session.load(&path)?;
@@ -584,7 +597,7 @@ mod tests {
         let mut aquarium = Aquarium::without_obstacles();
         let mut poses = aquarium.poses(0.);
         poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-        let mut state = State::new(aquarium, poses);
+        let mut state = State::new(aquarium, poses, &Mesh::default());
         state.reset();
         assert_eq!(state.frame(1.6).focus[1], 0.);
         for kind in Species::ALL {
@@ -638,7 +651,7 @@ mod tests {
         let mut aquarium = Aquarium::without_obstacles();
         let mut poses = aquarium.poses(0.);
         poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-        let mut session = Session::new(State::new(aquarium, poses), true);
+        let mut session = Session::new(State::new(aquarium, poses, &Mesh::default()), true);
         const BYTES: usize = size_of::<Draw>();
         #[repr(align(16))]
         struct Storage([u8; BYTES + 16]);

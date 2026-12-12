@@ -201,6 +201,15 @@ impl Session {
                     View::Shrimp => (0.07, 1.50, 0.44, 4.2),
                     View::Fish(_) => (-0.67, 1.0, 0.68, 4.2),
                 };
+                if dy != 0.
+                    && let Some(subject) = s.subject()
+                {
+                    // Hand over the current on-screen angle, including the
+                    // fraction of a camera tick since the last update.
+                    let mut follow = s.tracking(&subject);
+                    s.elevation += follow.take_lift();
+                    s.follow = Some(follow);
+                }
                 s.elevation = (s.elevation + dy * 0.0027).clamp(low, high);
                 s.distance = (s.distance * (zoom * 0.018).exp()).clamp(near, far);
             }

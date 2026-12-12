@@ -6,7 +6,7 @@ fn session(source: &str) -> Session {
     let mut aquarium = Aquarium::with_habitat(&mut mesh);
     let mut poses = aquarium.poses(0.);
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-    let mut s = Session::new(State::new(aquarium, poses), true);
+    let mut s = Session::new(State::new(aquarium, poses, &mesh), true);
     s.events = parse(source, &s.state).unwrap();
     s.seek(0.);
     s
@@ -93,6 +93,22 @@ fn recording_round_trips_paused_inputs_in_order() {
     std::fs::remove_file(path).unwrap();
     b.seek(a.state.time);
     assert_same(&a, &b);
+}
+
+#[test]
+fn dragging_during_a_lift_takes_over_without_moving_the_focus_or_zoom() {
+    let mut s = session(include_str!("../../scenes/leaf.scene"));
+    s.seek(54.543);
+    let before = s.state.frame(1.6);
+    let angle = |f: &crate::Frame| (-f.forward[1]).asin();
+    let target = angle(&before) - 0.027;
+    s.input(Action::Camera(0., -10., 0.));
+    let after = s.state.frame(1.6);
+    assert!((angle(&after) - target).abs() < 1e-5);
+    assert_eq!(before.focus, after.focus);
+    assert_eq!(before.right_aspect, after.right_aspect);
+    s.advance(0.);
+    assert_eq!(s.state.frame(1.6), after);
 }
 
 #[test]
