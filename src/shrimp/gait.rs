@@ -16,7 +16,7 @@ pub(super) const LEGS: usize = 6;
 pub(super) const JOINTS: usize = 4;
 const SUBSTEPS: usize = 4;
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct LegRig {
     walking: [[[f32; 4]; JOINTS]; COUNT * LEGS],
     // Food position in shell coordinates, meal blend, grip and remaining radius.
@@ -670,6 +670,11 @@ impl Foragers {
     }
     pub fn reset(&mut self) {
         self.walkers = std::array::from_fn(|i| Walker::new(&PATCHES[i]));
+    }
+    pub fn meals(&self) -> [Option<usize>; COUNT] {
+        self.walkers
+            .each_ref()
+            .map(|w| w.supper.as_ref().map(|m| m.id))
     }
     pub fn feeding_spot(&self) -> V {
         let w = &self.walkers[0];

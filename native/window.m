@@ -212,6 +212,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(![self prepareSceneWidth:width height:height])return nil;
     AquaFrame frame;
     const void *poses=aqua_frame(_scene->state,dt,(float)(size.width/size.height),&frame);
+    _ssaoEnabled=aqua_ssao(_scene->state);
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.depthAttachment.texture=_shadow;
@@ -396,6 +397,8 @@ static NSArray<NSString *> *fishNames(void) {
 @implementation Tank {
     CFTimeInterval _lastFrame;
     unsigned _frames, _shownFood;
+    AquaFishSelection _shownFish;
+    BOOL _shownSSAO;
 }
 - (BOOL)acceptsFirstResponder{return YES;}
 - (void)mouseDown:(NSEvent *)event { (void)event;[self.window makeFirstResponder:self]; }
@@ -414,7 +417,10 @@ static NSArray<NSString *> *fishNames(void) {
 }
 - (void)updateSubtitle {
     AquaFishSelection fish=aqua_fish_selection(_scene->state);
+    _shownFish=fish;
+    _shownSSAO=_renderer.ssaoEnabled;
     NSMutableArray<NSString *> *parts=[NSMutableArray array];
+    if(aqua_recording(_scene->state))[parts addObject:@"記録中　M で目印"];
     if(fish.species) {
         [parts addObject:[NSString stringWithFormat:@"%@　%u / %u",
             fishNames()[fish.species-1],fish.number,fish.count]];
@@ -463,13 +469,18 @@ static NSArray<NSString *> *fishNames(void) {
 }
 - (void)toggleSSAO:(id)sender {
     (void)sender;
-    _renderer.ssaoEnabled=!_renderer.ssaoEnabled;
+    aqua_toggle_ssao(_scene->state);
+    _renderer.ssaoEnabled=aqua_ssao(_scene->state);
     [self selectionChanged];
 }
 - (void)keyDown:(NSEvent *)event {
     NSString *s=event.charactersIgnoringModifiers.lowercaseString;
     if([s isEqual:@" "])[self toggleMotion:nil];
     else if([s isEqual:@"o"])[self toggleSSAO:nil];
+    else if([s isEqual:@"m"] && aqua_mark(_scene->state)) {
+        self.window.subtitle=@"観察時刻を記録しました";
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{ [self updateSubtitle]; });
+    }
     else if([s isEqual:@"f"])[self feed:nil];
     else if([s isEqual:@"g"])[self feedShrimp:nil];
     else if([s isEqual:@"e"])[self focusShrimp:nil];
@@ -502,7 +513,9 @@ static NSArray<NSString *> *fishNames(void) {
         _lastFrame=now;
         id<MTLCommandBuffer> cmd=[_renderer encode:pass size:view.drawableSize delta:dt];
         if(!cmd)return;
-        if(_shownFood!=aqua_food_count(_scene->state))[self updateSubtitle];
+        AquaFishSelection fish=aqua_fish_selection(_scene->state);
+        if(_shownFood!=aqua_food_count(_scene->state) || _shownSSAO!=_renderer.ssaoEnabled ||
+           _shownFish.species!=fish.species || _shownFish.number!=fish.number)[self updateSubtitle];
         [cmd presentDrawable:drawable];
         BOOL check=self.smoke&&++_frames==6;
         [cmd addCompletedHandler:^(id<MTLCommandBuffer> result){
@@ -584,6 +597,11 @@ static NSArray<NSString *> *fishNames(void) {
     if(_smoke)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         report(@"Timed out waiting for six window frames");exit(1);
     });
+}
+- (void)applicationWillTerminate:(NSNotification *)note {
+    (void)note;
+    // NSApplication can exit without returning from run.
+    aqua_finish_recording(_scene->state);
 }
 - (void)windowDidResize:(NSNotification *)note {(void)note;if(_tank.paused)[_tank draw];}
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {(void)app;return YES;}

@@ -1,3 +1,4 @@
+pub(crate) use behaviour::RATE;
 mod angel;
 mod behaviour;
 mod face;
@@ -264,6 +265,9 @@ impl Shoal {
             tetras,
         }
     }
+    pub fn shrimp_meals(&self) -> [Option<usize>; crate::shrimp::COUNT] {
+        self.shrimp.meals()
+    }
     pub fn feed_shrimp(&mut self) -> bool {
         self.food.drop_wafer(self.shrimp.feeding_spot())
     }
@@ -282,22 +286,27 @@ impl Shoal {
         self.update(t, &mut poses);
         poses
     }
+    pub fn restart(&mut self) {
+        let angels = self.group(Species::Angel);
+        self.angels = angel::Angels::new(&self.fish[angels.clone()]);
+        self.tetras = behaviour::Tetras::new(
+            &self.fish[self.group(Species::Cardinal)],
+            &self.fish[self.group(Species::Rummy)],
+            &self.angels.passages(),
+        );
+        self.food = Default::default();
+        self.shrimp.reset();
+        self.tick = 0;
+    }
     pub fn update(&mut self, t: f64, out: &mut [Pose]) {
         let angels = self.group(Species::Angel);
         let clock = t * behaviour::RATE;
         let target = clock.floor() as u64 + 1;
         if target < self.tick {
-            self.angels = angel::Angels::new(&self.fish[angels.clone()]);
-            self.tetras = behaviour::Tetras::new(
-                &self.fish[self.group(Species::Cardinal)],
-                &self.fish[self.group(Species::Rummy)],
-                &self.angels.passages(),
-            );
-            self.food = Default::default();
-            self.shrimp.reset();
-            self.tick = 0;
+            self.restart();
         }
         while self.tick < target {
+            self.food.bites.clear();
             let dt = behaviour::DT;
             if self.food.count > 0 {
                 self.food.step(dt);

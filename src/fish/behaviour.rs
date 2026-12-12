@@ -5,7 +5,7 @@ use crate::{
     habitat::bed,
 };
 
-pub(super) const RATE: f64 = 8.;
+pub(crate) const RATE: f64 = 8.;
 pub(super) const DT: f32 = 1. / RATE as f32;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -562,17 +562,20 @@ impl Tetras {
                 }
             }
         }
-        for a in self.groups.iter_mut().flat_map(|g| &mut g.agents) {
-            if let Some(id) = a.meal
-                && food.bite(
-                    id,
-                    a.body.p + a.body.forward() * (0.49 * a.scale),
-                    0.12,
-                    Eater::Tetra,
-                )
-            {
-                a.meal = None;
-                a.chew = 5.0 + 4. * a.boldness;
+        for group in &mut self.groups {
+            for (i, a) in group.agents.iter_mut().enumerate() {
+                if let Some(id) = a.meal
+                    && food.bite(
+                        id,
+                        a.body.p + a.body.forward() * (0.49 * a.scale),
+                        0.12,
+                        Eater::Tetra,
+                    )
+                {
+                    a.meal = None;
+                    food.bites.push((group.kind, i, id));
+                    a.chew = 5.0 + 4. * a.boldness;
+                }
             }
         }
     }

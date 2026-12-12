@@ -309,6 +309,7 @@ impl Angels {
                     Eater::Angel,
                 )
             {
+                food.bites.push((super::Species::Angel, i, id));
                 a.chew = 4.8;
                 a.meal = None;
             }

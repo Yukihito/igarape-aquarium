@@ -31,6 +31,8 @@ pub struct Food {
     grains: [Option<Grain>; SLOTS],
     rng: Rng,
     pub count: usize,
+    // Successful bites in the latest step, in simulation order.
+    pub bites: Vec<(crate::fish::Species, usize, usize)>,
     #[cfg(test)]
     pub eaten: [usize; 4],
 }
@@ -40,6 +42,7 @@ impl Default for Food {
             grains: [None; SLOTS],
             rng: Rng::new(81377),
             count: 0,
+            bites: Vec::new(),
             #[cfg(test)]
             eaten: [0; 4],
         }

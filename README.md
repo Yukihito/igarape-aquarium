@@ -76,6 +76,66 @@ open target/release/Igarapé.app
 
 Cargo の依存パッケージは0件です。ビルドスクリプトはローカルの Apple Clang と libtool を呼び出し、AppKit、Foundation、Metal、MetalKit、QuartzCore にリンクします。シェーダーをバイナリに埋め込み、起動時に Metal でコンパイルします。メッシュ、模様、水景はすべて手続き的に生成しています。
 
+## 観察の記録と再生
+
+次の例はプロジェクトのルートで実行します。シーンは水槽内の時刻と操作を並べたテキストです。映像の保存は不要です。
+
+```sh
+cargo build --release --locked --offline
+target/release/igarape --record target/meal.scene
+target/release/igarape --replay target/meal.scene
+```
+
+記録中はタイトル横に「記録中」と表示します。いつも通りに給餌、個体の選択、ドラッグ、ズーム、SSAOの切り替えを行い、残したい瞬間に **M** で目印を付けます。終了時にも目印を付けます。一時停止中に費やした実時間は省き、その間の操作は同時刻に行った順で再生します。同じ時刻の撮影はその時刻の全操作を反映します。ウィンドウの大きさや位置は記録しません。
+
+`--replay` で水槽を開くと、記録の最後を過ぎても泳ぎ続けます。`--time` で途中から始められます。追尾カメラの履歴は毎秒32回の固定刻みで進め、描画回数による変化を防いでいます。再生時の追加操作はその場の水槽に反映されます。
+
+### 同じ瞬間を撮影する
+
+```sh
+target/release/igarape --replay scenes/tetra.scene --time 6.375 \
+  --snapshot target/bite.png --trace target/bite.csv
+```
+
+`--trace` だけならMetalで描画せずCSVを出力します。記録ファイルとCSVには未使用のファイル名を指定してください。PNGは既存の撮影機能と同じ1600×1000で、同名の画像を置き換えます。
+
+| シーン | 観察する場面 | 撮影時刻（秒） |
+| --- | --- | --- |
+| [tetra.scene](scenes/tetra.scene) | 給餌直後からカージナル5匹目を追跡 | 6.33、6.375、6.5 |
+| [shrimp.scene](scenes/shrimp.scene) | 手前のエビに沈下餌を与えて接写 | 2、5、16 |
+| [angel.scene](scenes/angel.scene) | エンゼル1匹目の連続旋回 | 22.125、30、39.625 |
+
+### 変更前後を一括比較する
+
+```sh
+./observe.sh capture target/before
+# アプリを変更した後、保存しておいた同じ入力で撮影
+./observe.sh capture target/after target/before/*.scene
+./observe.sh compare target/before target/after
+open target/after/comparison.html
+```
+
+`capture` は新しいフォルダにシーンをコピーし、各目印のPNGとCSVを作ります。引数を省略すると同梱の3シーンを使います。自分の記録なら `./observe.sh capture target/my-run target/meal.scene` のように指定します。一括撮影するシーンのファイル名には英数字、ハイフン、下線を使い、末尾を `.scene` にしてください。
+
+比較結果のHTMLを出力先の画像と同じフォルダで開くと、差が出た画像をスライダーで見比べられます。行動の差は `.diff` にも出力します。比較はファイル単位で、全件一致なら終了コード0、差分ありなら1です。GPUやOSの違いでも画像に差が生じ得るため、同じ環境での比較に使います。
+
+### シーンと行動記録の読み方
+
+1行に秒数（0〜86400）と操作を空白区切りで書き、時刻順に並べます。`#` 以降はコメントです。
+
+```text
+0 F
+0 fish 1 5
+0 camera 74 0 -32
+6.375 mark
+```
+
+- `F`、`G`、`E`、`R`、`O` は通常操作と同じです。`ssao on` / `ssao off` は状態を直接指定します。
+- `fish 種類 個体番号` はどちらも1から数えます。種類は通常操作の1〜3と同じです。個体番号を省くと直前の選択を引き継ぎ、`prev` / `next` でも移動できます。
+- `camera 横 縦 ズーム` はドラッグとズームの相対量です。ズームの負値で近づきます。`mark` は一括撮影する時刻です。
+- CSVの `bite` は魚の摂食、`grasp` と `finish` はエビが餌を持ってから食べ終わるまでの両端です。`time` は判定が表示側で読み取れる時刻、`step_end` はその更新区間の終点です。現在は先読みのため両者に0.125秒の差があります。`slot` は再利用される餌の枠で、1から数えます。
+- `turn+90` / `turn-90` は毎秒8回の姿勢から、左右の回転を相殺した累積角が前回から±90度に達した目印です。`pose` と `grain` は撮影時の全個体と残った餌の位置です。エビが持つ粒には所有者も記載します。
+
 ## 実装
 
 - `src/fish.rs` で魚種ごとの魚体、ひれ、遊泳軌道、群れの間隔を定義しています。
@@ -85,6 +145,7 @@ Cargo の依存パッケージは0件です。ビルドスクリプトはロー�
 - `src/shrimp.rs` でヤマトヌマエビの体節、脚と触角の形状を定義し、`src/shrimp/gait.rs` で歩行・採餌と接地した歩脚の関節位置を計算します。
 - `src/habitat.rs` で砂床、石、分岐する流木、複数の形の水草を生成します。
 - `src/main.rs` でシミュレーションの時刻とカメラを管理します。
+- `src/observation.rs` で入力の記録・再生を行い、`src/observation/trace.rs` で行動を集計します。
 - `assets/water.metal` で尾や水草を変形し、影、水中での光の減衰、水底に揺れる光紋を描画します。
 - `native/window.m` は AppKit ウィンドウ、入力、Metal への描画命令、PNG 出力を担当する Objective-C の接続部分です。
 
