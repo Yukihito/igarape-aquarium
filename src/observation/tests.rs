@@ -59,6 +59,35 @@ fn playback_is_independent_of_draws_pause_skip_and_rewind() {
 }
 
 #[test]
+fn lighting_is_independent_of_camera_pause_and_rewind() {
+    let mut s = session("0 fish 1 3\n1 L\n2 R\n3 lighting white\n4 lighting evening");
+    assert!(parse("0 lighting blue", &s.state).is_err());
+    let white = s.state.frame(1.6);
+    assert_eq!(white.light[3], 1.);
+    // Paused keyboard input takes the same path as replay.
+    unsafe { crate::aqua_toggle_lighting(&mut s) };
+    s.advance(0.);
+    let evening = s.state.frame(1.6);
+    assert_eq!(evening.light[3], 0.);
+    assert_ne!(white.light_right, evening.light_right);
+    assert_eq!(white.eye_time, evening.eye_time);
+    assert_eq!(white.focus, evening.focus);
+    unsafe { crate::aqua_toggle_lighting(&mut s) };
+    assert_eq!(s.state.frame(1.6), white);
+
+    for (t, mode) in [
+        (2., Lighting::Evening),
+        (3., Lighting::White),
+        (4., Lighting::Evening),
+        (0., Lighting::White),
+    ] {
+        s.seek(t);
+        assert_eq!(s.state.lighting, mode);
+    }
+    assert_eq!(s.state.frame(1.6), white);
+}
+
+#[test]
 fn recording_round_trips_paused_inputs_in_order() {
     let path = std::env::temp_dir().join(format!(
         "igarape-{}-{}.scene",
@@ -69,6 +98,7 @@ fn recording_round_trips_paused_inputs_in_order() {
             .as_nanos()
     ));
     let mut a = session("");
+    a.input(Action::Light(Lighting::Evening));
     a.record(&path).unwrap();
     assert!(a.record(&path).is_err());
     a.input(Action::Feed);
@@ -78,6 +108,7 @@ fn recording_round_trips_paused_inputs_in_order() {
         Action::Step(false),
         Action::Wafer,
         Action::Toggle,
+        Action::ToggleLighting,
         Action::Reset,
         Action::Fish(Species::Rummy, None),
         Action::Step(false),

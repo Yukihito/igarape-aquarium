@@ -41,6 +41,8 @@ void aqua_step_individual(void *state, bool next);
 bool aqua_recording(const void *state);
 void aqua_finish_recording(void *state);
 bool aqua_mark(void *state);
+bool aqua_white_light(const void *state);
+void aqua_toggle_lighting(void *state);
 bool aqua_ssao(const void *state);
 void aqua_toggle_ssao(void *state);
 uint32_t aqua_food_count(const void *state);

@@ -23,6 +23,7 @@ typedef struct {
 
 typedef struct {
     AquaFloat4 eyeTime, rightAspect, upTan, forward;
+    // light.xyz points to the source, light.w selects white (1) or evening (0).
     AquaFloat4 light, lightRight, lightUp;
     AquaFloat4 focus;
 } AquaFrame;

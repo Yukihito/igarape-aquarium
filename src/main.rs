@@ -38,7 +38,31 @@ enum View {
 const TANK_OVERVIEW: f32 = 12.05;
 const OVERVIEW_HEIGHT: f32 = 2.32;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lighting {
+    White,
+    Evening,
+}
+
+impl Lighting {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "white" => Some(Self::White),
+            "evening" => Some(Self::Evening),
+            _ => None,
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::White => Self::Evening,
+            Self::Evening => Self::White,
+        }
+    }
+}
+
 struct State {
+    lighting: Lighting,
     aquarium: Aquarium,
     poses: Vec<Pose>,
     view: View,
@@ -56,6 +80,7 @@ struct State {
 impl State {
     fn new(aquarium: Aquarium, poses: Vec<Pose>, mesh: &Mesh) -> Self {
         let mut state = State {
+            lighting: Lighting::White,
             aquarium,
             poses,
             view: View::Tank,
@@ -260,7 +285,12 @@ impl State {
         let eye = look + back * distance;
         let right = V(c, 0., -s);
         let up = back.cross(right);
-        let light = V(-0.42, 0.89, 0.29).unit();
+        // Keep the shadow camera, caustics and shafts on the same axis.
+        let light = match self.lighting {
+            Lighting::White => V(-0.145, 0.96, 0.24),
+            Lighting::Evening => V(-0.42, 0.89, 0.29),
+        }
+        .unit();
         let lr = V::UP.cross(light).unit();
         // The focus band follows the same individual as the camera. Its far
         // edge includes the fish's gill cover or the shrimp's feeding brushes.
@@ -272,7 +302,7 @@ impl State {
             right_aspect: vec4(right, aspect),
             up_tan: vec4(up, 0.294),
             forward: vec4(-back, 0.),
-            light: vec4(light, 0.),
+            light: vec4(light, f32::from(self.lighting == Lighting::White)),
             light_right: vec4(lr, 0.),
             light_up: vec4(light.cross(lr), 0.),
         }
@@ -375,6 +405,16 @@ unsafe extern "C" fn aqua_mark(state: *mut Session) -> bool {
     unsafe { (*state).mark() }
 }
 #[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_white_light(state: *const Session) -> bool {
+    unsafe { (*state).state.lighting == Lighting::White }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_toggle_lighting(state: *mut Session) {
+    unsafe {
+        (*state).input(Action::ToggleLighting);
+    }
+}
+#[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_ssao(state: *const Session) -> bool {
     unsafe { (*state).ssao }
 }
@@ -437,6 +477,7 @@ fn run() -> std::io::Result<ExitCode> {
     let mut time = 0.;
     let mut smoke = false;
     let mut ssao = true;
+    let mut lighting = None;
     let mut initial_view = View::Tank;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -502,6 +543,16 @@ fn run() -> std::io::Result<ExitCode> {
                 };
                 initial_view = View::Fish(kind);
             }
+            Some("--lighting") => {
+                let Some(mode) = args
+                    .next()
+                    .as_deref()
+                    .and_then(|s| Lighting::parse(s.to_str()?))
+                else {
+                    return usage();
+                };
+                lighting = Some(mode);
+            }
             Some("--ssao") => ssao = true,
             Some("--no-ssao") => ssao = false,
             Some("--smoke-test") => smoke = true,
@@ -540,7 +591,10 @@ fn run() -> std::io::Result<ExitCode> {
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
-    let state = State::new(aquarium, poses, &mesh);
+    let mut state = State::new(aquarium, poses, &mesh);
+    if let Some(mode) = lighting {
+        state.lighting = mode;
+    }
     let mut session = Session::new(state, ssao);
     if let Some(path) = replay {
         session.load(&path)?;
@@ -611,7 +665,7 @@ fn run() -> std::io::Result<ExitCode> {
 }
 fn usage() -> std::io::Result<ExitCode> {
     eprintln!(
-        "igarape --benchmark NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--msaa 1|4] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--shrimp-view | --fish-view 1|2|3]"
+        "igarape --benchmark NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--msaa 1|4] [--lighting white|evening] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--shrimp-view | --fish-view 1|2|3]"
     );
     Ok(ExitCode::from(2))
 }

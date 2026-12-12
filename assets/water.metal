@@ -400,7 +400,16 @@ float caustic(float2 q,float t) {
     float b=sin(q.y*4.4+q.x*2.3-t*.52)+.71*cos(q.x*6.3-q.y*1.5+t*.39);
     return pow(saturate(1.-abs(a*b)*2.4),4.);
 }
-float3 waterTint(float h) {
+// The white overhead fixture illuminates the width of the planting.
+// Keep a subtle falloff towards the glass and some moving surface detail.
+bool whiteLight(constant Frame& f) { return f.light.w>.5; }
+float fixture(float2 q) {
+    float2 d=q*float2(.16,.25);
+    return 1.-.24*smoothstep(.12,1.55,dot(d,d));
+}
+float3 waterTint(float h,constant Frame& f) {
+    if(whiteLight(f))
+        return mix(float3(.03,.112,.131),float3(.67,.885,.928),smoothstep(-.35,6.75,h));
     return mix(float3(.025,.107,.10),float3(.27,.435,.365),smoothstep(-.8,6.3,h));
 }
 float2 waterInterval(float3 eye,float3 ray) {
@@ -447,8 +456,10 @@ float3 throughWater(float3 rgb,float3 point,constant Frame& f,texture3d<half> vo
     float nearT=interval.x,farT=min(1.,interval.y);
     float distance=length(ray)*max(0.,farT-nearT);
     if(distance<=0.) return rgb;
-    float3 transmitted=exp(-distance*float3(.080,.070,.064));
-    float scatter=1.-exp(-distance*.065);
+    bool white=whiteLight(f);
+    float3 extinction=white?float3(.036,.031,.029):float3(.080,.070,.064);
+    float3 transmitted=exp(-distance*extinction);
+    float scatter=1.-exp(-distance*(white?.027:.065));
     float3 mid=eye+ray*mix(nearT,farT,.5);
     float4 clip=cameraClip(point,f);
     float2 uv=clip.xy/max(clip.w,1.e-6)*float2(.5,-.5)+.5;
@@ -456,7 +467,11 @@ float3 throughWater(float3 rgb,float3 point,constant Frame& f,texture3d<half> vo
     float z=(.5+(slices-1.)*length(ray)/shaftRange)/slices;
     constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
     float shafts=float(volume.sample(linear,float3(uv,z),level(0.)).x);
-    float3 veilingLight=mix(float3(.17,.235,.20),waterTint(mid.y),.45);
+    if(white) {
+        float3 haze=mix(float3(.077,.145,.161),waterTint(mid.y,f),.18);
+        return rgb*transmitted+haze*scatter+float3(.011,.013,.014)*shafts;
+    }
+    float3 veilingLight=mix(float3(.17,.235,.20),waterTint(mid.y,f),.45);
     return rgb*transmitted+veilingLight*scatter+float3(.022,.023,.016)*shafts;
 }
 float2 shellPigment(Surface in, texture2d_array<float> shells) {
@@ -1044,6 +1059,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
     float3 reflectedScales=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     float transmission=0.;
+    bool white=whiteLight(f);
     bool leaf=m==3||m==4||m==12, fin=m==8;
     bool median=fin && in.tint.x==7. && in.tint.y==0.;
     float attachment=0.;
@@ -1077,6 +1093,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
             base=mix(mineral,sand,.36*dust)*(1.-.25*dust);
             gloss=.027*(1.-dust);
         }
+        if(white) base=mix(base,float3(dot(base,float3(.31,.54,.15))),.44);
         base*=filteredSandGrain(p);
         float banks=min(length(p.xz-float2(-3.4,.1)),length(p.xz-float2(3.8,.16)));
         ambientOcclusion=mix(.59,1.,smoothstep(.63,2.8,banks));
@@ -1088,6 +1105,17 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         gloss=.028;
     } else if(leaf) {
         base=leafPigment(in,m,transmission);
+        if(white) {
+            // Separate the ruby stems from the green blades. Let pale
+            // new growth and the amber edges of aging leaves survive.
+            if(in.tint.y<0.) base*=float3(1.18,.78,1.23);
+            else {
+                float green=smoothstep(.0,.14,base.g-base.r);
+                float lime=smoothstep(.18,.88,abs(in.tint.y)*.56+.41*in.uv.y+.26*(1.-in.tint.x));
+                float3 blade=mix(float3(.95,1.19,1.09),float3(1.44,1.37,.77),lime);
+                base*=mix(float3(1.09,1.02,.97),blade,green);
+            }
+        }
         ambientOcclusion=(.61+.39*smoothstep(-.16,1.,p.y))*(.57+.43*smoothstep(0.,.59,uv.y));
         gloss=.066;shine=36.;
     } else if(m==11){base=float3(.29,.36,.17)*in.tint;
@@ -1371,9 +1399,34 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
     float pool=sunPool(q,t);
     float ca=caustic(q,t);
     float direct=.433+.46*pool+(.16+.36*pool)*ca;
-    float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*direct);
+    float3 fill=float3(.85,.98,.93), key=float3(1.08,1.01,.80);
+    float3 reflection=float3(1.,.96,.78);
     float flash=pool*(.26+.74*sqrt(ca));
-    rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility*(.82+1.61*flash);
+    if(white) {
+        // A broad neutral source provides fill alongside the directional
+        // shadow. Preserve occlusion in crevices and under overlapping leaves.
+        float beam=fixture(q);
+        fill=float3(1.02,1.04,1.08);
+        key=float3(1.,1.,1.01);
+        reflection=float3(1.);
+        direct=beam*(.62+.34*pool+(.14+.23*pool)*ca);
+        flash=beam*(.18+.62*flash);
+        // Soft light from the rest of the panel reaches points in
+        // cast shadow. Contact darkening still comes from SSAO.
+        if(m==0 || m==10) {
+            visibility=.29+.71*visibility;
+            direct*=.94;
+        }
+        if(leaf) {
+            // Soft top light reaches the upper blades from both sides,
+            // while the low stems stay anchored in the shade.
+            amb*=1.05+.20*smoothstep(.14,1.35,p.y);
+            direct*=1.09;
+        }
+        if(m>=5&&m<=7) amb*=1.32;
+    }
+    float3 rgb=base*(fill*amb+key*visibility*diffuse*direct);
+    rgb+=reflection*gloss*pow(max(dot(n,h),0.),shine)*visibility*(.82+1.61*flash);
     if(m>=5&&m<=7) {
         rgb+=reflectedScales*(.35*screenVisibility+(.54+1.63*flash)*visibility)*(1.-.62*saturate(rgb));
         float silver=smoothstep(.18,.66,min(base.r,base.g));
@@ -1381,7 +1434,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
     }
     if(fin) {
         float rim=pow(1.-saturate(dot(n,view)),2.);
-        rgb+=float3(1.,.975,.82)*flash*visibility*(.32+.42*rim+.52*gloss)*base;
+        rgb+=(white?reflection:float3(1.,.975,.82))*flash*visibility*(.32+.42*rim+.52*gloss)*base;
     }
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.)*(1.-attachment);
     float alpha=shellAlpha;
@@ -1649,9 +1702,12 @@ fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(
 float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume) {
     float3 p=f.eyeTime.xyz+dir*17.;
     float sun=sunPool(surfacePoint(p,f),f.eyeTime.w);
-    float3 bg=waterTint(p.y)+sun*float3(.07,.082,.055)*smoothstep(-2.,6.,p.y);
+    float3 bg=waterTint(p.y,f)+sun*(whiteLight(f)?float3(.014,.022,.029):float3(.07,.082,.055))*smoothstep(-2.,6.,p.y);
     float farBank=fbm(float3(p.x*.54,p.y*.6,p.z*.42));
-    bg*=.68+.32*smoothstep(.33,.78,farBank+.052*p.y);
+    if(whiteLight(f)) {
+        float open=1.-smoothstep(1.,10.,abs(p.x));
+        bg*=.63+.29*open+.15*smoothstep(.33,.78,farBank+.052*p.y);
+    } else bg*=.68+.32*smoothstep(.33,.78,farBank+.052*p.y);
     bg=throughWater(bg,p,f,volume);
     // At a grazing angle the underside of the surface reflects the deeper water.
     if(dir.y>.045){
@@ -1661,9 +1717,15 @@ float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume) {
             float wave=sin(q.y*7.2+2.9*sin(q.x*1.2)+f.eyeTime.w*.85)
                       +.54*sin(q.y*11.+q.x*1.7-f.eyeTime.w*.65);
             float ripple=pow(saturate(1.-abs(wave)),3.);
-            float3 surface=mix(float3(.125,.26,.218),float3(.53,.63,.46),
-                               .32+.32*noise3(float3(q*.72,f.eyeTime.w*.08))+.34*ripple);
-            surface*=.78+.51*sunPool(q,f.eyeTime.w);
+            float glint=noise3(float3(q*.72,f.eyeTime.w*.08));
+            float3 surface;
+            if(whiteLight(f)) {
+                float highlight=.18*glint+.33*ripple;
+                surface=mix(float3(.53,.73,.79),float3(.98,1.,1.),highlight)*fixture(q);
+            } else {
+                surface=mix(float3(.125,.26,.218),float3(.53,.63,.46),.32+.32*glint+.34*ripple);
+                surface*=.78+.51*sunPool(q,f.eyeTime.w);
+            }
             bg=mix(bg,throughWater(surface,f.eyeTime.xyz+hit*dir,f,volume),.53*(1.-smoothstep(11.,23.,hit)));
         }
     }
@@ -1685,9 +1747,9 @@ vertex Mote particleVertex(uint i [[vertex_id]], uint instance [[instance_id]],c
     p+=float3(.15*sin(t*.22+s),.13*sin(t*.21+s*2.),.2*cos(t*.16+s));
     float r=.004+.007*hash3(float3(s,4,1));
     float sun=sunPool(surfacePoint(p,f),t);
-    float3 tint=throughWater(float3(.76,.83,.67)*(.77+.54*sun),p,f,volume);
+    float3 tint=throughWater((whiteLight(f)?float3(.83,.89,.93):float3(.76,.83,.67))*(.77+.54*sun),p,f,volume);
     float2 uv=corners[i];p+=r*(f.rightAspect.xyz*uv.x+f.upTan.xyz*uv.y);
-    return {cameraClip(p,f),uv,(.11+.16*hash3(float3(s,5,1)))*(.62+1.28*sun),tint};
+    return {cameraClip(p,f),uv,(.11+.16*hash3(float3(s,5,1)))*(.62+1.28*sun)*(whiteLight(f)?.41:1.),tint};
 }
 fragment float4 particleFragment(Mote in [[stage_in]],depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& foreground [[buffer(0)]]) {

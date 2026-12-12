@@ -1,0 +1,18 @@
+# #42 白色照明と夕方の光。全景、葉、群れの順に L で切り替える。
+0 lighting white
+0.5 mark
+1 L
+1.125 mark
+2 camera 155 -25 -60
+2.25 mark
+2.5 L
+2.75 mark
+4 R
+4 mark
+5 lighting evening
+5 mark
+6 R
+6 camera 0 0 -24
+7.75 mark
+8 lighting white
+8 mark

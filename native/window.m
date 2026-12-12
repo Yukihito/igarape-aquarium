@@ -463,6 +463,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)feed:(id)sender;
 - (void)feedShrimp:(id)sender;
 - (void)toggleMotion:(id)sender;
+- (void)toggleLighting:(id)sender;
 - (void)toggleSSAO:(id)sender;
 - (void)guide:(id)sender;
 @end
@@ -471,7 +472,7 @@ static NSArray<NSString *> *fishNames(void) {
     CFTimeInterval _lastFrame;
     unsigned _frames, _shownFood;
     AquaSelection _shownSelection;
-    BOOL _shownSSAO;
+    BOOL _shownSSAO, _shownWhite;
 }
 - (BOOL)acceptsFirstResponder{return YES;}
 - (void)mouseDown:(NSEvent *)event { (void)event;[self.window makeFirstResponder:self]; }
@@ -492,6 +493,7 @@ static NSArray<NSString *> *fishNames(void) {
     AquaSelection selected=aqua_selection(_scene->state);
     _shownSelection=selected;
     _shownSSAO=_renderer.ssaoEnabled;
+    _shownWhite=aqua_white_light(_scene->state);
     NSMutableArray<NSString *> *parts=[NSMutableArray array];
     if(aqua_recording(_scene->state))[parts addObject:@"記録中　M で目印"];
     if(selected.count) {
@@ -501,6 +503,7 @@ static NSArray<NSString *> *fishNames(void) {
     }
     _shownFood=aqua_food_count(_scene->state);
     if(_shownFood)[parts addObject:[NSString stringWithFormat:@"残り餌　%u 粒",_shownFood]];
+    [parts addObject:_shownWhite?@"白色照明":@"夕方の光"];
     if(_renderer.ssaoEnabled)[parts addObject:@"SSAO オン"];
     if(self.frozen)[parts addObject:@"一時停止"];
     self.window.subtitle=[parts componentsJoinedByString:@"　∙　"];
@@ -541,6 +544,11 @@ static NSArray<NSString *> *fishNames(void) {
     _lastFrame=0;
     [self updateSubtitle];
 }
+- (void)toggleLighting:(id)sender {
+    (void)sender;
+    aqua_toggle_lighting(_scene->state);
+    [self selectionChanged];
+}
 - (void)toggleSSAO:(id)sender {
     (void)sender;
     aqua_toggle_ssao(_scene->state);
@@ -550,6 +558,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)keyDown:(NSEvent *)event {
     NSString *s=event.charactersIgnoringModifiers.lowercaseString;
     if([s isEqual:@" "])[self toggleMotion:nil];
+    else if([s isEqual:@"l"])[self toggleLighting:nil];
     else if([s isEqual:@"o"])[self toggleSSAO:nil];
     else if([s isEqual:@"m"] && aqua_mark(_scene->state)) {
         self.window.subtitle=@"観察時刻を記録しました";
@@ -568,6 +577,8 @@ static NSArray<NSString *> *fishNames(void) {
         AquaSelection selected=aqua_selection(_scene->state);
         item.state=selected.count && selected.fishKey==item.tag?NSControlStateValueOn:NSControlStateValueOff;
     }
+    if(item.action==@selector(toggleLighting:))
+        item.title=aqua_white_light(_scene->state)?@"夕方の光に切り替える":@"白色照明に切り替える";
     if(item.action==@selector(toggleSSAO:))item.state=_renderer.ssaoEnabled?NSControlStateValueOn:NSControlStateValueOff;
     if(item.action==@selector(toggleMotion:))item.title=self.frozen?@"遊泳を再開":@"遊泳を一時停止";
     return YES;
@@ -575,7 +586,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nL　白色照明と夕方の光を切り替える\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -590,6 +601,7 @@ static NSArray<NSString *> *fishNames(void) {
         if(!cmd)return;
         AquaSelection selected=aqua_selection(_scene->state);
         if(_shownFood!=aqua_food_count(_scene->state) || _shownSSAO!=_renderer.ssaoEnabled ||
+           _shownWhite!=aqua_white_light(_scene->state) ||
            _shownSelection.fishKey!=selected.fishKey || _shownSelection.number!=selected.number)[self updateSubtitle];
         [cmd presentDrawable:drawable];
         BOOL check=self.smoke&&++_frames==6;
@@ -644,6 +656,8 @@ static NSArray<NSString *> *fishNames(void) {
     feed.keyEquivalentModifierMask=0;feed.target=_tank;
     NSMenuItem *wafer=[view addItemWithTitle:@"選んだエビの前に沈下餌を1粒落として接写" action:@selector(feedShrimp:) keyEquivalent:@"g"];
     wafer.keyEquivalentModifierMask=0;wafer.target=_tank;
+    NSMenuItem *lighting=[view addItemWithTitle:@"照明を切り替える" action:@selector(toggleLighting:) keyEquivalent:@"l"];
+    lighting.keyEquivalentModifierMask=0;lighting.target=_tank;
     NSMenuItem *ao=[view addItemWithTitle:@"SSAO を有効にする" action:@selector(toggleSSAO:) keyEquivalent:@"o"];
     ao.keyEquivalentModifierMask=0;ao.target=_tank;
     NSMenuItem *pause=[view addItemWithTitle:@"遊泳を一時停止" action:@selector(toggleMotion:) keyEquivalent:@" "];

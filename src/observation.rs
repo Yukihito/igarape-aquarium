@@ -1,7 +1,7 @@
 //! Ordered inputs on aquarium time. Paused edits share a timestamp.
 mod trace;
 
-use crate::{Species, State, View};
+use crate::{Lighting, Species, State, View};
 use std::{
     fmt,
     fs::File,
@@ -20,6 +20,8 @@ pub enum Action {
     Camera(f32, f32, f32),
     Toggle,
     Ssao(bool),
+    ToggleLighting,
+    Light(Lighting),
     Mark,
 }
 
@@ -43,6 +45,9 @@ impl fmt::Display for Action {
             Self::Camera(x, y, z) => write!(f, "camera {x} {y} {z}"),
             Self::Toggle => write!(f, "O"),
             Self::Ssao(on) => write!(f, "ssao {}", if *on { "on" } else { "off" }),
+            Self::ToggleLighting => write!(f, "L"),
+            Self::Light(Lighting::White) => write!(f, "lighting white"),
+            Self::Light(Lighting::Evening) => write!(f, "lighting evening"),
             Self::Mark => write!(f, "mark"),
         }
     }
@@ -60,6 +65,8 @@ fn parse_action(fields: &[&str], state: &State) -> Option<Action> {
         ["R"] => Action::Reset,
         ["E"] => Action::Shrimp(None),
         ["shrimp", n] => Action::Shrimp(Some(index(n, crate::shrimp::COUNT)?)),
+        ["L"] => Action::ToggleLighting,
+        ["lighting", name] => Action::Light(Lighting::parse(name)?),
         ["O"] => Action::Toggle,
         ["ssao", "on"] => Action::Ssao(true),
         ["ssao", "off"] => Action::Ssao(false),
@@ -107,6 +114,7 @@ pub struct Session {
     pub state: State,
     pub ssao: bool,
     initial_ssao: bool,
+    initial_lighting: Lighting,
     elapsed: f64,
     events: Vec<(f64, Action)>,
     next: usize,
@@ -117,6 +125,7 @@ pub struct Session {
 impl Session {
     pub fn new(state: State, ssao: bool) -> Self {
         Self {
+            initial_lighting: state.lighting,
             state,
             ssao,
             initial_ssao: ssao,
@@ -134,6 +143,7 @@ impl Session {
     pub fn record(&mut self, path: &Path) -> io::Result<()> {
         let mut file = File::create_new(path)?;
         writeln!(file, "# Igarapé 1\n0 {}", Action::Ssao(self.ssao))?;
+        writeln!(file, "0 {}", Action::Light(self.state.lighting))?;
         self.recording = Some(file);
         Ok(())
     }
@@ -195,6 +205,8 @@ impl Session {
             Action::Step(next) => s.step_individual(next),
             Action::Toggle => self.ssao = !self.ssao,
             Action::Ssao(on) => self.ssao = on,
+            Action::ToggleLighting => s.lighting = s.lighting.other(),
+            Action::Light(mode) => s.lighting = mode,
             Action::Mark => (),
             Action::Camera(dx, dy, zoom) => {
                 let yaw = s.yaw - dx * 0.0035;
@@ -237,6 +249,7 @@ impl Session {
         if time < self.state.time {
             self.next = 0;
             self.ssao = self.initial_ssao;
+            self.state.lighting = self.initial_lighting;
             self.state.reset();
             self.state.individuals = [0; Species::ALL.len()];
             self.state.shrimp_index = 0;
