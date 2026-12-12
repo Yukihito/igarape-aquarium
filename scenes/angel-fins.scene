@@ -1,0 +1,17 @@
+# #13 正面からの減速、3匹目の旋回、2匹目の静止とひれの付け根
+0 fish 3 1
+0 camera -392 -55 55
+7.5 mark
+9.75 mark
+10 R
+10 fish 3 3
+10 camera -345 -50 52
+11.25 mark
+12.125 mark
+13 R
+13 fish 3 2
+13 camera 72 -43 54
+16.5 mark
+18.5 mark
+19 camera 3 -5 -31
+19 mark

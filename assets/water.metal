@@ -136,6 +136,31 @@ void pectoral(Vertex v,Pose fish,float time,thread float3& p,thread float3& n) {
     n=normalize(float3(sin(slope),twist*reach,side*cos(slope)));
 }
 
+// Integrate a unit tangent down the pelvic ray so a faster glide sweeps
+// the filament back without stretching it. Carry its cross-section along.
+void pelvicRay(Vertex v,Pose fish,float time,thread float3& p,thread float3& n) {
+    float side=v.motion, reach=v.uv.y;
+    float phase=v.tint.z;
+    float span=.832+.035*sin(phase)+.016*side;
+    float3 hinge=float3(.182,-.177,side*.052);
+    float3 center=hinge;
+    float3 tang, across, lateral;
+    for(int i=0;i<=6;i++) {
+        float t=reach*min((float(i)+.5)/6.,1.);
+        float2 flow=mix(fish.pelvic.xy,fish.pelvic.zw,smoothstep(.08,.92,t));
+        float ripple=sin(2.13*time+phase+side*.92-3.85*t);
+        float sweep=.045+.33*t+(.27+1.39*t)*min(flow.x,.65)+.127*t*ripple+.044*side;
+        float spread=side*(.17-.10*t+.045*sin(1.64*time+phase-2.*t));
+        float drift=spread+flow.y*(.59*t-.082)+.043*t*ripple;
+        across=float3(cos(sweep),-sin(sweep),0.);
+        tang=float3(-sin(sweep)*cos(drift),-cos(sweep)*cos(drift),sin(drift));
+        lateral=cross(tang,across);
+        if(i<6) center+=tang*(span*reach/6.);
+    }
+    p=center+across*(p.x-hinge.x)+lateral*(p.z-hinge.z);
+    n=across*n.x+lateral*n.z;
+}
+
 void deform(Vertex v,constant Frame& f,device const Pose* poses,device const AquaShrimpRig* rigs,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
@@ -223,6 +248,7 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
             // path even as the travelling wave subsides between kicks.
             float bend=.058*animal.breathing.z;
             float offset=k*sin(wave)+bend;
+            if(v.material==8. && v.tint.y==3.) pelvicRay(v,animal,f.eyeTime.w,p,n);
             p.z+=tail*tail*offset;
             float dz=4.1*k*tail*tail*cos(wave)-1.905*tail*offset;
             if(paired) pectoral(v,animal,f.eyeTime.w,p,n);
@@ -260,6 +286,8 @@ vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buf
     o.fishAxis=0.;
     if(v.material==5. && v.animal>=0.)
         o.fishAxis=turn(float3(1.,0.,0.),poses[int(v.animal)].attitude);
+    if((v.material==7. || (v.material==8. && v.tint.x==7. && v.tint.y==0.)) && v.animal>=0.)
+        o.fishAxis=turn(float3(0.,0.,1.),poses[int(v.animal)].attitude);
     o.restPosition=float3(v.position);
     if(v.material>=15. && v.material<=18.) {
         // Limb rings store a unit circle and a joint index, not a bind pose.
@@ -557,6 +585,37 @@ float3 rummyBody(Surface in,float3 n,float3 h,thread float3& base) {
                             +gill*(.055+.38*glints));
 }
 
+// Project the same four bars onto skin and median fins in undeformed
+// body coordinates. The eye is near (.321, .08) in this space.
+float angelBar(float distance,float width,float aa) {
+    return 1.-smoothstep(width*.61-aa,width*1.32+aa,abs(distance));
+}
+float3 angelPigment(float2 p,float pigment,thread float& bars) {
+    float variation=(pigment-.94)*15.;
+    float y=p.y, height=abs(y);
+    float2 pixel=fwidth(p);
+    float aa=.003+.48*(pixel.x+.55*pixel.y);
+    float grain=(noise3(float3(p*86.,pigment*31.))-.5)
+                *(1.-smoothstep(.005,.017,max(pixel.x,pixel.y)));
+    float patch=noise3(float3(p*15.,pigment*23.))-.5;
+    float x=p.x+.009*patch+.009*grain;
+    float extension=max(0.,height-.22);
+    float sweep=extension*(.27+.78*extension);
+    float eye=angelBar(x-.321+.105*(y-.08)+1.37*(y-.08)*(y-.08),.036+.004*variation,aa);
+    float shoulder=angelBar(x-.069+.12*y+.47*y*y+.52*sweep+.011*variation,
+                            .036+.006*variation+.009*height,aa);
+    float trunk=angelBar(x+.175+.039*y+.65*sweep-.013*variation,
+                         .048-.008*variation-.023*height,aa);
+    float tail=angelBar(x+.449+.08*y,.026+.003*variation,aa)*(1.-smoothstep(.085,.18,height));
+    bars=max(max(eye*(1.-smoothstep(.17,.269,height)),tail),
+             max(shoulder*(1.-smoothstep(.41,.66,height)),trunk*(1.-smoothstep(.49,.73,height))));
+    float warm=smoothstep(.07,.38,y)*smoothstep(-.22,.22,x);
+    float3 silver=mix(float3(.88,.87,.79),float3(.77,.72,.55),smoothstep(-.24,.27,y));
+    silver=mix(silver,float3(.95,.62,.27),warm*(.77+.15*variation));
+    float3 charcoal=float3(.069,.078,.082)*(.98+.23*variation+.26*patch);
+    return mix(silver,charcoal,bars*(.89+.054*variation))*(1.+.078*patch+.105*grain);
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -568,6 +627,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float3 reflectedScales=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     bool leaf=m==3||m==4||m==12, fin=m==8;
+    bool median=fin && in.tint.x==7. && in.tint.y==0.;
+    float attachment=0.;
     if((leaf||fin)&&dot(n,view)<0.)n=-n;
     
     if(m==0 || m==10) {
@@ -628,14 +689,12 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         } else if(m==6) {
             reflectedScales=rummyBody(in,n,h,base);
         } else {
-            float band=0.;
-            for(int i=0;i<4;i++){
-                float cx=.14+.208*i+.046*(y-.52)+.017*sin(y*6.+float(i)*2.);
-                band=max(band,exp(-pow((x-cx)/(.028+.017*sin(y*3.14)),2.)));
-            }
-            base=mix(float3(.86,.83,.70),float3(.75,.67,.42),back);
-            base=mix(base,float3(.155,.177,.15),band*(.78+.16*y));
-            base=mix(base,float3(.88,.60,.245),smoothstep(.72,.98,y)*smoothstep(.34,.75,x)*.72);
+            float bars;
+            base=angelPigment(in.restPosition.xy,in.tint.x,bars);
+            // Ease the flank into the flat membrane instead of leaving a
+            // bright, rounded rim at the attachment.
+            attachment=smoothstep(.245,.475,abs(y-.5))*smoothstep(.045,.105,x)
+                      *(1.-smoothstep(.62,.73,x));
         }
 
         // The operculum catches light along its posterior edge. Fade the
@@ -652,7 +711,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float nacre=smoothstep(.69,.76,x)*(1.-smoothstep(.84,.92,x))*
                     smoothstep(.10,.24,y)*(1.-smoothstep(.46,.65,y));
         base+=float3(.075,.105,.099)*nacre*(.32+.65*flecks);
-        base*=float3(in.tint.x,1.,1.)*mix(.94+.08*scales,.957+.060*flecks,face);
+        float3 skinDetail=float3(in.tint.x,1.,1.)*mix(.94+.08*scales,.957+.060*flecks,face);
+        base*=mix(skinDetail,float3(1.),attachment);
 
         float width=m==7?.0045:.0028;
         float lip=m==7?smoothstep(.88,.967,x):smoothstep(.854,.940,x);
@@ -780,6 +840,19 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float ribs=pow(.5+.5*cos(uv.x*35.),6.);
         base=mix(in.tint+float3(.085*ribs),float3(.24,.255,.19),tip*.84);
         shellAlpha=.52+.14*ribs+.20*tip;
+    } else if(thinPass && median) {
+        float bars;
+        base=angelPigment(in.restPosition.xy,in.tint.z,bars);
+        float exposed=smoothstep(.0,.19,in.surfaceDetail);
+        attachment=1.-exposed;
+        float ray=uv.x*23.+.19*sin(7.*uv.x+uv.y);
+        float ribs=mix(pow(.5+.5*cos(6.283185*ray),5.),.25,smoothstep(.2,.86,fwidth(ray)));
+        float lace=.5+.5*cos(uv.y*44.+uv.x*19.);
+        float3 web=mix(float3(.43,.365,.33),float3(.79,.67,.52),ribs);
+        web*=.87+.18*lace;
+        base=mix(base,web,exposed*(1.-.83*bars));
+        shellAlpha=mix(.995,.32+.32*ribs+.11*lace,exposed*(1.-.86*bars));
+        gloss=.10+.13*ribs;
     } else if(thinPass && fin && in.tint.y==1.) {
         float4 tail=rummyTail(in);
         base=tail.rgb;
@@ -807,6 +880,12 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         gloss=.19+.50*ribs+.32*rim;
         shine=35.;
         shellAlpha=.14+.12*glancing+.33*ribs+.11*rim+.25*root;
+    } else if(fin && in.tint.y==3.) {
+        float blade=1.-smoothstep(.08,.44,uv.y);
+        float pale=.5+.5*cos(6.283185*uv.x);
+        base=mix(float3(1.03,1.01,.94),float3(.105,.105,.095),blade*(1.-smoothstep(.20,.73,pale)));
+        gloss=.32;
+        shine=18.;
     } else if(fin) {
         float rays=pow(.5+.5*cos(uv.x*100.),6.);
         float species=in.tint.x;
@@ -855,14 +934,21 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     if(m==0) visibility=mix(visibility,1.,smoothstep(0.,.18,length(uv)));
     float diffuse=leaf||fin?.30+.70*abs(ndl):max(ndl,0.);
     float amb=.44+.16*n.y;
+    if(median||m==7) {
+        // Use the same two-sided lighting at the join from either side.
+        diffuse=mix(diffuse,.14+.73*abs(dot(in.fishAxis,l)),attachment);
+        amb=mix(amb,.44,attachment);
+        gloss*=1.-attachment;
+    }
     if(leaf)amb=.43+.08*n.y;
     amb*=ambientOcclusion*screenVisibility;
     float ca=caustic(p,t)*(.35+.65*beams(p,t));
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
     if(m==5||m==6) rgb+=reflectedScales*(.35*screenVisibility+.65*visibility)*(1.-.62*saturate(rgb));
-    if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
+    if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.)*(1.-attachment);
     float alpha=fin&&!thinPass?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
+    if(fin && in.tint.y==3.) alpha=.975;
     float3 color=throughWater(rgb,p,f);
     if(m==0 && any(uv!=0.)) {
         // Match the background along this exact ray before the last row
@@ -1074,6 +1160,7 @@ fragment float4 copyScene(Sky in [[stage_in]], texture2d<float> scene [[texture(
 }
 // Background-only circle of confusion. Projected depth is affine in 1/z.
 fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(1)]],
+                                constant uint& preserveSamples [[buffer(0)]],
                                 texture2d<float> color [[texture(2)]],
                                 depth2d<float> depth [[texture(3)]]) {
     uint2 pixel=uint2(in.position.xy);
@@ -1083,7 +1170,10 @@ fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(
     float inverseZ=1./farClip+(1.-depth.read(pixel))*invSpan;
     float defocus=saturate(1.-f.focus.x*inverseZ);
     float radius=defocus*f.focus.y*color.get_height();
-    if(radius<.35) return center;
+    if(radius<.35) {
+        if(preserveSamples) discard_fragment();
+        return center;
+    }
 
     // Reject samples crossing a nearer silhouette, including the four texels
     // contributing to each bilinear tap. This keeps the sharp animal out of

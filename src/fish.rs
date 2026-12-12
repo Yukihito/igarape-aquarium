@@ -1,6 +1,7 @@
 pub(crate) use angel::Angels;
 pub(crate) use behaviour::Tetras;
 mod angel;
+mod angelfish_fins;
 mod behaviour;
 mod face;
 mod pectoral;
@@ -63,13 +64,21 @@ fn fin(mesh: &mut Mesh, skin: Skin, root: [V; 2], edge: &[V]) {
     });
 }
 impl Fish {
+    fn pigment(self) -> f32 {
+        if self.kind == Species::Angel {
+            0.94 + 0.067 * (self.phase + 0.53).sin()
+        } else {
+            0.94 + 0.07 * self.phase.sin()
+        }
+    }
+
     fn model(self, mesh: &mut Mesh, id: usize) {
         let angel = self.kind == Species::Angel;
         let mat = self.kind.material();
         let skin = Skin {
             mat,
             animal: id as i16,
-            tint: V(0.94 + 0.07 * self.phase.sin(), 1., 1.),
+            tint: V(self.pigment(), 1., 1.),
         };
         face::body_and_eyes(mesh, self.kind, skin);
         // Fin family and body species share an ID in the tint's first channel.
@@ -98,42 +107,7 @@ impl Fish {
             );
         }
         if angel {
-            fin(
-                mesh,
-                fs,
-                [V(0.23, 0.19, 0.), V(-0.39, 0.08, 0.)],
-                &[
-                    V(0.22, 0.30, 0.),
-                    V(0.05, 0.44, 0.),
-                    V(-0.37, 0.72, 0.),
-                    V(-0.29, 0.41, 0.),
-                    V(-0.46, 0.18, 0.),
-                ],
-            );
-            fin(
-                mesh,
-                fs,
-                [V(0.13, -0.19, 0.), V(-0.39, -0.05, 0.)],
-                &[
-                    V(0.11, -0.27, 0.),
-                    V(-0.10, -0.40, 0.),
-                    V(-0.40, -0.64, 0.),
-                    V(-0.32, -0.30, 0.),
-                    V(-0.45, -0.13, 0.),
-                ],
-            );
-            for side in [-1., 1.] {
-                fin(
-                    mesh,
-                    fs,
-                    [V(0.20, -0.17, side * 0.053), V(0.14, -0.19, side * 0.046)],
-                    &[
-                        V(0.17, -0.35, side * 0.08),
-                        V(0.028, -0.66, side * 0.092),
-                        V(-0.078, -0.82, side * 0.096),
-                    ],
-                );
-            }
+            angelfish_fins::pelvic(mesh, id, self.phase);
         } else {
             fin(
                 mesh,
@@ -244,6 +218,9 @@ impl Shoal {
     pub(crate) fn build_translucent_fins(&self, mesh: &mut Mesh) {
         for (id, fish) in self.fish.iter().enumerate() {
             pectoral::build(mesh, id, *fish);
+            if fish.kind == Species::Angel {
+                angelfish_fins::median(mesh, id, fish.pigment());
+            }
             if fish.kind == Species::Rummy {
                 // The fork and the clear tips share a membrane. Start its rays
                 // inside the last body rings so the root stays buried in a turn.

@@ -20,7 +20,39 @@ enum Activity {
 
 const COUNT: usize = ANGELS.len();
 
+// A change in flow works its way down the filaments over several simulation
+// ticks. Keep this history independent of frame rate and observation camera.
+struct PelvicFlow {
+    previous: [f32; 4],
+    current: [f32; 4],
+}
+
+impl PelvicFlow {
+    fn new(speed: f32) -> Self {
+        let current = [speed, 0., speed, 0.];
+        Self {
+            previous: current,
+            current,
+        }
+    }
+
+    fn step(&mut self, speed: f32, yaw_rate: f32) {
+        self.previous = self.current;
+        let near = 1. - (-DT / 0.16).exp();
+        let far = 1. - (-DT / 0.31).exp();
+        for (i, target) in [speed, yaw_rate].into_iter().enumerate() {
+            self.current[i] += (target - self.previous[i]) * near;
+            self.current[i + 2] += (self.previous[i] - self.previous[i + 2]) * far;
+        }
+    }
+
+    fn sample(&self, blend: f32) -> [f32; 4] {
+        std::array::from_fn(|i| self.previous[i] + (self.current[i] - self.previous[i]) * blend)
+    }
+}
+
 struct Angel {
+    pelvic: PelvicFlow,
     meal: Option<usize>,
     chew: f32,
     chase: f32,
@@ -39,11 +71,13 @@ struct Angel {
 
 impl Angel {
     fn new(profile: AngelProfile) -> Self {
+        let speed = 0.20;
         let stroke = Stroke {
-            amplitude: 0.10 + 1.32 * 0.20,
+            amplitude: 0.10 + 1.32 * speed,
             ..Stroke::default()
         };
         let mut angel = Self {
+            pelvic: PelvicFlow::new(speed),
             stroke,
             previous_stroke: stroke,
             meal: None,
@@ -55,7 +89,7 @@ impl Angel {
                 p: profile.start,
                 yaw: profile.yaw,
                 pitch: 0.,
-                speed: 0.20,
+                speed,
                 beat: profile.phase,
             },
             traits: profile,
@@ -208,6 +242,7 @@ impl Angel {
             pace.min(delta.len() * 0.75) * (0.20 + 0.80 * turn.cos().max(0.)) * (1. - scull);
         let change = (speed - b.speed).clamp(-0.58 * DT, 0.32 * DT);
         b.speed += change;
+        self.pelvic.step(b.speed, yaw_rate);
         // Filter the visual response on the same clock as the manoeuvre.
         self.previous_stroke = self.stroke;
         self.stroke.yaw_rate += (yaw_rate - self.stroke.yaw_rate) * 0.65;
@@ -339,6 +374,7 @@ impl Angels {
                 time,
                 a.previous_stroke.lerp(a.stroke, blend),
             );
+            pose.pelvic = a.pelvic.sample(blend);
         }
     }
 }
@@ -346,6 +382,28 @@ impl Angels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pelvic_tips_follow_starts_stops_and_reversals_with_a_delay() {
+        let mut flow = PelvicFlow::new(0.);
+        flow.step(0.4, 0.95);
+        let [speed, turn, tip_speed, tip_turn] = flow.sample(0.5);
+        assert!(speed > 0. && turn > 0.);
+        assert_eq!([tip_speed, tip_turn], [0., 0.]);
+        for _ in 0..12 {
+            flow.step(0.4, 0.95);
+        }
+        let cruising = flow.sample(1.);
+        flow.step(0., -0.95);
+        assert_eq!(cruising, flow.sample(0.));
+        let [speed, turn, tip_speed, tip_turn] = flow.sample(1.);
+        assert!(tip_speed > speed && speed > 0.);
+        assert!(turn < 0. && tip_turn > 0.);
+        for _ in 0..24 {
+            flow.step(0., 0.);
+        }
+        assert!(flow.sample(1.).iter().all(|v| v.abs() < 0.001));
+    }
 
     #[test]
     fn appended_profile_initializes_without_a_parallel_table() {

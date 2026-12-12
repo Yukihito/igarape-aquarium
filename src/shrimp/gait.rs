@@ -286,6 +286,7 @@ impl Walker {
                 carry * trip.start.pose.breathing[2] + (1. - carry) * (0.035 + power * 0.07),
                 carry * trip.start.pose.breathing[3] + 0.12 * power,
             ],
+            ..Pose::default()
         };
         let centre = V(p.0, pose.center[1], p.2);
         let toes = std::array::from_fn(|i| {
@@ -553,6 +554,7 @@ impl Walker {
                         0.24 * brake + 0.13 * self.turn.abs() + 0.20 * tuck,
                     ),
                 ],
+                ..Pose::default()
             },
         };
     }

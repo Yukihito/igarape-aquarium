@@ -280,7 +280,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         opaquePass=[pass copy];
         if(_samples>1) {
             opaquePass.colorAttachments[0].resolveTexture=_focusColor;
-            opaquePass.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
+            // Keep individual samples where the in-focus flank meets a
+            // translucent fin. Replacing them with their average leaves a halo.
+            opaquePass.colorAttachments[0].storeAction=MTLStoreActionStoreAndMultisampleResolve;
             opaquePass.depthAttachment.resolveTexture=_focusDepth;
         } else {
             opaquePass.colorAttachments[0].texture=_focusColor;
@@ -307,13 +309,15 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
             [blit copyFromTexture:_sceneDepth toTexture:_focusDepth];
             [blit endEncoding];
         }
-        pass.colorAttachments[0].loadAction=MTLLoadActionDontCare;
+        pass.colorAttachments[0].loadAction=_samples>1?MTLLoadActionLoad:MTLLoadActionDontCare;
         pass.depthAttachment.loadAction=MTLLoadActionLoad;
         enc=[cmd renderCommandEncoderWithDescriptor:pass];
         enc.label=@"Close-up focus and translucent detail";
         [self bindSurfaces:enc draw:&draw];
         [enc setRenderPipelineState:_focusBackground];
         [enc setDepthStencilState:_depthAlways];
+        uint32_t preserveSamples=_samples>1;
+        [enc setFragmentBytes:&preserveSamples length:sizeof(preserveSamples) atIndex:0];
         [enc setFragmentTexture:_focusColor atIndex:2];
         [enc setFragmentTexture:_focusDepth atIndex:3];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];

@@ -723,7 +723,7 @@ mod tests {
     #[test]
     fn generated_scene_matches_metal_layout_and_bounds() {
         assert_eq!(size_of::<abi::Vertex>(), 64);
-        assert_eq!(size_of::<Pose>(), 48);
+        assert_eq!(size_of::<Pose>(), 64);
         assert_eq!(size_of::<Frame>(), 128);
         assert_eq!(size_of::<abi::ShrimpRig>(), 416);
         let mut mesh = Mesh::default();
@@ -751,7 +751,10 @@ mod tests {
             assert_eq!(
                 (15.0..=18.0).contains(&material)
                     || material == shrimp::MOUTH_CUTICLE as f32
-                    || (material == 8. && (v.tint.1 == 2. || (v.tint.0 == 6. && v.tint.1 == 1.))),
+                    || (material == 8.
+                        && (v.tint.1 == 2.
+                            || (v.tint.0 == 6. && v.tint.1 == 1.)
+                            || (v.tint.0 == 7. && v.tint.1 == 0.))),
                 index >= translucent_start
             );
         }
@@ -770,13 +773,13 @@ mod tests {
         mesh.vertices[leg].uv[0] = (shrimp::COUNT * abi::LEGS) as f32;
         assert!(validate_mesh(&mesh, &poses).is_err());
         for t in [0., 20., 125., 3200.] {
-            assert!(
-                aquarium.poses(t).iter().all(|p| p
-                    .center
+            assert!(aquarium.poses(t).iter().all(|p| {
+                p.center
                     .into_iter()
                     .chain(p.attitude)
-                    .all(f32::is_finite))
-            );
+                    .chain(p.pelvic)
+                    .all(f32::is_finite)
+            }));
         }
     }
 }

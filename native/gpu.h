@@ -27,7 +27,7 @@ typedef struct {
     AquaFloat4 focus;
 } AquaFrame;
 
-typedef struct { AquaFloat4 center, attitude, breathing; } AquaPose;
+typedef struct { AquaFloat4 center, attitude, breathing, pelvic; } AquaPose;
 
 enum { AquaLegs = 6, AquaJoints = 4 };
 typedef struct {

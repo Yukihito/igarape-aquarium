@@ -10,6 +10,9 @@ pub struct Pose {
     // Fish: jaw excursion, gill lift, yaw rate and pectoral spread.
     // Shrimp use the same four lanes for body and tail motion.
     pub breathing: [f32; 4],
+    // Angelfish pelvic fins: filtered forward speed and yaw rate,
+    // first near the base and then at the trailing tips.
+    pub pelvic: [f32; 4],
 }
 
 #[repr(C)]

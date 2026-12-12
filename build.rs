@@ -39,7 +39,7 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(Frame,
         eye_time => eyeTime, right_aspect => rightAspect, up_tan => upTan, forward => forward,
         light => light, light_right => lightRight, light_up => lightUp, focus => focus);
-    check!(Pose, center => center, attitude => attitude, breathing => breathing);
+    check!(Pose, center => center, attitude => attitude, breathing => breathing, pelvic => pelvic);
     check!(ShrimpRig, walking => walking, feeding => feeding);
     compare!(abi::LEGS, "AquaLegs");
     compare!(abi::JOINTS, "AquaJoints");

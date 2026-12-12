@@ -10,6 +10,7 @@ fn native_compiler_rejects_layout_drift() {
     for (old, new, ty) in [
         ("eyeTime, rightAspect", "rightAspect, eyeTime", "AquaFrame"),
         ("center, attitude", "attitude, center", "AquaPose"),
+        ("breathing, pelvic", "pelvic, breathing", "AquaPose"),
         ("position, normal", "normal, position", "AquaVertex"),
         ("frames[35]", "frames[34]", "AquaBenchmark"),
         ("feeding[2]", "feeding[3]", "AquaShrimpRig"),

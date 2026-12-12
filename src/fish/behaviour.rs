@@ -56,6 +56,7 @@ impl Body {
                 stroke.amplitude,
             ],
             breathing,
+            ..Pose::default()
         }
     }
 }
