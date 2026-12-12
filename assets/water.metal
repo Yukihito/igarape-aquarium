@@ -8,6 +8,7 @@ struct Surface {
     float3 restPosition;
     float2 uv;
     float material [[flat]];
+    float3 fishAxis [[flat]];
     float surfaceDetail;
 };
 
@@ -256,6 +257,9 @@ vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buf
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
         device const AquaShrimpRig* rigs [[buffer(3)]]) {
     Vertex v=vs[id]; Surface o; deform(v,f,poses,rigs,o.world,o.normal);
+    o.fishAxis=0.;
+    if(v.material==5. && v.animal>=0.)
+        o.fishAxis=turn(float3(1.,0.,0.),poses[int(v.animal)].attitude);
     o.restPosition=float3(v.position);
     if(v.material>=15. && v.material<=18.) {
         // Limb rings store a unit circle and a joint index, not a bind pose.
@@ -430,6 +434,56 @@ float filteredLeafRibs(float phase) {
 
 float3 waterBackground(float3 dir,constant Frame& f);
 
+// A patch of iridophores has a preferred reflection angle. Vary the
+// tilt along the flank, with smaller deviations fixed to the skin.
+// Return the directional part separately so that it can receive shadows.
+float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
+                      thread float3& base,thread float3& irisTint) {
+    float x=in.uv.x, y=in.uv.y, seed=33.*in.tint.x;
+    float2 eye=in.tint.yz;
+    float2 pixel=fwidth(in.uv);
+    float patch=noise3(float3(in.uv*float2(13.,5.),seed))-.5;
+    float2 q=in.uv*float2(78.,21.);
+    float footprint=max(pixel.x*78.,pixel.y*21.);
+    float detail=1.-smoothstep(.28,.94,footprint);
+    float grain=(noise3(float3(q,seed))-.5)*detail;
+    float fine=(noise3(float3(q*3.7,seed+9.))-.5)*(1.-smoothstep(.25,.91,footprint*3.7));
+    float edge=.031*patch+.035*grain+.016*fine;
+
+    // The red field thins over the silver belly and breaks up at the gill.
+    float red=(1.-smoothstep(.57,.71,x-1.45*edge))*(1.-smoothstep(.46,.54,y+edge))
+             *smoothstep(.068,.204,y+edge*2.6);
+    base=mix(base,float3(.87,.103,.077)*(1.+.18*patch+.17*grain+.24*fine),red);
+
+    float center=.591+.056*smoothstep(.56,.80,x)+.106*smoothstep(-2.16,-.05,eye.x);
+    float halfWidth=.098-.025*smoothstep(.67,.81,x);
+    float across=y-center-edge*.64;
+    float aa=.014+.48*pixel.y;
+    float stripe=(1.-smoothstep(halfWidth-aa,halfWidth+aa,abs(across)))
+                *smoothstep(.036,.145,x)*(1.-smoothstep(.814,.875,x));
+
+    // Compare the light/view bisector with the longitudinal tilt of
+    // the reflectors. Do not let the bulge of the cornea steer the iris.
+    float slope=dot(n,in.fishAxis)*(1.-smoothstep(.65,.79,x));
+    float tilt=.52*(x-.41)+.49*slope+.16*patch+.087*grain;
+    float error=dot(h,in.fishAxis)-tilt;
+    float alignment=exp(-7.*error*error);
+    float rise=h.y-.53-2.3*across+.17*patch+.11*grain;
+    float resolved=1.-smoothstep(.055,.17,pixel.y);
+    float flash=exp(-mix(35.,88.,resolved)*error*error-9.*rise*rise)
+                *smoothstep(.24,.80,dot(n,h))*(.70+.30*resolved);
+    float green=smoothstep(.49,.93,dot(light,h)+.14*patch+.14*grain+.16*fine+across);
+    float3 blue=mix(float3(.034,.51,.98),float3(.023,.92,.79),green);
+    float3 silver=mix(blue,float3(.98,1.,1.),.87*flash);
+    irisTint=blue*(.69+.19*alignment);
+    base=mix(base,blue*(.63+.20*alignment)*(1.+.15*grain+.32*fine),stripe);
+    float iris=smoothstep(.53,.63,length(eye))*(1.-smoothstep(.87,1.07,length(eye)))
+              *smoothstep(-.28,.54,eye.y);
+    float mask=mix(stripe,.72*iris,1.-smoothstep(.88,1.10,length(eye)));
+    float reflection=(.12+.40*alignment+.45*flash)*(1.+.18*patch+.32*grain+.78*fine);
+    return silver*reflection*mask*smoothstep(.02,.5,dot(n,view));
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -438,6 +492,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float2 uv=in.uv;
     float t=f.eyeTime.w;
     float3 base;
+    float3 reflectedStripe=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     bool leaf=m==3||m==4||m==12, fin=m==8;
     if((leaf||fin)&&dot(n,view)<0.)n=-n;
@@ -493,12 +548,10 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
         float scales=pow(saturate(1.-abs(length((fract(cell)-.5)*float2(1.,1.3))-.47)*5.),2.);
         float back=smoothstep(.57,.99,y);
         base=mix(float3(.85,.80,.66),float3(.51,.57,.47),y);
+        float3 irisTint=0.;
         if(m==5) {
             base=mix(base,float3(.16,.26,.18),back);
-            float red=(1.-smoothstep(.57,.71,x))*(1.-smoothstep(.43,.54,y))*smoothstep(.06,.21,y);
-            base=mix(base,float3(.83,.112,.075),red);
-            float stripe=smoothstep(.485,.53,y)*(1.-smoothstep(.64,.705,y))*smoothstep(.015,.15,x)*(1.-smoothstep(.81,.93,x));
-            base=mix(base,mix(float3(.025,.73,.84),float3(.21,.66,.98),abs(n.y)),stripe);
+            reflectedStripe=cardinalStripe(in,n,view,l,h,base,irisTint);
         } else if(m==6) {
             base=mix(base,float3(.285,.375,.255),back*.87);
             base=mix(base,float3(.85,.226,.14),smoothstep(.64,.85,x)*(.71+.29*y));
@@ -546,6 +599,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
             float angle=atan2(eye.y,eye.x);
             float fibers=cos(27.*angle+2.1*sin(7.*angle)+8.*radius);
             float3 iris=m==5?float3(.48,.61,.55):m==6?float3(.66,.46,.32):float3(.78,.41,.19);
+            if(m==5) iris=mix(iris,irisTint,.85*smoothstep(-.28,.54,eye.y));
             iris*=.86+.17*eye.y+.047*fibers;
             iris+=float3(.13,.115,.076)*exp(-abs(radius-.63)*19.);
             float3 ocular=mix(float3(.030,.045,.046),iris,pupil);
@@ -732,6 +786,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, float2
     float ca=caustic(p,t)*(.35+.65*beams(p,t));
     float3 rgb=base*(float3(.85,.98,.93)*amb+float3(1.08,1.01,.80)*visibility*diffuse*(.66+.39*ca));
     rgb+=float3(1.,.96,.78)*gloss*pow(max(dot(n,h),0.),shine)*visibility;
+    if(m==5) rgb+=reflectedStripe*(.35*screenVisibility+.65*visibility)*(1.-.62*saturate(rgb));
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.);
     float alpha=fin&&!thinPass?(.64+.24*pow(.5+.5*cos(uv.x*100.),4.)):shellAlpha;
     float3 color=throughWater(rgb,p,f);
