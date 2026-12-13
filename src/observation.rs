@@ -18,6 +18,7 @@ pub enum Action {
     Fish(Species, Option<usize>),
     Step(bool),
     Camera(f32, f32, f32),
+    Pan(f32, f32),
     Toggle,
     Ssao(bool),
     ToggleLighting,
@@ -43,6 +44,7 @@ impl fmt::Display for Action {
                 Ok(())
             }
             Self::Camera(x, y, z) => write!(f, "camera {x} {y} {z}"),
+            Self::Pan(x, y) => write!(f, "pan {x} {y}"),
             Self::Toggle => write!(f, "O"),
             Self::Ssao(on) => write!(f, "ssao {}", if *on { "on" } else { "off" }),
             Self::ToggleLighting => write!(f, "L"),
@@ -73,6 +75,7 @@ fn parse_action(fields: &[&str], state: &State) -> Option<Action> {
         ["next"] => Action::Step(true),
         ["prev"] => Action::Step(false),
         ["mark"] => Action::Mark,
+        ["pan", x, y] => Action::Pan(finite(x)?, finite(y)?),
         ["camera", dx, dy, zoom] => Action::Camera(finite(dx)?, finite(dy)?, finite(zoom)?),
         ["fish", k] => Action::Fish(Species::from_key(k.parse().ok()?)?, None),
         ["fish", k, n] => {
@@ -208,6 +211,7 @@ impl Session {
             Action::ToggleLighting => s.lighting = s.lighting.other(),
             Action::Light(mode) => s.lighting = mode,
             Action::Mark => (),
+            Action::Pan(x, y) => s.pan(x, y),
             Action::Camera(dx, dy, zoom) => {
                 let yaw = s.yaw - dx * 0.0035;
                 s.yaw = if s.view == View::Tank {

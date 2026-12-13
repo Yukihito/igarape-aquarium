@@ -36,7 +36,7 @@ fn assert_same(a: &Session, b: &Session) {
 
 #[test]
 fn playback_is_independent_of_draws_pause_skip_and_rewind() {
-    let scene = "0 E\n0 G\n1.137 camera 1 -3 -9\n2.02 F\n2.02 fish 1 5\n2.02 next\n3.125 O\n4.42 fish 3 2\n6.85 G\n7.5 prev\n8.09 R";
+    let scene = "0 E\n0 G\n1.137 camera 1 -3 -9\n2.02 F\n2.02 fish 1 5\n2.02 next\n3.125 O\n4.42 fish 3 2\n6.85 G\n7.5 prev\n8.09 R\n8.5 pan -0.08 0.12";
     let mut direct = session(scene);
     let mut stepped = session(scene);
     for fps in [30, 60] {
@@ -116,6 +116,8 @@ fn recording_round_trips_paused_inputs_in_order() {
         Action::Step(false),
         Action::Step(true),
         Action::Camera(4.742, -3.01, -14.),
+        Action::Reset,
+        Action::Pan(-0.12, 0.075),
     ] {
         a.input(action);
         a.advance(0.);
@@ -231,6 +233,8 @@ fn invalid_scripts_are_rejected_before_playback() {
         &format!("0 fish 3 {}", crate::population::ANGELS.len() + 1),
         &format!("0 fish {} 1", Species::ALL.len() + 1),
         "0 camera nan 0 0",
+        "0 pan 0 inf",
+        "0 pan 1",
         "0 F extra",
     ] {
         assert!(parse(bad, &s.state).is_err(), "{bad}");
@@ -431,6 +435,46 @@ fn overview_keeps_the_scatter_in_frame_until_the_first_bite() {
         }
     }
     panic!("no first bite");
+}
+
+#[test]
+fn pan_is_parallel_to_the_screen_at_every_zoom_and_only_affects_the_tank() {
+    use crate::math::V;
+    let xyz = |[x, y, z, _]: [f32; 4]| V(x, y, z);
+    let mut s = session("");
+    let initial = s.state.frame(1.6);
+    assert!(initial.eye_time[1] < 2.32);
+    for (turn, tilt, zoom) in [(0., 0., 0.), (85., 42., -50.)] {
+        s.input(Action::Reset);
+        s.input(Action::Camera(turn, tilt, zoom));
+        let before = s.state.frame(1.6);
+        unsafe { crate::aqua_pan(&mut s, 0.12, -0.08) };
+        s.advance(0.);
+        let after = s.state.frame(1.6);
+        assert_eq!(before.forward, after.forward);
+        assert_eq!(before.up_tan, after.up_tan);
+        assert_eq!(before.right_aspect, after.right_aspect);
+        assert_eq!(before.focus, after.focus);
+        let shift = xyz(after.eye_time) - xyz(before.eye_time);
+        let height = 2. * before.focus[0] * before.up_tan[3];
+        assert!((shift.dot(xyz(before.right_aspect)) / height - 0.12).abs() < 1e-6);
+        assert!((shift.dot(xyz(before.up_tan)) / height + 0.08).abs() < 1e-6);
+        assert!(shift.dot(xyz(before.forward)).abs() < 1e-6);
+        s.input(Action::Pan(-0.12, 0.08));
+        assert_eq!(s.state.frame(1.6), before);
+    }
+    s.input(Action::Pan(-100., 100.));
+    let limit = s.state.frame(1.6);
+    s.input(Action::Pan(-1., 1.));
+    assert_eq!(s.state.frame(1.6), limit);
+    for action in [Action::Fish(Species::Rummy, None), Action::Shrimp(None)] {
+        s.input(action);
+        let close = s.state.frame(1.6);
+        s.input(Action::Pan(0.3, -0.2));
+        assert_eq!(s.state.frame(1.6), close);
+    }
+    s.input(Action::Reset);
+    assert_eq!(s.state.frame(1.6), initial);
 }
 
 #[test]

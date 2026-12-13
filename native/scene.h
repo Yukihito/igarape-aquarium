@@ -50,6 +50,7 @@ uint32_t aqua_food_count(const void *state);
 uint32_t aqua_feed(void *state);
 bool aqua_feed_shrimp(void *state);
 void aqua_focus_shrimp(void *state);
+void aqua_pan(void *state, float x, float y);
 void aqua_camera(void *state, float dx, float dy, float zoom, bool reset);
 int aquarium_run(const AquaScene *scene, const char *snapshot, bool smoke, uint32_t samples, AquaBenchmark *benchmark);
 // Measure decoded differences only for the app's own 8-bit RGBA captures.

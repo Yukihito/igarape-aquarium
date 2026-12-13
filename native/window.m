@@ -466,8 +466,7 @@ static NSArray<NSString *> *fishNames(void) {
 @property(nonatomic) BOOL frozen,smoke;
 - (void)updateSubtitle;
 - (void)focusFish:(NSMenuItem *)item;
-- (void)previousIndividual:(id)sender;
-- (void)nextIndividual:(id)sender;
+- (void)arrow:(NSMenuItem *)item;
 - (void)focusShrimp:(id)sender;
 - (void)resetCamera:(id)sender;
 - (void)feed:(id)sender;
@@ -486,7 +485,19 @@ static NSArray<NSString *> *fishNames(void) {
 }
 - (BOOL)acceptsFirstResponder{return YES;}
 - (void)mouseDown:(NSEvent *)event { (void)event;[self.window makeFirstResponder:self]; }
+- (void)rightMouseDown:(NSEvent *)event { [self mouseDown:event]; }
+- (void)panWithEvent:(NSEvent *)event {
+    if(aqua_selection(_scene->state).count || self.bounds.size.height<=0.)return;
+    CGFloat height=self.bounds.size.height;
+    aqua_pan(_scene->state,-event.deltaX/height,event.deltaY/height);
+    if(self.paused)[self draw];
+}
+- (void)rightMouseDragged:(NSEvent *)event { [self panWithEvent:event]; }
 - (void)mouseDragged:(NSEvent *)event {
+    if((event.modifierFlags & NSEventModifierFlagShift) && !aqua_selection(_scene->state).count) {
+        [self panWithEvent:event];
+        return;
+    }
     aqua_camera(_scene->state,event.deltaX,event.deltaY,0.,false);
     if(self.paused)[self draw];
 }
@@ -526,11 +537,20 @@ static NSArray<NSString *> *fishNames(void) {
     aqua_focus_fish(_scene->state,(uint32_t)item.tag);
     [self selectionChanged];
 }
-- (void)previousIndividual:(id)sender {
-    (void)sender; aqua_step_individual(_scene->state,false); [self selectionChanged];
-}
-- (void)nextIndividual:(id)sender {
-    (void)sender; aqua_step_individual(_scene->state,true); [self selectionChanged];
+- (void)arrow:(NSMenuItem *)item {
+    if(aqua_selection(_scene->state).count) {
+        if(item.tag==NSLeftArrowFunctionKey || item.tag==NSRightArrowFunctionKey)
+            aqua_step_individual(_scene->state,item.tag==NSRightArrowFunctionKey);
+    } else {
+        const float step=.015f;
+        switch(item.tag) {
+            case NSLeftArrowFunctionKey: aqua_pan(_scene->state,-step,0); break;
+            case NSRightArrowFunctionKey: aqua_pan(_scene->state,step,0); break;
+            case NSUpArrowFunctionKey: aqua_pan(_scene->state,0,step); break;
+            case NSDownArrowFunctionKey: aqua_pan(_scene->state,0,-step); break;
+        }
+    }
+    [self selectionChanged];
 }
 - (void)focusShrimp:(id)sender {
     (void)sender; aqua_focus_shrimp(_scene->state); [self selectionChanged];
@@ -581,8 +601,14 @@ static NSArray<NSString *> *fishNames(void) {
     else [super keyDown:event];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if(item.action==@selector(previousIndividual:) || item.action==@selector(nextIndividual:))
-        return aqua_selection(_scene->state).count!=0;
+    if(item.action==@selector(arrow:)) {
+        BOOL tracking=aqua_selection(_scene->state).count!=0;
+        if(item.tag==NSLeftArrowFunctionKey)
+            item.title=tracking?@"同じ種類の前の個体":@"視点を左に移動";
+        else if(item.tag==NSRightArrowFunctionKey)
+            item.title=tracking?@"同じ種類の次の個体":@"視点を右に移動";
+        else return !tracking;
+    }
     if(item.action==@selector(focusFish:) || item.action==@selector(focusShrimp:)) {
         AquaSelection selected=aqua_selection(_scene->state);
         item.state=selected.count && selected.fishKey==item.tag?NSControlStateValueOn:NSControlStateValueOff;
@@ -596,7 +622,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nL　白色照明と夕方の光を切り替える\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\n全景で Shift＋ドラッグ・右ドラッグ　水景をつかんで移動\n全景で矢印キー　視点を上下左右に移動\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nL　白色照明と夕方の光を切り替える\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -682,10 +708,14 @@ static NSArray<NSString *> *fishNames(void) {
     }
     NSMenuItem *shrimp=[view addItemWithTitle:@"ヤマトヌマエビを観察" action:@selector(focusShrimp:) keyEquivalent:@"e"];
     shrimp.keyEquivalentModifierMask=0;shrimp.target=_tank;
-    NSMenuItem *previous=[view addItemWithTitle:@"同じ種類の前の個体" action:@selector(previousIndividual:) keyEquivalent:@"\uF702"];
-    NSMenuItem *next=[view addItemWithTitle:@"同じ種類の次の個体" action:@selector(nextIndividual:) keyEquivalent:@"\uF703"];
-    previous.keyEquivalentModifierMask=0; previous.target=_tank;
-    next.keyEquivalentModifierMask=0; next.target=_tank;
+    const unichar arrows[]={NSUpArrowFunctionKey,NSDownArrowFunctionKey,NSLeftArrowFunctionKey,NSRightArrowFunctionKey};
+    NSArray<NSString *> *directions=@[@"上",@"下",@"左",@"右"];
+    for(NSUInteger i=0;i<directions.count;i++) {
+        unichar key=arrows[i];
+        NSMenuItem *item=[view addItemWithTitle:[NSString stringWithFormat:@"視点を%@に移動",directions[i]]
+                                         action:@selector(arrow:) keyEquivalent:[NSString stringWithCharacters:&key length:1]];
+        item.keyEquivalentModifierMask=0; item.tag=key; item.target=_tank;
+    }
     NSMenuItem *reset=[view addItemWithTitle:@"最初の視点に戻る" action:@selector(resetCamera:) keyEquivalent:@"r"];
     reset.keyEquivalentModifierMask=0;reset.target=_tank;
     [view addItem:[NSMenuItem separatorItem]];

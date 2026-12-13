@@ -36,7 +36,8 @@ enum View {
 
 // Frame both the floating feed and the shrimp's meal on the near sand.
 const TANK_OVERVIEW: f32 = 12.05;
-const OVERVIEW_HEIGHT: f32 = 2.32;
+const OVERVIEW_HEIGHT: f32 = 2.21;
+const HALF_FOV_TAN: f32 = 0.294;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lighting {
@@ -76,6 +77,7 @@ struct State {
     yaw: f32,
     elevation: f32,
     distance: f32,
+    pan: [f32; 2],
 }
 impl State {
     fn new(aquarium: Aquarium, poses: Vec<Pose>, mesh: &Mesh) -> Self {
@@ -92,6 +94,7 @@ impl State {
             yaw: 0.,
             elevation: 0.,
             distance: 0.,
+            pan: [0.; 2],
             legs: [abi::ShrimpRig::default(); shrimp::COUNT],
             shrimp_tracks: [V::default(); shrimp::COUNT],
         };
@@ -106,6 +109,18 @@ impl State {
         self.yaw = 0.;
         self.elevation = 0.;
         self.distance = TANK_OVERVIEW;
+        self.pan = [0.; 2];
+    }
+
+    fn pan(&mut self, x: f32, y: f32) {
+        if self.view != View::Tank {
+            return;
+        }
+        // Both input axes are fractions of the viewport height. At the
+        // focus plane a grabbed point follows the cursor at every zoom.
+        let height = 2. * self.distance * HALF_FOV_TAN;
+        self.pan[0] = (self.pan[0] + x * height).clamp(-3.8, 3.8);
+        self.pan[1] = (self.pan[1] + y * height).clamp(-1.6, 1.8);
     }
     fn focus_shrimp(&mut self) {
         self.view = View::Shrimp;
@@ -289,9 +304,12 @@ impl State {
         let (s, c) = yaw.sin_cos();
         let (e, k) = elevation.sin_cos();
         let back = V(s * k, e, c * k);
-        let eye = look + back * distance;
         let right = V(c, 0., -s);
         let up = back.cross(right);
+        let mut eye = look + back * distance;
+        if self.view == View::Tank {
+            eye = eye + right * self.pan[0] + up * self.pan[1];
+        }
         // Keep the shadow camera, caustics and shafts on the same axis.
         let light = match self.lighting {
             Lighting::White => V(-0.145, 0.96, 0.24),
@@ -307,7 +325,7 @@ impl State {
             focus: [distance + focus_margin, aperture, 0., 0.],
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
-            up_tan: vec4(up, 0.294),
+            up_tan: vec4(up, HALF_FOV_TAN),
             forward: vec4(-back, 0.),
             light: vec4(light, f32::from(self.lighting == Lighting::White)),
             light_right: vec4(lr, 0.),
@@ -360,6 +378,10 @@ unsafe extern "C" fn aqua_camera(state: *mut Session, dx: f32, dy: f32, zoom: f3
             Action::Camera(dx, dy, zoom)
         });
     }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_pan(state: *mut Session, x: f32, y: f32) {
+    unsafe { (*state).input(Action::Pan(x, y)) };
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_food_count(state: *const Session) -> u32 {
