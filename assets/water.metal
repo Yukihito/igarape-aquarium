@@ -945,7 +945,8 @@ float3 weatheredNormal(float3 p,float3 n,float height) {
 
 // The rear rim of the gill cover, its inset fold and the cheek share one
 // distance field from the mesh. Pigment stays attached as the plate lifts.
-void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar,
+// Return pupil coverage so the lighting pass can exclude all highlights.
+float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar,
               thread float3& n,thread float3& base,thread float3& reflected,
               thread float& gloss,thread float& shine) {
     float x=in.uv.x, s=in.uv.y*2.-1., g=in.surfaceDetail;
@@ -1014,10 +1015,9 @@ void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar
         base*=1.-.42*exp(-dot(duct,duct));
     }
     gloss=mix(gloss,.13+.10*lip,face);
-    if(radius>1.27+aa) return;
+    if(radius>1.27+aa) return 0.;
 
     // A dark limbus, patchy radial reflectors and a narrow inner ring.
-    // The pupil is an opening, independent of the corneal light reflection.
     float angle=atan2(eye.y,eye.x+1.e-7);
     float ray=sin(39.*angle+3.8*sin(9.*angle)+6.*radius+7.*mottling);
     float fibers=ray*sin(71.*angle+7.*radius)*detail;
@@ -1048,16 +1048,20 @@ void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar
     float ring=m==7?1.35+.75*mottling+.17*fibers:1.;
     iris+=float3(.23,.21,.17)*ring*exp(-32.*abs(radius-pupil-.045));
     iris*=1.-.72*smoothstep(.77,.99,radius+.037*patch);
-    float3 ocular=mix(float3(.013,.019,.023),iris,smoothstep(pupil-.018-aa,pupil+.018+aa,radius));
+    // Keep the reflected surface light on the iris. Use the same filtered
+    // edge for the black opening and the direct light in both lighting modes.
+    float irisCoverage=smoothstep(pupil-.018-aa,pupil+.018+aa,radius);
     float3 sky=reflect(-view,n);
     float reflection=m==7?1.-smoothstep(.53,.94,radius):1.;
-    ocular+=reflection*float3(.068,.079,.094)*smoothstep(.08,.70,sky.y);
-    ocular+=reflection*float3(.19,.22,.23)*exp(-pow(abs((sky.y-.76)/.098),2.))*(.30+.70*smoothstep(-.45,.55,sky.x));
+    iris+=reflection*float3(.068,.079,.094)*smoothstep(.08,.70,sky.y);
+    iris+=reflection*float3(.19,.22,.23)*exp(-pow(abs((sky.y-.76)/.098),2.))*(.30+.70*smoothstep(-.45,.55,sky.x));
+    float3 ocular=mix(float3(.013,.019,.023),iris,irisCoverage);
     float blend=1.-smoothstep(.96-aa,1.055+aa,radius);
     reflected*=1.-blend*(m==5?.38:1.);
     base=mix(base,ocular,blend);
     gloss=mix(gloss,.54,blend);
     shine=mix(shine,92.,blend);
+    return blend*(1.-irisCoverage);
 }
 
 // A pair of broken joint systems runs through each boulder. Domain warp
@@ -1220,6 +1224,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
     float t=f.eyeTime.w;
     float3 base;
     float3 reflectedScales=0.;
+    float pupilCoverage=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     float transmission=0.;
     bool white=whiteLight(f);
@@ -1314,7 +1319,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         flankScales(in,m,in.surfaceDetail,attachment,view,h,n,base,reflectedScales);
         gloss=m==5?.30:.22;
         shine=25.;
-        if(x>.58) fishHead(in,m,view,h,irisTint,bars,n,base,reflectedScales,gloss,shine);
+        if(x>.58) pupilCoverage=fishHead(in,m,view,h,irisTint,bars,n,base,reflectedScales,gloss,shine);
     } else if(m==9) {
         base=in.tint; gloss=.018;
     } else if(m==14) {
@@ -1613,7 +1618,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         }
         if(m>=5&&m<=7) amb*=1.32;
     }
-    float3 rgb=base*(fill*amb+key*visibility*diffuse*direct);
+    float3 diffuseColor=base*(fill*amb+key*visibility*diffuse*direct);
+    float3 rgb=diffuseColor;
     rgb+=reflection*gloss*pow(max(dot(n,h),0.),shine)*visibility*(.82+1.61*flash);
     if(m>=5&&m<=7) {
         rgb+=reflectedScales*(.35*screenVisibility+(.54+1.63*flash)*visibility)*(1.-.62*saturate(rgb));
@@ -1625,6 +1631,9 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         rgb+=(white?reflection:float3(1.,.975,.82))*flash*visibility*(.32+.42*rim+.52*gloss)*base;
     }
     if(m>=5&&m<=9)rgb+=.035*pow(1.-abs(dot(n,view)),3.)*(1.-attachment);
+    // Suppress specular, scale and grazing reflections together, before
+    // applying the water column shared by the pupil and the rest of the fish.
+    rgb=mix(rgb,diffuseColor,pupilCoverage);
     float alpha=shellAlpha;
     if(fin && in.tint.y==3.) alpha=.975;
     float3 color=throughWater(rgb,p,f,volume);
