@@ -249,14 +249,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            if reference { 11.5 } else { 20. },
+            if reference { 11.375 } else { 20. },
             if reference {
                 &[
-                    "4.125,bite,Angel,3,5,",
-                    "7.75,bite,Cardinal,5,6,",
-                    "10.375,peck,Cardinal,4,8,",
-                    "11,peck,Cardinal,4,8,",
-                    "11.5,bite,Cardinal,4,8,",
+                    "8,bite,Angel,3,2,",
+                    "10.375,peck,Cardinal,9,12,",
+                    "10.875,peck,Cardinal,9,12,",
+                    "11.375,bite,Cardinal,9,12,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -264,13 +263,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/sand.scene"),
-            15.,
+            22.,
             if reference {
                 &[
-                    "13.875,peck,Cardinal,2,4,",
-                    "14.25,peck,Cardinal,2,4,",
-                    "14.625,peck,Cardinal,2,4,",
-                    "15,bite,Cardinal,2,4,",
+                    "20.875,peck,Cardinal,24,4,",
+                    "21.25,peck,Cardinal,24,4,",
+                    "21.625,peck,Cardinal,24,4,",
+                    "22,bite,Cardinal,24,4,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -278,13 +277,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/rummy-peck.scene"),
-            17.75,
+            14.75,
             if reference {
                 &[
-                    "16.5,peck,Rummy,13,5,12,",
-                    "17,peck,Rummy,13,5,12,",
-                    "17.375,peck,Rummy,13,5,12,",
-                    "17.75,bite,Rummy,13,5,11,",
+                    "13.625,peck,Rummy,7,5,12,",
+                    "14,peck,Rummy,7,5,12,",
+                    "14.375,peck,Rummy,7,5,12,",
+                    "14.75,bite,Rummy,7,5,11,",
                 ][..]
             } else {
                 &[][..]
@@ -341,6 +340,37 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
             }
         }
     }
+}
+
+#[test]
+fn repeated_feeding_reaches_the_lips_and_clears_the_bed() {
+    use crate::aquarium::RATE;
+    let mut s = session(include_str!("../../scenes/feeding-burst.scene"));
+    let mut contacts = 0;
+    for tick in 0..=9 * RATE as usize {
+        s.seek(tick as f64 / RATE);
+        let food = s.state.aquarium.food();
+        contacts += food.pecks.len()
+            + food
+                .bites
+                .iter()
+                .filter(|(kind, _, _)| *kind != Species::Angel)
+                .count();
+    }
+    assert!(
+        contacts >= 3,
+        "only {contacts} tetra contacts before landing"
+    );
+    s.seek(30.);
+    let peak = s.state.aquarium.food().visible_count();
+    let eaten = |s: &Session| s.state.aquarium.food().eaten.iter().sum::<usize>();
+    let total = eaten(&s) + s.state.aquarium.food().count;
+    assert!(total >= food::SLOTS);
+    s.seek(60.);
+    assert!(s.state.aquarium.food().visible_count() < peak);
+    s.seek(150.);
+    assert_eq!(s.state.aquarium.food().visible_count(), 0);
+    assert_eq!(eaten(&s), total);
 }
 
 #[test]

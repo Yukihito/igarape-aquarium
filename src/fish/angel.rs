@@ -355,7 +355,11 @@ impl Angels {
                     a.chase = 0.9;
                     a.chase_cooldown = 4.5;
                 }
-                if a.chase > 0. { a.intruder } else { g.p }
+                if a.chase > 0. {
+                    a.intruder
+                } else {
+                    g.intercept((g.p - a.body.p).len(), 0.48)
+                }
             });
             if meal.is_none() {
                 a.chase = 0.;

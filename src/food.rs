@@ -20,6 +20,7 @@ pub struct Grain {
     radius: f32,
     pub settled: bool,
     claims: u8,
+    crowded: bool,
     pub held: bool,
     challenged: bool,
     concealed: bool,
@@ -59,6 +60,16 @@ impl Grain {
     // Aim the lips at the near face of the flattened grain, not its centre.
     pub fn lip_gap(&self, mouth: Mouth) -> V {
         self.p - mouth.forward * (0.72 * self.radius) - mouth.lips
+    }
+
+    // The grain has already advanced this tick. Lead its drift only
+    // during the approach, then line the lips up with its actual position.
+    pub fn intercept(&self, distance: f32, strike_range: f32) -> V {
+        if self.settled || self.held {
+            return self.p;
+        }
+        let seconds = (distance - strike_range).clamp(0., 0.72);
+        self.p + (self.p - self.before) * (seconds / crate::aquarium::DT)
     }
 
     fn chip(&mut self, mouth: Mouth) {
@@ -259,6 +270,7 @@ impl Food {
         }
         for g in self.grains.iter_mut().flatten() {
             g.claims = 0;
+            g.crowded = false;
             g.before = g.p;
             g.previous_phase = g.phase;
             if g.held {
@@ -294,6 +306,22 @@ impl Food {
         previous: Option<usize>,
         accepts: impl Fn(&Grain) -> bool,
     ) -> Option<(usize, Grain)> {
+        let (id, _) = self.candidate(who, origin, range, previous, accepts)?;
+        Some((id, self.claim(who, id)))
+    }
+
+    pub fn grain(&self, id: usize) -> Option<Grain> {
+        self.grains[id]
+    }
+
+    pub fn candidate(
+        &self,
+        who: Eater,
+        origin: V,
+        range: f32,
+        previous: Option<usize>,
+        accepts: impl Fn(&Grain) -> bool,
+    ) -> Option<(usize, f32)> {
         if self.count == 0 {
             return None;
         }
@@ -306,25 +334,56 @@ impl Food {
             }
             // One continuous challenge per held grain. Only the previous
             // claimant can continue it, even after this tick's claims reset.
-            if who == Eater::Tetra && g.challenged && previous != Some(id) {
+            if who == Eater::Tetra && (g.crowded || (g.challenged && previous != Some(id))) {
                 continue;
             }
             let gap = g.p - origin;
-            let d = gap.dot(gap) * if previous == Some(id) { 0.60 } else { 1. };
-            if d < score {
-                score = d;
-                best = Some((id, *g));
-            }
-        }
-        if let Some((id, _)) = best {
-            let grain = self.grains[id].as_mut().unwrap();
-            grain.claims |= who as u8;
-            if who == Eater::Tetra && grain.held {
-                grain.challenged = true;
+            let d = gap.dot(gap);
+            let cost = if previous != Some(id) {
+                d
+            } else if who == Eater::Tetra {
+                // Keep a clear run through successive pecks and the
+                // transition onto the sand, within sight of the grain.
+                if d > range * range {
+                    continue;
+                }
+                d * 0.32 - 0.10
+            } else {
+                d * 0.60
+            };
+            if cost < score {
+                score = cost;
+                best = Some((id, score));
             }
         }
         best
     }
+
+    pub fn claim(&mut self, who: Eater, id: usize) -> Grain {
+        let grain = self.grains[id].as_mut().unwrap();
+        debug_assert_eq!(grain.claims & who as u8, 0);
+        grain.claims |= who as u8;
+        if who == Eater::Tetra && grain.held {
+            grain.challenged = true;
+        }
+        let chosen = *grain;
+        if who == Eater::Tetra {
+            // A schoolmate needs space for the approach and recoil even
+            // when aiming at a different grain. At the bed there is no
+            // passing underneath. Leave other species free to compete.
+            let room = if chosen.settled || chosen.p.1 < 0.55 {
+                0.94
+            } else {
+                0.74
+            };
+            for other in self.grains.iter_mut().flatten() {
+                let delta = other.p - chosen.p;
+                other.crowded |= delta.dot(delta) < room * room;
+            }
+        }
+        chosen
+    }
+
     pub fn bite(&mut self, id: usize, kind: Species, individual: usize, mouth: Mouth) -> Bite {
         let who = if kind == Species::Angel {
             Eater::Angel
