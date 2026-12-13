@@ -263,13 +263,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/sand.scene"),
-            22.,
+            16.25,
             if reference {
                 &[
-                    "20.875,peck,Cardinal,24,4,",
-                    "21.25,peck,Cardinal,24,4,",
-                    "21.625,peck,Cardinal,24,4,",
-                    "22,bite,Cardinal,24,4,",
+                    "15.125,peck,Cardinal,24,4,",
+                    "15.5,peck,Cardinal,24,4,",
+                    "15.875,peck,Cardinal,24,4,",
+                    "16.25,bite,Cardinal,24,4,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -284,6 +284,32 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
                     "14,peck,Rummy,7,5,12,",
                     "14.375,peck,Rummy,7,5,12,",
                     "14.75,bite,Rummy,7,5,11,",
+                ][..]
+            } else {
+                &[][..]
+            },
+        ),
+        (
+            include_str!("../../scenes/passing.scene"),
+            10.875,
+            if reference {
+                &[
+                    "10.125,peck,Cardinal,20,4,",
+                    "10.625,peck,Cardinal,20,4,",
+                    "10.875,peck,Cardinal,20,4,",
+                ][..]
+            } else {
+                &[][..]
+            },
+        ),
+        (
+            include_str!("../../scenes/snap.scene"),
+            2.375,
+            if reference {
+                &[
+                    "1.625,peck,Rummy,8,11,",
+                    "2,peck,Rummy,8,11,",
+                    "2.375,bite,Rummy,8,11,",
                 ][..]
             } else {
                 &[][..]
@@ -431,15 +457,15 @@ fn feeding_preserves_the_camera_and_reset_restores_the_overview() {
 fn a_paused_refill_cannot_replace_a_grain_on_its_way_to_the_lips() {
     use crate::aquarium::RATE;
     let mut s = session("0 F");
-    let (start, (kind, i, slot)) = (0..240)
+    let (start, (kind, i, slot, _)) = (0..240)
         .find_map(|tick| {
             let time = tick as f64 / RATE;
             s.seek(time);
             s.state
                 .aquarium
                 .food()
-                .pending_bites()
-                .find(|&(kind, _, _)| kind != Species::Angel)
+                .pending_bites(0.)
+                .find(|&(kind, _, _, _)| kind != Species::Angel)
                 .map(|bite| (time, bite))
         })
         .expect("a tetra takes a grain");
@@ -471,7 +497,7 @@ fn a_paused_refill_cannot_replace_a_grain_on_its_way_to_the_lips() {
         assert_eq!(s.state.poses[index].center, mid);
     }
     assert_eq!(count(&s), food::SLOTS);
-    let retiring = s.state.aquarium.food().pending_bites().count();
+    let retiring = s.state.aquarium.food().pending_bites(0.).count();
     s.seek(start + 0.8 / RATE);
     assert!(s.state.poses[fish].breathing[0] > 0.04);
     assert!(s.state.poses[index].center[3] < radius);

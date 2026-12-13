@@ -129,8 +129,8 @@ impl Aquarium {
             peck.kind
                 .feed_pose(&mut fish[self.group(peck.kind).start + peck.fish], phase);
         }
-        for (kind, i, _) in self.food.pending_bites() {
-            kind.feed_pose(&mut fish[self.group(kind).start + i], blend);
+        for (kind, i, _, phase) in self.food.pending_bites(blend) {
+            kind.feed_pose(&mut fish[self.group(kind).start + i], phase);
         }
         for &(kind, i, _) in &self.food.bites {
             kind.feed_pose(&mut fish[self.group(kind).start + i], 1. + blend);
@@ -153,8 +153,8 @@ impl Aquarium {
                 phase,
             );
         }
-        for (kind, i, id) in self.food.pending_bites() {
-            kind.draw_in(&fish[self.group(kind).start + i], &mut grains[id], blend);
+        for (kind, i, id, phase) in self.food.pending_bites(blend) {
+            kind.draw_in(&fish[self.group(kind).start + i], &mut grains[id], phase);
         }
         self.shrimp.sample(blend, shrimp)
     }

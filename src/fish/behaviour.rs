@@ -153,6 +153,7 @@ impl Stroke {
 struct Agent {
     gaze: Gaze,
     meal: Option<usize>,
+    aim: Option<usize>,
     challenge_time: f32,
     closest: f32,
     stalled: f32,
@@ -208,16 +209,19 @@ impl Agent {
         }
         let floor = self.search_floor > 0.;
         let p = self.body.p;
+        let snout = p + self.body.forward() * (0.48 * self.scale);
         food.candidate(
             Eater::Tetra,
-            p + self.body.forward() * (0.48 * self.scale),
+            snout,
             if floor { 4.1 } else { 2.25 },
             self.meal,
             |g| {
                 if g.held {
                     floor && (g.p - p).len() < 1.6 + self.boldness * 0.5
                 } else {
-                    !floor || g.settled || g.p.1 < 1.15
+                    // A retreat shifts the search lower, without making
+                    // an easy morsel on the way down invisible.
+                    !floor || g.settled || g.p.1 < 1.15 || (g.p - snout).len() < 1.6 * self.scale
                 }
             },
         )
@@ -433,6 +437,55 @@ impl Agent {
         b.p = tank_bounds(b.p + b.forward() * (DT * speed), self.diving);
     }
 
+    // Floor searching and lane reservations affect pursuit, not the
+    // last flick of the fins when a flake is already at the mouth.
+    fn can_strike(&self, food: &Food) -> bool {
+        self.recoil == 0. && self.chew == 0. && self.retreat == 0. && food.count > 0
+    }
+
+    fn strike_target(&self, kind: Species, food: &Food) -> Option<usize> {
+        if !self.can_strike(food) {
+            return self.meal;
+        }
+        let mouth = self.body.mouth(kind, self.scale);
+        if self
+            .meal
+            .and_then(|id| food.grain(id))
+            .is_some_and(|g| g.lip_gap(mouth).len() < 0.15)
+        {
+            return self.meal;
+        }
+        food.passing_grain(mouth).or(self.meal)
+    }
+
+    fn strike(&mut self, kind: Species, i: usize, from: Body, food: &mut Food) {
+        if !self.can_strike(food) {
+            return;
+        }
+        let mouth = |t| {
+            let mut b = from;
+            b.p = from.p.lerp(self.body.p, t);
+            (b.yaw, b.pitch) = from.angles(self.body.yaw_rate, self.body.pitch_rate, t);
+            b.mouth(kind, self.scale)
+        };
+        match food.strike(self.aim, kind, i, mouth) {
+            Some((id, Bite::Peck)) => {
+                if self.meal != Some(id) {
+                    self.meal = Some(id);
+                    self.search_floor = 0.;
+                    self.disengage = 0.;
+                    self.challenge_time = 0.;
+                }
+                self.recoil = 0.39 - 0.14 * self.boldness + 0.035 * self.body.beat.sin();
+            }
+            Some((_, Bite::Swallow)) => {
+                self.meal = None;
+                self.chew = 5.0 + 4. * self.boldness;
+            }
+            _ => {}
+        }
+    }
+
     // Use the last fraction of a body length to line up a peck. The
     // pectorals can trim across a sinking grain's path, but the fish
     // still has to turn and swim, and other animals can block the run.
@@ -533,6 +586,7 @@ impl Group {
             agents.push(Agent {
                 gaze: Gaze::new(f.phase),
                 meal: None,
+                aim: None,
                 challenge_time: 0.,
                 closest: f32::INFINITY,
                 stalled: 0.,
@@ -709,7 +763,8 @@ impl Group {
             };
             a.gaze.step(a.body, a.scale, attention);
             a.swim(self.kind, desired + wall, pace, avoid);
-            if let Some(g) = meal {
+            a.aim = a.strike_target(self.kind, food);
+            if let Some(g) = a.aim.and_then(|id| food.grain(id)) {
                 a.approach_grain(self.kind, p, &g);
             }
         }
@@ -914,20 +969,7 @@ impl Tetras {
                     displacement = a.body.p - start;
                 }
                 a.forward_speed = displacement.dot(a.body.forward()).max(0.) / DT;
-                if let Some(id) = a.meal
-                    && a.recoil == 0.
-                {
-                    match food.bite(id, group.kind, i, a.body.mouth(group.kind, a.scale)) {
-                        Bite::Miss => {}
-                        Bite::Peck => {
-                            a.recoil = 0.39 - 0.14 * a.boldness + 0.035 * a.body.beat.sin();
-                        }
-                        Bite::Swallow => {
-                            a.meal = None;
-                            a.chew = 5.0 + 4. * a.boldness;
-                        }
-                    }
-                }
+                a.strike(group.kind, i, group.previous[i], food);
             }
         }
     }
@@ -1009,6 +1051,74 @@ mod tests {
         food.step(DT);
         food.grasp(0, p, 0.1).unwrap();
         (a, food, p)
+    }
+
+    #[test]
+    fn a_cardinal_hits_a_sinking_grain_between_two_misses() {
+        // #53, feeding-burst at 16.250–16.375 s on 29505fc. Replay the
+        // corrected endpoints directly so earlier meals can change freely.
+        let kind = Species::Cardinal;
+        let fish = Fish::tetra(kind, &mut Rng::new(17));
+        let mut a = Group::new(kind, &[fish]).agents.pop().unwrap();
+        a.scale = 0.47192246;
+        let from = Body {
+            p: V(0.7276707, 3.4019313, 1.2999713),
+            yaw: -6.5632567,
+            pitch: -0.26604494,
+            yaw_rate: 1.0960106,
+            pitch_rate: 0.8823606,
+            ..a.body
+        };
+        a.body = Body {
+            p: V(0.7303461, 3.3544006, 1.2727627),
+            yaw: -6.430976,
+            pitch: -0.16316848,
+            yaw_rate: 1.0204849,
+            pitch_rate: 0.763663,
+            ..from
+        };
+        let start = V(0.92635536, 3.3490481, 1.2370828);
+        let end = V(0.9127828, 3.314342, 1.2367061);
+        let mut food = Food::moving_grain(start, end, 0.036879145);
+        let grain = food.claim(Eater::Tetra, 0);
+        for (p, body) in [(start, from), (end, a.body)] {
+            let mut g = grain;
+            g.p = p;
+            let mouth = body.mouth(kind, a.scale);
+            assert!(g.lip_gap(mouth).len() > 0.62 * mouth.gape);
+        }
+        a.meal = Some(0);
+        a.aim = Some(0);
+        a.strike(kind, 9, from, &mut food);
+        let (peck, phase) = food.peck_phases(0.40).next().unwrap();
+        assert_eq!((peck.fish, peck.id), (9, 0));
+        assert!(phase > 0.8 && phase < 1.);
+        assert_eq!(food.grain(0).unwrap().p, end);
+        assert!(a.recoil > 0.);
+    }
+
+    #[test]
+    fn a_floor_searcher_can_snap_at_a_passing_flake_without_joining_a_crowd() {
+        let kind = Species::Rummy;
+        let fish = Fish::tetra(kind, &mut Rng::new(17));
+        let mut a = Group::new(kind, &[fish]).agents.pop().unwrap();
+        let mouth = a.body.mouth(kind, a.scale);
+        let p = mouth.lips + mouth.forward * 0.036;
+        let mut food = Food::moving_grain(p + V::UP * 0.04, p, 0.05);
+        assert!(food.drop_wafer(p + V::UP * 0.35));
+        food.claim(Eater::Tetra, 1);
+        a.search_floor = 26.;
+        assert!(a.find_food(&food).is_none());
+        a.retreat = 0.5;
+        assert_eq!(a.strike_target(kind, &food), None);
+        a.retreat = 0.;
+        a.aim = a.strike_target(kind, &food);
+        assert_eq!(a.aim, Some(0));
+        a.strike(kind, 0, a.body, &mut food);
+        assert_eq!(a.meal, Some(0));
+        assert_eq!(a.search_floor, 0.);
+        assert_eq!(food.peck_phases(1.).count(), 1);
+        assert!(food.strike(None, kind, 1, |_| mouth).is_none());
     }
 
     #[test]
