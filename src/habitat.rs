@@ -4,6 +4,7 @@ mod gravel;
 mod plants;
 pub use plants::bubble_sites;
 mod rock;
+mod sediment;
 mod wood;
 use plants::{Blade, Node, rosette, stem_patch};
 
@@ -154,10 +155,15 @@ fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     sand(mesh);
     let first_solid = mesh.indices.len();
     let relief = rocks(mesh);
+    let rock_faces = first_solid..mesh.indices.len();
     driftwood(mesh);
     let first_detail = mesh.indices.len();
     gravel::scatter(mesh, first_solid, count);
+    let first_root = mesh.indices.len();
     wood::fallen_root(mesh);
+    let root_faces = first_root..mesh.indices.len();
+    // Include the raised sand and its chips in the same probe as the root.
+    sediment::settle(mesh, rock_faces, root_faces, &relief);
     mesh.floor_detail = first_detail..mesh.indices.len();
     background_plants(mesh, &relief);
     outcrop_plants(mesh, &relief);

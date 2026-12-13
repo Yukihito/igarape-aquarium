@@ -121,12 +121,21 @@ fn deposits(map: &[f32], count: usize) -> Vec<Pebble> {
 pub(super) fn scatter(mesh: &mut Mesh, first: usize, count: usize) {
     let mut rng = Rng::new(SHAPE_SEED);
     for stone in deposits(&distances(mesh, first), count) {
-        stone.draw(mesh, &mut rng);
+        stone.draw(mesh, &mut rng, 0.);
     }
 }
 
+pub(super) fn chip(mesh: &mut Mesh, rng: &mut Rng, p: V, radius: f32) {
+    Pebble {
+        x: p.0,
+        z: p.2,
+        radius,
+    }
+    .draw(mesh, rng, p.1 - sand_height(p.0, p.2));
+}
+
 impl Pebble {
-    fn draw(self, mesh: &mut Mesh, rng: &mut Rng) {
+    fn draw(self, mesh: &mut Mesh, rng: &mut Rng, lift: f32) {
         let Self { x, z, radius: r } = self;
         let kind = rng.f();
         let chip = kind < 0.32;
@@ -159,7 +168,8 @@ impl Pebble {
         let across = V(c, 0., s).cross(slope).unit();
         let long = (slope.cross(across) + slope * tilt).unit();
         let up = across.cross(long);
-        let center = V(x, sand_height(x, z), z) + slope * (rng.range(-0.60, 0.30) * thick * r);
+        let center =
+            V(x, sand_height(x, z) + lift, z) + slope * (rng.range(-0.60, 0.30) * thick * r);
         let colour = match rng.f() {
             t if t < 0.22 => V(0.32, 0.31, 0.30),
             t if t < 0.51 => V(0.51, 0.42, 0.34),
@@ -172,7 +182,7 @@ impl Pebble {
         let mut push = |offset: V, n: V| {
             let p = center + offset * r;
             mesh.vertices
-                .push(skin.v(p, n, p.1 - sand_height(p.0, p.2), seed, 0.));
+                .push(skin.v(p, n, p.1 - sand_height(p.0, p.2) - lift, seed, 0.));
         };
         push(-up * thick, -up);
         push(up * thick, up);
@@ -292,7 +302,7 @@ mod tests {
         driftwood(&mut mesh);
         for stone in deposits(&distances(&mesh, 0), GRAVEL_COUNT) {
             let start = mesh.vertices.len();
-            stone.draw(&mut mesh, &mut rng);
+            stone.draw(&mut mesh, &mut rng, 0.);
             let verts = &mesh.vertices[start..];
             assert!(verts.iter().any(|v| v.uv[0] < 0.));
             assert!(verts.iter().any(|v| v.uv[0] > 0.));

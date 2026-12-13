@@ -28,9 +28,10 @@ pub(super) fn fallen_root(mesh: &mut Mesh) {
     for (i, v) in mesh.vertices[start..].iter_mut().enumerate() {
         let t = ((i / (cols + 1)) as f32 / rows as f32).min(1.);
         let V(x, y, z) = v.p;
-        v.p.1 = super::sand_height(x, z) + 0.55 * y - 0.285
-            + 0.145 * t
-            + 0.120 * (PI * t).sin().powi(6);
+        let bed = super::sand_height(x, z);
+        v.p.1 = bed + 0.55 * y - 0.285 + 0.145 * t + 0.120 * (PI * t).sin().powi(6);
+        // Static wood uses the spare pair for clearance and a fallen-root flag.
+        v.jaw_gill = [v.p.1 - bed, 1.];
     }
     root.normals(mesh, start);
 }

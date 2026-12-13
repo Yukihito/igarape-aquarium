@@ -387,6 +387,7 @@ vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buf
         o.restPosition+=fract(seed*float3(.618,.414,.732))*3.;
     }
     o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.surfaceDetail=v.motion;o.tint=float3(v.tint);
+    if(v.material==2.) o.surfaceDetail=v.jawGill.y>0. ? v.jawGill.x : 1.;
     return o;
 }
 // Depth change per unit of shadow UV on the actual sand triangle. The light
@@ -1107,6 +1108,34 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
     return base;
 }
 
+float3 sandColor(float patch) {
+    return mix(float3(.45,.405,.296),float3(.81,.754,.59),patch);
+}
+float3 whiteSand(float3 color) {
+    return mix(color,float3(dot(color,float3(.31,.54,.15))),.44);
+}
+
+// Broken dust line just above the drift. Upward-facing ledges catch more
+// grains. Filter out the smallest grains before they become moving specks.
+void settledDust(float3 p,float height,float scale,bool white,thread float3& base,
+                 thread float3& n,thread float& gloss) {
+    float pixel=max(length(dfdx(p)),length(dfdy(p)));
+    float depth=height/scale;
+    if(depth>=2.) return;
+    float patch=noise3(p*17.);
+    float clump=mix(.5,noise3(p*65.),1.-smoothstep(.007,.023,pixel));
+    float grit=mix(.5,noise3(p*182.),1.-smoothstep(.002,.008,pixel));
+    float dust=1.-smoothstep(.0,.80,depth+.88*(patch-.5)+.62*(clump-.5)+.54*(grit-.5));
+    float ledge=smoothstep(-.12,.9,n.y);
+    float grains=smoothstep(.60,.86,grit+.34*(clump-.5))*(1.-smoothstep(.3,1.45,depth));
+    float amount=saturate(dust*(.54+.41*ledge)+grains*.75);
+    float3 sand=sandColor(fbm(p*1.64));
+    base=mix(base,(white?whiteSand(sand):sand)*(.59+.65*grit),amount);
+    base*=.82+.18*smoothstep(.0,1.63,depth+.57*(patch-.5));
+    n=normalize(mix(n,float3(0.,1.,0.),amount*.68));
+    gloss*=1.-amount;
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
@@ -1126,7 +1155,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
     
     if(m==0 || m==10) {
         float patch=fbm(p*1.64);
-        float3 sand=mix(float3(.45,.405,.296),float3(.81,.754,.59),patch);
+        float3 sand=sandColor(patch);
         float footprint=max(length(dfdx(p)),length(dfdy(p)));
         base=sand;
         if(m==0) {
@@ -1152,16 +1181,25 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
             base=mix(mineral,sand,.36*dust)*(1.-.25*dust);
             gloss=.027*(1.-dust);
         }
-        if(white) base=mix(base,float3(dot(base,float3(.31,.54,.15))),.44);
+        if(white) base=whiteSand(base);
         base*=filteredSandGrain(p);
+        if(m==0 && in.tint.x<1.) {
+            float rim=(1.-in.tint.x)*(.50+smoothstep(.20,.80,noise3(p*11.)));
+            float grit=mix(.5,noise3(p*132.),1.-smoothstep(.003,.012,footprint));
+            float debris=noise3(p*35.)+.32*(grit-.5);
+            base*=1.-rim*(.18+.31*debris-.24*grit);
+            base*=mix(float3(1.),float3(1.,.964,.90),rim);
+        }
         float banks=min(length(p.xz-float2(-3.4,.1)),length(p.xz-float2(3.8,.16)));
         ambientOcclusion=mix(.59,1.,smoothstep(.63,2.8,banks));
     } else if(m==1) {
         base=rockSkin(in,n,gloss);
+        settledDust(p,uv.y,.062,white,base,n,gloss);
         ambientOcclusion=.74+.26*smoothstep(-.12,.68,p.y);
     } else if(m==2) {
         base=driftwood(p,in.tint,uv,n);
         gloss=.028;
+        settledDust(p,in.surfaceDetail,.023,white,base,n,gloss);
     } else if(leaf) {
         base=leafPigment(in,m,transmission);
         if(white) {
