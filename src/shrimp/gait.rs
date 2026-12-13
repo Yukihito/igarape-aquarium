@@ -848,7 +848,7 @@ mod tests {
         let mut tank = crate::aquarium::Aquarium::with_habitat(&mut crate::mesh::Mesh::default());
         let mut fish = tank.poses(0.);
         // Live input follows the initial one-tick lookahead.
-        tank.feed();
+        tank.feed(0.);
         let mut shrimp = [Pose::default(); COUNT];
         let mut grains = [Pose::default(); crate::food::SLOTS];
         let mut closest = f32::INFINITY;
@@ -993,7 +993,7 @@ mod tests {
     fn planted_toes_stay_on_the_sand_through_turns_and_food_trips() {
         let mut walkers = Foragers::new(&crate::mesh::Mesh::default());
         let mut food = Food::default();
-        food.scatter();
+        food.scatter(0.);
         let mut out = [Pose::default(); COUNT];
         let mut swings = 0;
         let mut largest_link = 0f32;

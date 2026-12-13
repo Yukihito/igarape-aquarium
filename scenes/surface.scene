@@ -1,0 +1,18 @@
+# #63 昼の全景、葉の反射、夕方、給餌の波紋。最後は魚の下から見上げる。
+0 lighting white
+2 mark
+4 pan 0 0.14
+6 mark
+8 lighting evening
+10 mark
+12 R
+12 lighting white
+12 pan 0 0.085
+13 F
+13.25 mark
+13.625 mark
+14.5 mark
+16 R
+16 fish 2 7
+16 camera 100 -400 10
+18 mark

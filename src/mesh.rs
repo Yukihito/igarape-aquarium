@@ -37,6 +37,25 @@ impl Skin {
     }
 }
 impl Mesh {
+    // Reuse the actual animated vertices in the water mirror. Only the upper
+    // planting, branches, moving fish and falling food resolve in the ripples.
+    pub fn append_reflections(&mut self) -> usize {
+        let start = self.indices.len();
+        for i in (0..start).step_by(3) {
+            let tri = &self.indices[i..i + 3];
+            let v = &self.vertices[tri[0] as usize];
+            let visible = match v.material as u8 {
+                1..=4 | 11 | 12 => tri.iter().any(|&j| self.vertices[j as usize].p.1 > 1.2),
+                5..=7 | 20 => true,
+                _ => false,
+            };
+            if visible {
+                self.indices.extend_from_within(i..i + 3);
+            }
+        }
+        start
+    }
+
     // A patch has independent vertices at UV seams and may be double sided.
     pub fn patch(&mut self, cols: usize, rows: usize, mut vertex: impl FnMut(f32, f32) -> Vertex) {
         self.grid(cols, rows, |i, j| {

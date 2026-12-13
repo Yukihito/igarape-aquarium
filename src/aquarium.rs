@@ -75,8 +75,8 @@ impl Aquarium {
         self.fish.build_translucent_fins(mesh);
     }
 
-    pub fn feed(&mut self) -> usize {
-        self.food.scatter()
+    pub fn feed(&mut self, time: f64) -> usize {
+        self.food.scatter(time)
     }
 
     pub fn feed_shrimp(&mut self, index: usize) -> bool {

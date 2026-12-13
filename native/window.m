@@ -29,18 +29,23 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
     id<MTLComputePipelineState> _ssao, _filterAO, _lightShafts;
     id<MTLTexture> _volume;
+    id<MTLRenderPipelineState> _reflection;
+    id<MTLTexture> _mirror, _mirrorDepth;
     id<MTLRenderPipelineState> _occludedWorld;
     id<MTLTexture> _aoDepth, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
     id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
 - (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend {
+    return [self pipeline:lib vertex:v fragment:f blend:blend samples:_samples];
+}
+- (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend samples:(NSUInteger)samples {
     MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new];
     d.label=v;
     d.vertexFunction=[lib newFunctionWithName:v];
     d.depthAttachmentPixelFormat=depthFormat;
     if(f){
-        d.rasterSampleCount=_samples;
+        d.rasterSampleCount=samples;
         d.fragmentFunction=[lib newFunctionWithName:f];
         MTLRenderPipelineColorAttachmentDescriptor *a=d.colorAttachments[0];
         a.pixelFormat=colorFormat;
@@ -114,6 +119,15 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _transmit=[self pipeline:lib vertex:@"habitatVertex" fragment:@"transmitFragment" blend:Transmit];
     _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
     _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
+    _reflection=[self pipeline:lib vertex:@"mirrorVertex" fragment:@"mirrorFragment" blend:Replace samples:1];
+    MTLTextureDescriptor *mirror=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorFormat
+                                                                              width:1024 height:512 mipmapped:YES];
+    mirror.storageMode=MTLStorageModePrivate;
+    mirror.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
+    _mirror=[_device newTextureWithDescriptor:mirror];
+    if(!_mirror)return nil;
+    _mirrorDepth=[self target:depthFormat width:_mirror.width height:_mirror.height samples:1 readback:NO];
+    if(!_reflection||!_mirrorDepth)return nil;
     _depthOnly=[self pipeline:lib vertex:@"shadowVertex" fragment:nil blend:Replace];
     _shellDepthOnly=[self pipeline:lib vertex:@"habitatVertex" fragment:nil blend:Replace];
     _buriedShell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"buriedShellFragment" blend:SourceOver];
@@ -178,9 +192,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setDepthStencilState:_depthRead];
     [enc setFragmentBytes:&foreground length:sizeof(foreground) atIndex:0];
     [enc setRenderPipelineState:_transmit];
-    [self draw:enc from:_scene->translucentStart to:_scene->indexCount];
+    [self draw:enc from:_scene->translucentStart to:_scene->reflectionStart];
     [enc setRenderPipelineState:_scatter];
-    [self draw:enc from:_scene->translucentStart to:_scene->indexCount];
+    [self draw:enc from:_scene->translucentStart to:_scene->reflectionStart];
     [enc setRenderPipelineState:_motes];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
     if(daylight && _scene->bubbleCount) {
@@ -292,6 +306,31 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 
     if(_ssaoEnabled && ![self encodeOcclusion:cmd width:width height:height draw:&draw])return nil;
 
+    // The mirror includes an overscan strip for rays bent beyond the viewport.
+    // Its depth is local to this pass. Clear alpha denotes open water.
+    if(draw.frame.forward[1]+draw.frame.upTan[1]*draw.frame.upTan[3]>0.) {
+        MTLRenderPassDescriptor *mirror=[MTLRenderPassDescriptor renderPassDescriptor];
+        mirror.colorAttachments[0].texture=_mirror;
+        mirror.colorAttachments[0].loadAction=MTLLoadActionClear;
+        mirror.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);
+        mirror.colorAttachments[0].storeAction=MTLStoreActionStore;
+        mirror.depthAttachment.texture=_mirrorDepth;
+        mirror.depthAttachment.loadAction=MTLLoadActionClear;
+        mirror.depthAttachment.storeAction=MTLStoreActionDontCare;
+        enc=[cmd renderCommandEncoderWithDescriptor:mirror];
+        if(!enc)return nil;
+        enc.label=@"Reflected planting and swimmers";
+        [self bindMesh:enc draw:&draw];
+        [enc setRenderPipelineState:_reflection];
+        [enc setDepthStencilState:_depthWrite];
+        [self draw:enc from:_scene->reflectionStart to:_scene->indexCount];
+        [enc endEncoding];
+        id<MTLBlitCommandEncoder> filter=[cmd blitCommandEncoder];
+        if(!filter)return nil;
+        [filter generateMipmapsForTexture:_mirror];
+        [filter endEncoding];
+    }
+
     pass.colorAttachments[0].texture=_samples>1?_multisampleColor:_backdrop;
     pass.colorAttachments[0].loadAction=MTLLoadActionClear;
     pass.colorAttachments[0].storeAction=_samples>1?MTLStoreActionStoreAndMultisampleResolve:MTLStoreActionStore;
@@ -326,6 +365,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     enc.label=@"Habitat and tissue behind the cuticle";
     [self bindSurfaces:enc draw:&draw];
     [enc setRenderPipelineState:_sky];
+    [enc setFragmentTexture:_mirror atIndex:7];
+    [enc setFragmentBytes:draw.splashes length:sizeof(draw.splashes) atIndex:3];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc setRenderPipelineState:_ssaoEnabled?_occludedWorld:_world];

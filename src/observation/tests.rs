@@ -21,6 +21,10 @@ fn assert_same(a: &Session, b: &Session) {
     assert_eq!(a.view, b.view);
     assert_eq!(a.aquarium.food().count, b.aquarium.food().count);
     assert_eq!(a.aquarium.food().eaten, b.aquarium.food().eaten);
+    assert_eq!(
+        a.aquarium.food().splashes(a.time),
+        b.aquarium.food().splashes(b.time)
+    );
     assert_eq!(a.aquarium.shrimp_meals(), b.aquarium.shrimp_meals());
     assert_eq!(a.frame(1.6), b.frame(1.6));
     assert_eq!(a.legs, b.legs);
@@ -32,6 +36,37 @@ fn assert_same(a: &Session, b: &Session) {
         assert_eq!(x.gaze, y.gaze);
         assert_eq!(x.pelvic, y.pelvic);
     }
+}
+
+#[test]
+fn ripples_stay_at_the_entry_points_and_replay_on_the_simulation_clock() {
+    let mut s = session("1.25 F\n2 F");
+    let impacts = |s: &Session| s.state.aquarium.food().splashes(s.state.time);
+    let quiet = impacts(&s);
+    s.seek(1.25);
+    let start = impacts(&s);
+    assert_ne!(start, quiet);
+    let grains = &s.state.poses[s.state.poses.len() - food::SLOTS..];
+    for [x, z, age, radius] in start.into_iter().filter(|e| e[3] > 0.) {
+        assert_eq!(age, 0.);
+        assert!(
+            grains
+                .iter()
+                .any(|p| [p.center[0], p.center[2], p.center[3]] == [x, z, radius])
+        );
+    }
+    s.advance(0.);
+    assert_eq!(impacts(&s), start);
+    s.seek(2.25);
+    let waves = impacts(&s);
+    assert!(waves.iter().any(|e| e[2] == 0.25));
+    assert!(waves.iter().any(|e| e[2] == 1. && e[..2] == start[0][..2]));
+    s.seek(3.5);
+    assert_eq!(impacts(&s), quiet);
+    s.seek(2.25);
+    assert_eq!(impacts(&s), waves);
+    s.seek(1.);
+    assert_eq!(impacts(&s), quiet);
 }
 
 #[test]
@@ -404,7 +439,7 @@ fn tetras_finish_sinking_grains_across_different_starting_positions() {
     for at in [0., 2., 5., 8., 10., 12.] {
         tank.restart();
         tank.update(at, &mut poses);
-        tank.feed();
+        tank.feed(at);
         // Count only completed tetra swallows, using the grain's actual
         // settled flag at contact. Repeated pecks cannot inflate the count.
         tank.update(at + 9., &mut poses);

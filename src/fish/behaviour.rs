@@ -1429,7 +1429,7 @@ mod tests {
         let epsilon = crate::aquarium::DT as f64 / 64.;
         for tick in 1..=8 * 40 {
             if tick == 64 || tick == 192 {
-                tank.feed();
+                tank.feed(tick as f64 / crate::aquarium::RATE);
             }
             let t = tick as f64 / crate::aquarium::RATE;
             tank.update(t - epsilon, &mut before);

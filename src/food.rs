@@ -230,6 +230,8 @@ struct Finishing {
 pub struct Food {
     grains: [Option<Grain>; SLOTS],
     rng: Rng,
+    // Surface disturbances outlive the grain and stay fixed at the entry point.
+    entries: [([f32; 2], f32, f64); crate::abi::SPLASHES],
     pub count: usize,
     finishing: Vec<Finishing>,
     // Completed bites at the displayed tick, in simulation order.
@@ -244,6 +246,7 @@ impl Default for Food {
         Self {
             grains: [None; SLOTS],
             rng: Rng::new(81377),
+            entries: Default::default(),
             count: 0,
             finishing: Vec::new(),
             pending_pecks: Vec::new(),
@@ -268,8 +271,20 @@ impl Food {
         (0..SLOTS).filter(move |&i| free[i])
     }
 
-    pub fn scatter(&mut self) -> usize {
+    pub fn splashes(&self, time: f64) -> [[f32; 4]; crate::abi::SPLASHES] {
+        self.entries.map(|([x, z], radius, born)| {
+            let age = time - born;
+            if radius > 0. && (0.0..1.5).contains(&age) {
+                [x, z, age as f32, radius]
+            } else {
+                [0.; 4]
+            }
+        })
+    }
+
+    pub fn scatter(&mut self, time: f64) -> usize {
         let x = self.rng.range(-0.35, 0.62);
+        let mut splashes = 0;
         let mut added = 0;
         for id in self.vacancies().take(PINCH) {
             let p = V(
@@ -279,19 +294,24 @@ impl Food {
             );
             let sink = self.rng.range(0.18, 0.58);
             let phase = self.rng.range(0., std::f32::consts::TAU);
+            // A pinch contains fines as well as intact pellets.
+            let r = self.rng.range(0.029, 0.055);
+            let radius = if r < 0.036 { r * 0.68 } else { r };
             self.grains[id] = Some(Grain {
                 p,
                 before: p,
                 sink,
                 phase,
                 previous_phase: phase,
-                // A pinch contains fines as well as intact pellets.
-                radius: {
-                    let r = self.rng.range(0.029, 0.055);
-                    if r < 0.036 { r * 0.68 } else { r }
-                },
+                radius,
                 ..Grain::default()
             });
+            // Only a few of the larger impacts in a pinch are distinguishable.
+            if radius >= 0.038 && splashes < 4 {
+                self.entries.rotate_right(1);
+                self.entries[0] = ([p.0, p.2], radius, time);
+                splashes += 1;
+            }
             added += 1;
         }
         self.count += added;
@@ -710,11 +730,11 @@ mod tests {
     #[test]
     fn refilling_only_uses_empty_slots_and_one_grain_can_be_eaten_once() {
         let mut food = Food::default();
-        assert_eq!(food.scatter(), 12);
+        assert_eq!(food.scatter(0.), 12);
         let first = food.grains[0].unwrap().p;
-        assert_eq!(food.scatter(), 12);
-        assert_eq!(food.scatter(), 6);
-        assert_eq!(food.scatter(), 0);
+        assert_eq!(food.scatter(0.), 12);
+        assert_eq!(food.scatter(0.), 6);
+        assert_eq!(food.scatter(0.), 0);
         assert_eq!((first - food.grains[0].unwrap().p).len(), 0.);
         let (id, grain) = food
             .target(Eater::Tetra, first, 1., None, |_| true)
@@ -731,11 +751,11 @@ mod tests {
         mouth.lips = grain.p - V::UP * (0.72 * grain.radius);
         assert_eq!(food.bite(id, Species::Cardinal, 0, mouth), Bite::Swallow);
         assert_eq!(food.bite(id, Species::Angel, 0, mouth), Bite::Miss);
-        assert_eq!(food.scatter(), 0);
+        assert_eq!(food.scatter(0.), 0);
         assert_eq!(food.visible_count(), SLOTS);
         food.step(crate::aquarium::DT);
         assert_eq!(food.visible_count(), SLOTS - 1);
-        assert_eq!(food.scatter(), 1);
+        assert_eq!(food.scatter(0.), 1);
         assert_eq!(food.bites, [(Species::Cardinal, 0, id)]);
     }
 
@@ -936,7 +956,7 @@ mod tests {
         // Track cleanup for 100 s after the third scatter, checking every step.
         for tick in 0..1600 {
             if [0, 400, 800].contains(&tick) {
-                total += aquarium.feed();
+                total += aquarium.feed(tick as f64 / 8.);
             }
             aquarium.update(tick as f64 / 8., &mut poses);
             for (i, p) in poses.iter().enumerate() {

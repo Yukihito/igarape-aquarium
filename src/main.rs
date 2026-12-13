@@ -359,6 +359,7 @@ unsafe extern "C" fn aqua_frame(
     // their bytes while encoding the current frame.
     let draw = Draw {
         frame: s.frame(aspect),
+        splashes: s.aquarium.food().splashes(s.time),
         poses: s.poses.as_ptr(),
         pose_bytes: std::mem::size_of_val(s.poses.as_slice()),
         rigs: s.legs.as_ptr(),
@@ -655,6 +656,7 @@ fn run() -> std::io::Result<ExitCode> {
     let bubble_count = sites.len();
     mesh.vertices.extend(sites);
     validate_mesh(&mesh, &session.state.poses)?;
+    let reflection_start = mesh.append_reflections();
     let shader = CString::new(concat!(
         include_str!("../native/gpu.h"),
         include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
@@ -669,6 +671,7 @@ fn run() -> std::io::Result<ExitCode> {
         index_count: mesh.indices.len(),
         shell_start,
         translucent_start,
+        reflection_start,
         bubble_count,
         shader: shader.as_ptr(),
         pigment: pigment.as_ptr().cast(),
@@ -848,6 +851,17 @@ mod tests {
             );
         }
         let poses = vec![Pose::default(); fish_count + shrimp::COUNT + food::SLOTS];
+        let original = mesh.indices.len();
+        let mirror = mesh.append_reflections();
+        assert_eq!(mirror, original);
+        assert_eq!((mesh.indices.len() - mirror) % 3, 0);
+        let mut reflected = [false; 21];
+        for &id in &mesh.indices[mirror..] {
+            let material = mesh.vertices[id as usize].material as usize;
+            assert!(matches!(material, 1..=7 | 11 | 12 | 20));
+            reflected[material] = true;
+        }
+        assert!(reflected[3] && reflected[20]);
         validate_mesh(&mesh, &poses).unwrap();
         assert!(
             mesh.vertices

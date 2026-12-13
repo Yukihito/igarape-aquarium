@@ -61,9 +61,12 @@ pub struct ShrimpRig {
     pub feelers: [[[f32; 4]; FEELER_NODES]; FEELERS],
 }
 
+pub const SPLASHES: usize = 8;
+
 #[repr(C)]
 pub struct Draw {
     pub frame: Frame,
+    pub splashes: [[f32; 4]; SPLASHES],
     pub poses: *const Pose,
     pub pose_bytes: usize,
     pub rigs: *const ShrimpRig,
@@ -87,6 +90,7 @@ pub struct Scene {
     pub index_count: usize,
     pub shell_start: usize,
     pub translucent_start: usize,
+    pub reflection_start: usize,
     pub bubble_count: usize,
     pub shader: *const c_char,
     pub pigment: *const u8,

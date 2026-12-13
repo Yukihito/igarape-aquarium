@@ -836,10 +836,9 @@ float3 rummyBody(Surface in,float3 n,float3 h,thread float3& base) {
 float angelBar(float distance,float width,float aa) {
     return 1.-smoothstep(width*.61-aa,width*1.32+aa,abs(distance));
 }
-float3 angelPigment(float2 p,float pigment,thread float& bars) {
+float3 angelPigment(float2 p,float pigment,float2 pixel,thread float& bars) {
     float variation=(pigment-.94)*15.;
     float y=p.y, height=abs(y);
-    float2 pixel=fwidth(p);
     float aa=.003+.48*(pixel.x+.55*pixel.y);
     float grain=(noise3(float3(p*86.,pigment*31.))-.5)
                 *(1.-smoothstep(.005,.017,max(pixel.x,pixel.y)));
@@ -1314,7 +1313,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         } else if(m==6) {
             reflectedScales=rummyBody(in,n,h,base);
         } else {
-            base=angelPigment(in.restPosition.xy,in.tint.x,bars);
+            base=angelPigment(in.restPosition.xy,in.tint.x,fwidth(in.restPosition.xy),bars);
             // Ease the flank into the flat membrane instead of leaving a
             // bright, rounded rim at the attachment.
             attachment=smoothstep(.245,.475,abs(y-.5))*smoothstep(.045,.105,x)
@@ -1459,7 +1458,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         shine=36.;
         if(median) {
             float bars;
-            base=angelPigment(in.restPosition.xy,in.tint.z,bars);
+            base=angelPigment(in.restPosition.xy,in.tint.z,fwidth(in.restPosition.xy),bars);
             float exposed=smoothstep(.0,.19,in.surfaceDetail);
             attachment=1.-exposed;
             float3 web=mix(float3(.55,.47,.4),float3(.87,.755,.58),strength);
@@ -1912,33 +1911,144 @@ float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume) {
         bg*=.63+.29*open+.15*smoothstep(.33,.78,farBank+.052*p.y);
     } else bg*=.68+.32*smoothstep(.33,.78,farBank+.052*p.y);
     bg=throughWater(bg,p,f,volume);
-    // At a grazing angle the underside of the surface reflects the deeper water.
-    if(dir.y>.045){
-        float hit=(waterSurfaceY-f.eyeTime.y)/dir.y;
-        if(hit>0. && hit<23.){
-            float2 q=(f.eyeTime.xyz+hit*dir).xz;
-            float wave=sin(q.y*7.2+2.9*sin(q.x*1.2)+f.eyeTime.w*.85)
-                      +.54*sin(q.y*11.+q.x*1.7-f.eyeTime.w*.65);
-            float ripple=pow(saturate(1.-abs(wave)),3.);
-            float glint=noise3(float3(q*.72,f.eyeTime.w*.08));
-            float3 surface;
-            if(whiteLight(f)) {
-                float highlight=.18*glint+.33*ripple;
-                surface=mix(float3(.53,.73,.79),float3(.98,1.,1.),highlight)*fixture(q);
-            } else {
-                surface=mix(float3(.125,.26,.218),float3(.53,.63,.46),.32+.32*glint+.34*ripple);
-                surface*=.78+.51*sunPool(q,f.eyeTime.w);
-            }
-            bg=mix(bg,throughWater(surface,f.eyeTime.xyz+hit*dir,f,volume),.53*(1.-smoothstep(11.,23.,hit)));
-        }
-    }
     return bg;
 }
 
+// Off-axis view from the eye reflected across the mean water level.
+// Keep the horizon at one edge so every texel covers an upward view ray.
+struct MirrorImage { float4 position [[position]]; float4 color; };
+float2 mirrorPlane(float3 ray,constant Frame& f) {
+    float rise=max(f.forward.y,0.);
+    float run=max(.5,f.upTan.y-rise*f.upTan.w);
+    float width=f.rightAspect.w*f.upTan.w/run+.12;
+    float height=max(.58,(rise+f.upTan.w*f.upTan.y)/run+.24);
+    return float2(dot(ray,f.rightAspect.xyz)/width,2.*ray.y/height);
+}
+float mirrorDepth(float3 ray,constant Frame& f) {
+    return dot(ray.xz,float2(f.rightAspect.z,-f.rightAspect.x));
+}
+vertex MirrorImage mirrorVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
+        constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
+        device const AquaShrimpRig* rigs [[buffer(3)]]) {
+    Vertex v=vs[id];
+    float3 p,n;
+    deform(v,f,poses,rigs,p,n);
+    float3 ray=p-f.eyeTime.xyz;
+    ray.y=2.*waterSurfaceY-f.eyeTime.y-p.y;
+    float z=mirrorDepth(ray,f);
+    float2 xy=mirrorPlane(ray,f);
+    float4 clip=float4(xy.x,xy.y-z,z-.05,z);
+    // The reflection is filtered over several pixels. Resolve the broad
+    // pigmentation and silhouettes here, leaving scales and veins to the main view.
+    float3 color;
+    float opacity=1.;
+    if(v.material==20.) color=float3(.81,.43,.13);
+    else if(v.animal>=0.) {
+        color=mix(float3(.84,.84,.73),float3(.13,.20,.18),smoothstep(.52,.96,v.uv.y));
+        if(v.material==5.) {
+            if(v.uv.x<.65 && v.uv.y<.52) color=float3(.85,.09,.05);
+            if(abs(v.uv.y-.60)<.12) color=float3(.06,.72,.92);
+        } else if(v.material==6. && v.uv.x>.69) color=float3(.80,.08,.06);
+        else if(v.material==7.) {
+            float bars;
+            color=angelPigment(float2(v.position.xy),v.tint.x,float2(.02),bars);
+        }
+    } else {
+        opacity=smoothstep(1.25,2.,p.y);
+        color=v.material<3. ? float3(.24,.19,.12) :
+              v.tint.y<0. ? float3(.63,.31,.12) : mix(float3(.09,.27,.065),float3(.46,.72,.18),saturate(v.uv.y-.45*v.tint.x));
+    }
+    color*=.56+.58*abs(dot(n,f.light.xyz));
+    return {clip,float4(color*opacity,opacity)};
+}
+fragment float4 mirrorFragment(MirrorImage in [[stage_in]]) { return in.color; }
+
+// Crossing wave trains, with shorter ripples disappearing as the footprint
+// of a pixel spreads across the surface towards the far glass.
+float2 slopeAt(float2 q,float t,float2 dx,float2 dy) {
+    float2 flow=q+float2(.29*sin(1.42*q.y+.48*t),.24*cos(1.7*q.x-.59*t));
+    flow+=.046*sin(q.yx*float2(3.2,4.6)+q*2.1+float2(.61,-.87)*t);
+    float2 slope=0.;
+    constexpr float2 waves[]={
+        float2(2.3,4.4),float2(5.2,-1.4),float2(-2.3,6.),float2(6.3,1.5),
+        float2(4.7,11.),float2(-11.,7.4),float2(8.6,19.3),float2(-6.1,32.2)
+    };
+    constexpr float4 rates[]={float4(-.52,.55,-.72,.39),float4(1.71,-1.38,2.13,-3.85)};
+    constexpr float4 amplitudes[]={float4(.030,.024,.026,.015),float4(.015,.011,.009,.006)};
+    for(uint i=0;i<8;i++) {
+        float2 k=waves[i];
+        float phase=dot(k,flow)+rates[i/4][i%4]*t;
+        float span=abs(dot(k,dx))+abs(dot(k,dy));
+        slope+=normalize(k)*amplitudes[i/4][i%4]*cos(phase)*(1.-smoothstep(1.,3.8,span));
+    }
+    return slope;
+}
+float2 landingWaves(float2 q,float2 dx,float2 dy,constant float4* splashes) {
+    float2 slope=0.;
+    for(uint i=0;i<AquaSplashes;i++) {
+        float4 entry=splashes[i];
+        if(entry.w==0.) break;
+        float2 r=q-entry.xy;
+        float d=length(r);
+        float age=entry.z;
+        float offset=d-(1.16+4.*entry.w)*age;
+        if(abs(offset)>.51) continue;
+        float2 radial=r/max(.02,d);
+        float span=abs(dot(radial,dx))+abs(dot(radial,dy));
+        float envelope=smoothstep(.0,.045,age)*(1.-smoothstep(.06,1.5,age));
+        slope+=radial*(1.66*entry.w*envelope)*cos(28.*offset)*exp(-24.*offset*offset)
+              *(1.-smoothstep(.05,.15,span));
+    }
+    return slope;
+}
+float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume,
+                   texture2d<float> mirror,constant float4* splashes) {
+    float h=waterSurfaceY-f.eyeTime.y;
+    float hit=h/max(.01,dir.y);
+    float3 p=f.eyeTime.xyz+dir*hit;
+    float2 dx=dfdx(p.xz),dy=dfdy(p.xz);
+    if(dir.y<.01 || hit<=0. || hit>=22.) return bg;
+    float2 q=p.xz;
+    float t=f.eyeTime.w;
+    float2 slope=slopeAt(q,t,dx,dy)+landingWaves(q,dx,dy,splashes);
+    float3 normal=normalize(float3(-slope.x,1.,-slope.y));
+    float3 reflected=reflect(dir,normal);
+    // Bend only the part of the ray beyond the interface. Approximate
+    // the planting by a nearer layer than the open water behind it.
+    float depth=max(.5,18.-hit);
+    float3 ray=dir*hit+float3(reflected.x,-reflected.y,reflected.z)*min(depth,6.);
+    float2 uv=mirrorPlane(ray,f)/max(.01,mirrorDepth(ray,f))*float2(.5,-.5)+float2(.5,1.);
+    constexpr sampler linear(coord::normalized,address::clamp_to_zero,filter::linear,
+                             mip_filter::linear,max_anisotropy(4),lod_clamp(.55,4.));
+    float4 image=mirror.sample(linear,uv);
+    float pool=sunPool(q,t);
+    bool white=whiteLight(f);
+    float3 lamp=white?float3(.94,1.,1.):float3(.92,.91,.64);
+    float3 bank=waterTint(waterSurfaceY+depth*reflected.y,f);
+    bank+=smoothstep(.32,.76,-reflected.y)*(white?float3(.065,.096,.094):float3(.039,.047,.033));
+    float opening=smoothstep(-.28,-.07,reflected.y);
+    float light=white?fixture(q):(.68+.64*pool);
+    bank=mix(bank,lamp,opening*.65)*light;
+    float3 surface=bank*(1.-.82*image.a)+.82*image.rgb*(white?1.:.78);
+    float crest=dot(slope,dir.xz);
+    float sheen=exp(-pow(abs((crest-.064)/.012),2.));
+    surface+=lamp*(.14+.52*pool)*(.42*smoothstep(.048,.128,crest)+.81*sheen);
+    // At steep viewing angles the soft overhead light becomes visible
+    // through the moving edge of Snell's window.
+    float cosine=dot(dir,normal);
+    float window=1.-1.333*1.333*(1.-cosine*cosine);
+    float transmission=smoothstep(-.014,.12,window);
+    float3 outside=mix(waterTint(waterSurfaceY,f),lamp,.44+.5*sqrt(saturate(window)));
+    surface=mix(surface,outside*light,.93*transmission);
+    float fade=(1.-smoothstep(14.,21.,hit))*smoothstep(.02,.36,h);
+    return mix(bg,throughWater(surface,p,f,volume),fade*.90);
+}
+
 fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]],
-                            texture3d<half> volume [[texture(6)]]) {
+                            constant float4* splashes [[buffer(3)]],
+                            texture3d<half> volume [[texture(6)]],texture2d<float> mirror [[texture(7)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
-    return float4(waterBackground(dir,f,volume),1.);
+    return float4(waterMirror(waterBackground(dir,f,volume),dir,f,volume,mirror,splashes),1.);
 }
 
 struct Mote {float4 position [[position]]; float2 uv;float opacity;float3 tint;};

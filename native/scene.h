@@ -12,6 +12,7 @@ typedef struct {
     size_t indexCount;
     size_t shellStart;
     size_t translucentStart;
+    size_t reflectionStart;
     size_t bubbleCount;
     const char *shader;
     const uint8_t *pigment;
@@ -19,6 +20,7 @@ typedef struct {
 } AquaScene;
 typedef struct {
     AquaFrame frame;
+    float splashes[AquaSplashes][4];
     const AquaPose *poses;
     size_t poseBytes;
     const AquaShrimpRig *rigs;

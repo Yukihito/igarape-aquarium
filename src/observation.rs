@@ -181,7 +181,7 @@ impl Session {
         match action {
             Action::Feed | Action::Wafer => {
                 let count = if action == Action::Feed {
-                    s.aquarium.feed() as u32
+                    s.aquarium.feed(s.time) as u32
                 } else {
                     if s.view != View::Shrimp {
                         s.focus_shrimp();
