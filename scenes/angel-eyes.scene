@@ -1,0 +1,23 @@
+# #44 シルバーエンゼルの眼帯と虹彩。3匹の横顔、反対側、斜め前、通常の追跡距離。
+0 fish 3 1
+0 camera 74 -41 -42
+0 mark
+1 R
+1 fish 3 2
+1 camera 74 -41 -42
+1 mark
+2.5 R
+2.5 fish 3 3
+2.5 camera 74 -41 -42
+2.5 mark
+3 R
+3 fish 3 3
+3 camera 972 -41 -40
+3 mark
+4 R
+4 fish 3 1
+4 camera -90 -25 -36
+4 mark
+5 R
+5 fish 3 2
+5 mark

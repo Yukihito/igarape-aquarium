@@ -293,8 +293,16 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
                 // Optical curvature is steeper than the exposed cap of the
                 // cornea. Rotate it with the head before evaluating reflections.
                 float2 eye=float2(v.tint.y,v.tint.z);
-                float cornea=1.-smoothstep(.62,1.04,length(eye));
-                n=normalize(n+float3(.55*eye.x,.64*eye.y,0.)*cornea);
+                if(v.material==7.) {
+                    // One continuous optical surface over both dark and
+                    // reflective iris sectors, independent of the socket rim.
+                    // Keep the slope linear until fragment normalization.
+                    float3 cap=float3(float2(.28,.115)+1.36*eye,sign(p.z));
+                    n=mix(cap,n,smoothstep(1.04,1.17,length(eye)));
+                } else {
+                    float cornea=1.-smoothstep(.62,1.04,length(eye));
+                    n=normalize(n+float3(.55*eye.x,.64*eye.y,0.)*cornea);
+                }
             }
             bool paired=v.material==8. && v.tint.y==2.;
             // Follow the body's bend only at the hinge of a pectoral.
@@ -828,7 +836,7 @@ float3 weatheredNormal(float3 p,float3 n,float height) {
 
 // The rear rim of the gill cover, its inset fold and the cheek share one
 // distance field from the mesh. Pigment stays attached as the plate lifts.
-void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,
+void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar,
               thread float3& n,thread float3& base,thread float3& reflected,
               thread float& gloss,thread float& shine) {
     float x=in.uv.x, s=in.uv.y*2.-1., g=in.surfaceDetail;
@@ -905,19 +913,38 @@ void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,
     float ray=sin(39.*angle+3.8*sin(9.*angle)+6.*radius+7.*mottling);
     float fibers=ray*sin(71.*angle+7.*radius)*detail;
     float band=smoothstep(.05,.68,eye.y);
-    float3 iris=m==5?mix(float3(.39,.58,.57),irisTint,band):
-                m==6?mix(float3(.36,.22,.18),float3(.94,.13,.06),smoothstep(-.65,.35,eye.y)):
-                     mix(float3(.48,.45,.39),float3(.88,.34,.108),smoothstep(-.49,.60,eye.y));
+    float3 iris;
+    float dark=0.;
+    if(m==7) {
+        // Follow the forehead bar at the limbus. Narrow its inner edges
+        // unevenly along the iris fibres, leaving a wider crescent aft.
+        float variation=(in.tint.x-.94)*15.;
+        float inner=1.-smoothstep(.55,.99,radius);
+        float aft=smoothstep(-.24,.54,-eye.x);
+        float fringe=.17*mottling+.072*fibers;
+        float coverage=eyeBar+fringe-(.13+.23*aft)*inner-.084*aft;
+        dark=smoothstep(.08-aa,.75+aa,coverage)*(.90+.065*variation);
+        float3 copper=mix(float3(.66,.34,.115),float3(.82,.077,.024),
+                          saturate(.27+aft*.74+.24*variation+.26*mottling));
+        iris=mix(float3(.48,.46,.39),copper,
+                 smoothstep(-.65,-.05,eye.y+.24*aft+.17*mottling+.12*variation));
+    } else {
+        iris=m==5?mix(float3(.39,.58,.57),irisTint,band):
+                  mix(float3(.36,.22,.18),float3(.94,.13,.06),smoothstep(-.65,.35,eye.y));
+    }
     iris*=.88+.048*ray*detail+.068*fibers+.33*mottling+.21*grain;
     float sparkle=detail*smoothstep(.15,.43,fleck+.5*patch+grain);
     iris+=pearl*sparkle*(.06+.34*abs(eye.y));
+    if(m==7) iris=mix(iris,float3(.043,.041,.038)*(1.+.55*mottling+.16*fibers),dark);
     float pupil=m==5?.55:m==6?.50:.54;
-    iris+=float3(.23,.21,.17)*exp(-32.*abs(radius-pupil-.045));
+    float ring=m==7?1.35+.75*mottling+.17*fibers:1.;
+    iris+=float3(.23,.21,.17)*ring*exp(-32.*abs(radius-pupil-.045));
     iris*=1.-.72*smoothstep(.77,.99,radius+.037*patch);
     float3 ocular=mix(float3(.013,.019,.023),iris,smoothstep(pupil-.018-aa,pupil+.018+aa,radius));
     float3 sky=reflect(-view,n);
-    ocular+=float3(.068,.079,.094)*smoothstep(.08,.70,sky.y);
-    ocular+=float3(.19,.22,.23)*exp(-pow(abs((sky.y-.76)/.098),2.))*(.30+.70*smoothstep(-.45,.55,sky.x));
+    float reflection=m==7?1.-smoothstep(.53,.94,radius):1.;
+    ocular+=reflection*float3(.068,.079,.094)*smoothstep(.08,.70,sky.y);
+    ocular+=reflection*float3(.19,.22,.23)*exp(-pow(abs((sky.y-.76)/.098),2.))*(.30+.70*smoothstep(-.45,.55,sky.x));
     float blend=1.-smoothstep(.96-aa,1.055+aa,radius);
     reflected*=1.-blend*(m==5?.38:1.);
     base=mix(base,ocular,blend);
@@ -1124,13 +1151,13 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         float back=smoothstep(.57,.99,y);
         base=mix(float3(.85,.80,.66),float3(.51,.57,.47),y);
         float3 irisTint=0.;
+        float bars=0.;
         if(m==5) {
             base=mix(base,float3(.16,.26,.18),back);
             reflectedScales=cardinalStripe(in,n,view,l,h,base,irisTint);
         } else if(m==6) {
             reflectedScales=rummyBody(in,n,h,base);
         } else {
-            float bars;
             base=angelPigment(in.restPosition.xy,in.tint.x,bars);
             // Ease the flank into the flat membrane instead of leaving a
             // bright, rounded rim at the attachment.
@@ -1142,7 +1169,7 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         flankScales(in,m,in.surfaceDetail,attachment,view,h,n,base,reflectedScales);
         gloss=m==5?.30:.22;
         shine=25.;
-        if(x>.58) fishHead(in,m,view,h,irisTint,n,base,reflectedScales,gloss,shine);
+        if(x>.58) fishHead(in,m,view,h,irisTint,bars,n,base,reflectedScales,gloss,shine);
     } else if(m==9) {
         base=in.tint; gloss=.018;
     } else if(m==14) {

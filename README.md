@@ -112,6 +112,8 @@
 
 **流木**　カージナルの1匹目を追うと、開始4秒ごろに左の太い幹が背景を横切ります。枝の付け根でふくらみを回り込む木目や、溝に沿う陰影、先端の明るい折れ口を描いています。エビが別の採餌場所に移るときは、低い枝や岩に体が当たらないよう、歩き回る範囲を見て行き先を砂地側へずらします。
 
+**シルバーエンゼルの虹彩**　`3` で横顔に寄り、左右の矢印キーで3匹を見比べてください。[鰓側に赤みが残る横顔](https://vivelanaturaleza.com/wp-content/uploads/2020/07/escalar-pez-angel-pterophyllum-scalare-1.jpg)と[口側に金色が見える個体](https://www.thetechden.com.au/cdn/shop/products/AngelAssorted-InStorePickUpOnly-2_8ec326b9-2554-4a6b-8951-a43709fe790b_1200x.jpg?v=1770349437)を参考に、頭の縞に沿って瞳孔の上下を暗くしました。色の残り方と縞の濃さは個体ごとに変えた近似です。
+
 **体側の鱗**　エンゼルの鰓蓋のすぐ後ろを接写し、スペースで止めて視点を左右に動かすと、縞の間で光る鱗が移り変わります。背や腹では鱗が小さくなり、尾の付け根では列が減ります。引いた視点では細かな陰影をなじませ、ちらつきを抑えています。
 
 [ゼブラフィッシュの鱗の重なり](https://pmc.ncbi.nlm.nih.gov/articles/PMC11015963/)と[コイの鱗の反射に関する研究](https://chemistry-europe.onlinelibrary.wiley.com/doi/10.1002/cplu.201700151)を参考に、体表に沿って重なる鱗の縁と、一枚ごとに異なる光の返り方を描いています。エンゼルは[体側の鱗数](https://www.fishbase.org/physiology/Pterophyllum_scalare)を目安にし、各魚種の部位ごとの密度や反射の強さは見た目に合わせています。
@@ -166,6 +168,7 @@ target/release/igarape --replay scenes/tetra.scene --time 9.6 \
 | --- | --- | --- |
 | [fins.scene](scenes/fins.scene) | テトラ2種の腹びれと脂びれ、尾の黒斑、エンゼルの縞と尾の上下端を横と斜め後ろから観察 | 0、1.25、2.5、4、6、9.5、10.5、11.5、12、15.5、17.5 |
 | [faces.scene](scenes/faces.scene) | 3種の横顔と呼吸、正面から見たエンゼルの口元 | 0、0.375、1.25、1.5、2、2.375、2.5、3、3.5、4 |
+| [angel-eyes.scene](scenes/angel-eyes.scene) | シルバーエンゼル3匹の虹彩、反対側の目、斜め前と通常の追跡距離 | 0、1、2.5、3、4、5 |
 | [turns.scene](scenes/turns.scene) | 給餌後のエンゼル2匹目とラミーノーズ1匹目の旋回を斜め上から観察 | 5、6.5、8、9、10、11 |
 | [feeding.scene](scenes/feeding.scene) | 初期全景で水面から最初の一口まで | 0、2、2.6、2.625 |
 | [tetra.scene](scenes/tetra.scene) | カージナル2匹目が餌を取る瞬間 | 9.5、9.6、9.625 |
