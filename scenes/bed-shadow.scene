@@ -1,0 +1,19 @@
+# #47 夕方、エビの足元を横から見て、斜め上に回り込む。
+# 1秒の画面上部の砂に等間隔の筋が出ず、小石や脚の影が残ること。
+0 lighting evening
+0 E
+0.5 mark
+0.75 camera 0 300 -32
+1 mark
+1.25 camera 135 -44 -21
+1.5 mark
+2 lighting white
+2.125 mark
+2.5 R
+2.5 E
+2.5 camera 338 145 -15
+3 mark
+3.25 lighting evening
+3.5 mark
+4 R
+4.5 mark

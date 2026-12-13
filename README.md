@@ -202,6 +202,7 @@ target/release/igarape --replay scenes/tetra.scene --time 9.6 \
 | [lighting.scene](scenes/lighting.scene) | 全景、葉の重なり、群れの上を照らす白色と夕方の切り替え | 0.5、1.125、2.25、2.75、4、5、7.75、8 |
 | [light.scene](scenes/light.scene) | 砂の道へ差す光、エンゼルのひれとカージナルの体側の反射、エビのいる底床 | 0.5、4、8、9、10、13、20、21.625、23、26 |
 | [gravel.scene](scenes/gravel.scene) | 砂の道、岩の際を通る光紋、エビの前脚と沈下餌を見比べる | 0.5、14、14.375、16、18 |
+| [bed-shadow.scene](scenes/bed-shadow.scene) | エビの足元を横と斜め上から接写し、夕方と白色光で砂面の格子の有無と小石や脚の影を確認する | 0.5、1、1.5、2.125、3、3.5、4.5 |
 | [rocks.scene](scenes/rocks.scene) | 全景、左右の岩組み、砂地から見た岩の根元でSSAOを切り替える | 0.75、3、6、14、14.125 |
 | [horizon.scene](scenes/horizon.scene) | カージナル、ラミーノーズ、エンゼルの順に追い、砂床と遠景のつながりを見る | 7、12、24.5 |
 | [angel2.scene](scenes/angel2.scene) | エンゼル2匹目がゆっくり降りて葉に顔を向ける | 67.375、75、82.625 |

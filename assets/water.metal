@@ -345,9 +345,12 @@ float4 cameraClip(float3 p,constant Frame& f) {
     return float4(dot(v,f.rightAspect.xyz)/(f.rightAspect.w*f.upTan.w),
                   dot(v,f.upTan.xyz)/f.upTan.w,(z-.07)*(50./(50.-.07)),z);
 }
+constant float2 lightHalfSize=float2(12.,10.);
+constant float lightDepthRange=28.;
 float3 lightClip(float3 p,constant Frame& f) {
     float3 q=p-float3(0.,1.,-1.);
-    return float3(dot(q,f.lightRight.xyz)/12.,dot(q,f.lightUp.xyz)/10.,.50-dot(q,f.light.xyz)/28.);
+    return float3(float2(dot(q,f.lightRight.xyz),dot(q,f.lightUp.xyz))/lightHalfSize,
+                  .50-dot(q,f.light.xyz)/lightDepthRange);
 }
 vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
@@ -386,14 +389,31 @@ vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buf
     o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.surfaceDetail=v.motion;o.tint=float3(v.tint);
     return o;
 }
-float shadowAt(float3 p,float ndl,constant Frame& f,depth2d<float> shadow) {
+// Depth change per unit of shadow UV on the actual sand triangle. The light
+// camera is orthographic and texture V runs opposite to its up vector.
+float2 sandDepthGradient(float3 p,constant Frame& f) {
+    float3 plane=cross(dfdx(p),dfdy(p));
+    float facing=dot(plane,f.light.xyz);
+    float2 slope=float2(dot(plane,f.lightRight.xyz),-dot(plane,f.lightUp.xyz));
+    return 2.*lightHalfSize*slope*sign(facing)
+        /(lightDepthRange*max(abs(facing),max(.15*length(plane),1e-12)));
+}
+float shadowAt(float3 p,float ndl,constant Frame& f,depth2d<float> shadow,float2 gradient=0.) {
     float3 q=lightClip(p,f);
     float2 uv=q.xy*float2(.5,-.5)+.5;
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
-    float depth=q.z-(.00024+.00055*(1.-saturate(ndl)));
-    float2 px=1.25/float2(shadow.get_width(),shadow.get_height());
-    return .25*(shadow.sample_compare(s,uv+px*float2(-.8,-.45),depth)+shadow.sample_compare(s,uv+px*float2(.5,-.8),depth)
-        +shadow.sample_compare(s,uv+px*float2(.8,.55),depth)+shadow.sample_compare(s,uv+px*float2(-.5,.8),depth));
+    float2 texel=1./float2(shadow.get_width(),shadow.get_height());
+    float2 dz=gradient*texel;
+    // Follow the receiver plane at each tap. Allow for the remaining one
+    // texel on each axis within a hardware bilinear comparison.
+    float bias=max(.00024+.00055*(1.-saturate(ndl)),abs(dz.x)+abs(dz.y)+.00001);
+    constexpr float2 taps[]={float2(-.8,-.45),float2(.5,-.8),float2(.8,.55),float2(-.5,.8)};
+    float sum=0.;
+    for(uint i=0;i<4;i++) {
+        float2 offset=1.25*taps[i];
+        sum+=shadow.sample_compare(s,uv+texel*offset,q.z-bias+dot(dz,offset));
+    }
+    return .25*sum;
 }
 constant float waterSurfaceY=5.14;
 // Follow the shadow camera's light direction up to the ripples. All surfaces
@@ -1410,7 +1430,8 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         float slope=sqrt(saturate(1.-cosine*cosine))/max(.15,cosine);
         receiver+=l*min(.046,.022*slope);
     }
-    float visibility=shadowAt(receiver,ndl,f,shadow);
+    float2 gradient=m==0 ? sandDepthGradient(p,f) : float2(0.);
+    float visibility=shadowAt(receiver,ndl,f,shadow,gradient);
     // Don't stretch the last shadow-map texel across distant sand.
     if(m==0) visibility=mix(visibility,1.,smoothstep(0.,.18,length(uv)));
     float diffuse=fin?.30+.70*abs(ndl):max(ndl,0.);
