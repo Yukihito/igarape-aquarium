@@ -266,14 +266,23 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
             },
         ),
         (
+            include_str!("../../scenes/overlap.scene"),
+            10.,
+            if reference {
+                &["9.5,peck,Rummy,13,12,", "9.875,bite,Rummy,13,12,"][..]
+            } else {
+                &[][..]
+            },
+        ),
+        (
             include_str!("../../scenes/sand.scene"),
             16.25,
             if reference {
                 &[
-                    "15.125,peck,Cardinal,24,4,",
-                    "15.5,peck,Cardinal,24,4,",
-                    "15.875,peck,Cardinal,24,4,",
-                    "16.25,bite,Cardinal,24,4,",
+                    "15.125,peck,Cardinal,9,4,",
+                    "15.5,peck,Cardinal,9,4,",
+                    "15.875,peck,Cardinal,9,4,",
+                    "16.25,bite,Cardinal,9,4,",
                 ][..]
             } else {
                 &[",bite,"][..]

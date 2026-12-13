@@ -7,6 +7,9 @@ use crate::{
 
 pub const SLOTS: usize = 30;
 const PINCH: usize = 12;
+// Unit radii of the food mesh, before the pose scales and tumbles it.
+const GRAIN_AXES: V = V(1., 0.58, 0.76);
+
 #[derive(Clone, Copy, Default)]
 pub struct Grain {
     pub p: V,
@@ -75,7 +78,12 @@ impl Grain {
 
     fn at(mut self, blend: f32) -> Self {
         self.p = self.before.lerp(self.p, blend);
+        self.phase = self.previous_phase + (self.phase - self.previous_phase) * blend;
         self
+    }
+
+    fn tilt(&self) -> f32 {
+        0.28 * self.phase.sin()
     }
 
     // Approximate the relative path in short chords, then verify the
@@ -90,10 +98,11 @@ impl Grain {
         if gap.dot(gap) > 0.5 * 0.5 {
             return None;
         }
-        if self.touches(end) {
+        if self.on_target(end) {
             return Some((1., end));
         }
         let mut from = self.at(0.).lip_gap(mouth(0.));
+        let mut nearest_sq = gap.dot(gap);
         for i in 0..4 {
             let t = i as f32 * 0.25;
             let to = self.at(t + 0.25).lip_gap(mouth(t + 0.25));
@@ -101,16 +110,59 @@ impl Grain {
             let u = (-from.dot(delta) / delta.dot(delta).max(1e-12)).clamp(0., 1.);
             let at = t + 0.25 * u;
             let m = mouth(at);
-            if self.at(at).touches(m) {
+            let grain = self.at(at);
+            if grain.on_target(m) {
                 return Some((at, m));
             }
+            let gap = grain.lip_gap(m);
+            nearest_sq = nearest_sq.min(gap.dot(gap));
             from = to;
+        }
+        // Keep the timing of a centred strike. If the aim point missed,
+        // the lips can still enter the flake off centre or overshoot its
+        // near face. Sample only close passes, at 1/128 second intervals.
+        // A point inside the mesh is at most 1 + 0.72 radii from
+        // the aim point. Leave some margin for the chord approximation.
+        if nearest_sq <= (2. * self.radius).powi(2) {
+            for i in (0..=16).rev() {
+                let t = i as f32 / 16.;
+                let m = mouth(t);
+                if self.at(t).overlaps_lips(m) {
+                    return Some((t, m));
+                }
+            }
         }
         None
     }
 
-    fn touches(&self, mouth: Mouth) -> bool {
+    fn on_target(&self, mouth: Mouth) -> bool {
         self.lip_gap(mouth).len() <= 0.62 * mouth.gape && self.reachable(mouth)
+    }
+
+    fn overlaps_lips(&self, mouth: Mouth) -> bool {
+        let delta = mouth.lips - self.p;
+        if delta.dot(mouth.forward) > 0. || delta.dot(delta) > self.radius * self.radius {
+            return false;
+        }
+        // Undo the Metal pose. Stay inside the intact part of a chipped
+        // pellet (the cut plane in water.metal), never its missing edge.
+        let local = self.local_vector(delta);
+        if local.dot(self.notch) > 0.40 * self.radius {
+            return false;
+        }
+        let q = V(
+            local.0 / GRAIN_AXES.0,
+            local.1 / GRAIN_AXES.1,
+            local.2 / GRAIN_AXES.2,
+        );
+        q.dot(q) <= self.radius * self.radius && self.reachable(mouth)
+    }
+
+    fn local_vector(&self, v: V) -> V {
+        let (s, c) = self.phase.sin_cos();
+        let (u, h) = self.tilt().sin_cos();
+        let x = v.0 * c + v.2 * s;
+        V(x * h + v.1 * u, v.1 * h - x * u, v.2 * c - v.0 * s)
     }
 
     pub fn reachable(&self, mouth: Mouth) -> bool {
@@ -145,10 +197,7 @@ impl Grain {
         }
         self.spin = 2.8 * twist;
         // Store the fracture plane in the tumbling pellet's local frame.
-        let (s, c) = self.phase.sin_cos();
-        let (u, h) = (0.28 * s).sin_cos();
-        let x = f.0 * c + f.2 * s;
-        self.notch = -V(x * h + f.1 * u, f.1 * h - x * u, f.2 * c - f.0 * s);
+        self.notch = -self.local_vector(f);
         self.radius *= 0.81 + 0.035 * twist;
         self.sink *= 0.72;
     }
@@ -555,7 +604,7 @@ impl Food {
         }
         // Only the angelfish can draw in a distant pellet. Recheck
         // the tetra's final position after other swimmers have moved it.
-        if (who == Eater::Tetra && !hit.touches(mouth))
+        if (who == Eater::Tetra && !hit.on_target(mouth) && !hit.overlaps_lips(mouth))
             || (who == Eater::Angel
                 && (!hit.reachable(mouth)
                     || (g.notch != V::default() && !g.in_reach(mouth.lips, 0.063))))
@@ -592,12 +641,11 @@ impl Food {
     }
     pub fn sample(&self, blend: f32, poses: &mut [Pose]) {
         let pose = |g: &Grain| {
-            let p = g.before.lerp(g.p, blend);
-            let phase = g.previous_phase + (g.phase - g.previous_phase) * blend;
+            let g = g.at(blend);
             Pose {
                 pelvic: [g.notch.0, g.notch.1, g.notch.2, 0.],
-                center: [p.0, p.1, p.2, g.radius],
-                attitude: [phase, 0.28 * phase.sin(), 0., 0.],
+                center: [g.p.0, g.p.1, g.p.2, g.radius],
+                attitude: [g.phase, g.tilt(), 0., 0.],
                 ..Pose::default()
             }
         };
@@ -624,7 +672,7 @@ pub fn build(mesh: &mut Mesh, first: usize) {
     for i in 0..SLOTS {
         mesh.ellipsoid(
             V::default(),
-            V(1., 0.58, 0.76),
+            GRAIN_AXES,
             Skin {
                 mat: 20,
                 animal: (first + i) as i16,
@@ -797,6 +845,52 @@ mod tests {
         assert!(phase(1_f32.next_down()) < 1.);
         food.step(crate::aquarium::DT);
         assert_eq!(food.visible_count(), 0);
+    }
+
+    #[test]
+    fn a_sinking_flake_can_cross_the_lips_without_hitting_the_aim_point() {
+        let mouth = Mouth {
+            lips: V(0., 2., 0.),
+            centre: V(0.05, 2., 0.),
+            forward: V(1., 0., 0.),
+            reach: 0.12,
+            gape: 0.02,
+        };
+        let mut food = Food::moving_grain(V(0.009, 2.04, 0.), V(0.009, 1.96, 0.), 0.05);
+        let g = food.grain(0).unwrap();
+        assert!(!g.at(0.).overlaps_lips(mouth) && !g.overlaps_lips(mouth));
+        assert!(!g.at(0.5).on_target(mouth));
+        assert!(g.at(0.5).overlaps_lips(mouth));
+        assert_eq!(
+            food.strike(None, Species::Rummy, 0, |_| mouth),
+            Some((0, Bite::Peck))
+        );
+        assert_eq!(food.grain(0).unwrap().p, g.p);
+    }
+
+    #[test]
+    fn lip_overlap_respects_rotation_the_missing_chip_and_the_direction_of_travel() {
+        let mouth = Mouth {
+            lips: V::default(),
+            centre: V::default(),
+            forward: V(1., 0., 0.),
+            reach: 0.12,
+            gape: 0.02,
+        };
+        let mut g = Grain {
+            radius: 0.05,
+            p: V(0.007, 0., 0.042),
+            phase: std::f32::consts::FRAC_PI_2,
+            ..Grain::default()
+        };
+        g.before = g.p;
+        assert!(!g.at(0.).overlaps_lips(mouth));
+        assert!(g.overlaps_lips(mouth));
+        g.notch = V(-1., 0., 0.);
+        assert!(!g.overlaps_lips(mouth));
+        g.notch = V::default();
+        g.p = V(-0.007, 0., 0.);
+        assert!(!g.overlaps_lips(mouth));
     }
 
     #[test]
