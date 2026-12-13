@@ -123,12 +123,12 @@ impl Head {
         let (h, w, mid) = match self.kind {
             Species::Cardinal => (
                 root * (0.105 + 0.011 * q),
-                root * (0.089 - 0.002 * q),
+                root * (0.084 - 0.009 * q),
                 0.005 * q,
             ),
             Species::Rummy => (
-                root * (0.103 + 0.012 * q),
-                root * (0.078 + 0.008 * q),
+                root * (0.100 + 0.003 * q),
+                root * (0.076 - 0.004 * q),
                 0.012 * q,
             ),
             Species::Angel => {
@@ -418,6 +418,35 @@ fn lining(mut vertex: Vertex, depth: f32) -> Vertex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tetra_depth_and_width_peak_separately_and_taper_into_the_tail() {
+        for (kind, depth_range, width_range) in [
+            (Species::Cardinal, 0.25..0.27, 0.16..0.18),
+            (Species::Rummy, 0.23..0.25, 0.15..0.17),
+        ] {
+            let head = Head::for_species(kind);
+            let length = head.tip - head.axis(0.);
+            let mut deepest = (0., 0.);
+            let mut widest = (0., 0.);
+            for i in 0..=1000 {
+                let u = i as f32 / 1000.;
+                let (h, w, _) = head.section(u);
+                if h > deepest.0 {
+                    deepest = (h, u);
+                }
+                if w > widest.0 {
+                    widest = (w, u);
+                }
+            }
+            assert!(depth_range.contains(&(2. * deepest.0 / length)));
+            assert!(width_range.contains(&(2. * widest.0 / length)));
+            assert!(widest.1 > deepest.1);
+            let (h, w, _) = head.section(0.08);
+            assert!((0.08..0.12).contains(&(2. * h / length)));
+            assert!(w < 0.3 * widest.0 && h < head.section(0.).0);
+        }
+    }
 
     #[test]
     fn orbit_and_snout_follow_species_landmarks() {

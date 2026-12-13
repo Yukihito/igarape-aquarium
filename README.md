@@ -116,6 +116,8 @@
 | ラミーノーズテトラ | 約35% | 約30% | [Petitella bleheri の下顎と頬](https://commons.wikimedia.org/wiki/File:Petitella_bleheri.jpg) |
 | シルバーエンゼル | 約32% | 約33% | [額の輪郭](https://www.fishbase.org/physiology/Pterophyllum_scalare)、[横顔](https://commons.wikimedia.org/wiki/File:Angelfish023.jpg)、[口元の接写](https://aquainfo.nl/wp-content/uploads/2008/10/Pterophyllum-scalare-Maanvis-Zilver009.jpg) |
 
+**テトラの体型**　横からは腹びれの後ろで腹が持ち上がるところを、上からは鰓蓋のすぐ後ろから尾柄に向かって体幅が減るところを見比べられます。モデルの最大体高は吻から尾びれの付け根までの長さの約26%（カージナル）と約24%（ラミーノーズ）です。カージナルは[Weitzman & Fink の表2と記載](https://www.biodiversitylibrary.org/part/28701)と[側面写真](https://aquariumbg.com/images/fish/Paracheirodon_axelrodi_pic.jpg)、ラミーノーズは[側面と楕円断面のモデル（図10）](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0215265#pone-0215265-g010)と[上からの遊泳記録（図1）](https://doi.org/10.1098/rsif.2016.0734)を参考にしました。背と腹の輪郭、幅を別々に決め、断面は位置によって縦横比が変わる楕円で近似しています。
+
 **カージナルテトラの青い帯**　`1` で横顔を追い、スペースで一時停止して視点を左右に回すと、体側から虹彩の上部へ続く帯の中で、銀色に輝く場所が移ります。[光による青緑の色の変化](https://animaldiversity.org/accounts/Paracheirodon_axelrodi/)を参考に、体の場所ごとに光を強く返す角度を少しずつ変えて近似しています。
 
 **ラミーノーズテトラの尾**　`2` で追い、少し引いて横から見ると、尾の付け根（尾柄）から尾びれの中央まで黒い筋が続きます。[体側と尾柄の写真](https://commons.wikimedia.org/wiki/File:Petitella_bleheri.jpg)と[光を受けた尾びれの写真](https://commons.wikimedia.org/wiki/File:Petitella_bleheri_%28Hemigrammus_bleheri%29.jpg)を参考に、上下の黒斑の周りは白い筋の間から背景が透けるようにしました。向きを変えると、頬に残る赤の下から腹側にかけて銀色の反射が見えます。

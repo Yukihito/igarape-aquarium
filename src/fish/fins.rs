@@ -71,10 +71,10 @@ fn tetra(mesh: &mut Mesh, skin: Skin, kind: Species) {
     for dorsal in [true, false] {
         let side = if dorsal { 1. } else { -1. };
         let (front, rear, intervals) = match (dorsal, cardinal) {
-            (true, true) => (0.055, -0.104, 9),
-            (true, false) => (0.068, -0.087, 9),
-            (false, true) => (-0.096, -0.348, 18),
-            (false, false) => (-0.116, -0.327, 16),
+            (true, true) => (-0.092, -0.220, 9),
+            (true, false) => (-0.058, -0.190, 9),
+            (false, true) => (-0.186, -0.382, 18),
+            (false, false) => (-0.164, -0.357, 16),
         };
         membrane(
             mesh,
@@ -88,17 +88,17 @@ fn tetra(mesh: &mut Mesh, skin: Skin, kind: Species) {
                 // High first rays, then a scooped trailing edge. The anal
                 // skirt stays low and follows the belly back to the peduncle.
                 let tip = if dorsal {
-                    let y = if cardinal { 0.247 } else { 0.267 };
+                    let y = if cardinal { 0.230 } else { 0.234 };
                     V(
-                        -0.066 - 0.118 * u - 0.017 * (1. - (-9. * u).exp()),
-                        0.114 + (y - 0.114) * (1. - u).powf(1.65) - 0.018 * (-18. * u).exp(),
+                        front - 0.108 - 0.084 * u - 0.017 * (1. - (-9. * u).exp()),
+                        0.088 + (y - 0.088) * (1. - u).powf(1.65) - 0.018 * (-18. * u).exp(),
                         0.,
                     )
                 } else {
                     let lobe = if cardinal { 0.071 } else { 0.086 };
                     V(
-                        front - 0.081 - 0.202 * u,
-                        -0.072 - 0.022 * (1. - u) - lobe * (-3.7 * u).exp()
+                        front - 0.076 - 0.157 * u,
+                        -0.050 - 0.034 * (1. - u) - lobe * (-3.7 * u).exp()
                             + 0.012 * (-23. * u).exp(),
                         0.,
                     )
@@ -143,7 +143,7 @@ fn tetra(mesh: &mut Mesh, skin: Skin, kind: Species) {
             7,
             5,
             |u| {
-                let x = (if cardinal { 0.056 } else { 0.037 }) - 0.032 * u;
+                let x = (if cardinal { -0.060 } else { -0.035 }) - 0.032 * u;
                 let (h, w, mid) = flank(x + 0.51, kind);
                 let root = V(x, mid - 0.86 * h, side * 0.38 * w);
                 let tip = V(

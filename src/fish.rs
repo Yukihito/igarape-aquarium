@@ -34,19 +34,64 @@ pub struct Shoal {
     groups: [std::ops::Range<usize>; Species::ALL.len()],
 }
 
+// Body stations run from the caudal base towards the head, every 0.08
+// model units. V holds the back, belly and half-width independently.
+// The last two stations overlap the bony cheek (see Head::section).
+// These are fitted profiles, not slices of a scanned specimen.
+const CARDINAL_PROFILE: [V; 11] = [
+    V(0.047, -0.045, 0.011),
+    V(0.044, -0.038, 0.016),
+    V(0.060, -0.043, 0.025),
+    V(0.081, -0.062, 0.037),
+    V(0.103, -0.080, 0.050),
+    V(0.126, -0.089, 0.061),
+    V(0.133, -0.094, 0.069),
+    V(0.131, -0.096, 0.074),
+    V(0.120, -0.091, 0.075),
+    V(0.111, -0.077, 0.071),
+    V(0.087, -0.045, 0.058),
+];
+const RUMMY_PROFILE: [V; 11] = [
+    V(0.048, -0.045, 0.012),
+    V(0.045, -0.036, 0.016),
+    V(0.055, -0.037, 0.021),
+    V(0.071, -0.049, 0.030),
+    V(0.088, -0.068, 0.042),
+    V(0.106, -0.081, 0.054),
+    V(0.121, -0.086, 0.063),
+    V(0.122, -0.088, 0.070),
+    V(0.115, -0.085, 0.072),
+    V(0.105, -0.072, 0.069),
+    V(0.086, -0.049, 0.055),
+];
+
 fn flank(t: f32, kind: Species) -> (f32, f32, f32) {
+    let profile = match kind {
+        Species::Cardinal => &CARDINAL_PROFILE,
+        Species::Rummy => &RUMMY_PROFILE,
+        Species::Angel => return angel_flank(t),
+    };
+    // Catmull-Rom keeps tangents continuous across rings, including
+    // the shallow waist before the tail fans out.
+    let last = profile.len() - 1;
+    let station = (t / 0.08).clamp(0., last as f32);
+    let i = (station as usize).min(last - 1);
+    let f = station - i as f32;
+    let a = profile[i.saturating_sub(1)];
+    let b = profile[i];
+    let c = profile[i + 1];
+    let d = profile[(i + 2).min(last)];
+    let tangent = (c - a) * (1. - f) - (d - b) * f;
+    let V(back, belly, width) = b.lerp(c, f * f * (3. - 2. * f)) + tangent * (0.5 * f * (1. - f));
+    (0.5 * (back - belly), width, 0.5 * (back + belly))
+}
+
+fn angel_flank(t: f32) -> (f32, f32, f32) {
     let s = (PI * t).sin().max(0.);
     let shoulder = 1. - 0.45 * (1. - t).powi(2);
-    let belly = if kind == Species::Angel { 0.39 } else { 0.135 };
-    let h = (0.024 * (1. - t) + belly * s.powf(0.72) * shoulder) * (0.77 + 0.27 * t);
-    let w = (0.015 * (1. - t) + if kind == Species::Angel { 0.14 } else { 0.096 } * s.powf(0.66))
-        * shoulder;
-    let mid = 0.026 * s + (if kind == Species::Angel { 0.055 } else { 0.0 }) * (t - 0.5);
-    // Leave room for the dark caudal patch above and below the midline.
-    if kind == Species::Rummy {
-        let stem = (1. - t / 0.14).max(0.).powi(2);
-        return (h + 0.018 * stem, w + 0.004 * stem, mid);
-    }
+    let h = (0.024 * (1. - t) + 0.39 * s.powf(0.72) * shoulder) * (0.77 + 0.27 * t);
+    let w = (0.015 * (1. - t) + 0.14 * s.powf(0.66)) * shoulder;
+    let mid = 0.026 * s + 0.055 * (t - 0.5);
     (h, w, mid)
 }
 

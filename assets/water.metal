@@ -658,6 +658,8 @@ float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
     // The red field thins over the silver belly and breaks up at the gill.
     float red=(1.-smoothstep(.57,.71,x-1.45*edge))*(1.-smoothstep(.46,.54,y+edge))
              *smoothstep(.068,.204,y+edge*2.6);
+    float stem=1.-smoothstep(.0,.069,x+edge*.56);
+    red=mix(red,1.-smoothstep(.51,.86,y+edge),stem*.84);
     base=mix(base,float3(.87,.103,.077)*(1.+.18*patch+.17*grain+.24*fine),red);
 
     float center=.591+.056*smoothstep(.56,.80,x)+.106*smoothstep(-2.16,-.05,eye.x);
@@ -1420,9 +1422,13 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
                 base*=1.-float3(.28,.34,.37)*band;
                 shellAlpha+=.16*band;
             } else if(caudal) {
-                float red=exp(-abs(in.restPosition.y)*73.)*root;
-                base=mix(base,float3(.64,.17,.09),red);
-                shellAlpha+=.18*red;
+                // The cardinal's red flank trails onto the lower rays.
+                // Break up the boundary where the fleshy peduncle ends.
+                float y=in.restPosition.y+.017;
+                float red=(1.-smoothstep(.008,.048,abs(y)))*
+                          (1.-smoothstep(.18,.55,reach-.095*strength+.06*grain));
+                base=mix(base,float3(.79,.12,.075),red);
+                shellAlpha+=.39*red;
             }
         }
         // Thin membranes still receive light from the opposite side
