@@ -621,6 +621,10 @@ fn run() -> std::io::Result<ExitCode> {
             }
         }
     }
+    // Non-indexed instances follow the scene mesh in the immutable vertex buffer.
+    let sites = habitat::bubble_sites(&mesh.vertices);
+    let bubble_count = sites.len();
+    mesh.vertices.extend(sites);
     validate_mesh(&mesh, &session.state.poses)?;
     let shader = CString::new(concat!(
         include_str!("../native/gpu.h"),
@@ -636,6 +640,7 @@ fn run() -> std::io::Result<ExitCode> {
         index_count: mesh.indices.len(),
         shell_start,
         translucent_start,
+        bubble_count,
         shader: shader.as_ptr(),
         pigment: pigment.as_ptr().cast(),
         pigment_width: shrimp::pigment::WIDTH,

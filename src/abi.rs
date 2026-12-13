@@ -85,6 +85,7 @@ pub struct Scene {
     pub index_count: usize,
     pub shell_start: usize,
     pub translucent_start: usize,
+    pub bubble_count: usize,
     pub shader: *const c_char,
     pub pigment: *const u8,
     pub pigment_width: usize,

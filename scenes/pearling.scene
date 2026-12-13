@@ -1,0 +1,17 @@
+# #46 白色照明。水面までの上昇、左右の茂み、夕方との切り替え。
+0 lighting white
+0.5 mark
+3 mark
+6 mark
+7 camera 155 -25 -60
+8 mark
+11 mark
+12 R
+12 camera -150 -20 -50
+13 mark
+16 mark
+17 R
+17 lighting evening
+17.5 mark
+18 lighting white
+18.5 mark

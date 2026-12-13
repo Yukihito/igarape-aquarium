@@ -24,7 +24,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLBuffer> _poses, _rigs;
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices, _indices;
-    id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _transmit, _scatter;
+    id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _bubbles, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
     id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
     id<MTLComputePipelineState> _ssao, _filterAO, _lightShafts;
@@ -121,6 +121,10 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _copyScene=[self pipeline:lib vertex:@"skyVertex" fragment:@"copyScene" blend:Replace];
     _focusBackground=[self pipeline:lib vertex:@"skyVertex" fragment:@"focusBackground" blend:Replace];
     _motes=[self pipeline:lib vertex:@"particleVertex" fragment:@"particleFragment" blend:SourceOver];
+    _bubbles=[self pipeline:lib vertex:@"bubbleVertex" fragment:@"bubbleFragment" blend:SourceOver];
+    if(scene->vertexBytes%sizeof(AquaVertex) || scene->bubbleCount>scene->vertexBytes/sizeof(AquaVertex)) {
+        report(@"気泡の頂点データの長さが不正です。");return nil;
+    }
     _vertices=[_device newBufferWithBytes:scene->vertices length:scene->vertexBytes options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:scene->indices length:sizeof(uint32_t)*scene->indexCount options:MTLResourceStorageModeShared];
     MTLDepthStencilDescriptor *depth=[MTLDepthStencilDescriptor new];
@@ -136,7 +140,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     sd.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
     _pigment=[self pigmentMap:scene];
     _shadow=[_device newTextureWithDescriptor:sd];
-    if(!_queue||!_world||!_occludedWorld||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
+    if(!_queue||!_world||!_occludedWorld||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_bubbles||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
     return self;
@@ -170,7 +174,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:end-first indexType:MTLIndexTypeUInt32
                    indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
 }
-- (void)drawThinLayers:(id<MTLRenderCommandEncoder>)enc foreground:(uint32_t)foreground {
+- (void)drawThinLayers:(id<MTLRenderCommandEncoder>)enc foreground:(uint32_t)foreground daylight:(BOOL)daylight {
     [enc setDepthStencilState:_depthRead];
     [enc setFragmentBytes:&foreground length:sizeof(foreground) atIndex:0];
     [enc setRenderPipelineState:_transmit];
@@ -179,6 +183,12 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self draw:enc from:_scene->translucentStart to:_scene->indexCount];
     [enc setRenderPipelineState:_motes];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
+    if(daylight && _scene->bubbleCount) {
+        [enc setRenderPipelineState:_bubbles];
+        NSUInteger offset=_scene->vertexBytes-_scene->bubbleCount*sizeof(AquaVertex);
+        [enc setVertexBuffer:_vertices offset:offset atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:_scene->bubbleCount];
+    }
 }
 - (BOOL)encodeOcclusion:(id<MTLCommandBuffer>)cmd width:(NSUInteger)width height:(NSUInteger)height
                   draw:(const AquaDraw *)draw {
@@ -349,7 +359,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     }
     [enc setRenderPipelineState:_buriedShell];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
-    [self drawThinLayers:enc foreground:0];
+    [self drawThinLayers:enc foreground:0 daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
 
     MTLRenderPassDescriptor *finish=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -386,7 +396,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setRenderPipelineState:_shell];
     [enc setDepthStencilState:_depthWrite];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
-    [self drawThinLayers:enc foreground:1];
+    [self drawThinLayers:enc foreground:1 daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
     return cmd;
 }

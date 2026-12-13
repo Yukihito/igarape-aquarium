@@ -2,6 +2,7 @@ mod floor;
 pub use floor::Floor;
 mod gravel;
 mod plants;
+pub use plants::bubble_sites;
 mod rock;
 mod wood;
 use plants::{Blade, Node, rosette, stem_patch};

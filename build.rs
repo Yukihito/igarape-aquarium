@@ -60,6 +60,7 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(Scene,
         state => state, vertices => vertices, vertex_bytes => vertexBytes, indices => indices,
         index_count => indexCount, shell_start => shellStart, translucent_start => translucentStart,
+        bubble_count => bubbleCount,
         shader => shader, pigment => pigment, pigment_width => pigmentWidth,
         pigment_height => pigmentHeight, pigment_layers => pigmentLayers);
     check!(Measurement, cpu_ms => cpuMS, gpu_ms => gpuMS, allocated => allocated);

@@ -258,6 +258,50 @@ pub(super) fn stem_patch(
     }
 }
 
+/// Pick one margin or the midrib of selected, exposed leaves. Keep the
+/// original vertices (including their bend weights) as instance data.
+/// Neither the plant generator nor the position of other meshes affects
+/// which sites a given leaf receives.
+pub fn bubble_sites(vertices: &[Vertex]) -> Vec<Vertex> {
+    let mut sites: Vec<_> = vertices
+        .iter()
+        .filter(|v| {
+            let [across, along] = v.uv;
+            if !(0.32..0.94).contains(&along) || !(0.54..4.85).contains(&v.p.1) || v.p.2 > 0.45 {
+                return false;
+            }
+            let chance = match v.material {
+                12. => 0.39 * (1. - v.tint.0).powi(2),
+                3. if v.p.1 > 1.05 => 0.19,
+                4. => 0.09,
+                _ => return false,
+            };
+            let key = (u64::from(v.jaw_gill[0].to_bits()) << 32) | u64::from(v.tint.1.to_bits());
+            let mut rng = Rng::new(key ^ 0x6162_3fa7_3e81_c092);
+            if rng.f() >= chance {
+                return false;
+            }
+            let edge = match rng.f() {
+                x if x < 0.42 => 0.,
+                x if x < 0.84 => 1.,
+                _ => 0.5,
+            };
+            // A short cluster with occasional gaps. The node closest to
+            // the tip is favoured without filling every row of the blade.
+            let start = rng.range(0.32, 0.68);
+            across == edge
+                && along >= start
+                && Rng::new(key ^ u64::from(along.to_bits())).f() < 0.74
+        })
+        .copied()
+        .collect();
+    // Rows on one blade are consecutive. Skip the next site when the
+    // narrowing tip would bring two mature bubbles through one another.
+    sites
+        .dedup_by(|b, a| a.jaw_gill == b.jaw_gill && a.tint == b.tint && (a.p - b.p).len() < 0.034);
+    sites
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +362,41 @@ mod tests {
             tips.iter()
                 .any(|v| (v.motion - tips[0].motion).abs() > 0.15)
         );
+    }
+
+    #[test]
+    fn pearling_uses_sparse_repeatable_sites_on_the_moving_blades() {
+        let mut mesh = Mesh::default();
+        stem_patch(
+            &mut mesh,
+            None,
+            &mut Rng::new(8),
+            V(3., 0., -1.),
+            0.37,
+            1.7,
+            false,
+        );
+        let sites = bubble_sites(&mesh.vertices);
+        assert!(!sites.is_empty());
+        assert!(sites.iter().all(|v| v.material == 12.
+            && v.motion > v.jaw_gill[1]
+            && v.jaw_gill[1] > 0.
+            && mesh.vertices.contains(v)));
+        let same_leaf = |a: &Vertex, b: &Vertex| a.jaw_gill == b.jaw_gill && a.tint == b.tint;
+        assert!(sites.windows(2).any(|pair| same_leaf(&pair[0], &pair[1])));
+        for pair in sites.windows(2) {
+            if same_leaf(&pair[0], &pair[1]) {
+                assert!((pair[0].p - pair[1].p).len() >= 0.034);
+            }
+        }
+        // Moving the patch within the vertex buffer cannot shift its sites.
+        let mut outside = mesh.vertices.clone();
+        for v in &mut outside {
+            v.p.2 += 4.;
+        }
+        assert!(bubble_sites(&outside).is_empty());
+        outside.extend(mesh.vertices);
+        assert!(bubble_sites(&outside) == sites);
     }
 
     #[test]

@@ -1796,3 +1796,94 @@ fragment float4 particleFragment(Mote in [[stage_in]],depth2d<float,access::read
     float a=saturate(1.-dot(in.uv,in.uv));
     return float4(in.tint,a*in.opacity);
 }
+
+// Daylight pearling. The instance buffer contains exact leaf vertices,
+// so attachment and release use the same deformation as the plant.
+struct Bubble {
+    float4 position [[position]];
+    float2 uv;
+    float3 center [[flat]];
+    float light [[flat]];
+    float clarity [[flat]];
+    float rising [[flat]];
+};
+vertex Bubble bubbleVertex(uint i [[vertex_id]], uint instance [[instance_id]],
+                           device const Vertex* sites [[buffer(0)]], constant Frame& f [[buffer(1)]]) {
+    const float2 corners[6]={float2(-1,-1),float2(1,-1),float2(-1,1),float2(1,-1),float2(1,1),float2(-1,1)};
+    Vertex v=sites[instance];
+    float3 p=float3(v.position), n=float3(v.normal);
+    float time=f.eyeTime.w;
+    float seed=hash3(p*37.), size=hash3(p.zxy*83.+12.);
+    float phase=hash3(p*56.+7.);
+    bool mobile=seed<.38;
+    float radius=.0075+.009*size*size;
+    float flight=0.;
+    if(mobile) {
+        // Stagger the growth and release clocks. Allow enough time for
+        // the slowest bubble to reach the surface before the next bud.
+        float period=24.+32.*hash3(p*17.);
+        float age=fract(time/period+phase)*period-(period-8.);
+        flight=max(age,0.);
+        radius=(.014+.011*size)*sqrt(saturate(1.+age/(period-8.)));
+    }
+    swayPlant(v,time-flight,p,n);
+    n=normalize(n);
+    if(v.normal.y<0.) n=-n;
+    p+=normalize(n+float3(0.,.36,0.))*radius*.87;
+    if(flight>0.) {
+        float speed=.74+.61*size;
+        float rise=speed*(flight-.09*(1.-exp(-flight/.09)));
+        float drift=phase*6.28+time*.72;
+        p.y+=rise;
+        p.xz+=rise*.075*float2(sin(drift),cos(drift*.73))
+             +.022*min(1.,rise*4.)*float2(sin(11.*rise+drift),cos(8.*rise-drift));
+    }
+    float depth=dot(p-f.eyeTime.xyz,f.forward.xyz);
+    float surface=1.-smoothstep(waterSurfaceY-.055,waterSurfaceY,p.y);
+    float blur=max(0.,depth-f.focus.x)*f.focus.y*(2.*f.upTan.w);
+    float extent=sqrt(radius*radius+blur*blur);
+    float clarity=radius/max(extent,.00001);
+    float2 uv=corners[i]*1.45;
+    float3 q=p+extent*(f.rightAspect.xyz*uv.x+f.upTan.xyz*uv.y);
+    float glint=.84+.19*sunPool(surfacePoint(p,f),time)+.12*sin(3.*time+phase*43.+p.y*6.);
+    return {cameraClip(q,f),uv,p,glint*surface,clarity,saturate(flight*3.)};
+}
+
+fragment float4 bubbleFragment(Bubble in [[stage_in]],constant uint& foreground [[buffer(0)]],
+                                constant Frame& f [[buffer(1)]],depth2d<float> shadow [[texture(0)]],
+                                depth2d<float,access::read> shellDepth [[texture(1)]]) {
+    float2 q=in.uv;
+    float pixel=abs(dfdx(q.x));
+    float r=length(q);
+    if(r>1.44 || in.light<=0. || inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
+    float direct=shadowAt(in.center,1.,f,shadow);
+    float light=in.light*(.56+.44*direct);
+    // A clear window surrounded by the totally reflecting outer zone
+    // of the air/water interface. The upper rim catches the fixture,
+    // while the lower one picks up the planted bank.
+    float2 key=normalize(float2(dot(f.light.xyz,f.rightAspect.xyz),dot(f.light.xyz,f.upTan.xyz))+.0001);
+    float top=dot(q,key);
+    float across=q.x*key.y-q.y*key.x;
+    float aa=min(.42,.52*pixel);
+    float edge=1.-smoothstep(.97-aa,1.01+aa,r);
+    float rim=smoothstep(.67-aa,.80+aa,r);
+    // Reflect a broken green canopy below the waterline. Keep the
+    // small, hard reflection of the lamp separate from the sky.
+    float z=sqrt(saturate(1.-r*r));
+    float3 ray=2.*z*(q.x*f.rightAspect.xyz+q.y*f.upTan.xyz-z*f.forward.xyz)+f.forward.xyz;
+    float leaves=noise3(6.*ray+in.center*3.);
+    float3 bank=mix(float3(.09,.18,.065),float3(.66,.88,.39),leaves);
+    bank=mix(bank,float3(.28,.47,.48),.63*in.rising);
+    float3 reflection=mix(bank,float3(.022,.049,.066),smoothstep(-.7,.05,ray.y+.23*leaves));
+    reflection=mix(reflection,float3(.46,.68,.85),smoothstep(.57,.98,ray.y));
+    float2 lamp=float2(across+.14,top-.59);
+    float spec=exp(-dot(lamp*float2(69.,115.),lamp)/(1.+10.*pixel*pixel));
+    float silver=exp(-90.*(r-.88)*(r-.88))*(.32+.58*abs(top));
+    float3 color=reflection+float3(1.4,1.46,1.5)*spec+silver*.57;
+    float alpha=.14+.72*rim+.86*spec+.35*smoothstep(.2,.65,top);
+    // Integrate unresolved highlights into a single soft glimmer.
+    float soft=max(smoothstep(.14,.72,pixel),1.-in.clarity);
+    color=mix(color,float3(.93,1.,1.08),soft);
+    alpha=mix(saturate(alpha)*edge,exp(-1.17*r*r)*min(1.,2.4/(pixel*pixel)),soft);
+    return float4(color,saturate(alpha*light)*in.clarity*in.clarity);
+}

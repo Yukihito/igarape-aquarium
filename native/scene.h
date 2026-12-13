@@ -12,6 +12,7 @@ typedef struct {
     size_t indexCount;
     size_t shellStart;
     size_t translucentStart;
+    size_t bubbleCount;
     const char *shader;
     const uint8_t *pigment;
     size_t pigmentWidth, pigmentHeight, pigmentLayers;
