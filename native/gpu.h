@@ -30,7 +30,12 @@ typedef struct {
 
 typedef struct { AquaFloat4 center, attitude, breathing, pelvic, gaze; } AquaPose;
 
-enum { AquaSplashes = 8 };
+enum { AquaSplashes = 8, AquaWaveCount = 8 };
+typedef struct {
+    AquaFloat4 trains[AquaWaveCount]; // k.xz, phase at origin, peak slope
+    AquaFloat4 ring; // radial k, angular frequency, group speed, spare
+    AquaFloat4 splashes[AquaSplashes]; // entry.xz, age, grain radius
+} AquaWaves;
 enum { AquaLegs = 6, AquaJoints = 4, AquaFeelers = 4, AquaFeelerNodes = 21 };
 typedef struct {
     AquaFloat4 walking[AquaLegs][AquaJoints];

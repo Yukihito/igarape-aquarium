@@ -10,6 +10,7 @@ mod mesh;
 mod observation;
 mod population;
 mod shrimp;
+mod waves;
 
 use abi::{Draw, Frame, Scene, Selection};
 use aquarium::Aquarium;
@@ -359,7 +360,7 @@ unsafe extern "C" fn aqua_frame(
     // their bytes while encoding the current frame.
     let draw = Draw {
         frame: s.frame(aspect),
-        splashes: s.aquarium.food().splashes(s.time),
+        waves: waves::sample(s.time, s.aquarium.food().splashes(s.time)),
         poses: s.poses.as_ptr(),
         pose_bytes: std::mem::size_of_val(s.poses.as_slice()),
         rigs: s.legs.as_ptr(),

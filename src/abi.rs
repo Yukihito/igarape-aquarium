@@ -62,11 +62,20 @@ pub struct ShrimpRig {
 }
 
 pub const SPLASHES: usize = 8;
+pub const WAVE_COUNT: usize = 8;
+
+#[repr(C, align(16))]
+#[derive(Debug, PartialEq)]
+pub struct Waves {
+    pub trains: [[f32; 4]; WAVE_COUNT],
+    pub ring: [f32; 4],
+    pub splashes: [[f32; 4]; SPLASHES],
+}
 
 #[repr(C)]
 pub struct Draw {
     pub frame: Frame,
-    pub splashes: [[f32; 4]; SPLASHES],
+    pub waves: Waves,
     pub poses: *const Pose,
     pub pose_bytes: usize,
     pub rigs: *const ShrimpRig,

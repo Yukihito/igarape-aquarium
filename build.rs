@@ -42,6 +42,8 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(Pose, center => center, attitude => attitude, breathing => breathing, pelvic => pelvic, gaze => gaze);
     check!(ShrimpRig, walking => walking, feeding => feeding, feelers => feelers);
     compare!(abi::SPLASHES, "AquaSplashes");
+    compare!(abi::WAVE_COUNT, "AquaWaveCount");
+    check!(Waves, trains => trains, ring => ring, splashes => splashes);
     compare!(abi::FEELERS, "AquaFeelers");
     compare!(abi::FEELER_NODES, "AquaFeelerNodes");
     compare!(
@@ -57,7 +59,7 @@ fn write_layout_checks(out: &std::path::Path) {
 
     header.push_str("AQUA_CHECK(sizeof(AquaFrame) <= 4096);\n#ifndef __METAL_VERSION__\n");
     check!(Draw,
-        frame => frame, splashes => splashes, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
+        frame => frame, waves => waves, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
     check!(Scene,
         state => state, vertices => vertices, vertex_bytes => vertexBytes, indices => indices,
         index_count => indexCount, shell_start => shellStart, translucent_start => translucentStart,

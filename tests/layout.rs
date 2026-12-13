@@ -20,6 +20,11 @@ fn native_compiler_rejects_layout_drift() {
         ),
         ("feeding[2]", "feeding[3]", "AquaShrimpRig"),
         (
+            "trains[AquaWaveCount]",
+            "trains[AquaWaveCount+1]",
+            "AquaWaves",
+        ),
+        (
             "AquaFrame frame;",
             "AquaFrame frame; float extra;",
             "AquaDraw",

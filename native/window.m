@@ -366,7 +366,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self bindSurfaces:enc draw:&draw];
     [enc setRenderPipelineState:_sky];
     [enc setFragmentTexture:_mirror atIndex:7];
-    [enc setFragmentBytes:draw.splashes length:sizeof(draw.splashes) atIndex:3];
+    [enc setFragmentBytes:&draw.waves length:sizeof(draw.waves) atIndex:3];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc setRenderPipelineState:_ssaoEnabled?_occludedWorld:_world];

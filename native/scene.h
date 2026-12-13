@@ -20,7 +20,7 @@ typedef struct {
 } AquaScene;
 typedef struct {
     AquaFrame frame;
-    float splashes[AquaSplashes][4];
+    AquaWaves waves;
     const AquaPose *poses;
     size_t poseBytes;
     const AquaShrimpRig *rigs;

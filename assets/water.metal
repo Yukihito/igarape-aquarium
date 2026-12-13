@@ -1965,44 +1965,39 @@ fragment float4 mirrorFragment(MirrorImage in [[stage_in]]) { return in.color; }
 
 // Crossing wave trains, with shorter ripples disappearing as the footprint
 // of a pixel spreads across the surface towards the far glass.
-float2 slopeAt(float2 q,float t,float2 dx,float2 dy) {
-    float2 flow=q+float2(.29*sin(1.42*q.y+.48*t),.24*cos(1.7*q.x-.59*t));
-    flow+=.046*sin(q.yx*float2(3.2,4.6)+q*2.1+float2(.61,-.87)*t);
+float2 slopeAt(float2 q,float2 dx,float2 dy,constant AquaWaves& waves) {
     float2 slope=0.;
-    constexpr float2 waves[]={
-        float2(2.3,4.4),float2(5.2,-1.4),float2(-2.3,6.),float2(6.3,1.5),
-        float2(4.7,11.),float2(-11.,7.4),float2(8.6,19.3),float2(-6.1,32.2)
-    };
-    constexpr float4 rates[]={float4(-.52,.55,-.72,.39),float4(1.71,-1.38,2.13,-3.85)};
-    constexpr float4 amplitudes[]={float4(.030,.024,.026,.015),float4(.015,.011,.009,.006)};
-    for(uint i=0;i<8;i++) {
-        float2 k=waves[i];
-        float phase=dot(k,flow)+rates[i/4][i%4]*t;
+    for(uint i=0;i<AquaWaveCount;i++) {
+        float4 train=waves.trains[i];
+        float2 k=train.xy;
+        float phase=dot(k,q)+train.z;
         float span=abs(dot(k,dx))+abs(dot(k,dy));
-        slope+=normalize(k)*amplitudes[i/4][i%4]*cos(phase)*(1.-smoothstep(1.,3.8,span));
+        slope+=normalize(k)*train.w*cos(phase)*(1.-smoothstep(1.,3.8,span));
     }
     return slope;
 }
-float2 landingWaves(float2 q,float2 dx,float2 dy,constant float4* splashes) {
+float2 landingWaves(float2 q,float2 dx,float2 dy,constant AquaWaves& waves) {
     float2 slope=0.;
+    float3 ring=waves.ring.xyz;
     for(uint i=0;i<AquaSplashes;i++) {
-        float4 entry=splashes[i];
+        float4 entry=waves.splashes[i];
         if(entry.w==0.) break;
         float2 r=q-entry.xy;
         float d=length(r);
         float age=entry.z;
-        float offset=d-(1.16+4.*entry.w)*age;
-        if(abs(offset)>.51) continue;
-        float2 radial=r/max(.02,d);
-        float span=abs(dot(radial,dx))+abs(dot(radial,dy));
+        float offset=d-ring.z*age;
+        if(abs(offset)>.95) continue;
+        float2 radial=r/max(.04,d);
+        float span=ring.x*(abs(dot(radial,dx))+abs(dot(radial,dy)));
         float envelope=smoothstep(.0,.045,age)*(1.-smoothstep(.06,1.5,age));
-        slope+=radial*(1.66*entry.w*envelope)*cos(28.*offset)*exp(-24.*offset*offset)
-              *(1.-smoothstep(.05,.15,span));
+        float phase=ring.x*d-ring.y*age;
+        slope+=radial*(1.24*entry.w*envelope)*cos(phase)*exp(-8.*offset*offset)
+              *(1.-smoothstep(1.,3.8,span));
     }
     return slope;
 }
 float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume,
-                   texture2d<float> mirror,constant float4* splashes) {
+                   texture2d<float> mirror,constant AquaWaves& waves) {
     float h=waterSurfaceY-f.eyeTime.y;
     float hit=h/max(.01,dir.y);
     float3 p=f.eyeTime.xyz+dir*hit;
@@ -2010,7 +2005,7 @@ float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume
     if(dir.y<.01 || hit<=0. || hit>=22.) return bg;
     float2 q=p.xz;
     float t=f.eyeTime.w;
-    float2 slope=slopeAt(q,t,dx,dy)+landingWaves(q,dx,dy,splashes);
+    float2 slope=slopeAt(q,dx,dy,waves)+landingWaves(q,dx,dy,waves);
     float3 normal=normalize(float3(-slope.x,1.,-slope.y));
     float3 reflected=reflect(dir,normal);
     // Bend only the part of the ray beyond the interface. Approximate
@@ -2031,8 +2026,8 @@ float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume
     bank=mix(bank,lamp,opening*.65)*light;
     float3 surface=bank*(1.-.82*image.a)+.82*image.rgb*(white?1.:.78);
     float crest=dot(slope,dir.xz);
-    float sheen=exp(-pow(abs((crest-.064)/.012),2.));
-    surface+=lamp*(.14+.52*pool)*(.42*smoothstep(.048,.128,crest)+.81*sheen);
+    float sheen=exp(-pow(abs((crest-.041)/.017),2.));
+    surface+=lamp*(.065+.19*pool)*(.38*smoothstep(.028,.082,crest)+.66*sheen);
     // At steep viewing angles the soft overhead light becomes visible
     // through the moving edge of Snell's window.
     float cosine=dot(dir,normal);
@@ -2045,10 +2040,10 @@ float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume
 }
 
 fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]],
-                            constant float4* splashes [[buffer(3)]],
+                            constant AquaWaves& waves [[buffer(3)]],
                             texture3d<half> volume [[texture(6)]],texture2d<float> mirror [[texture(7)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
-    return float4(waterMirror(waterBackground(dir,f,volume),dir,f,volume,mirror,splashes),1.);
+    return float4(waterMirror(waterBackground(dir,f,volume),dir,f,volume,mirror,waves),1.);
 }
 
 struct Mote {float4 position [[position]]; float2 uv;float opacity;float3 tint;};
