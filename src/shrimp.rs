@@ -1,5 +1,6 @@
 //! Amano shrimp graze in separate patches of the open sand channel.
 mod antennae;
+mod eye;
 mod gait;
 mod mouth;
 
@@ -227,14 +228,7 @@ fn model(mesh: &mut Mesh, id: usize, index: usize) {
         18,
     );
     for side in [-1., 1.] {
-        let point = |x, y, z| V(x, y, z * side);
-        let eye = point(EYE.0, EYE.1, EYE.2);
-        mesh.ellipsoid(
-            eye,
-            V(0.018, 0.018, 0.019),
-            skin(COMPOUND_EYE, V(0.112, 0.087, 0.064)),
-            24,
-        );
+        eye::Eye::new(side).cornea(mesh, skin(COMPOUND_EYE, V(0.112, 0.087, 0.064)));
         for pair in 0..2 {
             let slot = claw_slot(index, side, pair);
             // One morsel follows the brush, the oral combs and finally the jaws.
@@ -373,18 +367,11 @@ pub fn build_shells(mesh: &mut Mesh, first: usize) {
                     (center, 0.001 + 0.004 * blade, 0.001 + 0.015 * blade)
                 },
             );
-            let root = V(0.269, 0.263, side * 0.036);
-            let eye = V(EYE.0, EYE.1, side * EYE.2);
-            head_cuticle(
+            eye::Eye::new(side).stalk(
                 mesh,
                 Skin {
                     mat: EYESTALK,
                     ..shell
-                },
-                |t| {
-                    let center = root.lerp(eye, t) + V::UP * (0.003 * (PI * t).sin());
-                    let radius = 0.015 - 0.004 * t + 0.0014 * (PI * t).sin();
-                    (center, radius, radius * 0.94)
                 },
             );
         }

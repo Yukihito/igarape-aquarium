@@ -1,0 +1,18 @@
+# #49 横・斜め後ろ・正面・上から複眼と眼柄の境目を確認する。
+0 lighting white
+0 shrimp 1
+0 camera 160 -40 -68
+0.5 mark
+0.75 camera 145 20 0
+1 mark
+1.25 camera -593 28 0
+1.5 mark
+1.75 camera 428 422 0
+2 mark
+2.25 lighting evening
+2.25 camera 37 -259 0
+2.5 mark
+2.75 camera -227 -223 0
+3 mark
+3.25 camera -634 120 0
+3.5 mark

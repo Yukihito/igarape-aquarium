@@ -2,15 +2,22 @@
 using Frame = AquaFrame;
 using Vertex = AquaVertex;
 using Pose = AquaPose;
-struct Surface {
-    float4 position [[position]];
-    float3 world, normal, tint;
-    float3 restPosition;
-    float2 uv;
-    float material [[flat]];
-    float3 fishAxis [[flat]];
+// Only the vertex output can carry Metal clip distances.
+#define SURFACE_FIELDS \
+    float4 position [[position]]; \
+    float3 world, normal, tint; \
+    float3 restPosition; \
+    float2 uv; \
+    float material [[flat]]; \
+    float3 fishAxis [[flat]]; \
     float surfaceDetail;
+struct Surface { SURFACE_FIELDS };
+struct ClippedSurface {
+    SURFACE_FIELDS
+    float facing [[clip_distance]] [1];
 };
+
+#undef SURFACE_FIELDS
 
 float hash3(float3 p) {
     p=fract(p*float3(.1031,.1030,.0973));
@@ -358,10 +365,10 @@ vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer
     float3 p,n; deform(v[id],f,poses,rigs,p,n);
     return float4(lightClip(p,f),1.);
 }
-vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
+vertex ClippedSurface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
         device const AquaShrimpRig* rigs [[buffer(3)]]) {
-    Vertex v=vs[id]; Surface o; deform(v,f,poses,rigs,o.world,o.normal);
+    Vertex v=vs[id]; ClippedSurface o; deform(v,f,poses,rigs,o.world,o.normal);
     o.fishAxis=0.;
     if(v.material==5. && v.animal>=0.)
         o.fishAxis=turn(float3(1.,0.,0.),poses[int(v.animal)].attitude);
@@ -388,6 +395,8 @@ vertex Surface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buf
     }
     o.position=cameraClip(o.world,f); o.uv=float2(v.uv); o.material=v.material; o.surfaceDetail=v.motion;o.tint=float3(v.tint);
     if(v.material==2.) o.surfaceDetail=v.jawGill.y>0. ? v.jawGill.x : 1.;
+    // Clip the open corneal cap at its silhouette, also in the SSAO depth pass.
+    o.facing[0]=v.material==14. ? dot(o.normal,f.eyeTime.xyz-o.world) : 1.;
     return o;
 }
 // Depth change per unit of shadow UV on the actual sand triangle. The light
@@ -1243,8 +1252,11 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
     } else if(m==9) {
         base=in.tint; gloss=.018;
     } else if(m==14) {
-        // A small reflection of the tank light on the dark corneal surface.
-        base=in.tint;
+        float3 local=in.restPosition*830.;
+        float detail=1.-smoothstep(.25,1.,max(length(dfdx(local)),length(dfdy(local))));
+        float grain=(noise3(local)-.5)*detail;
+        float margin=1.-smoothstep(.0,.19,uv.x+.04*grain);
+        base=in.tint*(1.+.32*grain)+float3(.085,.056,.029)*margin;
         gloss=.54*smoothstep(0.,.25,dot(n,l)); shine=86.;
     } else if(m==20) {
         base=mix(float3(.56,.22,.065),float3(.96,.62,.23),noise3(float3(uv*19.,.5)))*in.tint;
@@ -1289,6 +1301,14 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
         float core=thickness*(.55+.45*facing);
         base=mix(float3(.79,.80,.68),float3(.48,.47,.32),core*(.62+.28*grain));
         shellAlpha=(stalk?.21:.13)+(stalk?.35:.27)*core+.22*rim;
+        if(stalk) {
+            // Keep a narrow translucent lip around the exposed cornea.
+            float lip=smoothstep(.66,.97,uv.x);
+            float2 specks=limbFlecks(in.restPosition,.38+.27*lip);
+            base=mix(base,float3(.76,.59,.34),.66*specks.x);
+            base=mix(base,float3(.33,.22,.14),.68*specks.y);
+            shellAlpha+=.16*lip+.13*(specks.x+specks.y);
+        }
         gloss=.075+.055*rim;
         shine=34.;
     } else if(thinPass && m>=15 && m<=17) {
