@@ -228,6 +228,14 @@ fn face_point(centre: V, yaw: f32, pitch: f32, scale: f32, x: f32, y: f32) -> V 
 }
 
 impl Species {
+    // Rotate the exposed eye about a point one radius below the apex
+    // of the cornea (the lens term in Head::point peaks at 0.13).
+    pub(super) fn eye_pivot(self) -> [f32; 2] {
+        let head = Head::for_species(self);
+        let (x, radius) = head.eye();
+        [x, head.eye_depth * 1.13 - radius]
+    }
+
     // Tracking uses the same landmarks as the mesh, including pitch.
     pub(crate) fn face_targets(self, pose: Pose) -> (V, V) {
         let head = Head::for_species(self);

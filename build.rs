@@ -39,7 +39,7 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(Frame,
         eye_time => eyeTime, right_aspect => rightAspect, up_tan => upTan, forward => forward,
         light => light, light_right => lightRight, light_up => lightUp, focus => focus);
-    check!(Pose, center => center, attitude => attitude, breathing => breathing, pelvic => pelvic);
+    check!(Pose, center => center, attitude => attitude, breathing => breathing, pelvic => pelvic, gaze => gaze);
     check!(ShrimpRig, walking => walking, feeding => feeding, feelers => feelers);
     compare!(abi::FEELERS, "AquaFeelers");
     compare!(abi::FEELER_NODES, "AquaFeelerNodes");

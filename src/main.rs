@@ -778,7 +778,7 @@ mod tests {
     #[test]
     fn generated_scene_matches_metal_layout_and_bounds() {
         assert_eq!(size_of::<abi::Vertex>(), 64);
-        assert_eq!(size_of::<Pose>(), 64);
+        assert_eq!(size_of::<Pose>(), 80);
         assert_eq!(size_of::<Frame>(), 128);
         assert_eq!(
             size_of::<abi::ShrimpRig>(),
@@ -843,6 +843,7 @@ mod tests {
                     .into_iter()
                     .chain(p.attitude)
                     .chain(p.pelvic)
+                    .chain(p.gaze)
                     .all(f32::is_finite)
             }));
         }

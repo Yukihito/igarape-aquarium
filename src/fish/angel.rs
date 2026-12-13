@@ -1,7 +1,8 @@
 //! Angelfish alternate open-water glides with visits to particular branches and plants.
 use super::{
-    Fish, Pose,
+    Fish, Pose, Species,
     behaviour::{Body, Stroke, closing_excess},
+    gaze::{Attention, Gaze},
 };
 use crate::aquarium::DT;
 use crate::food::{Eater, Food};
@@ -52,6 +53,7 @@ impl PelvicFlow {
 }
 
 struct Angel {
+    gaze: Gaze,
     pelvic: PelvicFlow,
     meal: Option<usize>,
     chew: f32,
@@ -77,6 +79,7 @@ impl Angel {
             ..Stroke::default()
         };
         let mut angel = Self {
+            gaze: Gaze::new(profile.phase),
             pelvic: PelvicFlow::new(speed),
             stroke,
             previous_stroke: stroke,
@@ -190,6 +193,16 @@ impl Angel {
                 _ => {}
             }
         }
+        let attention = match feeding {
+            Some(rival) if self.chase > 0. => Attention::Rival(rival),
+            Some(grain) => Attention::Food(grain),
+            None => match self.activity {
+                Activity::Cruise => Attention::Cruise,
+                Activity::Approach(_) => Attention::Explore,
+                Activity::Linger(_) => Attention::Rest,
+            },
+        };
+        self.gaze.step(self.body, self.traits.scale, attention);
         let delta = feeding.unwrap_or(self.goal) - self.body.p;
         // Sinking grains and chases still require a head-on approach.
         let scull = if feeding.is_some() {
@@ -395,6 +408,7 @@ impl Angels {
                 a.previous_stroke.lerp(a.stroke, blend),
             );
             pose.pelvic = a.pelvic.sample(blend);
+            pose.gaze = a.gaze.sample(Species::Angel, blend);
         }
     }
 }

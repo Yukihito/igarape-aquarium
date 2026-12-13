@@ -303,6 +303,18 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
                     float cornea=1.-smoothstep(.62,1.04,length(eye));
                     n=normalize(n+float3(.55*eye.x,.64*eye.y,0.)*cornea);
                 }
+                // Rotate the corneal cap and its normal as a unit. Both
+                // sides turn towards +X. Keep the socket and cheek fixed.
+                if(dot(eye,eye)<1.) {
+                    float4 gaze=animal.gaze;
+                    float side=sign(p.z);
+                    float angle=(side<0.?gaze.x:gaze.y)*(1.-smoothstep(.59,1.,length(eye)));
+                    float c=cos(angle), s=side*sin(angle);
+                    float2 pivot=float2(gaze.z,side*gaze.w);
+                    float2 q=p.xz-pivot;
+                    p.xz+=float2((c-1.)*q.x+s*q.y,(c-1.)*q.y-s*q.x);
+                    n.xz=float2(c*n.x+s*n.z,c*n.z-s*n.x);
+                }
             }
             bool paired=v.material==8. && v.tint.y==2.;
             // Follow the body's bend only at the hinge of a pectoral.

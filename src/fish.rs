@@ -5,6 +5,7 @@ mod angelfish_fins;
 mod behaviour;
 mod face;
 mod fins;
+mod gaze;
 mod pectoral;
 
 use crate::{

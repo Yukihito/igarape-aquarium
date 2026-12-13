@@ -29,6 +29,7 @@ fn assert_same(a: &Session, b: &Session) {
         assert_eq!(x.center, y.center);
         assert_eq!(x.attitude, y.attitude);
         assert_eq!(x.breathing, y.breathing);
+        assert_eq!(x.gaze, y.gaze);
     }
 }
 

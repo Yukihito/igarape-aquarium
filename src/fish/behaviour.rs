@@ -1,4 +1,8 @@
-use super::{Fish, Pose, Species, angel::Passage};
+use super::{
+    Fish, Pose, Species,
+    angel::Passage,
+    gaze::{Attention, Gaze},
+};
 use crate::math::{Rng, V, shortest};
 use crate::{
     food::{Eater, Food, Grain},
@@ -140,6 +144,7 @@ impl Stroke {
 }
 
 struct Agent {
+    gaze: Gaze,
     meal: Option<usize>,
     challenge_time: f32,
     chew: f32,
@@ -443,6 +448,7 @@ impl Group {
                 beat: f.phase,
             };
             agents.push(Agent {
+                gaze: Gaze::new(f.phase),
                 meal: None,
                 challenge_time: 0.,
                 chew: 0.,
@@ -602,6 +608,16 @@ impl Group {
             if meal.is_some() {
                 wall.1 = 0.;
             }
+            let attention = if let Some(g) = meal {
+                Attention::Food(g.p)
+            } else if a.retreat > 0. || a.mode == Activity::Hover {
+                Attention::Rest
+            } else if a.mode == Activity::Explore || a.search_floor > 0. {
+                Attention::Explore
+            } else {
+                Attention::Cruise
+            };
+            a.gaze.step(a.body, a.scale, attention);
             a.swim(self.kind, desired + wall, pace, avoid);
         }
     }
@@ -778,6 +794,7 @@ impl Tetras {
             for (i, (from, a)) in shoal.group(g.kind).zip(g.previous.iter().zip(&g.agents)) {
                 let stroke = a.previous_stroke.lerp(a.stroke, blend);
                 out[i] = from.pose(a.body, blend, &shoal.fish[i], time, stroke);
+                out[i].gaze = a.gaze.sample(g.kind, blend);
             }
         }
     }

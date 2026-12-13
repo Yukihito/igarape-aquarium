@@ -13,6 +13,9 @@ pub struct Pose {
     // Angelfish pelvic fins: filtered forward speed and yaw rate,
     // first near the base and then at the trailing tips.
     pub pelvic: [f32; 4],
+    // Fish: forward yaw in radians on the -Z and +Z sides, then
+    // the local X and absolute Z of the eyeball rotation centres.
+    pub gaze: [f32; 4],
 }
 
 #[repr(C)]
