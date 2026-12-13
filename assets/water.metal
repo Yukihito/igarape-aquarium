@@ -1055,7 +1055,13 @@ float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBa
     float reflection=m==7?1.-smoothstep(.53,.94,radius):1.;
     iris+=reflection*float3(.068,.079,.094)*smoothstep(.08,.70,sky.y);
     iris+=reflection*float3(.19,.22,.23)*exp(-pow(abs((sky.y-.76)/.098),2.))*(.30+.70*smoothstep(-.45,.55,sky.x));
-    float3 ocular=mix(float3(.013,.019,.023),iris,irisCoverage);
+    // Keep the centre near neutral. Pick up a little of the iris hue
+    // towards the rim, without copying its bright flecks or reflections.
+    float3 undertone=m==5?float3(.061,.086,.093):
+                     m==6?float3(.091,.070,.066):float3(.085,.074,.066);
+    float3 pupilColor=mix(float3(.066,.067,.068),undertone,
+                          .26+.74*smoothstep(.22,1.,radius/pupil));
+    float3 ocular=mix(pupilColor,iris,irisCoverage);
     float blend=1.-smoothstep(.96-aa,1.055+aa,radius);
     reflected*=1.-blend*(m==5?.38:1.);
     base=mix(base,ocular,blend);
