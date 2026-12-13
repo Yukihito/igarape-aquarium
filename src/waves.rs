@@ -9,15 +9,16 @@ const TENSION_OVER_DENSITY: f64 = 0.07197 / 997.05;
 
 // Wavelength (mm), heading (degrees from +Z toward +X), amplitude (mm),
 // initial phase (rad). The return flow fans out from the back of the tank.
+// Keep the short cross-waves low: their steep slopes move the reflections most.
 const TRAINS: [[f64; 4]; WAVE_COUNT] = [
-    [146., 9., 0.350, 1.2],
-    [119., -16., 0.273, 4.8],
-    [91., 26., 0.170, 2.4],
-    [76., -5., 0.119, 0.3],
-    [64., -54., 0.091, 5.7],
-    [53., 34., 0.054, 3.1],
-    [45., 69., 0.043, 0.8],
-    [38., -23., 0.024, 3.9],
+    [146., 9., 0.245, 1.2],
+    [119., -16., 0.191, 4.8],
+    [91., 26., 0.119, 2.4],
+    [76., -5., 0.083, 0.3],
+    [64., -54., 0.055, 5.7],
+    [53., 34., 0.032, 3.1],
+    [45., 69., 0.026, 0.8],
+    [38., -23., 0.014, 3.9],
 ];
 
 // At 35 cm depth even the longest wave has kh > 14, so tanh(kh) ≈ 1.
