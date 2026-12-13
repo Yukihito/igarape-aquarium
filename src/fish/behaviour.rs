@@ -129,7 +129,8 @@ fn tank_bounds(p: V, diving: bool) -> V {
     let floor = if diving { bed(p.0, p.2) + 0.13 } else { 0.76 };
     V(
         p.0.clamp(-4.9, 4.9),
-        p.1.clamp(floor, 4.2),
+        // Leave room for an upward strike below the feeding surface.
+        p.1.clamp(floor, 4.72),
         p.2.clamp(0.02, 3.48),
     )
 }
@@ -395,6 +396,33 @@ impl Agent {
         b.p = tank_bounds(b.p + b.forward() * (DT * speed), self.diving);
     }
 
+    // Use the last fraction of a body length to line up a peck. The
+    // pectorals can trim across a sinking grain's path, but the fish
+    // still has to turn and swim, and other animals can block the run.
+    fn approach_grain(&mut self, kind: Species, start: V, grain: &Grain) {
+        let mouth = self.body.mouth(kind, self.scale);
+        let f = mouth.forward;
+        let gap = grain.lip_gap(mouth);
+        let reach = 0.59 * self.scale;
+        if grain.held || gap.len() >= reach || (grain.p - start).dot(f) < 0.30 * self.scale {
+            return;
+        }
+        let alignment = ((reach - gap.len()) / (0.32 * self.scale)).min(1.);
+        let along = gap.dot(f);
+        let lateral = gap - f * along;
+        let trim = lateral * (DT * 0.60 / lateral.len().max(DT * 0.60));
+        let advance = if self.recoil > 0. {
+            // A descending pellet can catch up with an upward-facing
+            // fish. Keep the lips clear while the pectorals brake.
+            (along - 0.10 * self.scale).clamp(-DT * 0.52, 0.)
+        } else {
+            along.clamp(-0.072, 0.034)
+        };
+        let step = self.body.p - start + (trim + f * advance) * alignment;
+        let limit = DT * 1.35;
+        self.body.p = tank_bounds(start + step * (limit / step.len().max(limit)), self.diving);
+    }
+
     fn propulsion(&mut self, kind: Species, speed: f32) {
         let b = &mut self.body;
         // Hysteresis lets a fish coast past its cruising speed before the
@@ -601,7 +629,12 @@ impl Group {
             let (desired, pace) = if a.retreat > 0. {
                 ((flight + a.yielding + a.body.forward() * 0.55).unit(), 0.95)
             } else if let Some(g) = meal {
-                let d = g.p - p;
+                let mut d = g.p - p;
+                if g.settled && !g.held {
+                    // Pitch down before reaching the bed, so the snout
+                    // can touch the pellet while the belly clears the sand.
+                    d.1 -= 0.085;
+                }
                 let pace = if a.recoil > 0. {
                     0.
                 } else {
@@ -648,6 +681,9 @@ impl Group {
             };
             a.gaze.step(a.body, a.scale, attention);
             a.swim(self.kind, desired + wall, pace, avoid);
+            if let Some(g) = meal {
+                a.approach_grain(self.kind, p, &g);
+            }
         }
     }
 }
@@ -877,8 +913,18 @@ mod tests {
                 center: [grain.p.0, grain.p.1, grain.p.2, 0.04],
                 ..Pose::default()
             };
-            kind.feed_pose(&mut fish, 0.8);
-            kind.draw_in(&fish, &mut morsel, 0.8);
+            let phase = if kind == Species::Angel { 0.8 } else { 0.92 };
+            kind.feed_pose(&mut fish, phase);
+            if kind != Species::Angel {
+                let mut pellet = morsel;
+                for t in [0.3, 0.76, 1., 1.3] {
+                    kind.draw_chip(&fish, &mut pellet, t);
+                    assert_eq!(pellet.center, morsel.center);
+                }
+                kind.draw_in(&fish, &mut pellet, 0.6);
+                assert_eq!(pellet.center, morsel.center);
+            }
+            kind.draw_in(&fish, &mut morsel, phase);
             let [x, y, z, r] = morsel.center;
             let delta =
                 V(x, y, z) - kind.lips(body.p, body.yaw, body.pitch, scale, fish.breathing[0]);
@@ -924,10 +970,11 @@ mod tests {
         let q = V(0.8, bed(0.8, 0.), 0.);
         assert!(food.drop_wafer(q));
         food.step(DT);
-        assert!(!a.choose_food(Species::Cardinal, &mut food).unwrap().held);
+        let grain = a.choose_food(Species::Cardinal, &mut food).unwrap();
+        assert!(!grain.held);
         assert_eq!(a.meal, Some(1));
         let mut mouth = a.body.mouth(Species::Cardinal, a.scale);
-        mouth.lips = q;
+        mouth.lips = grain.p - mouth.forward * 0.036;
         mouth.centre = q;
         assert_eq!(food.bite(1, Species::Cardinal, 0, mouth), Bite::Peck);
         food.finish_meal(0);

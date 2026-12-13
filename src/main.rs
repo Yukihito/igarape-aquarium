@@ -199,6 +199,7 @@ impl State {
                 let front = V(heading.cos(), 0., heading.sin());
                 Some(Subject {
                     look: target,
+                    pecking: false,
                     mouth: track + (front * 0.32 - V::UP * 0.06) * scale,
                     eye: track + (front * 0.28 + V::UP * 0.05) * scale,
                     heading: 0.54 * heading.cos(),
@@ -222,6 +223,12 @@ impl State {
                 let (eye, mouth) = kind.face_targets(pose);
                 Some(Subject {
                     look: cheek,
+                    pecking: self
+                        .aquarium
+                        .food()
+                        .pecks
+                        .iter()
+                        .any(|p| p.kind == kind && p.fish == self.individuals[kind as usize]),
                     mouth,
                     eye,
                     heading: -heading,
@@ -265,7 +272,7 @@ impl State {
         let (look, yaw, elevation, distance, focus_margin) = if let Some(subject) = self.subject() {
             let follow = self.tracking(&subject);
             (
-                subject.look,
+                follow.look(&subject),
                 follow.yaw(self.yaw),
                 follow.elevation(self.elevation),
                 subject.distance,

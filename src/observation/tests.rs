@@ -249,13 +249,14 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            if reference { 6.5 } else { 20. },
+            if reference { 11.5 } else { 20. },
             if reference {
                 &[
-                    "3.25,bite,Rummy,16,3,",
                     "4.125,bite,Angel,3,5,",
-                    "6.125,peck,Cardinal,5,12,",
-                    "6.5,bite,Cardinal,5,12,",
+                    "7.75,bite,Cardinal,5,6,",
+                    "10.375,peck,Cardinal,4,8,",
+                    "11,peck,Cardinal,4,8,",
+                    "11.5,bite,Cardinal,4,8,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -263,13 +264,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/sand.scene"),
-            15.875,
+            15.,
             if reference {
                 &[
-                    "14.25,peck,Cardinal,2,8,",
-                    "14.75,peck,Cardinal,2,8,",
-                    "15.375,peck,Cardinal,2,8,",
-                    "15.875,bite,Cardinal,2,8,",
+                    "13.875,peck,Cardinal,2,4,",
+                    "14.25,peck,Cardinal,2,4,",
+                    "14.625,peck,Cardinal,2,4,",
+                    "15,bite,Cardinal,2,4,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -277,12 +278,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/rummy-peck.scene"),
-            18.75,
+            17.75,
             if reference {
                 &[
-                    "17.625,peck,Rummy,9,10,12,",
-                    "18.125,peck,Rummy,9,10,11,",
-                    "18.5,peck,Rummy,9,10,11,",
+                    "16.5,peck,Rummy,13,5,12,",
+                    "17,peck,Rummy,13,5,12,",
+                    "17.375,peck,Rummy,13,5,12,",
+                    "17.75,bite,Rummy,13,5,11,",
                 ][..]
             } else {
                 &[][..]

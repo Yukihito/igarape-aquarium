@@ -56,23 +56,22 @@ impl Grain {
         self.in_front_of(mouth.lips, mouth.forward) && self.in_reach(mouth.centre, mouth.reach)
     }
 
+    // Aim the lips at the near face of the flattened grain, not its centre.
+    pub fn lip_gap(&self, mouth: Mouth) -> V {
+        self.p - mouth.forward * (0.72 * self.radius) - mouth.lips
+    }
+
     fn chip(&mut self, mouth: Mouth) {
         let f = mouth.forward;
         let side = f.cross(V::UP);
         let twist = (self.phase * 3.7).cos();
-        // The remaining core recoils into the water. A settled pellet
-        // skitters along the substrate instead of being pulled underground.
-        let contact = mouth.lips + f * (0.86 * self.radius);
-        self.p = if self.settled {
-            V(
-                contact.0,
-                contact.1.clamp(self.p.1, self.p.1 + 0.060),
-                contact.2,
-            )
-        } else {
-            contact
-        };
-        self.kick = (f + side * (0.32 * twist)) * if self.settled { 0.36 } else { 0.47 };
+        // The core stays on its own trajectory through contact. Only
+        // the following steps carry a small impulse away from the fish.
+        self.kick = (f + side * (0.28 * twist)) * if self.settled { 0.075 } else { 0.14 };
+        if !self.settled && f.1 > 0. {
+            // A tap from below can check the fall, never launch it upward.
+            self.kick.1 = f.1 * self.sink * 0.68;
+        }
         self.spin = 2.8 * twist;
         // Store the fracture plane in the tumbling pellet's local frame.
         let (s, c) = self.phase.sin_cos();
@@ -343,17 +342,16 @@ impl Food {
         {
             return Bite::Miss;
         }
-        // A second peck needs a fresh approach. Don't repeatedly suck
-        // the pellet across the entire capture distance from a standstill.
-        if g.notch != V::default() && !g.in_reach(mouth.lips, 0.063) {
+        // Only the angelfish can draw in a distant pellet. Recheck
+        // the tetra's final position after other swimmers have moved it.
+        if (who == Eater::Tetra && g.lip_gap(mouth).len() > 0.62 * mouth.gape)
+            || (who == Eater::Angel && g.notch != V::default() && !g.in_reach(mouth.lips, 0.063))
+        {
             return Bite::Miss;
         }
         // A wet flake can fold along its short axis. Use the same full
         // jaw excursion as the visible strike, scaled to this individual.
         if g.radius > 1.55 * mouth.gape {
-            if g.settled && mouth.lips.1 > g.p.1 + g.radius + 0.055 {
-                return Bite::Miss;
-            }
             self.pending_pecks.push(Peck {
                 kind,
                 fish: individual,
@@ -465,6 +463,7 @@ mod tests {
         };
         assert_eq!(food.bite(id, Species::Cardinal, 0, mouth), Bite::Miss);
         mouth.centre = grain.p;
+        mouth.lips = grain.p - V::UP * (0.72 * grain.radius);
         assert_eq!(food.bite(id, Species::Cardinal, 0, mouth), Bite::Swallow);
         assert_eq!(food.bite(id, Species::Angel, 0, mouth), Bite::Miss);
         assert_eq!(food.scatter(), 0);
@@ -487,7 +486,7 @@ mod tests {
                 loop {
                     let g = food.grains[0].unwrap();
                     let mouth = Mouth {
-                        lips: g.p - V(g.radius, 0., 0.),
+                        lips: g.p - V(0.72 * g.radius, 0., 0.),
                         centre: g.p,
                         forward: V(1., 0., 0.),
                         reach: 0.1,
@@ -510,6 +509,7 @@ mod tests {
                     assert!(food.grasp(0, g.p, 1.).is_none());
                     let chipped = food.grains[0].unwrap();
                     assert!(chipped.radius < g.radius);
+                    assert_eq!(chipped.p, g.p, "a peck must not pull the core to the lips");
                     let mut poses = [Pose::default(); SLOTS];
                     food.sample(0., &mut poses);
                     assert!((poses[0].center[3] - g.radius).abs() < 1e-6);
@@ -532,13 +532,38 @@ mod tests {
     }
 
     #[test]
+    fn only_an_angel_can_take_a_grain_from_a_distance() {
+        for kind in Species::ALL {
+            let mut food = Food::default();
+            let p = V(0., 1., 0.);
+            assert!(food.drop_wafer(p));
+            let angel = kind == Species::Angel;
+            let eater = if angel { Eater::Angel } else { Eater::Tetra };
+            food.target(eater, p, 1., None, |_| true).unwrap();
+            let mouth = Mouth {
+                lips: p - V(0.11, 0., 0.),
+                centre: p - V(0.08, 0., 0.),
+                forward: V(1., 0., 0.),
+                reach: 0.12,
+                gape: if angel { 0.055 } else { 0.02 },
+            };
+            let expected = if angel { Bite::Swallow } else { Bite::Miss };
+            assert_eq!(food.bite(0, kind, 0, mouth), expected);
+            if !angel {
+                food.grains[0].as_mut().unwrap().radius = 0.02;
+                assert_eq!(food.bite(0, kind, 0, mouth), Bite::Miss);
+            }
+        }
+    }
+
+    #[test]
     fn shrimp_can_secure_the_remainder_between_pecks() {
         let mut food = Food::default();
         let p = V(0., 0.03, 0.);
         assert!(food.drop_wafer(p));
         food.step_on(crate::aquarium::DT, |_| 0.);
         let mouth = Mouth {
-            lips: p,
+            lips: food.grains[0].unwrap().p - V(0.036, 0., 0.),
             centre: p,
             forward: V(1., 0., 0.),
             gape: 0.02,
@@ -567,7 +592,9 @@ mod tests {
         let angels = aquarium.group(crate::fish::Species::Angel);
         let pos = |p: &Pose| V(p.center[0], p.center[1], p.center[2]);
         let mut total = 0;
-        for tick in 0..1200 {
+        // Weaker suction leaves more of the last scatter to the shrimp.
+        // Track cleanup for 100 s after the third scatter, checking every step.
+        for tick in 0..1600 {
             if [0, 400, 800].contains(&tick) {
                 total += aquarium.feed();
             }

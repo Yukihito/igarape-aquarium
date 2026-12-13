@@ -94,6 +94,7 @@ impl Scenery {
 
 pub struct Subject {
     pub look: V,
+    pub pecking: bool,
     pub mouth: V,
     pub eye: V,
     pub heading: f32,
@@ -105,6 +106,8 @@ pub struct Subject {
 #[derive(Clone, Copy, Default)]
 pub struct Follow {
     pub time: f64,
+    anchor: Option<V>,
+    hold: f32,
     heading: f32,
     orbit_offset: f32,
     speed: f32,
@@ -144,6 +147,10 @@ impl Follow {
         }
     }
 
+    pub fn look(&self, subject: &Subject) -> V {
+        self.anchor.unwrap_or(subject.look)
+    }
+
     pub fn yaw(&self, requested: f32) -> f32 {
         requested + self.heading + self.orbit_offset
     }
@@ -165,6 +172,22 @@ impl Follow {
             return self;
         }
         self.time = time;
+        // Let the head withdraw and return within the frame instead of
+        // transferring each short stroke to the background and the food.
+        self.hold = if subject.pecking {
+            0.48
+        } else {
+            (self.hold - dt).max(0.)
+        };
+        self.anchor = (self.hold > 0.).then(|| {
+            let lag = self.look(subject) - subject.look;
+            let limit = subject.distance * 0.11;
+            // Fade the remaining lag by elapsed time, including fractional
+            // draws between camera ticks.
+            let fade = self.hold.min(0.18) / (self.hold + dt).min(0.18);
+            let retain = (-2.4 * dt).exp() * fade;
+            subject.look + lag * (retain * limit / lag.len().max(limit))
+        });
         // Let the animal turn within the shot. Small reversals have little
         // leverage; larger turns ease into a bounded pan and coast to rest.
         let delta = shortest(subject.heading - self.heading);
@@ -226,6 +249,7 @@ mod tests {
     fn subject() -> Subject {
         Subject {
             look: V::default(),
+            pecking: false,
             eye: V(0., 0.04, 0.),
             mouth: V(0.08, 0., 0.),
             heading: 0.,
@@ -233,6 +257,26 @@ mod tests {
             speed_limit: Some(1.08),
             focus_margin: 0.2,
         }
+    }
+
+    #[test]
+    fn pecking_leaves_room_for_the_fish_to_move_then_resumes_tracking() {
+        let mut shot = subject();
+        let mut follow = Follow::new(0., 0.);
+        shot.pecking = true;
+        follow = follow.sample(0.1, &shot);
+        shot.pecking = false;
+        shot.look = V(-0.06, 0., 0.);
+        follow = follow.sample(0.2, &shot);
+        assert!(follow.look(&shot).len() < 0.02);
+        shot.look = V(-0.3, 0., 0.);
+        follow = follow.sample(0.3, &shot);
+        assert!((follow.look(&shot) - shot.look).len() <= 0.11);
+        follow = follow.sample(0.45, &shot);
+        let next = follow.sample(0.450001, &shot);
+        assert!((next.look(&shot) - follow.look(&shot)).len() < 1e-5);
+        follow = follow.sample(0.7, &shot);
+        assert_eq!(follow.look(&shot), shot.look);
     }
 
     #[test]

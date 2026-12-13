@@ -281,13 +281,9 @@ impl Species {
         let lips = self.lips(V(x, y, z), yaw, pitch, scale, fish.breathing[0]);
         let tip = face_point(lips, yaw, pitch, 1., r * 0.85 - 0.01 * (1. - remaining), 0.);
         let [gx, gy, gz, radius] = grain.center;
-        // Put the near edge against the open lips before breaking off
-        // the chip. Return to the simulated core at the tick boundary.
-        let touch = smooth(0., 0.74, phase) * (1. - smooth(0.78, 1., phase));
-        let contact = face_point(lips, yaw, pitch, 1., 0.70 * radius, 0.);
-        let core = V(gx, gy, gz).lerp(contact, touch);
-        grain.center = [core.0, core.1, core.2, radius];
-        let edge = face_point(core, yaw, pitch, 1., -0.48 * radius, 0.);
+        // Only the detached chip follows the mouth. The core keeps
+        // its simulated position, even at peak jaw opening.
+        let edge = face_point(V(gx, gy, gz), yaw, pitch, 1., -0.48 * radius, 0.);
         let chip = edge.lerp(tip, smooth(0.72, 1.08, phase));
         grain.breathing = [chip.0, chip.1, chip.2, r];
     }
@@ -301,9 +297,14 @@ impl Species {
         let (s, c) = yaw.sin_cos();
         let (up, flat) = pitch.sin_cos();
         let forward = V(c * flat, up, s * flat);
-        let remaining = smooth(1., 0.70, blend);
+        let remaining = smooth(1., if self == Species::Angel { 0.70 } else { 0.79 }, blend);
         let at_lips = lips + forward * (0.66 * r * remaining - 0.012 * scale * (1. - remaining));
-        let p = V(gx, gy, gz).lerp(at_lips, smooth(0., 0.76, blend));
+        let pull = if self == Species::Angel {
+            smooth(0., 0.76, blend)
+        } else {
+            smooth(0.74, 0.92, blend)
+        };
+        let p = V(gx, gy, gz).lerp(at_lips, pull);
         grain.center = [p.0, p.1, p.2, r * remaining];
     }
 }
