@@ -438,6 +438,11 @@ fn feeding_preserves_the_camera_and_reset_restores_the_overview() {
     let mut s = session("");
     s.seek(1.);
     let overview = s.state.frame(1.6);
+    assert_eq!(overview.forward, [0., 0., -1., 0.]);
+    s.input(Action::Camera(0., -100., 0.));
+    assert!(s.state.frame(1.6).forward[1] > 0.);
+    s.input(Action::Reset);
+    assert_eq!(s.state.frame(1.6), overview);
     s.input(Action::Camera(0., 0., -20.));
     assert_ne!(s.state.frame(1.6), overview);
     s.input(Action::Camera(0., 0., 30.));

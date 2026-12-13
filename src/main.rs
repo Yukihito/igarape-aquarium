@@ -104,7 +104,7 @@ impl State {
         self.follow = None;
         self.view = View::Tank;
         self.yaw = 0.;
-        self.elevation = 0.075;
+        self.elevation = 0.;
         self.distance = TANK_OVERVIEW;
     }
     fn focus_shrimp(&mut self) {
