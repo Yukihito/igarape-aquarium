@@ -966,7 +966,7 @@ void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar
         float fringe=.17*mottling+.072*fibers;
         float coverage=eyeBar+fringe-(.13+.23*aft)*inner-.084*aft;
         dark=smoothstep(.08-aa,.75+aa,coverage)*(.90+.065*variation);
-        float3 copper=mix(float3(.66,.34,.115),float3(.82,.077,.024),
+        float3 copper=mix(float3(.66,.34,.115),float3(1.,.148,.056),
                           saturate(.27+aft*.74+.24*variation+.26*mottling));
         iris=mix(float3(.48,.46,.39),copper,
                  smoothstep(-.65,-.05,eye.y+.24*aft+.17*mottling+.12*variation));
