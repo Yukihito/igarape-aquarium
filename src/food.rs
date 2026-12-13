@@ -72,7 +72,7 @@ fn strike_phase(blend: f32, contact: f32) -> f32 {
 }
 
 impl Grain {
-    fn drifting(&self) -> bool {
+    pub fn drifting(&self) -> bool {
         !self.held && !self.settled && !self.concealed && self.p.1 > 0.55
     }
 
@@ -438,7 +438,7 @@ impl Food {
         previous: Option<usize>,
         accepts: impl Fn(&Grain) -> bool,
     ) -> Option<(usize, Grain)> {
-        let (id, _) = self.candidate(who, origin, range, previous, accepts)?;
+        let (id, _) = self.candidate(who, origin, range, previous, |g| accepts(g).then_some(0.))?;
         Some((id, self.claim(who, id)))
     }
 
@@ -446,13 +446,15 @@ impl Food {
         self.grains[id]
     }
 
+    // A new approach can cost more than the straight-line distance.
+    // None rules out a grain, including one already being followed.
     pub fn candidate(
         &self,
         who: Eater,
         origin: V,
         range: f32,
         previous: Option<usize>,
-        accepts: impl Fn(&Grain) -> bool,
+        approach: impl Fn(&Grain) -> Option<f32>,
     ) -> Option<(usize, f32)> {
         if self.count == 0 {
             return None;
@@ -461,7 +463,7 @@ impl Food {
         let mut score = range * range;
         for (id, slot) in self.grains.iter().enumerate() {
             let Some(g) = slot else { continue };
-            if g.concealed || g.claims & who as u8 != 0 || !accepts(g) {
+            if g.concealed || g.claims & who as u8 != 0 {
                 continue;
             }
             // One continuous challenge per held grain. Only the previous
@@ -479,14 +481,15 @@ impl Food {
             {
                 continue;
             }
+            if d > range * range && (previous != Some(id) || who == Eater::Tetra) {
+                continue;
+            }
+            let Some(extra) = approach(g) else { continue };
             let cost = if previous != Some(id) {
-                d
+                d + extra
             } else if who == Eater::Tetra {
                 // Keep a clear run through successive pecks and the
                 // transition onto the sand, within sight of the grain.
-                if d > range * range {
-                    continue;
-                }
                 d * 0.32 - 0.10
             } else {
                 d * 0.60

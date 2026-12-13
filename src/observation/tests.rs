@@ -253,13 +253,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            if reference { 11.375 } else { 20. },
+            if reference { 10.625 } else { 20. },
             if reference {
                 &[
-                    "8,bite,Angel,3,2,",
-                    "10.375,peck,Cardinal,9,12,",
-                    "10.875,peck,Cardinal,9,12,",
-                    "11.375,bite,Cardinal,9,12,",
+                    "7,bite,Angel,2,11,",
+                    "10,peck,Cardinal,6,5,",
+                    "10.25,peck,Cardinal,6,5,",
+                    "10.625,bite,Cardinal,6,5,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -267,22 +267,28 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/overlap.scene"),
-            10.,
+            9.25,
             if reference {
-                &["9.5,peck,Rummy,13,12,", "9.875,bite,Rummy,13,12,"][..]
+                &[
+                    "7.5,peck,Rummy,7,4,",
+                    "8.5,peck,Rummy,7,4,",
+                    "8.875,peck,Rummy,7,4,",
+                    "9.25,bite,Rummy,7,4,",
+                ][..]
             } else {
                 &[][..]
             },
         ),
         (
             include_str!("../../scenes/sand.scene"),
-            16.25,
+            22.625,
             if reference {
                 &[
-                    "15.125,peck,Cardinal,9,4,",
-                    "15.5,peck,Cardinal,9,4,",
-                    "15.875,peck,Cardinal,9,4,",
-                    "16.25,bite,Cardinal,9,4,",
+                    "21.125,peck,Cardinal,24,10,",
+                    "21.5,peck,Cardinal,24,10,",
+                    "21.875,peck,Cardinal,24,10,",
+                    "22.25,peck,Cardinal,24,10,",
+                    "22.625,bite,Cardinal,24,10,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -290,13 +296,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/rummy-peck.scene"),
-            14.75,
+            14.375,
             if reference {
                 &[
-                    "13.625,peck,Rummy,7,5,12,",
-                    "14,peck,Rummy,7,5,12,",
-                    "14.375,peck,Rummy,7,5,12,",
-                    "14.75,bite,Rummy,7,5,11,",
+                    "13.25,peck,Rummy,17,8,11,",
+                    "13.625,peck,Rummy,17,8,11,",
+                    "14,peck,Rummy,17,8,11,",
+                    "14.375,bite,Rummy,17,8,10,",
                 ][..]
             } else {
                 &[][..]
@@ -304,12 +310,14 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/passing.scene"),
-            10.875,
+            17.5,
             if reference {
                 &[
-                    "10.125,peck,Cardinal,20,4,",
-                    "10.625,peck,Cardinal,20,4,",
-                    "10.875,peck,Cardinal,20,4,",
+                    "15.75,peck,Cardinal,17,12,",
+                    "17,peck,Cardinal,17,12,",
+                    // The last bite lands one tick earlier in debug builds.
+                    // Both pecks and the swallow must occur by the final mark.
+                    ",bite,Cardinal,17,12,",
                 ][..]
             } else {
                 &[][..]
@@ -317,12 +325,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/snap.scene"),
-            2.375,
+            2.25,
             if reference {
                 &[
-                    "1.625,peck,Rummy,8,11,",
-                    "2,peck,Rummy,8,11,",
-                    "2.375,bite,Rummy,8,11,",
+                    "1.5,peck,Rummy,8,11,",
+                    "1.875,peck,Rummy,8,11,",
+                    "2.25,bite,Rummy,8,11,",
+                    "2.25,bite,Rummy,9,12,",
                 ][..]
             } else {
                 &[][..]
@@ -379,6 +388,39 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
             }
         }
     }
+}
+
+#[test]
+fn tetras_finish_sinking_grains_across_different_starting_positions() {
+    use crate::population::{CARDINAL, RUMMY};
+    if [CARDINAL.count, RUMMY.count] != [26, 18] {
+        return;
+    }
+    let mut tank = Aquarium::with_habitat(&mut Mesh::default());
+    let mut poses = tank.poses(0.);
+    let mut early = 0;
+    let mut water = 0;
+    let mut sand = 0;
+    for at in [0., 2., 5., 8., 10., 12.] {
+        tank.restart();
+        tank.update(at, &mut poses);
+        tank.feed();
+        // Count only completed tetra swallows, using the grain's actual
+        // settled flag at contact. Repeated pecks cannot inflate the count.
+        tank.update(at + 9., &mut poses);
+        early += tank.food().eaten[1];
+        tank.update(at + 45., &mut poses);
+        water += tank.food().eaten[1];
+        sand += tank.food().eaten[2];
+    }
+    assert!(
+        early >= 11,
+        "only {early} early swallows across six pinches"
+    );
+    assert!(
+        water >= 27 && water > sand,
+        "{water} midwater, {sand} on sand"
+    );
 }
 
 #[test]
