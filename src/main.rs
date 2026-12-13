@@ -35,10 +35,10 @@ enum View {
     Fish(Species),
 }
 
-// Frame both the floating feed and the shrimp's meal on the near sand.
 const TANK_OVERVIEW: f32 = 12.05;
-const OVERVIEW_HEIGHT: f32 = 2.21;
 const HALF_FOV_TAN: f32 = 0.294;
+// Three arrow steps below the feeding view, without consuming any manual pan.
+const OVERVIEW_HEIGHT: f32 = 2.21 - 0.045 * (2. * TANK_OVERVIEW * HALF_FOV_TAN);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lighting {
@@ -295,8 +295,7 @@ impl State {
                 subject.focus_margin,
             )
         } else {
-            // Keep the original midwater framing up close. As the camera
-            // pulls back, give the extra room mostly to the waterline.
+            // Blend only the wide end of the zoom into the lower overview.
             const MIDWATER: f32 = 8.65;
             let wide = (self.distance - MIDWATER).max(0.) / (TANK_OVERVIEW - MIDWATER);
             let look = V(0., 1.80 + (OVERVIEW_HEIGHT - 1.80) * wide, -0.18);

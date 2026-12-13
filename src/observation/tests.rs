@@ -490,7 +490,7 @@ fn repeated_feeding_reaches_the_lips_and_clears_the_bed() {
 }
 
 #[test]
-fn overview_keeps_the_scatter_in_frame_until_the_first_bite() {
+fn raised_feeding_view_keeps_the_scatter_in_frame_until_the_first_bite() {
     use crate::math::V;
     let mut s = session(include_str!("../../scenes/feeding.scene"));
     let initial = s.state.aquarium.food().visible_count();
@@ -529,7 +529,13 @@ fn pan_is_parallel_to_the_screen_at_every_zoom_and_only_affects_the_tank() {
     let xyz = |[x, y, z, _]: [f32; 4]| V(x, y, z);
     let mut s = session("");
     let initial = s.state.frame(1.6);
-    assert!(initial.eye_time[1] < 2.32);
+    for _ in 0..3 {
+        s.input(Action::Pan(0., 0.015));
+    }
+    let raised = s.state.frame(1.6);
+    assert!((raised.eye_time[1] - 2.21).abs() < 1e-6);
+    assert_eq!(raised.forward, initial.forward);
+    assert_eq!(raised.focus, initial.focus);
     for (turn, tilt, zoom) in [(0., 0., 0.), (85., 42., -50.)] {
         s.input(Action::Reset);
         s.input(Action::Camera(turn, tilt, zoom));
