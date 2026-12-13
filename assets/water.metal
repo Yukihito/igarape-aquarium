@@ -639,6 +639,34 @@ float filteredLeafRibs(float phase) {
 
 float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume);
 
+// Small groups of reflectors on the undeformed skin. Each group can be
+// absent, bright turquoise or briefly silver as its own tilt catches light.
+// Integrate to the local mean before the spacing falls below a pixel.
+float cardinalGlints(float2 pos,float footprint,float seed,float density,float angle,float fleck) {
+    float resolved=1.-smoothstep(.31,.94,footprint);
+    float mean=density*(.11+.18*exp(-6.*angle*angle));
+    if(resolved<=0. || density<=0.) return mean;
+    float2 cell=floor(pos), uv=fract(pos);
+    float sum=0.;
+    for(int i=0;i<4;i++) {
+        float2 corner=float2(i&1,i>>1);
+        float3 key=float3(cell+corner,seed);
+        float rank=hash3(key);
+        float presence=smoothstep(rank,rank+.12,density*1.12);
+        if(presence<=0.) continue;
+        float2 jitter=float2(hash3(key+1.73),hash3(key+8.61))-.5;
+        float2 d=uv-corner-.77*jitter;
+        float tilt=hash3(key+4.39)-.5;
+        d.y+=1.36*jitter.x*d.x;
+        float radius=.25+.19*jitter.y+.32*fleck;
+        float aa=.084+.45*footprint;
+        float spot=1.-smoothstep(radius-aa,radius+aa,length(d*float2(.89,1.14)));
+        float error=angle+.96*tilt;
+        sum+=presence*spot*(.34+.53*rank+3.8*exp(-82.*error*error));
+    }
+    return mix(mean,sum,resolved);
+}
+
 // A patch of iridophores has a preferred reflection angle. Vary the
 // tilt along the flank, with smaller deviations fixed to the skin.
 // Return the directional part separately so that it can receive shadows.
@@ -655,19 +683,41 @@ float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
     float fine=(noise3(float3(q*3.7,seed+9.))-.5)*(1.-smoothstep(.25,.91,footprint*3.7));
     float edge=.031*patch+.035*grain+.016*fine;
 
-    // The red field thins over the silver belly and breaks up at the gill.
-    float red=(1.-smoothstep(.57,.71,x-1.45*edge))*(1.-smoothstep(.46,.54,y+edge))
-             *smoothstep(.068,.204,y+edge*2.6);
-    float stem=1.-smoothstep(.0,.069,x+edge*.56);
-    red=mix(red,1.-smoothstep(.51,.86,y+edge),stem*.84);
+    // The silver breast narrows near the pelvic fins. The peduncle is red
+    // around its underside and right up to the roots of the caudal rays.
+    float breast=smoothstep(.27,.51,x+1.45*edge);
+    float belly=1.-breast*(1.-smoothstep(.068,.204,y+edge*2.6));
+    float stem=1.-smoothstep(.03,.17,x+edge*.56);
+    float red=(1.-smoothstep(.57,.71,x-1.45*edge))*belly
+             *(1.-smoothstep(.46+.42*stem,.54+.49*stem,y+edge));
     base=mix(base,float3(.87,.103,.077)*(1.+.18*patch+.17*grain+.24*fine),red);
 
     float center=.591+.056*smoothstep(.56,.80,x)+.106*smoothstep(-2.16,-.05,eye.x);
     float halfWidth=.098-.025*smoothstep(.67,.81,x);
     float across=y-center-edge*.64;
-    float aa=.014+.48*pixel.y;
+    float aa=.069+.48*pixel.y;
     float stripe=(1.-smoothstep(halfWidth-aa,halfWidth+aa,abs(across)))
-                *smoothstep(.036,.145,x)*(1.-smoothstep(.814,.875,x));
+                *smoothstep(.046,.153,x)*(1.-smoothstep(.814,.875,x));
+
+    // A broken arc around the pupil, a scattering on the operculum and a
+    // small cluster between the eye and upper lip. Never tint the pupil.
+    float r=length(eye);
+    float socket=1.-smoothstep(.94,1.10,r);
+    float iris=smoothstep(.55,.64,r)*(1.-smoothstep(.89,1.04,r))
+              *(.16+.78*smoothstep(-.06,.59,eye.y)+.30*smoothstep(.41,.76,-eye.y));
+    float2 snout=(eye-float2(1.30,-.15))*float2(5.8,4.6);
+    snout.y-=.66*snout.x;
+    float cheek=exp(-1.65*abs(eye.x+1.50)-2.9*abs(eye.y+.19));
+    float scatter=(.61*exp(-dot(snout,snout))+.27*cheek)*(1.-smoothstep(.94,.98,x));
+    float density=mix(max(stripe,scatter),iris,socket);
+    float2 pos=in.restPosition.xy;
+    float px=max(length(dfdx(pos)),length(dfdy(pos)));
+    // Thin the population at the margins instead of fading a solid line.
+    float2 fleckPos=pos*475.;
+    float fleckDetail=1.-smoothstep(.28,.94,px*475.);
+    float fleck=noise3(float3(fleckPos,seed*3.))-.5;
+    float amount=density+min(1.,5.*density)*(1.54*fleck+.21*fine);
+    float coverage=mix(density,smoothstep(.32,.68,amount),fleckDetail);
 
     // Compare the light/view bisector with the longitudinal tilt of
     // the reflectors. Do not let the bulge of the cornea steer the iris.
@@ -680,15 +730,18 @@ float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
     float flash=exp(-mix(35.,88.,resolved)*error*error-9.*rise*rise)
                 *smoothstep(.24,.80,dot(n,h))*(.70+.30*resolved);
     float green=smoothstep(.49,.93,dot(light,h)+.14*patch+.14*grain+.16*fine+across);
+    green=mix(green,.95,socket*smoothstep(.18,.71,-eye.y));
     float3 blue=mix(float3(.034,.51,.98),float3(.023,.92,.79),green);
-    float3 silver=mix(blue,float3(.98,1.,1.),.87*flash);
-    irisTint=blue*(.69+.19*alignment);
-    base=mix(base,blue*(.63+.20*alignment)*(1.+.15*grain+.32*fine),stripe);
-    float iris=smoothstep(.53,.63,length(eye))*(1.-smoothstep(.87,1.07,length(eye)))
-              *smoothstep(-.28,.54,eye.y);
-    float mask=mix(stripe,.72*iris,1.-smoothstep(.88,1.10,length(eye)));
-    float reflection=(.12+.40*alignment+.45*flash)*(1.+.18*patch+.32*grain+.78*fine);
-    return silver*reflection*mask*smoothstep(.02,.5,dot(n,view));
+    blue=mix(blue,float3(.023,.26,.92),.78*smoothstep(-.032,.092,across));
+    float3 silver=mix(blue,float3(.96,1.,1.),.70*flash);
+    float layer=.36*density+.64*coverage;
+    float3 scales=blue*(.55+.17*alignment)*(1.+.19*grain+.48*fine+.83*fleck*fleckDetail);
+    irisTint=mix(float3(.32,.45,.44),scales,layer);
+    base=mix(base,scales,layer);
+    float glints=cardinalGlints(pos*323.,px*323.,seed,pow(density,.75),error+.17*rise,fleck*fleckDetail);
+    float reflection=(.10+.30*alignment+.32*flash)*(1.+.18*patch+.32*grain+.78*fine);
+    float3 ice=mix(float3(.18,.77,1.),float3(.86,1.,1.),saturate(.38*glints+.30*flash));
+    return (silver*reflection*layer+ice*glints)*smoothstep(.02,.5,dot(n,view));
 }
 
 // Body and caudal membrane have different UVs. Anchor the central blotch
@@ -968,7 +1021,6 @@ void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar
     float angle=atan2(eye.y,eye.x+1.e-7);
     float ray=sin(39.*angle+3.8*sin(9.*angle)+6.*radius+7.*mottling);
     float fibers=ray*sin(71.*angle+7.*radius)*detail;
-    float band=smoothstep(.05,.68,eye.y);
     float3 iris;
     float dark=0.;
     if(m==7) {
@@ -985,7 +1037,7 @@ void fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBar
         iris=mix(float3(.48,.46,.39),copper,
                  smoothstep(-.65,-.05,eye.y+.24*aft+.17*mottling+.12*variation));
     } else {
-        iris=m==5?mix(float3(.39,.58,.57),irisTint,band):
+        iris=m==5?irisTint:
                   mix(float3(.36,.22,.18),float3(.94,.13,.06),smoothstep(-.65,.35,eye.y));
     }
     iris*=.88+.048*ray*detail+.068*fibers+.33*mottling+.21*grain;
@@ -1422,13 +1474,13 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
                 base*=1.-float3(.28,.34,.37)*band;
                 shellAlpha+=.16*band;
             } else if(caudal) {
-                // The cardinal's red flank trails onto the lower rays.
-                // Break up the boundary where the fleshy peduncle ends.
-                float y=in.restPosition.y+.017;
-                float red=(1.-smoothstep(.008,.048,abs(y)))*
-                          (1.-smoothstep(.18,.55,reach-.095*strength+.06*grain));
-                base=mix(base,float3(.79,.12,.075),red);
-                shellAlpha+=.39*red;
+                // Red follows the fin rays for a short distance beyond
+                // the peduncle. Both lobes remain clear at their tips.
+                float y=in.restPosition.y+.003;
+                float red=(1.-smoothstep(.039,.070,abs(y)))*
+                          (1.-smoothstep(.19,.46,reach-.085*strength+.11*grain));
+                base=mix(base,float3(.65,.084,.055)*(1.+.26*grain+.11*strength),red);
+                shellAlpha=mix(shellAlpha,.92,red);
             }
         }
         // Thin membranes still receive light from the opposite side

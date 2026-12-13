@@ -120,7 +120,7 @@
 
 **テトラの体型**　横からは腹びれの後ろで腹が持ち上がるところを、上からは鰓蓋のすぐ後ろから尾柄に向かって体幅が減るところを見比べられます。モデルの最大体高は吻から尾びれの付け根までの長さの約26%（カージナル）と約24%（ラミーノーズ）です。カージナルは[Weitzman & Fink の表2と記載](https://www.biodiversitylibrary.org/part/28701)と[側面写真](https://aquariumbg.com/images/fish/Paracheirodon_axelrodi_pic.jpg)、ラミーノーズは[側面と楕円断面のモデル（図10）](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0215265#pone-0215265-g010)と[上からの遊泳記録（図1）](https://doi.org/10.1098/rsif.2016.0734)を参考にしました。背と腹の輪郭、幅を別々に決め、断面は位置によって縦横比が変わる楕円で近似しています。
 
-**カージナルテトラの青い帯**　`1` で横顔を追い、スペースで一時停止して視点を左右に回すと、体側から虹彩の上部へ続く帯の中で、銀色に輝く場所が移ります。[光による青緑の色の変化](https://animaldiversity.org/accounts/Paracheirodon_axelrodi/)を参考に、体の場所ごとに光を強く返す角度を少しずつ変えて近似しています。
+**カージナルテトラの赤と青**　`1` で横顔を追うと、胸の銀白色が腹びれのあたりで細くなり、尾柄では下端まで赤が回り込むのが見えます。近づくと、青い帯は縁ほど水色の粒がまばらになり、鰓蓋から虹彩、目と口の間にも粒が散っています。スペースで一時停止して視点を左右に回すと、一粒ずつ光る場所が移ります。[光による青緑の色の変化](https://animaldiversity.org/accounts/Paracheirodon_axelrodi/)を参考に、体表に固定した小さな反射面の集まりで近似しています。離れると粒を周囲の色になじませ、群泳中のちらつきを抑えます。
 
 **ラミーノーズテトラの尾**　`2` で追い、少し引いて横から見ると、尾の付け根（尾柄）から尾びれの中央まで黒い筋が続きます。[体側と尾柄の写真](https://commons.wikimedia.org/wiki/File:Petitella_bleheri.jpg)と[光を受けた尾びれの写真](https://commons.wikimedia.org/wiki/File:Petitella_bleheri_%28Hemigrammus_bleheri%29.jpg)を参考に、上下の黒斑の周りは白い筋の間から背景が透けるようにしました。向きを変えると、頬に残る赤の下から腹側にかけて銀色の反射が見えます。
 
@@ -212,6 +212,7 @@ target/release/igarape --replay scenes/tetra.scene --time 10.375 \
 | [leaf.scene](scenes/leaf.scene) | 手前の葉を越えてエビの口元を追う | 52、55、59 |
 | [pectoral.scene](scenes/pectoral.scene) | ラミーノーズの切り返し、エンゼルの静止、カージナルの制動時の胸びれ | 14.875、17、23.375、23.625、39.75、40.625、41.5 |
 | [cardinal.scene](scenes/cardinal.scene) | 全景、カージナル24匹目の旋回、3匹目の体側と虹彩の反射 | 1.75、21.875、24.5、41.5、41.625 |
+| [cardinal-glints.scene](scenes/cardinal-glints.scene) | カージナル3匹目の赤い尾柄、青い帯と虹彩の粒を昼と夕方に接写 | 36.25、36.5、37、37.625 |
 | [rummy-color.scene](scenes/rummy-color.scene) | ラミーノーズ6匹目の横姿と頬、12匹目の斜めから見た尾と体側の銀色 | 35、35.25、41.125、43.75、45.5 |
 | [angel-fins.scene](scenes/angel-fins.scene) | エンゼル1匹目の正面、3匹目の旋回、2匹目の減速と背びれ・尻びれの付け根 | 7.5、9.75、11.25、12.125、16.5、18.5、19 |
 | [scales.scene](scenes/scales.scene) | 全景、エンゼルの縞の間の鱗、カージナルとラミーノーズの旋回時の反射 | 1.5、17、18.5、21.625、22.75、41.125、43 |

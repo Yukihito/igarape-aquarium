@@ -1,0 +1,10 @@
+# #59 カージナル3匹目。尾柄と胸の色、虹彩と頬の粒、夕方の反射。
+0 fish 1 3
+0 camera 74 -41 14
+36.25 mark
+36.375 camera 0 0 -51
+36.5 mark
+36.875 lighting evening
+37 mark
+37.25 camera 0 0 51
+37.625 mark
