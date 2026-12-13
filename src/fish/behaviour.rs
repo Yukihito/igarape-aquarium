@@ -10,6 +10,7 @@ use crate::{
 };
 
 use crate::aquarium::DT;
+use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Activity {
@@ -94,7 +95,7 @@ impl Body {
         }
     }
     pub(super) fn pose(self, to: Body, blend: f32, fish: &Fish, time: f64, stroke: Stroke) -> Pose {
-        let p = self.p.lerp(to.p, blend);
+        let p = self.p.lerp(to.p, stroke.travel(blend));
         let speed = self.speed + (to.speed - self.speed) * blend;
         let mut breathing = fish.breathing(time as f32);
         let (yaw, pitch) = self.angles(to.yaw_rate, to.pitch_rate, blend);
@@ -139,13 +140,23 @@ fn tank_bounds(p: V, diving: bool) -> V {
 pub(super) struct Stroke {
     pub(super) amplitude: f32,
     pub(super) brake: f32,
+    pub(super) surge: f32,
 }
 impl Stroke {
+    // Move a little more of the distance into the first flick. The
+    // correction and its slope vanish at both ends of the step. Its
+    // derivative peaks at 1 in the middle and never drops below -0.8.
+    fn travel(self, t: f32) -> f32 {
+        let window = 4. * t * (1. - t);
+        t + self.surge * (t - 0.5) * window * window
+    }
+
     pub(super) fn lerp(self, to: Self, blend: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * blend;
         Self {
             amplitude: mix(self.amplitude, to.amplitude),
             brake: mix(self.brake, to.brake),
+            surge: to.surge,
         }
     }
 }
@@ -178,6 +189,8 @@ struct Agent {
     bout_left: f32,
     thrust: f32,
     pushing: bool,
+    steering_phase: f32,
+    effort: f32,
     stroke: Stroke,
     previous_stroke: Stroke,
 }
@@ -397,11 +410,11 @@ impl Agent {
         let agility = if hovering {
             0.60
         } else {
-            0.94 + 0.67 * urgent + 0.86 * self.stroke.amplitude
+            0.94 + 0.67 * urgent + 0.86 * self.effort
         };
-        // The steering moment rises on a tail sweep, then slackens as
-        // the fish coasts. Keep this pulse tied to the visible tail beat.
-        let sweep = 1. + 0.14 * b.beat.cos();
+        // Steering follows the slower effort cycle. Sampling the rapid
+        // caudal wave here at 8 Hz would alias it into spurious turns.
+        let sweep = 1. + 0.14 * self.steering_phase.cos();
         let yaw = agility * sweep * turn / turn.hypot(0.84);
         let pace = pace.max((pressure * 0.37).min(0.94));
         let speed = (pace * self.thrust + 0.25 * repulsion.len()).min(1.45)
@@ -428,6 +441,7 @@ impl Agent {
         let speed = if self.recoil > 0. && feeding {
             let pull = (self.recoil / 0.23).min(1.);
             self.stroke.brake = self.stroke.brake.max(pull);
+            self.effort *= 0.42;
             self.stroke.amplitude *= 0.42;
             b.speed *= 0.28;
             b.speed - 0.25 * pull
@@ -464,7 +478,7 @@ impl Agent {
         }
         let mouth = |t| {
             let mut b = from;
-            b.p = from.p.lerp(self.body.p, t);
+            b.p = from.p.lerp(self.body.p, self.stroke.travel(t));
             (b.yaw, b.pitch) = from.angles(self.body.yaw_rate, self.body.pitch_rate, t);
             b.mouth(kind, self.scale)
         };
@@ -476,7 +490,7 @@ impl Agent {
                     self.disengage = 0.;
                     self.challenge_time = 0.;
                 }
-                self.recoil = 0.39 - 0.14 * self.boldness + 0.035 * self.body.beat.sin();
+                self.recoil = 0.39 - 0.14 * self.boldness + 0.035 * self.steering_phase.sin();
             }
             Some((_, Bite::Swallow)) => {
                 self.meal = None;
@@ -515,6 +529,7 @@ impl Agent {
 
     fn propulsion(&mut self, kind: Species, speed: f32) {
         let b = &mut self.body;
+        let was_pushing = self.pushing;
         // Hysteresis lets a fish coast past its cruising speed before the
         // next kick. Rummies leave a longer gap between stronger kicks.
         let rummy = kind == Species::Rummy;
@@ -541,8 +556,36 @@ impl Agent {
             0.14
         };
         self.stroke.brake += (brake - self.stroke.brake) * 0.6;
-        self.stroke.amplitude += (effort - self.stroke.amplitude) * 0.71;
-        b.beat += DT * (2.4 + 14. * self.stroke.amplitude);
+        self.effort += (effort - self.effort) * 0.71;
+        self.steering_phase += DT * (2.4 + 14. * self.effort);
+
+        // A kick can contain several full tail cycles. Use speed in body
+        // lengths/s, with a little extra cadence under acceleration.
+        let lengths = b.speed / self.scale;
+        let drive = (delta_speed / DT).clamp(0., 1.);
+        let hz = (5.1 + 1.65 * lengths + 0.9 * drive).min(10.8);
+        b.beat += DT * TAU * hz;
+        // Narrow active strokes. Leave the tail almost straight between
+        // kicks, but keep paddling on a fast run even as thrust eases.
+        let cruise = ((lengths - 1.25) / 1.2).clamp(0., 1.);
+        self.stroke.amplitude = if self.pushing {
+            (0.32 + 0.105 * lengths + 0.09 * drive).min(0.69) * (speed / 0.22).min(1.)
+        } else {
+            (0.012 * lengths.min(1.) + 0.39 * cruise) * (1. - brake)
+        };
+        self.stroke.surge = if was_pushing { 0. } else { 0.52 * drive };
+    }
+
+    fn stroke_at(&self, t: f32) -> Stroke {
+        let from = self.previous_stroke.amplitude;
+        let to = self.stroke.amplitude;
+        // Load the tail before peak thrust and feather it on release.
+        let ramp = if to > from { 0.48 } else { 0.85 };
+        let u = (t / ramp).min(1.);
+        Stroke {
+            amplitude: from + (to - from) * u * u * (3. - 2. * u),
+            ..self.previous_stroke.lerp(self.stroke, t)
+        }
     }
 }
 
@@ -611,6 +654,8 @@ impl Group {
                 bout_left: 0.,
                 thrust: 1.,
                 pushing: false,
+                steering_phase: f.phase,
+                effort: 0.,
                 stroke: Stroke::default(),
                 previous_stroke: Stroke::default(),
             });
@@ -628,7 +673,10 @@ impl Group {
     }
 
     fn snapshot(&mut self) {
-        for (i, a) in self.agents.iter().enumerate() {
+        for (i, a) in self.agents.iter_mut().enumerate() {
+            // Wrap only before saving the start, never the end. Interpolate
+            // the full advance even when it exceeds one turn per tick.
+            a.body.beat = a.body.beat.rem_euclid(TAU);
             self.previous[i] = a.body;
             self.velocities[i] = a.body.forward() * a.body.speed;
         }
@@ -969,6 +1017,14 @@ impl Tetras {
                     displacement = a.body.p - start;
                 }
                 a.forward_speed = displacement.dot(a.body.forward()).max(0.) / DT;
+                // Don't accelerate a sideways shove, a recoil or the
+                // precisely aimed last reach for a flake. Respect clearance.
+                let speed = displacement.len() / DT;
+                if a.aim.is_some() || a.recoil > 0. || a.forward_speed < 0.9 * speed {
+                    a.stroke.surge = 0.;
+                } else {
+                    a.stroke.surge = a.stroke.surge.min((1.60 / speed.max(0.01) - 1.).max(0.));
+                }
                 a.strike(group.kind, i, group.previous[i], food);
             }
         }
@@ -976,7 +1032,7 @@ impl Tetras {
     pub(super) fn sample(&self, time: f64, blend: f32, shoal: &super::Shoal, out: &mut [Pose]) {
         for g in &self.groups {
             for (i, (from, a)) in shoal.group(g.kind).zip(g.previous.iter().zip(&g.agents)) {
-                let stroke = a.previous_stroke.lerp(a.stroke, blend);
+                let stroke = a.stroke_at(blend);
                 out[i] = from.pose(a.body, blend, &shoal.fish[i], time, stroke);
                 out[i].gaze = a.gaze.sample(g.kind, blend);
             }
@@ -1232,10 +1288,10 @@ mod tests {
             for _ in 0..80 {
                 let before = a.body.speed;
                 a.propulsion(kind, 0.55);
-                if a.body.speed > before && a.stroke.amplitude > 0.70 {
+                if a.body.speed > before && a.effort > 0.70 {
                     kicks += 1;
                 }
-                if a.body.speed < before && a.body.speed > 0.30 && a.stroke.amplitude < 0.25 {
+                if a.body.speed < before && a.body.speed > 0.30 && a.effort < 0.25 {
                     glide += 1;
                     longest = longest.max(glide);
                 } else {
@@ -1249,6 +1305,60 @@ mod tests {
             longest
         };
         assert!(longest_glide(Species::Rummy) > longest_glide(Species::Cardinal));
+    }
+
+    #[test]
+    fn rapid_tail_cycles_reach_the_display_between_simulation_ticks() {
+        let mut tank = Aquarium::without_obstacles();
+        let mut previous = tank.poses(0.);
+        let mut now = previous.clone();
+        let mut fast = [0; 2];
+        let mut gliding = [0; 2];
+        for frame in 1..=60 * 12 {
+            tank.update(frame as f64 / 60., &mut now);
+            for (n, kind) in [Species::Cardinal, Species::Rummy].into_iter().enumerate() {
+                for i in tank.group(kind) {
+                    let [_, _, phase, swing] = now[i].attitude;
+                    let hz = shortest(phase - previous[i].attitude[2]) * 60. / TAU;
+                    assert!((5.0..11.).contains(&hz), "fish {i} frame {frame}: {hz} Hz");
+                    assert!((0.0..=0.70).contains(&swing));
+                    if hz > 8. && swing > 0.4 {
+                        fast[n] += 1;
+                    }
+                    if swing < 0.02 {
+                        gliding[n] += 1;
+                    }
+                }
+            }
+            std::mem::swap(&mut previous, &mut now);
+        }
+        assert!(fast.into_iter().all(|count| count > 60));
+        assert!(gliding.into_iter().all(|count| count > 60));
+    }
+
+    #[test]
+    fn a_dart_loads_the_tail_and_advances_once_without_overshoot() {
+        for kind in [Species::Cardinal, Species::Rummy] {
+            let fish = Fish::tetra(kind, &mut Rng::new(17));
+            let mut a = Group::new(kind, &[fish]).agents.pop().unwrap();
+            a.swim(kind, a.body.forward(), 0.75, V::default());
+            let stroke = a.stroke_at(0.5);
+            assert!(stroke.amplitude > 0.4);
+            assert!(stroke.travel(0.625) - stroke.travel(0.375) > 0.33);
+            assert_eq!(stroke.travel(0.), 0.);
+            assert_eq!(stroke.travel(1.), 1.);
+            let mut last = 0.;
+            for i in 1..=64 {
+                let next = stroke.travel(i as f32 / 64.);
+                assert!(next > last && next <= 1.);
+                last = next;
+            }
+            a.swim(kind, a.body.forward(), 0.75, V::default());
+            assert_eq!(a.stroke.surge, 0.);
+            assert!(a.stroke.amplitude > 0.4);
+            a.swim(kind, a.body.forward(), 0.1, V::default());
+            assert!(a.stroke_at(0.95).amplitude < 0.02);
+        }
     }
 
     #[test]
