@@ -224,6 +224,18 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
         Pose animal=poses[int(v.animal)];
+        if(v.material==20.) {
+            if(v.motion>0.) {
+                // A flake breaks free and closes into the mouth.
+                p=turn(p*animal.breathing.w,animal.attitude)+animal.breathing.xyz;
+                n=turn(n,animal.attitude);
+                return;
+            }
+            float3 cut=animal.pelvic.xyz;
+            float edge=dot(p,cut)-.40;
+            p-=cut*max(0.,edge)*.92;
+            n=mix(n,cut,smoothstep(-.06,.18,edge)*.86);
+        }
         if(v.material==16.) {
             int slot=int(v.uv.x), j=int(v.uv.y);
             device const auto& chain=rigs[slot/AquaLegs].walking[slot%AquaLegs];

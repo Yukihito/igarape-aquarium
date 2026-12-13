@@ -12,6 +12,10 @@ pub struct Grain {
     pub p: V,
     before: V,
     sink: f32,
+    kick: V,
+    spin: f32,
+    previous_phase: f32,
+    notch: V,
     phase: f32,
     radius: f32,
     pub settled: bool,
@@ -21,12 +25,69 @@ pub struct Grain {
     concealed: bool,
 }
 
+// The mouth and the suction field are sampled after collision corrections.
+#[derive(Clone, Copy)]
+pub struct Mouth {
+    pub lips: V,
+    pub forward: V,
+    pub centre: V,
+    pub reach: f32,
+    pub gape: f32,
+}
+
+#[derive(PartialEq, Debug)]
+pub enum Bite {
+    Miss,
+    Peck,
+    Swallow,
+}
+
+#[derive(Clone, Copy)]
+pub struct Peck {
+    pub kind: Species,
+    pub fish: usize,
+    pub id: usize,
+    radius: f32,
+    notch: V,
+}
+
 impl Grain {
-    pub fn in_front_of(&self, lips: V, forward: V) -> bool {
+    pub fn reachable(&self, mouth: Mouth) -> bool {
+        self.in_front_of(mouth.lips, mouth.forward) && self.in_reach(mouth.centre, mouth.reach)
+    }
+
+    fn chip(&mut self, mouth: Mouth) {
+        let f = mouth.forward;
+        let side = f.cross(V::UP);
+        let twist = (self.phase * 3.7).cos();
+        // The remaining core recoils into the water. A settled pellet
+        // skitters along the substrate instead of being pulled underground.
+        let contact = mouth.lips + f * (0.86 * self.radius);
+        self.p = if self.settled {
+            V(
+                contact.0,
+                contact.1.clamp(self.p.1, self.p.1 + 0.060),
+                contact.2,
+            )
+        } else {
+            contact
+        };
+        self.kick = (f + side * (0.32 * twist)) * if self.settled { 0.36 } else { 0.47 };
+        self.spin = 2.8 * twist;
+        // Store the fracture plane in the tumbling pellet's local frame.
+        let (s, c) = self.phase.sin_cos();
+        let (u, h) = (0.28 * s).sin_cos();
+        let x = f.0 * c + f.2 * s;
+        self.notch = -V(x * h + f.1 * u, f.1 * h - x * u, f.2 * c - f.0 * s);
+        self.radius *= 0.81 + 0.035 * twist;
+        self.sink *= 0.72;
+    }
+
+    fn in_front_of(&self, lips: V, forward: V) -> bool {
         (self.p - lips).dot(forward) >= -0.5 * self.radius
     }
 
-    pub fn in_reach(&self, mouth: V, reach: f32) -> bool {
+    fn in_reach(&self, mouth: V, reach: f32) -> bool {
         (self.p - mouth).len() <= reach + self.radius
     }
 }
@@ -52,6 +113,8 @@ pub struct Food {
     pub count: usize,
     finishing: Vec<Finishing>,
     // Completed bites at the displayed tick, in simulation order.
+    pending_pecks: Vec<Peck>,
+    pub pecks: Vec<Peck>,
     pub bites: Vec<(Species, usize, usize)>,
     #[cfg(test)]
     pub eaten: [usize; 4],
@@ -63,6 +126,8 @@ impl Default for Food {
             rng: Rng::new(81377),
             count: 0,
             finishing: Vec::new(),
+            pending_pecks: Vec::new(),
+            pecks: Vec::new(),
             bites: Vec::new(),
             #[cfg(test)]
             eaten: [0; 4],
@@ -92,17 +157,20 @@ impl Food {
                 self.rng.range(5.03, 5.12),
                 self.rng.range(0.48, 1.55),
             );
+            let sink = self.rng.range(0.18, 0.58);
+            let phase = self.rng.range(0., std::f32::consts::TAU);
             self.grains[id] = Some(Grain {
                 p,
                 before: p,
-                sink: self.rng.range(0.18, 0.58),
-                phase: self.rng.range(0., std::f32::consts::TAU),
-                radius: self.rng.range(0.029, 0.055),
-                settled: false,
-                claims: 0,
-                held: false,
-                challenged: false,
-                concealed: false,
+                sink,
+                phase,
+                previous_phase: phase,
+                // A pinch contains fines as well as intact pellets.
+                radius: {
+                    let r = self.rng.range(0.029, 0.055);
+                    if r < 0.036 { r * 0.68 } else { r }
+                },
+                ..Grain::default()
             });
             added += 1;
         }
@@ -120,12 +188,16 @@ impl Food {
             radius: 0.051,
             sink: 0.46,
             phase: 1.5,
+            previous_phase: 1.5,
             ..Grain::default()
         });
         self.count += 1;
         true
     }
     pub fn grasp(&mut self, id: usize, claws: V, reach: f32) -> Option<f32> {
+        if self.pending_pecks.iter().any(|p| p.id == id) {
+            return None;
+        }
         let grain = self.grains[id].as_mut()?;
         if grain.held || !grain.settled || !grain.in_reach(claws, reach) {
             return None;
@@ -157,6 +229,13 @@ impl Food {
         self.count -= 1;
     }
 
+    pub fn peck_phases(&self, blend: f32) -> impl Iterator<Item = (&Peck, f32)> {
+        self.pending_pecks
+            .iter()
+            .map(move |p| (p, blend))
+            .chain(self.pecks.iter().map(move |p| (p, blend + 1.)))
+    }
+
     pub fn pending_bites(&self) -> impl Iterator<Item = (Species, usize, usize)> + '_ {
         self.finishing
             .iter()
@@ -168,6 +247,8 @@ impl Food {
         self.step_on(dt, |p| crate::habitat::bed(p.0, p.2));
     }
     pub fn step_on(&mut self, dt: f32, height: impl Fn(V) -> f32) {
+        self.pecks.clear();
+        std::mem::swap(&mut self.pecks, &mut self.pending_pecks);
         self.bites.clear();
         for f in self.finishing.drain(..) {
             if let Some((kind, i)) = f.fish {
@@ -180,6 +261,19 @@ impl Food {
         for g in self.grains.iter_mut().flatten() {
             g.claims = 0;
             g.before = g.p;
+            g.previous_phase = g.phase;
+            if g.held {
+                continue;
+            }
+            if g.kick.len() > 0.01 {
+                g.phase += dt * g.spin;
+                g.p = g.p + g.kick * dt;
+                g.kick = g.kick * 0.43;
+                g.spin *= 0.55;
+                if g.settled {
+                    g.p.1 = height(g.p) + g.radius * 0.6;
+                }
+            }
             if !g.settled {
                 g.phase += dt * (1.7 + g.sink);
                 g.p = g.p + V(g.phase.sin() * 0.12, -g.sink, (g.phase * 0.8).cos() * 0.08) * dt;
@@ -232,47 +326,79 @@ impl Food {
         }
         best
     }
-    pub fn bite(
-        &mut self,
-        id: usize,
-        kind: Species,
-        individual: usize,
-        can_take: impl FnOnce(&Grain) -> bool,
-    ) -> bool {
+    pub fn bite(&mut self, id: usize, kind: Species, individual: usize, mouth: Mouth) -> Bite {
         let who = if kind == Species::Angel {
             Eater::Angel
         } else {
             Eater::Tetra
         };
-        let Some(g) = self.grains[id] else {
-            return false;
+        let Some(g) = self.grains[id].as_mut() else {
+            return Bite::Miss;
         };
-        if g.held || g.claims & who as u8 == 0 || !can_take(&g) {
-            return false;
+        if g.held
+            || g.claims & who as u8 == 0
+            || !g.reachable(mouth)
+            || self.pending_pecks.iter().any(|p| p.id == id)
+            || self.pecks.iter().any(|p| p.id == id)
+        {
+            return Bite::Miss;
         }
+        // A second peck needs a fresh approach. Don't repeatedly suck
+        // the pellet across the entire capture distance from a standstill.
+        if g.notch != V::default() && !g.in_reach(mouth.lips, 0.063) {
+            return Bite::Miss;
+        }
+        // A wet flake can fold along its short axis. Use the same full
+        // jaw excursion as the visible strike, scaled to this individual.
+        if g.radius > 1.55 * mouth.gape {
+            if g.settled && mouth.lips.1 > g.p.1 + g.radius + 0.055 {
+                return Bite::Miss;
+            }
+            self.pending_pecks.push(Peck {
+                kind,
+                fish: individual,
+                id,
+                radius: g.radius,
+                notch: g.notch,
+            });
+            g.chip(mouth);
+            return Bite::Peck;
+        }
+        #[cfg(test)]
+        let settled = g.settled;
         self.consume(id, Some((kind, individual)));
         #[cfg(test)]
         {
             self.eaten[match who {
                 Eater::Angel => 0,
-                Eater::Tetra if !g.settled => 1,
+                Eater::Tetra if !settled => 1,
                 Eater::Tetra => 2,
                 Eater::Shrimp => 3,
             }] += 1;
         }
-        true
+        Bite::Swallow
     }
     pub fn sample(&self, blend: f32, poses: &mut [Pose]) {
         let pose = |g: &Grain| {
             let p = g.before.lerp(g.p, blend);
+            let phase = g.previous_phase + (g.phase - g.previous_phase) * blend;
             Pose {
+                pelvic: [g.notch.0, g.notch.1, g.notch.2, 0.],
                 center: [p.0, p.1, p.2, g.radius],
-                attitude: [g.phase, 0.28 * g.phase.sin(), 0., 0.],
+                attitude: [phase, 0.28 * phase.sin(), 0., 0.],
                 ..Pose::default()
             }
         };
         for (out, g) in poses.iter_mut().zip(&self.grains) {
             *out = g.as_ref().map_or_else(Pose::default, pose);
+        }
+        for peck in &self.pending_pecks {
+            let out = &mut poses[peck.id];
+            let t = ((blend - 0.65) / 0.35).clamp(0., 1.);
+            out.center[3] += (peck.radius - out.center[3]) * (1. - t);
+            let [x, y, z, _] = out.pelvic;
+            let V(x, y, z) = peck.notch.lerp(V(x, y, z), t);
+            out.pelvic = [x, y, z, 0.];
         }
         for f in &self.finishing {
             poses[f.id] = pose(&f.grain);
@@ -292,8 +418,24 @@ pub fn build(mesh: &mut Mesh, first: usize) {
                 animal: (first + i) as i16,
                 tint: V(1., 0.87 + (i % 4) as f32 * 0.05, 0.9),
             },
-            10,
+            14,
         );
+        // The detached bite is already food in the fish's mouth. Give
+        // it geometry without creating another claimable slot.
+        let start = mesh.vertices.len();
+        mesh.ellipsoid(
+            V::default(),
+            V(1., 0.56, 0.68),
+            Skin {
+                mat: 20,
+                animal: (first + i) as i16,
+                tint: V(1.08, 1.09, 1.),
+            },
+            8,
+        );
+        for v in &mut mesh.vertices[start..] {
+            v.motion = 1.;
+        }
     }
 }
 
@@ -314,15 +456,107 @@ mod tests {
         let (id, grain) = food
             .target(Eater::Tetra, first, 1., None, |_| true)
             .unwrap();
-        assert!(!food.bite(id, Species::Cardinal, 0, |g| g.in_reach(first + V::UP, 0.1)));
-        assert!(food.bite(id, Species::Cardinal, 0, |g| g.in_reach(grain.p, 0.1)));
-        assert!(!food.bite(id, Species::Angel, 0, |_| true));
+        let mut mouth = Mouth {
+            lips: first,
+            forward: V::UP,
+            centre: first + V::UP,
+            reach: 0.1,
+            gape: 0.06,
+        };
+        assert_eq!(food.bite(id, Species::Cardinal, 0, mouth), Bite::Miss);
+        mouth.centre = grain.p;
+        assert_eq!(food.bite(id, Species::Cardinal, 0, mouth), Bite::Swallow);
+        assert_eq!(food.bite(id, Species::Angel, 0, mouth), Bite::Miss);
         assert_eq!(food.scatter(), 0);
         assert_eq!(food.visible_count(), SLOTS);
         food.step(crate::aquarium::DT);
         assert_eq!(food.visible_count(), SLOTS - 1);
         assert_eq!(food.scatter(), 1);
         assert_eq!(food.bites, [(Species::Cardinal, 0, id)]);
+    }
+
+    #[test]
+    fn a_large_grain_chips_then_recoils_and_can_only_be_finished_once() {
+        use crate::aquarium::DT;
+        for kind in [Species::Cardinal, Species::Rummy] {
+            for floor in [0., 2.] {
+                let mut food = Food::default();
+                assert!(food.drop_wafer(V(0., 2., 0.)));
+                food.step_on(DT, |_| floor);
+                let mut pecks = 0;
+                loop {
+                    let g = food.grains[0].unwrap();
+                    let mouth = Mouth {
+                        lips: g.p - V(g.radius, 0., 0.),
+                        centre: g.p,
+                        forward: V(1., 0., 0.),
+                        reach: 0.1,
+                        gape: 0.020,
+                    };
+                    for eater in [Eater::Tetra, Eater::Angel] {
+                        assert!(food.target(eater, g.p, 1., None, |_| true).is_some());
+                    }
+                    let result = food.bite(0, kind, 0, mouth);
+                    let large = Mouth {
+                        gape: 0.055,
+                        ..mouth
+                    };
+                    assert_eq!(food.bite(0, Species::Angel, 0, large), Bite::Miss);
+                    if result == Bite::Swallow {
+                        break;
+                    }
+                    assert_eq!(result, Bite::Peck);
+                    assert_eq!(food.visible_count(), 1);
+                    assert!(food.grasp(0, g.p, 1.).is_none());
+                    let chipped = food.grains[0].unwrap();
+                    assert!(chipped.radius < g.radius);
+                    let mut poses = [Pose::default(); SLOTS];
+                    food.sample(0., &mut poses);
+                    assert!((poses[0].center[3] - g.radius).abs() < 1e-6);
+                    food.step_on(DT, |_| floor);
+                    assert_eq!(food.pecks.len(), 1);
+                    assert!(food.bites.is_empty());
+                    let moved = food.grains[0].unwrap();
+                    assert!(moved.p.0 > chipped.p.0);
+                    assert_eq!(moved.settled, floor > 0.);
+                    food.step_on(DT, |_| floor);
+                    pecks += 1;
+                    assert!(pecks <= 5);
+                }
+                assert!(pecks >= 2);
+                food.step_on(DT, |_| floor);
+                assert_eq!(food.bites, [(kind, 0, 0)]);
+                assert_eq!(food.visible_count(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn shrimp_can_secure_the_remainder_between_pecks() {
+        let mut food = Food::default();
+        let p = V(0., 0.03, 0.);
+        assert!(food.drop_wafer(p));
+        food.step_on(crate::aquarium::DT, |_| 0.);
+        let mouth = Mouth {
+            lips: p,
+            centre: p,
+            forward: V(1., 0., 0.),
+            gape: 0.02,
+            reach: 0.1,
+        };
+        food.target(Eater::Tetra, p, 1., None, |_| true).unwrap();
+        assert_eq!(food.bite(0, Species::Cardinal, 0, mouth), Bite::Peck);
+        food.step_on(crate::aquarium::DT, |_| 0.);
+        assert!(food.grasp(0, p, 0.1).unwrap() < 0.051);
+        for _ in 0..4 {
+            let held = food.grains[0].unwrap().p;
+            food.step_on(crate::aquarium::DT, |_| 0.);
+            assert_eq!(held, food.grains[0].unwrap().p);
+            food.target(Eater::Tetra, p, 1., Some(0), |_| true).unwrap();
+            assert_eq!(food.bite(0, Species::Cardinal, 0, mouth), Bite::Miss);
+        }
+        food.finish_meal(0);
+        assert_eq!(food.eaten, [0, 0, 0, 1]);
     }
 
     #[test]
@@ -342,7 +576,9 @@ mod tests {
                 let speed = (pos(p) - pos(&last[i])).len() * 8.;
                 assert!(
                     speed < 1.8,
-                    "fish {i} jumped at feeding tick {tick}: {speed}"
+                    "fish {i} jumped at feeding tick {tick}: {speed} {:?} -> {:?}",
+                    pos(&last[i]),
+                    pos(p)
                 );
                 if i < angels.start {
                     for large in &poses[angels.clone()] {

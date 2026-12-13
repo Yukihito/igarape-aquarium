@@ -9,9 +9,11 @@ pub struct Pose {
     pub attitude: [f32; 4],
     // Fish: jaw excursion, gill lift, yaw rate and pectoral spread.
     // Shrimp use the same four lanes for body and tail motion.
+    // Food: world position and radius of the detached bite.
     pub breathing: [f32; 4],
     // Angelfish pelvic fins: filtered forward speed and yaw rate,
     // first near the base and then at the trailing tips.
+    // Food: local normal of the chipped face, or zero for a whole grain.
     pub pelvic: [f32; 4],
     // Fish: forward yaw in radians on the -Z and +Z sides, then
     // the local X and absolute Z of the eyeball rotation centres.

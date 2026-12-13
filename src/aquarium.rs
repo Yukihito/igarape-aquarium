@@ -125,6 +125,10 @@ impl Aquarium {
         let blend = fraction(time);
         self.fish
             .sample(time, blend, &self.tetras, &self.angels, fish);
+        for (peck, phase) in self.food.peck_phases(blend) {
+            peck.kind
+                .feed_pose(&mut fish[self.group(peck.kind).start + peck.fish], phase);
+        }
         for (kind, i, _) in self.food.pending_bites() {
             kind.feed_pose(&mut fish[self.group(kind).start + i], blend);
         }
@@ -142,6 +146,13 @@ impl Aquarium {
     ) -> (LegRig, [V; shrimp::COUNT]) {
         let blend = fraction(time);
         self.food.sample(blend, grains);
+        for (peck, phase) in self.food.peck_phases(blend) {
+            peck.kind.draw_chip(
+                &fish[self.group(peck.kind).start + peck.fish],
+                &mut grains[peck.id],
+                phase,
+            );
+        }
         for (kind, i, id) in self.food.pending_bites() {
             kind.draw_in(&fish[self.group(kind).start + i], &mut grains[id], blend);
         }

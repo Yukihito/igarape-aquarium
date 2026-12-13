@@ -30,6 +30,7 @@ fn assert_same(a: &Session, b: &Session) {
         assert_eq!(x.attitude, y.attitude);
         assert_eq!(x.breathing, y.breathing);
         assert_eq!(x.gaze, y.gaze);
+        assert_eq!(x.pelvic, y.pelvic);
     }
 }
 
@@ -248,11 +249,43 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            if reference { 9.625 } else { 20. },
+            if reference { 6.5 } else { 20. },
             if reference {
-                &["9.625,bite,Cardinal,2,"][..]
+                &[
+                    "3.25,bite,Rummy,16,3,",
+                    "4.125,bite,Angel,3,5,",
+                    "6.125,peck,Cardinal,5,12,",
+                    "6.5,bite,Cardinal,5,12,",
+                ][..]
             } else {
                 &[",bite,"][..]
+            },
+        ),
+        (
+            include_str!("../../scenes/sand.scene"),
+            15.875,
+            if reference {
+                &[
+                    "14.25,peck,Cardinal,2,8,",
+                    "14.75,peck,Cardinal,2,8,",
+                    "15.375,peck,Cardinal,2,8,",
+                    "15.875,bite,Cardinal,2,8,",
+                ][..]
+            } else {
+                &[",bite,"][..]
+            },
+        ),
+        (
+            include_str!("../../scenes/rummy-peck.scene"),
+            18.75,
+            if reference {
+                &[
+                    "17.625,peck,Rummy,9,10,12,",
+                    "18.125,peck,Rummy,9,10,11,",
+                    "18.5,peck,Rummy,9,10,11,",
+                ][..]
+            } else {
+                &[][..]
             },
         ),
         (
@@ -301,7 +334,7 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         for line in csv.lines() {
             let fields = line.split(',').collect::<Vec<_>>();
             assert_eq!(fields.len(), 11);
-            if matches!(fields[1], "bite" | "grasp" | "finish") {
+            if matches!(fields[1], "peck" | "bite" | "grasp" | "finish") {
                 assert_eq!(fields[0], fields[6], "{line}");
             }
         }
@@ -314,7 +347,7 @@ fn overview_keeps_the_scatter_in_frame_until_the_first_bite() {
     let mut s = session(include_str!("../../scenes/feeding.scene"));
     let initial = s.state.aquarium.food().visible_count();
     assert!(initial > 0);
-    for step in 0..=10 * 32 {
+    for step in 0..=15 * 32 {
         s.seek(step as f64 / 32.);
         if !s.state.aquarium.food().bites.is_empty() {
             assert!(s.state.aquarium.food().visible_count() < initial);

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::math::{Rng, V, shortest};
 use crate::{
-    food::{Eater, Food, Grain},
+    food::{Bite, Eater, Food, Grain, Mouth},
     habitat::bed,
 };
 
@@ -75,8 +75,8 @@ impl Body {
         let (up, flat) = self.pitch.sin_cos();
         V(c * flat, up, s * flat)
     }
-    pub(super) fn can_take(&self, kind: Species, scale: f32, g: &Grain) -> bool {
-        let lips = kind.lips(self.p, self.yaw, self.pitch, scale, 0.);
+    pub(super) fn mouth(&self, kind: Species, scale: f32) -> Mouth {
+        let lips = kind.lips(self.p, self.yaw, self.pitch, scale, kind.gape());
         let forward = self.forward();
         // Suction acts in front of the lips. A grain beside the cheek
         // must not pass through the head, even during a tight turn.
@@ -85,7 +85,13 @@ impl Body {
         } else {
             (0.49, 0.12)
         };
-        g.in_front_of(lips, forward) && g.in_reach(self.p + forward * (scale * offset), reach)
+        Mouth {
+            lips,
+            forward,
+            centre: self.p + forward * (scale * offset),
+            reach,
+            gape: kind.gape() * scale,
+        }
     }
     pub(super) fn pose(self, to: Body, blend: f32, fish: &Fish, time: f64, stroke: Stroke) -> Pose {
         let p = self.p.lerp(to.p, blend);
@@ -148,6 +154,7 @@ struct Agent {
     meal: Option<usize>,
     challenge_time: f32,
     chew: f32,
+    recoil: f32,
     retreat: f32,
     search_floor: f32,
     diving: bool,
@@ -208,7 +215,7 @@ impl Agent {
             // Allow one approach, even if the shrimp keeps the grain out of reach.
             let continuing = previous == Some(id) && elapsed > 0.;
             if continuing
-                && (self.body.can_take(kind, self.scale, &grain)
+                && (grain.reachable(self.body.mouth(kind, self.scale))
                     || elapsed >= 1.9 + self.boldness * 0.7)
             {
                 self.mode = Activity::Return;
@@ -374,7 +381,18 @@ impl Agent {
         let pitch_limit = 0.15 + glide * if feeding { 0.92 } else { 0.64 };
         let pitch = pitch_limit * error / error.hypot(0.31);
         b.steer(yaw, pitch, 5.6 + 1.7 * urgent, 2.9 + 1.2 * urgent);
-        b.p = tank_bounds(b.p + b.forward() * (DT * b.speed), self.diving);
+        // Brake with the pectorals and ease back a little, keeping the
+        // head trained on the fragment. Never reverse the body heading.
+        let speed = if self.recoil > 0. && feeding {
+            let pull = (self.recoil / 0.23).min(1.);
+            self.stroke.brake = self.stroke.brake.max(pull);
+            self.stroke.amplitude *= 0.42;
+            b.speed *= 0.28;
+            b.speed - 0.25 * pull
+        } else {
+            b.speed
+        };
+        b.p = tank_bounds(b.p + b.forward() * (DT * speed), self.diving);
     }
 
     fn propulsion(&mut self, kind: Species, speed: f32) {
@@ -452,6 +470,7 @@ impl Group {
                 meal: None,
                 challenge_time: 0.,
                 chew: 0.,
+                recoil: 0.,
                 retreat: 0.,
                 search_floor: 0.,
                 diving: false,
@@ -572,13 +591,23 @@ impl Group {
                     a.search_floor = 32.;
                 }
             }
+            a.recoil = (a.recoil - DT).max(0.);
+            let previous = a.meal;
             let meal = a.choose_food(self.kind, food);
+            if previous != a.meal || meal.is_some_and(|g| g.held) {
+                a.recoil = 0.;
+            }
             a.diving = p.1 < 0.78 || meal.is_some_and(|g| g.p.1 < 1.05);
             let (desired, pace) = if a.retreat > 0. {
                 ((flight + a.yielding + a.body.forward() * 0.55).unit(), 0.95)
             } else if let Some(g) = meal {
                 let d = g.p - p;
-                (d.unit() * 2.7, (d.len() * 1.25).clamp(0.26, 0.98))
+                let pace = if a.recoil > 0. {
+                    0.
+                } else {
+                    (d.len() * 1.25).clamp(0.26, 0.98)
+                };
+                (d.unit() * 2.7, pace)
             } else {
                 match a.mode {
                     Activity::Shoal => (
@@ -776,15 +805,29 @@ impl Tetras {
         }
         for group in &mut self.groups {
             for (i, a) in group.agents.iter_mut().enumerate() {
-                let displacement = a.body.p - group.previous[i].p;
+                // At the sand/glass corner several neighbours can push a
+                // forager in the same direction across all three passes.
+                // Bound their combined shove, then recheck ground clearance.
+                let start = group.previous[i].p;
+                let mut displacement = a.body.p - start;
+                if displacement.len() > DT * 1.60 {
+                    a.body.p = tank_bounds(start + displacement.unit() * (DT * 1.60), a.diving);
+                    displacement = a.body.p - start;
+                }
                 a.forward_speed = displacement.dot(a.body.forward()).max(0.) / DT;
                 if let Some(id) = a.meal
-                    && food.bite(id, group.kind, i, |g| {
-                        a.body.can_take(group.kind, a.scale, g)
-                    })
+                    && a.recoil == 0.
                 {
-                    a.meal = None;
-                    a.chew = 5.0 + 4. * a.boldness;
+                    match food.bite(id, group.kind, i, a.body.mouth(group.kind, a.scale)) {
+                        Bite::Miss => {}
+                        Bite::Peck => {
+                            a.recoil = 0.39 - 0.14 * a.boldness + 0.035 * a.body.beat.sin();
+                        }
+                        Bite::Swallow => {
+                            a.meal = None;
+                            a.chew = 5.0 + 4. * a.boldness;
+                        }
+                    }
                 }
             }
         }
@@ -821,9 +864,9 @@ mod tests {
             let lips = kind.lips(body.p, body.yaw, body.pitch, scale, 0.);
             let mut grain = Grain::default();
             grain.p = lips - body.forward() * 0.04;
-            assert!(!body.can_take(kind, scale, &grain));
+            assert!(!grain.reachable(body.mouth(kind, scale)));
             grain.p = lips + body.forward() * 0.09;
-            assert!(body.can_take(kind, scale, &grain));
+            assert!(grain.reachable(body.mouth(kind, scale)));
 
             let mut fish = Pose {
                 center: [body.p.0, body.p.1, body.p.2, scale],
@@ -863,7 +906,15 @@ mod tests {
     fn one_failed_nip_leaves_the_grain_with_the_shrimp() {
         let (mut a, mut food, p) = floor_contest(0.);
         assert!(a.choose_food(Species::Cardinal, &mut food).unwrap().held);
-        assert!(!food.bite(0, Species::Cardinal, 0, |_| true));
+        assert_eq!(
+            food.bite(
+                0,
+                Species::Cardinal,
+                0,
+                a.body.mouth(Species::Cardinal, a.scale)
+            ),
+            Bite::Miss
+        );
         food.step(DT);
         assert!(a.choose_food(Species::Cardinal, &mut food).is_none());
         assert_eq!(a.mode, Activity::Return);
@@ -875,9 +926,12 @@ mod tests {
         food.step(DT);
         assert!(!a.choose_food(Species::Cardinal, &mut food).unwrap().held);
         assert_eq!(a.meal, Some(1));
-        assert!(food.bite(1, Species::Cardinal, 0, |g| g.in_reach(q, 0.1)));
+        let mut mouth = a.body.mouth(Species::Cardinal, a.scale);
+        mouth.lips = q;
+        mouth.centre = q;
+        assert_eq!(food.bite(1, Species::Cardinal, 0, mouth), Bite::Peck);
         food.finish_meal(0);
-        assert_eq!(food.count, 0);
+        assert_eq!(food.count, 1);
 
         // A new grain in the same slot is fair game.
         food.step(DT);

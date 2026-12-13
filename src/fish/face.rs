@@ -255,18 +255,41 @@ impl Species {
         face_point(centre, yaw, pitch, scale, x, y)
     }
 
-    // Phase 0..1 is the approach, 1..2 the swallow. The operculum
-    // follows the jaw with a slight lag before respiration takes over.
-    pub(crate) fn feed_pose(self, fish: &mut Pose, phase: f32) {
-        let gape = match self {
+    pub(super) fn gape(self) -> f32 {
+        match self {
             Species::Cardinal => 0.043,
             Species::Rummy => 0.041,
             Species::Angel => 0.061,
-        };
+        }
+    }
+
+    // Phase 0..1 is the approach, 1..2 the swallow. The operculum
+    // follows the jaw with a slight lag before respiration takes over.
+    pub(crate) fn feed_pose(self, fish: &mut Pose, phase: f32) {
+        let gape = self.gape();
         let jaw = smooth(0., 0.76, phase) * (1. - smooth(0.84, 1.48, phase));
         let gill = smooth(0.52, 1.19, phase) * (1. - smooth(1.19, 2., phase));
         fish.breathing[0] += (gape - fish.breathing[0]) * jaw;
         fish.breathing[1] += (0.31 * gape - fish.breathing[1]) * gill;
+    }
+
+    pub(crate) fn draw_chip(self, fish: &Pose, grain: &mut Pose, phase: f32) {
+        let [x, y, z, scale] = fish.center;
+        let [yaw, pitch, ..] = fish.attitude;
+        let remaining = 1. - smooth(1.04, 1.52, phase);
+        let r = scale * self.gape() * 0.72 * smooth(0.65, 1., phase) * remaining;
+        let lips = self.lips(V(x, y, z), yaw, pitch, scale, fish.breathing[0]);
+        let tip = face_point(lips, yaw, pitch, 1., r * 0.85 - 0.01 * (1. - remaining), 0.);
+        let [gx, gy, gz, radius] = grain.center;
+        // Put the near edge against the open lips before breaking off
+        // the chip. Return to the simulated core at the tick boundary.
+        let touch = smooth(0., 0.74, phase) * (1. - smooth(0.78, 1., phase));
+        let contact = face_point(lips, yaw, pitch, 1., 0.70 * radius, 0.);
+        let core = V(gx, gy, gz).lerp(contact, touch);
+        grain.center = [core.0, core.1, core.2, radius];
+        let edge = face_point(core, yaw, pitch, 1., -0.48 * radius, 0.);
+        let chip = edge.lerp(tip, smooth(0.72, 1.08, phase));
+        grain.breathing = [chip.0, chip.1, chip.2, r];
     }
 
     pub(crate) fn draw_in(self, fish: &Pose, grain: &mut Pose, blend: f32) {

@@ -60,6 +60,15 @@ impl Session {
             let aquarium = &self.state.aquarium;
             let n = aquarium.food().visible_count();
             // Events are committed at the end of the previous interval.
+            for p in &aquarium.food().pecks {
+                writeln!(
+                    out,
+                    "{t},peck,{:?},{},{},{n},{step_end},,,,",
+                    p.kind,
+                    p.fish + 1,
+                    p.id + 1
+                )?;
+            }
             for &(kind, i, id) in &aquarium.food().bites {
                 writeln!(
                     out,
