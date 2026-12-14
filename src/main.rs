@@ -72,6 +72,7 @@ struct State {
     shrimp_index: usize,
     follow: Option<Follow>,
     scenery: Scenery,
+    bounce: habitat::BounceLight,
     legs: shrimp::LegRig,
     shrimp_tracks: [V; shrimp::COUNT],
     time: f64,
@@ -91,6 +92,7 @@ impl State {
             shrimp_index: 0,
             follow: None,
             scenery: Scenery::new(mesh),
+            bounce: habitat::BounceLight::new(mesh),
             time: 0.,
             yaw: 0.,
             elevation: 0.,
@@ -187,6 +189,12 @@ impl State {
         let first = self.poses.len() - shrimp::COUNT - food::SLOTS;
         let (fish, floor) = self.poses.split_at_mut(first);
         self.aquarium.update(time, fish);
+        for kind in [Species::Cardinal, Species::Rummy] {
+            for pose in &mut fish[self.aquarium.group(kind)] {
+                let [x, y, z, _] = pose.center;
+                pose.pelvic = self.bounce.sample(V(x, y, z));
+            }
+        }
         let (shrimp, grains) = floor.split_at_mut(shrimp::COUNT);
         (self.legs, self.shrimp_tracks) = self.aquarium.sample_floor(time, fish, shrimp, grains);
     }

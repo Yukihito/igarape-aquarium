@@ -13,6 +13,7 @@ pub struct Pose {
     pub breathing: [f32; 4],
     // Angelfish pelvic fins: filtered forward speed and yaw rate,
     // first near the base and then at the trailing tips.
+    // Tetras have no trailing filaments: nearby diffuse RGB and its weight.
     // Food: local normal of the chipped face, or zero for a whole grain.
     pub pelvic: [f32; 4],
     // Fish: forward yaw in radians on the -Z and +Z sides, then

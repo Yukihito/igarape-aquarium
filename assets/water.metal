@@ -10,6 +10,7 @@ using Pose = AquaPose;
     float2 uv; \
     float material [[flat]]; \
     float3 fishAxis [[flat]]; \
+    float4 tetraLight [[flat]]; \
     float surfaceDetail;
 struct Surface { SURFACE_FIELDS };
 struct ClippedSurface {
@@ -377,11 +378,19 @@ vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer
     float3 p,n; deform(v[id],f,poses,rigs,p,n);
     return float4(lightClip(p,f),1.);
 }
+float3 waterTint(float h,constant Frame& f);
 vertex ClippedSurface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
         device const AquaShrimpRig* rigs [[buffer(3)]]) {
     Vertex v=vs[id]; ClippedSurface o; deform(v,f,poses,rigs,o.world,o.normal);
     o.fishAxis=0.;
+    o.tetraLight=0.;
+    if((v.material==5. || v.material==6.) && v.animal>=0.) {
+        Pose fish=poses[int(v.animal)];
+        float4 bounce=fish.pelvic;
+        float3 water=waterTint(fish.center.y+.85,f);
+        o.tetraLight=float4(mix(water,bounce.rgb,bounce.w),fish.center.w);
+    }
     if(v.material==5. && v.animal>=0.)
         o.fishAxis=turn(float3(1.,0.,0.),poses[int(v.animal)].attitude);
     if((v.material==7. || (v.material==8. && v.tint.x==7. && v.tint.y==0.)) && v.animal>=0.)
@@ -1355,6 +1364,46 @@ void settledDust(float3 p,float height,float scale,bool white,thread float3& bas
     gloss*=1.-amount;
 }
 
+// Approximate how much light reaches the far side of a tetra. The shadow
+// map gives the entry surface along the lamp ray. Filter transmittance, not
+// depth: a nearby leaf or a gap beside the fish must not move that surface.
+float tissueLight(float3 p,constant Frame& f,depth2d<float> shadow) {
+    float3 q=lightClip(p,f);
+    int2 size=int2(shadow.get_width(),shadow.get_height());
+    float2 texel=(q.xy*float2(.5,-.5)+.5)*float2(size)-.5;
+    int2 center=int2(floor(texel+.5));
+    float2 d=texel-float2(center);
+    float2 w[3]={.5*(.5-d)*(.5-d),.75-d*d,.5*(.5+d)*(.5+d)};
+    float reach=0.;
+    for(int y=0;y<3;y++) for(int x=0;x<3;x++) {
+        uint2 uv=uint2(clamp(center+int2(x,y)-1,int2(0),size-1));
+        float path=max(0.,(q.z-shadow.read(uv))*lightDepthRange);
+        reach+=w[x].x*w[y].y*exp(-20.*path);
+    }
+    return reach;
+}
+
+// Scatter just the diffuse light, before the scales and cornea reflect it.
+// The lateral chord comes from the undeformed mesh and the fish's own size.
+float3 tetraDiffuse(Surface in,float3 base,float3 diffuse,float3 incident,float3 view,
+                    float ndl,float ambient,constant Frame& f,depth2d<float> shadow) {
+    float tissue=smoothstep(1.02,1.34,length(in.tint.yz))*(1.-smoothstep(.91,.985,in.uv.x));
+    // The dark mark continues on the caudal membrane, outside this pass.
+    if(in.material==6.) tissue*=1.-rummyMidline(in.restPosition.xy);
+    float width=2.*abs(in.restPosition.z)*in.tetraLight.w;
+    float thin=exp(-32.*width);
+    float reach=tissueLight(in.world,f,shadow);
+    float back=saturate(dot(-f.light.xyz,view));
+    float grazing=1.-saturate(dot(normalize(in.normal+float3(0.,.000001,0.)),view));
+    float wrap=(1.-smoothstep(-.25,.70,ndl))*(.16+.39*thin+.37*back*back);
+    float3 filtered=mix(saturate(base),sqrt(saturate(base)),.64);
+    filtered=mix(filtered,float3(1.,.94,.84),.08+.24*thin);
+    float3 bounce=in.tetraLight.rgb*ambient*(.62+.38*filtered);
+    float3 body=mix(diffuse,bounce,.05+.22*thin+.13*grazing*grazing);
+    body+=filtered*incident*reach*wrap;
+    return mix(diffuse,body,tissue);
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
                     depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.) {
@@ -1761,6 +1810,10 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
         if(m>=5&&m<=7) amb*=1.32;
     }
     float3 diffuseColor=base*(fill*amb+key*visibility*diffuse*direct);
+    if(m==5 || m==6) {
+        diffuseColor=tetraDiffuse(in,base,diffuseColor,key*direct,view,ndl,
+                                 screenVisibility*(white?.90:.68),f,shadow);
+    }
     float3 rgb=diffuseColor;
     rgb+=reflection*gloss*pow(max(dot(n,h),0.),shine)*visibility*(.82+1.61*flash);
     if(m>=5&&m<=7) {

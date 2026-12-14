@@ -1,3 +1,5 @@
+mod bounce;
+pub use bounce::BounceLight;
 mod floor;
 pub use floor::Floor;
 mod gravel;
