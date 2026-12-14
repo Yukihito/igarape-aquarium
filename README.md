@@ -138,7 +138,9 @@
 
 **シルバーエンゼルの虹彩**　`3` で横顔に寄り、左右の矢印キーで3匹を見比べてください。[鰓側に赤みが残る横顔](https://vivelanaturaleza.com/wp-content/uploads/2020/07/escalar-pez-angel-pterophyllum-scalare-1.jpg)と[口側に金色が見える個体](https://www.thetechden.com.au/cdn/shop/products/AngelAssorted-InStorePickUpOnly-2_8ec326b9-2554-4a6b-8951-a43709fe790b_1200x.jpg?v=1770349437)を参考に、頭の縞に沿って瞳孔の上下を暗くしました。色の残り方と縞の濃さは個体ごとに変えた近似です。
 
-**体側の鱗**　エンゼルの鰓蓋のすぐ後ろを接写し、スペースで止めて視点を左右に動かすと、縞の間で光る鱗が移り変わります。背や腹では鱗が小さくなり、尾の付け根では列が減ります。引いた視点では細かな陰影をなじませ、ちらつきを抑えています。
+**体側の鱗と側線**　エンゼルを横から見ると、黒帯の間で銀色の細かな反射が列を作り、腹に近づくにつれて斜めの粒にほどけます。[ペルー産の個体の接写](https://www.discus.ae/products/apex-peruvian-angel)を参考に、鱗一枚の中に少し暗い部分と、角度によって銀色に光る部分を作りました。
+
+胸鰭の上で鰓蓋の後ろから背に向かって弧を描くのが側線の前部です。後部は数列下がった位置から尾の付け根へ続きます。[側面写真](https://static.inaturalist.org/photos/101510399/large.jpg)と[Schultz の検索表（166–167頁）](https://repository.si.edu/bitstream/handle/10088/16497/USNMP-99_3235_1949.pdf?isAllowed=y&sequence=1#page=167)を参考に、前部18枚、後部10枚の鱗に小さな孔と管の光沢を描いています。位置や光沢の強さはモデルに合わせた近似です。
 
 [ゼブラフィッシュの鱗の重なり](https://pmc.ncbi.nlm.nih.gov/articles/PMC11015963/)と[コイの鱗の反射に関する研究](https://chemistry-europe.onlinelibrary.wiley.com/doi/10.1002/cplu.201700151)を参考に、体表に沿って重なる鱗の縁と、一枚ごとに異なる光の返り方を描いています。エンゼルは[体側の鱗数](https://www.fishbase.org/physiology/Pterophyllum_scalare)を目安にし、各魚種の部位ごとの密度や反射の強さは見た目に合わせています。
 
@@ -220,6 +222,7 @@ target/release/igarape --replay scenes/tetra.scene --time 10.25 \
 | [rummy-color.scene](scenes/rummy-color.scene) | ラミーノーズ6匹目の横姿と頬、12匹目の斜めから見た尾と体側の銀色 | 35、35.25、41.125、43.75、45.5 |
 | [angel-fins.scene](scenes/angel-fins.scene) | エンゼル1匹目の正面、3匹目の旋回、2匹目の減速と背びれ・尻びれの付け根 | 7.5、9.75、11.25、12.125、16.5、18.5、19 |
 | [scales.scene](scenes/scales.scene) | 全景、エンゼルの縞の間の鱗、カージナルとラミーノーズの旋回時の反射 | 1.5、17、18.5、21.625、22.75、41.125、43 |
+| [angel-scales.scene](scenes/angel-scales.scene) | シルバーエンゼルの鱗の列と側線、鰓蓋の後ろの接写、夕方の反対側 | 0、1.5、3.25、6.5、11 |
 | [driftwood.scene](scenes/driftwood.scene) | 全景、カージナル1匹目の後ろの幹、低い枝を避けたエビ4匹目の採餌場所 | 1.5、4.125、4.625、6、106.53125 |
 | [pearling.scene](scenes/pearling.scene) | 白色照明で葉に付く泡、水面までの上昇、左右の茂み、夕方との切り替え | 0.5、3、6、8、11、13、16、17.5、18.5 |
 | [surface.scene](scenes/surface.scene) | 水面に映る水草と魚、夕方の反射、給餌の波紋、魚の下から見上げた照明 | 2、6、10、13.25、13.625、14.5、18 |

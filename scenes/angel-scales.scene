@@ -1,0 +1,19 @@
+# #68 鰓蓋の後ろの弧と尾柄の短い側線。接写と反対側の夕景でも鱗に沿うこと。
+0 fish 3 1
+0 camera 74 -41 7
+0 mark
+1.5 mark
+3 R
+3 fish 3 2
+3 camera 74 -41 -16
+3.25 mark
+6 R
+6 fish 3 3
+6 camera 972 -41 6
+6 lighting evening
+6.5 mark
+9 R
+9 lighting white
+9 fish 3 2
+9 camera 55 -22 15
+11 mark

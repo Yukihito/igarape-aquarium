@@ -898,17 +898,65 @@ float3 angelPigment(float2 p,float pigment,float2 pixel,thread float& bars) {
 float2 scaleField(Surface in, int species) {
     float x=in.uv.x, side=2.*in.uv.y-1.;
     float depth=in.restPosition.y;
-    float columns=species==7?43.:(species==6?35.:32.);
-    float rows=species==7?32.:(species==6?34.:30.);
+    if(species==7) {
+        // About 34 scales between the operculum and caudal root. The upper
+        // files arch over the shoulder, the lower ones fan out to the belly.
+        float u=51.*x-1.4*exp(-9.*x)+side*side*(4.6*x-.9)-.55*side;
+        float v=36.*depth+side*(2.25+2.4*side*side)-.92;
+        v+=1.62*(1.-smoothstep(.045,.43,x));
+        v+=smoothstep(-.12,.29,side)*(2.95*smoothstep(.45,.66,x)
+                                    +1.1*(1.-smoothstep(.255,.443,x)));
+        float2 q=float2(u,v);
+        float seed=in.tint.x*37.+(in.restPosition.z<0.?11.:0.);
+        return q+float2(.56,.37)*(float2(noise3(float3(q*.50,seed)),
+                                         noise3(float3(q*.32,seed+6.)))-.5);
+    }
+    float columns=species==6?35.:32.;
+    float rows=species==6?34.:30.;
     float u=columns*x-1.95*exp(-9.*x)+1.16*smoothstep(.52,.75,x);
-    float v=depth*rows+side*(species==7?3.1:1.45);
+    float v=depth*rows+side*1.45;
     // Wrap finer scales around the back and belly, and sweep the rows
     // aft toward the tail. Low-frequency warps keep neighbouring rims aligned.
     u+=side*side*(3.6*x-.66)-.32*side;
-    v+=side*side*side*(species==7?2.7:1.35)-.49*sin(5.2*x);
+    v+=side*side*side*1.35-.49*sin(5.2*x);
     float2 q=float2(u,v);
     float seed=in.tint.x*37.;
     return q+.43*(float2(noise3(float3(q*.42,seed)),noise3(float3(q*.36,seed+6.)))-.5);
+}
+
+// In silver angels the light breaks up within a plate. Dark centres and
+// bright shoulders line up into interrupted strings across the flank.
+void angelScale(float2 q,float row,float col,float edge,float y,float tilt,float roll,
+                float weight,float footprint,float alignment,float seed,
+                thread float3& base,thread float3& reflected) {
+    float detail=weight*(1.-smoothstep(.08,.32,footprint));
+    float grain=(noise3(float3(q*6.7,seed))-.5)*(1.-smoothstep(.042,.15,footprint));
+    float silver=smoothstep(.10,.56,base.g);
+    // Below the pectoral fin the silver breaks into oblique flecks.
+    float sweep=1.-smoothstep(-6.,1.,q.y);
+    float patch=noise3(float3(q*.23,seed+4.))-.5;
+    float band=abs(y+.16*tilt+.24*grain+(.56*sweep+.36*patch)*(edge-.38));
+    float centre=exp(-13.*band*band-6.*(edge-.38)*(edge-.38));
+    float shoulder=exp(-29.*(band-.46)*(band-.46));
+    float gleam=smoothstep(.49,.98,alignment+.23*roll+.36*grain);
+    float3 pearl=mix(float3(.46,.86,1.),float3(1.,.90,.63),
+                     saturate(.43+.033*row+.61*tilt+.65*grain));
+    float broken=shoulder*saturate(.48+.81*tilt+1.12*grain+.59*patch);
+    base*=1.+detail*silver*(.25*grain-.185*centre+.08*broken);
+    reflected+=pearl*detail*(.055+.945*silver)*broken*(.10+.32*gleam);
+
+    // Each canal segment follows one pored scale. The front series ends
+    // above the rear bar and resumes six rows lower on the caudal peduncle.
+    if((row==6. && col>=15. && col<=32.) || (row==0. && col>=1. && col<=10.)) {
+        float d=y+.069*tilt+.064*(edge-.5)+.08*grain;
+        float width=.17+.56*footprint;
+        float lip=1.-smoothstep(0.,width,abs(d-.058));
+        float groove=1.-smoothstep(0.,width+.07,abs(d+.085));
+        float pore=1.-smoothstep(.012,.087+.42*footprint,length(float2(edge-.21-.09*roll,d)));
+        float tube=detail*(.89+.33*tilt+.36*grain);
+        base*=1.+tube*(.18*lip-.18*groove-.33*pore);
+        reflected+=pearl*tube*lip*(1.-pore)*(.19+.47*gleam+.13*roll)*(.26+.74*silver);
+    }
 }
 
 // Find the foremost overlapping plate. Check the neighbouring, half-offset
@@ -962,6 +1010,9 @@ void flankScales(Surface in,int species,float gill,float attachment,float3 view,
     float silver=smoothstep(.12,.73,min(base.r,base.g));
     float glint=weight*(.056+.26*silver)*sheen*(.82+.88*roll*interior);
     reflected=reflected*(1.+facetWeight*(.17*roll+.12*tilt))+glint*float3(.93,.97,1.);
+    if(species==7) {
+        angelScale(q,row,col,edge,y,tilt,roll,weight,footprint,dot(facet,h),seed,base,reflected);
+    }
 }
 
 // Convert the screen derivatives of relief to a slope on the surface.
