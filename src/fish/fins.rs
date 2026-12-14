@@ -158,22 +158,25 @@ fn tetra(mesh: &mut Mesh, skin: Skin, kind: Species) {
     }
 }
 
-pub(super) fn build(mesh: &mut Mesh, id: usize, fish: Fish) {
-    let species = fish.kind.material() as f32;
+pub(super) fn build_caudal(mesh: &mut Mesh, id: usize, fish: Fish) {
     let skin = Skin {
         mat: 8,
         animal: id as i16,
-        tint: V(species, CAUDAL, fish.phase),
+        tint: V(fish.kind.material() as f32, CAUDAL, fish.phase),
     };
     caudal(mesh, skin, fish.kind);
+}
+
+pub(super) fn build_other(mesh: &mut Mesh, id: usize, fish: Fish) {
     if fish.kind == Species::Angel {
         angelfish_fins::median(mesh, id, fish.pigment());
     } else {
         tetra(
             mesh,
             Skin {
-                tint: V(species, MEDIAN, fish.phase),
-                ..skin
+                mat: 8,
+                animal: id as i16,
+                tint: V(fish.kind.material() as f32, MEDIAN, fish.phase),
             },
             fish.kind,
         );
@@ -191,7 +194,8 @@ mod tests {
         for kind in Species::ALL {
             let mut mesh = Mesh::default();
             let id = shoal.group(kind).start;
-            build(&mut mesh, id, shoal.fish[id]);
+            build_caudal(&mut mesh, id, shoal.fish[id]);
+            build_other(&mut mesh, id, shoal.fish[id]);
             let mut roots = [false; 6];
             for v in &mesh.vertices {
                 if v.uv[1] != 0. {

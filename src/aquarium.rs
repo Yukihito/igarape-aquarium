@@ -71,8 +71,8 @@ impl Aquarium {
         &self.food
     }
 
-    pub fn build_translucent_fins(&self, mesh: &mut Mesh) {
-        self.fish.build_translucent_fins(mesh);
+    pub fn build_translucent_fins(&self, mesh: &mut Mesh) -> usize {
+        self.fish.build_translucent_fins(mesh)
     }
 
     pub fn feed(&mut self, time: f64) -> usize {

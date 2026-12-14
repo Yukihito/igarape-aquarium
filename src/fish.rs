@@ -198,11 +198,23 @@ impl Shoal {
         Self { fish, groups }
     }
 
-    pub(crate) fn build_translucent_fins(&self, mesh: &mut Mesh) {
+    pub(crate) fn build_translucent_fins(&self, mesh: &mut Mesh) -> usize {
+        // Include just the tetra fans in the camera depth separator. Other
+        // membranes must not add their scattered light over a nearer tail.
+        for (id, fish) in self.fish.iter().enumerate() {
+            if fish.kind != Species::Angel {
+                fins::build_caudal(mesh, id, *fish);
+            }
+        }
+        let tetra_tail_end = mesh.indices.len();
         for (id, fish) in self.fish.iter().enumerate() {
             pectoral::build(mesh, id, *fish);
-            fins::build(mesh, id, *fish);
+            if fish.kind == Species::Angel {
+                fins::build_caudal(mesh, id, *fish);
+            }
+            fins::build_other(mesh, id, *fish);
         }
+        tetra_tail_end
     }
 
     pub fn swimmers(&self) -> (Angels, Tetras) {

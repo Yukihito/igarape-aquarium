@@ -379,13 +379,16 @@ vertex float4 shadowVertex(uint id [[vertex_id]],device const Vertex* v [[buffer
     return float4(lightClip(p,f),1.);
 }
 float3 waterTint(float h,constant Frame& f);
+bool tetraCaudal(float material,float2 tint) {
+    return material==8. && tint.y==1. && (tint.x==5. || tint.x==6.);
+}
 vertex ClippedSurface habitatVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
         device const AquaShrimpRig* rigs [[buffer(3)]]) {
     Vertex v=vs[id]; ClippedSurface o; deform(v,f,poses,rigs,o.world,o.normal);
     o.fishAxis=0.;
     o.tetraLight=0.;
-    if((v.material==5. || v.material==6.) && v.animal>=0.) {
+    if((v.material==5. || v.material==6. || tetraCaudal(v.material,v.tint.xy)) && v.animal>=0.) {
         Pose fish=poses[int(v.animal)];
         float4 bounce=fish.pelvic;
         float3 water=waterTint(fish.center.y+.85,f);
@@ -1384,24 +1387,39 @@ float tissueLight(float3 p,constant Frame& f,depth2d<float> shadow) {
 }
 
 // Scatter just the diffuse light, before the scales and cornea reflect it.
-// The lateral chord comes from the undeformed mesh and the fish's own size.
-float3 tetraDiffuse(Surface in,float3 base,float3 diffuse,float3 incident,float3 view,
-                    float ndl,float ambient,constant Frame& f,depth2d<float> shadow) {
-    float tissue=smoothstep(1.02,1.34,length(in.tint.yz))*(1.-smoothstep(.91,.985,in.uv.x));
-    // The dark mark continues on the caudal membrane, outside this pass.
-    if(in.material==6.) tissue*=1.-rummyMidline(in.restPosition.xy);
-    float width=2.*abs(in.restPosition.z)*in.tetraLight.w;
+float3 tetraDiffuse(float3 base,float3 diffuse,float3 transmitted,float3 ambient,
+                    float ndl,float back,float grazing,float width) {
     float thin=exp(-32.*width);
-    float reach=tissueLight(in.world,f,shadow);
-    float back=saturate(dot(-f.light.xyz,view));
-    float grazing=1.-saturate(dot(normalize(in.normal+float3(0.,.000001,0.)),view));
     float wrap=(1.-smoothstep(-.25,.70,ndl))*(.16+.39*thin+.37*back*back);
     float3 filtered=mix(saturate(base),sqrt(saturate(base)),.64);
     filtered=mix(filtered,float3(1.,.94,.84),.08+.24*thin);
-    float3 bounce=in.tetraLight.rgb*ambient*(.62+.38*filtered);
+    float3 bounce=ambient*(.62+.38*filtered);
     float3 body=mix(diffuse,bounce,.05+.22*thin+.13*grazing*grazing);
-    body+=filtered*incident*reach*wrap;
-    return mix(diffuse,body,tissue);
+    return body+filtered*transmitted*wrap;
+}
+
+// The rounded cap and the web use different UVs, normals and render passes.
+// Give both the same optical thickness and lighting across their intersection.
+// Follow the buried rays from fins::caudal, even on the last rings of the body.
+constant float tailRootExtent=.066+.006; // End of fade plus the longest ray extension.
+float4 tetraTailRoot(float2 p,bool rummy,float ink,float scale,float3 ambient,
+                     float3 fill,float3 transmitted,float back) {
+    float d=-p.x-.51, y=p.y-.001;
+    float ray=9.*y/max(.034,.034+.55*(d+.03));
+    float detail=1.-smoothstep(.15,.64,fwidth(ray));
+    float outwards=d+8.*y*y;
+    if(d<=-.057 || outwards>=tailRootExtent) return 0.;
+    float ribs=cos(6.283185*ray+.4*sin(2.7*ray))*detail;
+    float join=smoothstep(-.057,-.007,d)*(1.-smoothstep(.022,.066,outwards-.006*ribs));
+    float spread=smoothstep(-.03,.045,d);
+    float3 pigment=rummy?float3(1.02,1.04,1.10):float3(.84,.103,.074);
+    pigment*=1.+(.14*ribs+.05*detail*sin(2.45*ray))*spread;
+    float slope=.14+.13*clamp(y/.046,-1.,1.);
+    float3 diffuse=pigment*(fill+slope*transmitted);
+    float width=mix(.021,.009,spread)*scale;
+    float3 lit=tetraDiffuse(pigment,diffuse,transmitted,ambient,slope,back,.2,width);
+    float3 dark=float3(.035,.038,.051)*(fill+.29*transmitted);
+    return float4(mix(lit,dark,ink),join);
 }
 
 template<bool thinPass>
@@ -1810,9 +1828,26 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
         if(m>=5&&m<=7) amb*=1.32;
     }
     float3 diffuseColor=base*(fill*amb+key*visibility*diffuse*direct);
-    if(m==5 || m==6) {
-        diffuseColor=tetraDiffuse(in,base,diffuseColor,key*direct,view,ndl,
-                                 screenVisibility*(white?.90:.68),f,shadow);
+    float4 tailRoot=0.;
+    bool tetra=m==5 || m==6;
+    if(tetra || tetraCaudal(in.material,in.tint.xy)) {
+        bool rummy=tetra?m==6:in.tint.x==6.;
+        float ink=rummy?rummyMidline(in.restPosition.xy):0.;
+        float3 transmitted=0.;
+        if(tetra || -in.restPosition.x-.51<tailRootExtent)
+            transmitted=key*direct*tissueLight(p,f,shadow);
+        float3 ambient=in.tetraLight.rgb*(white?.90:.68);
+        float back=saturate(dot(-l,view));
+        if(tetra) {
+            float tissue=smoothstep(1.02,1.34,length(in.tint.yz))*(1.-smoothstep(.91,.985,uv.x));
+            float width=2.*abs(in.restPosition.z)*in.tetraLight.w;
+            float grazing=1.-saturate(dot(normalize(in.normal+float3(0.,.000001,0.)),view));
+            float3 scattered=tetraDiffuse(base,diffuseColor,transmitted,ambient*screenVisibility,
+                                          ndl,back,grazing,width);
+            diffuseColor=mix(diffuseColor,scattered,tissue*(1.-ink));
+        }
+        tailRoot=tetraTailRoot(in.restPosition.xy,rummy,ink,in.tetraLight.w,ambient,
+                               fill*(white?.58:.44),transmitted,back);
     }
     float3 rgb=diffuseColor;
     rgb+=reflection*gloss*pow(max(dot(n,h),0.),shine)*visibility*(.82+1.61*flash);
@@ -1829,7 +1864,8 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     // Suppress specular, scale and grazing reflections together, before
     // applying the water column shared by the pupil and the rest of the fish.
     rgb=mix(rgb,diffuseColor,pupilCoverage);
-    float alpha=shellAlpha;
+    rgb=mix(rgb,tailRoot.rgb,tailRoot.a);
+    float alpha=mix(shellAlpha,1.,tailRoot.a);
     if(fin && in.tint.y==3.) alpha=.975;
     float3 color=throughWater(rgb,p,f,volume);
     if(m==0 && any(uv!=0.)) {
@@ -1850,6 +1886,10 @@ fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                 texture3d<half> volume [[texture(6)]]) {
     return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
 }
+
+// The camera depth pass reserves its upper half for the nearest tetra fan.
+// Only a cuticle should occlude ambient light or refract the background.
+float cuticleDepth(float packedDepth) { return min(1.,2.*packedDepth); }
 
 // Half-resolution SSAO. Positions are reconstructed in camera space (+Z is
 // away from the eye); radius and bias stay in scene units as the camera moves.
@@ -1907,7 +1947,7 @@ kernel void screenOcclusion(depth2d<float,access::read> opaque [[texture(0)]],
                 float3 ray=aoPosition(q,float2(size),1.,f);
                 horizon=max(horizon,aoHorizon(ray*zd-center,n,radius));
                 uint2 sq=uint2((float2(q)+.5)/float2(size)*float2(shell.get_width(),shell.get_height()));
-                float zs=aoViewZ(shell.read(sq));
+                float zs=aoViewZ(cuticleDepth(shell.read(sq)));
                 if(zs<zd) horizon=max(horizon,.38*aoHorizon(ray*zs-center,n,radius));
             }
             sum+=horizon;
@@ -1954,11 +1994,12 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
     return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells),1.-amount);
 }
 
-// The first shell encountered by the camera separates suspended particles
-// and appendages into two layers. Foreground detail is drawn after diffusion.
-bool inFrontOfShell(float4 position, depth2d<float,access::read> shellDepth) {
-    float shell=shellDepth.read(uint2(position.xy));
-    return shell<1. && position.z<shell;
+// Where no shell needs the split, composite the nearest fan over the light
+// of the more distant fins. Allow for rounding between the two viewports.
+bool foregroundLayer(float4 position,depth2d<float,access::read> depth) {
+    float separator=depth.read(uint2(position.xy));
+    if(separator<.5) return position.z<cuticleDepth(separator);
+    return separator<1. && position.z<=2.*separator-1.+.000002;
 }
 
 fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
@@ -1970,7 +2011,7 @@ fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[
     float3 opticalNormal=cuticleNormal(in);
     float tolerance=2.*fwidth(in.position.z)+.000015;
     if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
-       in.position.z<=shellDepth.read(uint2(in.position.xy))+tolerance) discard_fragment();
+       in.position.z<=cuticleDepth(shellDepth.read(uint2(in.position.xy)))+tolerance) discard_fragment();
     in.normal=opticalNormal;
     float4 surface=habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
     // The buried base blends into the tissue under the carapace.
@@ -2031,7 +2072,7 @@ fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[bu
                                  constant uint& foreground [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
                                  texture3d<half> volume [[texture(6)]]) {
-    if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
+    if(foregroundLayer(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
     float3 light=layer.a*layer.rgb;
     return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
@@ -2042,7 +2083,7 @@ fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                  constant uint& foreground [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
                                  texture3d<half> volume [[texture(6)]]) {
-    if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
+    if(foregroundLayer(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
     return float4(layer.rgb*layer.a,1.);
 }
@@ -2224,7 +2265,7 @@ vertex Mote particleVertex(uint i [[vertex_id]], uint instance [[instance_id]],c
 }
 fragment float4 particleFragment(Mote in [[stage_in]],depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& foreground [[buffer(0)]]) {
-    if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
+    if(foregroundLayer(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float a=saturate(1.-dot(in.uv,in.uv));
     return float4(in.tint,a*in.opacity);
 }
@@ -2287,7 +2328,7 @@ fragment float4 bubbleFragment(Bubble in [[stage_in]],constant uint& foreground 
     float2 q=in.uv;
     float pixel=abs(dfdx(q.x));
     float r=length(q);
-    if(r>1.44 || in.light<=0. || inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
+    if(r>1.44 || in.light<=0. || foregroundLayer(in.position,shellDepth)!=bool(foreground)) discard_fragment();
     float direct=shadowAt(in.center,1.,f,shadow);
     float light=in.light*(.56+.44*direct);
     // A clear window surrounded by the totally reflecting outer zone

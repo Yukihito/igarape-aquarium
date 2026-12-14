@@ -12,6 +12,7 @@ typedef struct {
     size_t indexCount;
     size_t shellStart;
     size_t translucentStart;
+    size_t tetraTailEnd;
     size_t reflectionStart;
     size_t bubbleCount;
     const char *shader;

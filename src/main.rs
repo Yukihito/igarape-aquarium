@@ -625,7 +625,7 @@ fn run() -> std::io::Result<ExitCode> {
     let shell_start = mesh.indices.len();
     shrimp::build_shells(&mut mesh, poses.len());
     let translucent_start = mesh.indices.len();
-    aquarium.build_translucent_fins(&mut mesh);
+    let tetra_tail_end = aquarium.build_translucent_fins(&mut mesh);
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
@@ -679,6 +679,7 @@ fn run() -> std::io::Result<ExitCode> {
         index_count: mesh.indices.len(),
         shell_start,
         translucent_start,
+        tetra_tail_end,
         reflection_start,
         bubble_count,
         shader: shader.as_ptr(),
@@ -837,7 +838,8 @@ mod tests {
         let shell_start = mesh.indices.len();
         shrimp::build_shells(&mut mesh, fish_count);
         let translucent_start = mesh.indices.len();
-        aquarium.build_translucent_fins(&mut mesh);
+        let tetra_tail_end = aquarium.build_translucent_fins(&mut mesh);
+        assert!(tetra_tail_end > translucent_start);
         shrimp::build_appendages(&mut mesh, fish_count);
         shrimp::build_pleopods(&mut mesh, fish_count);
         // Held morsels occlude the claws. Only translucent fins and shrimp parts
@@ -845,6 +847,10 @@ mod tests {
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let v = &mesh.vertices[vertex as usize];
             let material = v.material;
+            assert_eq!(
+                material == 8. && v.tint.1 == 1. && matches!(v.tint.0, 5. | 6.),
+                (translucent_start..tetra_tail_end).contains(&index)
+            );
             assert_eq!(
                 material == 13.
                     || material == shrimp::EYESTALK as f32

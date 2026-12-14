@@ -298,11 +298,16 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 
     pass.depthAttachment.texture=_shellDepth;
     enc=[cmd renderCommandEncoderWithDescriptor:pass];
-    enc.label=@"Nearest cuticle from the camera";
+    enc.label=@"Cuticle and fin layer separators";
     [enc setRenderPipelineState:_shellDepthOnly];
     [enc setDepthStencilState:_depthWrite];
     [self bindMesh:enc draw:&draw];
+    // Reserve [0,.5) for the nearest cuticle, including its use by SSAO.
+    // Where there is no cuticle the nearest tetra fan occupies [.5,1).
+    [enc setViewport:(MTLViewport){0,0,width,height,0,.5}];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
+    [enc setViewport:(MTLViewport){0,0,width,height,.5,1}];
+    [self draw:enc from:_scene->translucentStart to:_scene->tetraTailEnd];
     [enc endEncoding];
 
     if(_ssaoEnabled && ![self encodeOcclusion:cmd width:width height:height draw:&draw])return nil;
