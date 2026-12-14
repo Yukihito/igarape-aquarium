@@ -827,6 +827,25 @@ float4 rummyTail(Surface in,float ribs) {
     return float4(color,mix(alpha,.96-.21*smoothstep(.099,.143,d)*(1.-smoothstep(.017,.039,y)),ink));
 }
 
+// Fine pigment continues across the dorsal midline and onto the nape.
+// Rest-space grain stays put even where the flank UVs flatten at the crest.
+float3 tetraBack(Surface in,bool cardinal,float3 base) {
+    float3 p=in.restPosition;
+    float px=max(length(dfdx(p)),length(dfdy(p)));
+    float seed=41.*in.tint.x;
+    float patch=noise3(p*63.+seed)-.5;
+    float dust=(noise3(p*524.+seed*2.)-.5)*(1.-smoothstep(.29,.90,px*524.));
+    float y=in.uv.y+.044*patch+.024*dust;
+    float amount=smoothstep(cardinal?.64:.38,.77,y);
+    float ridge=smoothstep(.78,1.,y);
+    float3 back=cardinal?mix(float3(.17,.17,.19),float3(.32,.28,.20),ridge)
+                        :mix(float3(.46,.55,.51),float3(.40,.47,.33),ridge);
+    float seam=(1.-smoothstep(.002,.012+px,abs(p.z)))*min(1.,.012/max(px,.001));
+    float pepper=smoothstep(.14,.43,dust+.23*patch);
+    back*=1.+.28*patch-.27*dust-(cardinal?.40:.25)*pepper-seam*(cardinal?.25:.12);
+    return mix(base,back,amount);
+}
+
 float3 rummyBody(Surface in,float3 n,float3 h,thread float3& base) {
     float x=in.uv.x,y=in.uv.y,seed=31.*in.tint.x;
     float2 pixel=fwidth(in.uv);
@@ -835,6 +854,7 @@ float3 rummyBody(Surface in,float3 n,float3 h,thread float3& base) {
     float grain=(noise3(float3(in.uv*float2(84.,22.),seed))-.5)*detail;
     float fleck=patch+.76*grain;
     base=mix(float3(.84,.84,.81),float3(.43,.49,.36),smoothstep(.36,.94,y));
+    base=tetraBack(in,false,base);
     float line=y-.54+.017*patch;
     base*=1.-.33*exp(-30.*abs(line))*(1.-smoothstep(.08,.55,x));
 
@@ -919,6 +939,8 @@ float2 scaleField(Surface in, int species) {
     // aft toward the tail. Low-frequency warps keep neighbouring rims aligned.
     u+=side*side*(3.6*x-.66)-.32*side;
     v+=side*side*side*1.35-.49*sin(5.2*x);
+    // Near the spine, height alone compresses a whole arc into the last row.
+    v+=smoothstep(.55,.98,side)*(.84-19.*abs(in.restPosition.z));
     float2 q=float2(u,v);
     float seed=in.tint.x*37.;
     return q+.43*(float2(noise3(float3(q*.42,seed)),noise3(float3(q*.36,seed+6.)))-.5);
@@ -959,6 +981,29 @@ void angelScale(float2 q,float row,float col,float edge,float y,float tilt,float
     }
 }
 
+// Pigment collects along the exposed arc. Only parts of the neighbouring
+// crescent catch light, in bronze on cardinals and blue silver on rummies.
+void tetraScale(float2 q,float edge,float y,float tilt,float roll,float seed,
+                float detail,float footprint,float alignment,bool cardinal,
+                thread float3& base,thread float3& reflected) {
+    if(detail<=0.) return;
+    float dust=(noise3(float3(q*13.,seed+1.))-.5)*(1.-smoothstep(.028,.078,footprint));
+    float cloud=noise3(float3(q*2.6,seed+4.))-.5;
+    float grain=.65*cloud+dust;
+    float arc=edge+.15*grain+.063*tilt;
+    float shadow=1.-smoothstep(.01,.17+.38*footprint,arc);
+    float lip=exp(-96.*(arc-.19)*(arc-.19));
+    float broken=saturate(.44+.62*tilt+1.25*grain-.33*abs(y));
+    float pigment=smoothstep(.13,.51,grain+.12*tilt+.21*shadow);
+    base*=1.+detail*(.18*grain-.25*pigment-.10*shadow+.08*lip*broken);
+    float flash=smoothstep(.41,.96,alignment+.28*roll+.19*cloud);
+    float3 tint=cardinal?mix(float3(.56,.66,.85),float3(1.,.78,.44),saturate(.58+.8*tilt+cloud))
+                        :float3(.59,.86,1.);
+    float chips=smoothstep(.20,.48,dust-.33*cloud+.11*roll);
+    float glints=cardinal?.23*lip*broken+.36*chips:.36*lip*broken+.14*chips;
+    reflected+=tint*detail*glints*(.33+.68*flash);
+}
+
 // Find the foremost overlapping plate. Check the neighbouring, half-offset
 // row against the curved trailing edge, leaving just one exposed crescent.
 void flankScales(Surface in,int species,float gill,float attachment,float3 view,float3 h,
@@ -968,7 +1013,9 @@ void flankScales(Surface in,int species,float gill,float attachment,float3 view,
     float footprint=max(length(dx),length(dy));
     float weight=(1.-smoothstep(.13,.42,footprint))*(1.-attachment);
     weight*=smoothstep(.014,.087,in.uv.x)*(1.-smoothstep(-.093,.008,gill));
-    weight*=smoothstep(.04,.38,dot(n,view))*(1.-smoothstep(.79,.995,abs(2.*in.uv.y-1.)));
+    float latitude=2.*in.uv.y-1.;
+    float wrap=species==7?abs(latitude):max(-latitude,.91*latitude);
+    weight*=smoothstep(.04,.38,dot(n,view))*(1.-smoothstep(.79,.995,wrap));
     float3 dpdx=dfdx(in.world),dpdy=dfdy(in.world);
     if(weight<=0.) return;
 
@@ -1012,6 +1059,12 @@ void flankScales(Surface in,int species,float gill,float attachment,float3 view,
     reflected=reflected*(1.+facetWeight*(.17*roll+.12*tilt))+glint*float3(.93,.97,1.);
     if(species==7) {
         angelScale(q,row,col,edge,y,tilt,roll,weight,footprint,dot(facet,h),seed,base,reflected);
+    } else {
+        bool cardinal=species==5;
+        float dorsal=cardinal?smoothstep(.69,.79,in.uv.y):smoothstep(.47,.67,in.uv.y);
+        // Keep red shoulders, the scarlet caudal root and the blue stripe clear.
+        dorsal*=1.-smoothstep(.08,.27,base.r-base.g);
+        tetraScale(q,edge,y,tilt,roll,seed,relief*dorsal,footprint,dot(facet,h),cardinal,base,reflected);
     }
 }
 
@@ -1386,12 +1439,10 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     } else if(m==11){base=float3(.29,.36,.17)*in.tint;
     } else if(m==5||m==6||m==7) {
         float x=uv.x,y=uv.y;
-        float back=smoothstep(.57,.99,y);
-        base=mix(float3(.85,.80,.66),float3(.51,.57,.47),y);
         float3 irisTint=0.;
         float bars=0.;
         if(m==5) {
-            base=mix(base,float3(.16,.26,.18),back);
+            base=tetraBack(in,true,mix(float3(.85,.80,.66),float3(.51,.57,.47),y));
             reflectedScales=cardinalStripe(in,n,view,l,h,base,irisTint);
         } else if(m==6) {
             reflectedScales=rummyBody(in,n,h,base);

@@ -138,6 +138,8 @@
 
 **シルバーエンゼルの虹彩**　`3` で横顔に寄り、左右の矢印キーで3匹を見比べてください。[鰓側に赤みが残る横顔](https://vivelanaturaleza.com/wp-content/uploads/2020/07/escalar-pez-angel-pterophyllum-scalare-1.jpg)と[口側に金色が見える個体](https://www.thetechden.com.au/cdn/shop/products/AngelAssorted-InStorePickUpOnly-2_8ec326b9-2554-4a6b-8951-a43709fe790b_1200x.jpg?v=1770349437)を参考に、頭の縞に沿って瞳孔の上下を暗くしました。色の残り方と縞の濃さは個体ごとに変えた近似です。
 
+**テトラの背の鱗**　`1` と `2` で追跡する魚を切り替え、横から少しずつ視点を上げてみてください。[カージナルの接写](https://aquadiction.world/img/profile/cardinal-tetra2.webp)を参考に、青帯の上には墨色の粒を散らし、背の丸みに沿って淡い茶金色がのぞくようにしました。[ラミーノーズの接写](https://inaturalist-open-data.s3.amazonaws.com/photos/110729201/original.jpg)では、オリーブ色の地に光る青白い弧に注目しました。鱗の縁に細かな色の濃淡をつけ、向きが変わると弧の一部が光を返します。
+
 **体側の鱗と側線**　エンゼルを横から見ると、黒帯の間で銀色の細かな反射が列を作り、腹に近づくにつれて斜めの粒にほどけます。[ペルー産の個体の接写](https://www.discus.ae/products/apex-peruvian-angel)を参考に、鱗一枚の中に少し暗い部分と、角度によって銀色に光る部分を作りました。
 
 胸鰭の上で鰓蓋の後ろから背に向かって弧を描くのが側線の前部です。後部は数列下がった位置から尾の付け根へ続きます。[側面写真](https://static.inaturalist.org/photos/101510399/large.jpg)と[Schultz の検索表（166–167頁）](https://repository.si.edu/bitstream/handle/10088/16497/USNMP-99_3235_1949.pdf?isAllowed=y&sequence=1#page=167)を参考に、前部18枚、後部10枚の鱗に小さな孔と管の光沢を描いています。位置や光沢の強さはモデルに合わせた近似です。
@@ -223,6 +225,7 @@ target/release/igarape --replay scenes/tetra.scene --time 10.25 \
 | [angel-fins.scene](scenes/angel-fins.scene) | エンゼル1匹目の正面、3匹目の旋回、2匹目の減速と背びれ・尻びれの付け根 | 7.5、9.75、11.25、12.125、16.5、18.5、19 |
 | [scales.scene](scenes/scales.scene) | 全景、エンゼルの縞の間の鱗、カージナルとラミーノーズの旋回時の反射 | 1.5、17、18.5、21.625、22.75、41.125、43 |
 | [angel-scales.scene](scenes/angel-scales.scene) | シルバーエンゼルの鱗の列と側線、鰓蓋の後ろの接写、夕方の反対側 | 0、1.5、3.25、6.5、11 |
+| [tetra-scales.scene](scenes/tetra-scales.scene) | テトラ2種の背の鱗、青帯と赤い肩の境目、夕方に斜め上から見た背筋 | 0、1.5、4.5、5.5、7.5、8.5、9.5、11.5 |
 | [driftwood.scene](scenes/driftwood.scene) | 全景、カージナル1匹目の後ろの幹、低い枝を避けたエビ4匹目の採餌場所 | 1.5、4.125、4.625、6、106.53125 |
 | [pearling.scene](scenes/pearling.scene) | 白色照明で葉に付く泡、水面までの上昇、左右の茂み、夕方との切り替え | 0.5、3、6、8、11、13、16、17.5、18.5 |
 | [surface.scene](scenes/surface.scene) | 水面に映る水草と魚、夕方の反射、給餌の波紋、魚の下から見上げた照明 | 2、6、10、13.25、13.625、14.5、18 |
