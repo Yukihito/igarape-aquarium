@@ -455,12 +455,43 @@ float sunPool(float2 q,float t) {
     float strand=.55*sin(ripple*10.+.15*q.y+leaf*1.1)+.45*sin(ripple*17.1-.29*q.y+.43*t);
     return smoothstep(.18,1.12,gap*(.75+.43*leaf+.35*strand)+.64*(leaf-.44)+.13*strand);
 }
-// Refracted light concentrates along moving, intersecting wave fronts.
-float caustic(float2 q,float t) {
-    q+=float2(.22*sin(q.y*2.2+t*.59),.24*cos(q.x*1.7-t*.48));
-    float a=sin(q.x*5.2+q.y*1.4+t*.55)+.66*sin(q.y*6.0-q.x*2.3-t*.72);
-    float b=sin(q.y*4.4+q.x*2.3-t*.52)+.71*cos(q.x*6.3-q.y*1.5+t*.39);
-    return pow(saturate(1.-abs(a*b)*2.4),4.);
+// For height A sin(phase), xy is the surface slope and z approximates
+// convergence of refracted rays (-Laplacian of height). A broad lamp
+// softens fine ripples in the projected light, without shifting the crests.
+float3 waveSample(float2 heading,float k,float phase,float steepness,float span) {
+    float amplitude=steepness*(1.-smoothstep(1.,3.8,span));
+    float blur=1.+.012*k*k;
+    return float3(heading*cos(phase),k*sin(phase)/(blur*blur))*amplitude;
+}
+// Crossing wave trains, with shorter ripples disappearing as the footprint
+// of a pixel spreads across the surface towards the far glass.
+float3 surfaceWaves(float2 q,float2 dx,float2 dy,constant AquaWaves& waves) {
+    float3 result=0.;
+    for(uint i=0;i<AquaWaveCount;i++) {
+        float4 train=waves.trains[i];
+        float2 k=train.xy;
+        float phase=dot(k,q)+train.z;
+        float span=abs(dot(k,dx))+abs(dot(k,dy));
+        result+=waveSample(normalize(k),length(k),phase,train.w,span);
+    }
+
+    float3 ring=waves.ring.xyz;
+    for(uint i=0;i<AquaSplashes;i++) {
+        float4 entry=waves.splashes[i];
+        if(entry.w==0.) break;
+        float2 r=q-entry.xy;
+        float d=length(r);
+        float age=entry.z;
+        float offset=d-ring.z*age;
+        if(abs(offset)>.95) continue;
+        float2 radial=r/max(.04,d);
+        float span=ring.x*(abs(dot(radial,dx))+abs(dot(radial,dy)));
+        float envelope=smoothstep(.0,.045,age)*(1.-smoothstep(.06,1.5,age));
+        float phase=ring.x*d-ring.y*age;
+        float strength=1.24*entry.w*envelope*exp(-8.*offset*offset);
+        result+=waveSample(radial,ring.x,phase,strength,span);
+    }
+    return result;
 }
 // The white overhead fixture illuminates the width of the planting.
 // Keep a subtle falloff towards the glass and some moving surface detail.
@@ -1221,7 +1252,8 @@ void settledDust(float3 p,float height,float scale,bool white,thread float3& bas
 }
 
 template<bool thinPass>
-float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.) {
+float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
+                    depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
     int m=int(in.material+.5);
@@ -1595,7 +1627,10 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
     amb*=ambientOcclusion*screenVisibility;
     float2 q=surfacePoint(p,f);
     float pool=sunPool(q,t);
-    float ca=caustic(q,t);
+    float convergence=surfaceWaves(q,dfdx(q),dfdy(q),waves).z;
+    // Keep the light concentrated in narrow bands around the wave crests.
+    float focus=saturate(.24+6.6*convergence);
+    float ca=focus*focus;
     float direct=.433+.46*pool+(.16+.36*pool)*ca;
     float3 fill=float3(.85,.98,.93), key=float3(1.08,1.01,.80);
     float3 reflection=float3(1.,.96,.78);
@@ -1656,8 +1691,9 @@ float4 habitatColor(Surface in, constant Frame& f, depth2d<float> shadow, textur
 fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
                                 depth2d<float> shadow [[texture(0)]],
                                 texture2d_array<float> shells [[texture(4)]],
+                                constant AquaWaves& waves [[buffer(3)]],
                                 texture3d<half> volume [[texture(6)]]) {
-    return habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells));
+    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
 }
 
 // Half-resolution SSAO. Positions are reconstructed in camera space (+Z is
@@ -1748,6 +1784,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
                                          texture2d_array<float> shells [[texture(4)]],
                                          texture2d<half,access::read> ao [[texture(5)]],
                                          constant float2& viewport [[buffer(2)]],
+                                         constant AquaWaves& waves [[buffer(3)]],
                                          texture3d<half> volume [[texture(6)]]) {
     int2 size=int2(ao.get_width(),ao.get_height());
     float2 q=in.position.xy/viewport*float2(size)-.5,frac=fract(q);
@@ -1759,7 +1796,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
         float w=(x?frac.x:1.-frac.x)*(y?frac.y:1.-frac.y);
         amount+=w*(1.-sample.x)*(1.-smoothstep(.015,.055+.01*z,abs(z-sample.y)));
     }
-    return habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells),1.-amount);
+    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells),1.-amount);
 }
 
 // The first shell encountered by the camera separates suspended particles
@@ -1773,13 +1810,14 @@ fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[
                                     depth2d<float> shadow [[texture(0)]],
                                     depth2d<float,access::read> shellDepth [[texture(1)]],
                                     texture2d_array<float> shells [[texture(4)]],
+                                    constant AquaWaves& waves [[buffer(3)]],
                                     texture3d<half> volume [[texture(6)]]) {
     float3 opticalNormal=cuticleNormal(in);
     float tolerance=2.*fwidth(in.position.z)+.000015;
     if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
        in.position.z<=shellDepth.read(uint2(in.position.xy))+tolerance) discard_fragment();
     in.normal=opticalNormal;
-    float4 surface=habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells));
+    float4 surface=habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
     // The buried base blends into the tissue under the carapace.
     if(in.material==23. || in.material==24.) surface.a*=smoothstep(.06,.49,in.uv.x);
     return surface;
@@ -1790,6 +1828,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
                               texture2d<float> scene [[texture(2)]],
                               depth2d<float,access::read> opaqueDepth [[texture(3)]],
                               texture2d_array<float> shells [[texture(4)]],
+                              constant AquaWaves& waves [[buffer(3)]],
                               texture3d<half> volume [[texture(6)]]) {
     float3 n=normalize(in.normal);
     float3 opticalNormal=cuticleNormal(in);
@@ -1823,7 +1862,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     }
     float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
     in.normal=opticalNormal;
-    float4 cuticle=habitatColor<false>(in,f,shadow,volume,shellPigment(in,shells));
+    float4 cuticle=habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
 
@@ -1835,9 +1874,10 @@ fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[bu
                                  depth2d<float> shadow [[texture(0)]],
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& foreground [[buffer(0)]],
+                                 constant AquaWaves& waves [[buffer(3)]],
                                  texture3d<half> volume [[texture(6)]]) {
     if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,shadow,volume));
+    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
     float3 light=layer.a*layer.rgb;
     return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
 }
@@ -1845,9 +1885,10 @@ fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                 depth2d<float> shadow [[texture(0)]],
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& foreground [[buffer(0)]],
+                                 constant AquaWaves& waves [[buffer(3)]],
                                  texture3d<half> volume [[texture(6)]]) {
     if(inFrontOfShell(in.position,shellDepth)!=bool(foreground)) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,shadow,volume));
+    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
     return float4(layer.rgb*layer.a,1.);
 }
 
@@ -1963,39 +2004,6 @@ vertex MirrorImage mirrorVertex(uint id [[vertex_id]],device const Vertex* vs [[
 }
 fragment float4 mirrorFragment(MirrorImage in [[stage_in]]) { return in.color; }
 
-// Crossing wave trains, with shorter ripples disappearing as the footprint
-// of a pixel spreads across the surface towards the far glass.
-float2 slopeAt(float2 q,float2 dx,float2 dy,constant AquaWaves& waves) {
-    float2 slope=0.;
-    for(uint i=0;i<AquaWaveCount;i++) {
-        float4 train=waves.trains[i];
-        float2 k=train.xy;
-        float phase=dot(k,q)+train.z;
-        float span=abs(dot(k,dx))+abs(dot(k,dy));
-        slope+=normalize(k)*train.w*cos(phase)*(1.-smoothstep(1.,3.8,span));
-    }
-    return slope;
-}
-float2 landingWaves(float2 q,float2 dx,float2 dy,constant AquaWaves& waves) {
-    float2 slope=0.;
-    float3 ring=waves.ring.xyz;
-    for(uint i=0;i<AquaSplashes;i++) {
-        float4 entry=waves.splashes[i];
-        if(entry.w==0.) break;
-        float2 r=q-entry.xy;
-        float d=length(r);
-        float age=entry.z;
-        float offset=d-ring.z*age;
-        if(abs(offset)>.95) continue;
-        float2 radial=r/max(.04,d);
-        float span=ring.x*(abs(dot(radial,dx))+abs(dot(radial,dy)));
-        float envelope=smoothstep(.0,.045,age)*(1.-smoothstep(.06,1.5,age));
-        float phase=ring.x*d-ring.y*age;
-        slope+=radial*(1.24*entry.w*envelope)*cos(phase)*exp(-8.*offset*offset)
-              *(1.-smoothstep(1.,3.8,span));
-    }
-    return slope;
-}
 float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume,
                    texture2d<float> mirror,constant AquaWaves& waves) {
     float h=waterSurfaceY-f.eyeTime.y;
@@ -2005,7 +2013,7 @@ float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume
     if(dir.y<.01 || hit<=0. || hit>=22.) return bg;
     float2 q=p.xz;
     float t=f.eyeTime.w;
-    float2 slope=slopeAt(q,dx,dy,waves)+landingWaves(q,dx,dy,waves);
+    float2 slope=surfaceWaves(q,dx,dy,waves).xy;
     float3 normal=normalize(float3(-slope.x,1.,-slope.y));
     float3 reflected=reflect(dir,normal);
     // Bend only the part of the ray beyond the interface. Approximate

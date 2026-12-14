@@ -178,6 +178,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 - (void)bindSurfaces:(id<MTLRenderCommandEncoder>)enc draw:(const AquaDraw *)draw {
     [self bindMesh:enc draw:draw];
     [enc setFragmentBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
+    [enc setFragmentBytes:&draw->waves length:sizeof(draw->waves) atIndex:3];
     [enc setFragmentTexture:_shadow atIndex:0];
     [enc setFragmentTexture:_shellDepth atIndex:1];
     [enc setFragmentTexture:_pigment atIndex:4];
@@ -366,7 +367,6 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self bindSurfaces:enc draw:&draw];
     [enc setRenderPipelineState:_sky];
     [enc setFragmentTexture:_mirror atIndex:7];
-    [enc setFragmentBytes:&draw.waves length:sizeof(draw.waves) atIndex:3];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc setRenderPipelineState:_ssaoEnabled?_occludedWorld:_world];
