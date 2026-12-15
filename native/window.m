@@ -13,8 +13,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 @interface Renderer : NSObject
 @property(readonly) id<MTLDevice> device;
 @property(readonly) NSUInteger samples;
+@property(readonly) BOOL lightweight;
 @property(nonatomic) BOOL ssaoEnabled;
-- (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples;
+- (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples lightweight:(BOOL)lightweight;
 - (id<MTLCommandBuffer>)encode:(id<MTLTexture>)output delta:(double)dt;
 - (BOOL)snapshot:(NSString *)path benchmark:(AquaBenchmark *)benchmark;
 @end
@@ -37,16 +38,18 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _occludedWorld, _blendedWorld, _occludedBlendedWorld;
     id<MTLTexture> _aoDepth, _aoPairs, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
+    id<MTLRenderPipelineState> _upscale;
+    id<MTLTexture> _resolved;
     id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
 - (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend {
-    return [self pipeline:lib vertex:v fragment:f blend:blend samples:_samples];
+    return [self pipeline:lib vertex:v fragment:f blend:blend samples:_samples depth:depthFormat];
 }
-- (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend samples:(NSUInteger)samples {
+- (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend samples:(NSUInteger)samples depth:(MTLPixelFormat)depth {
     MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new];
     d.label=v;
     d.vertexFunction=[lib newFunctionWithName:v];
-    d.depthAttachmentPixelFormat=depthFormat;
+    d.depthAttachmentPixelFormat=depth;
     if(f){
         d.rasterSampleCount=samples;
         d.fragmentFunction=[lib newFunctionWithName:f];
@@ -90,7 +93,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [cmd commit];[cmd waitUntilCompleted];
     return cmd.status==MTLCommandBufferStatusCompleted ? texture : nil;
 }
-- (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples {
+- (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples lightweight:(BOOL)lightweight {
     if(!(self=[super init]))return nil;
     _scene=scene;
     if(!scene->sandEnd || scene->sandEnd>=scene->opaqueEnd || scene->opaqueEnd%3 ||
@@ -99,7 +102,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     }
     _device=MTLCreateSystemDefaultDevice();
     if(!_device){report(@"Metal GPU が見つかりません。");return nil;}
-    _samples=samples ?: ([_device supportsTextureSampleCount:4]?4:1);
+    _lightweight=lightweight;
+    _samples=lightweight ? 2 : (samples ?: ([_device supportsTextureSampleCount:4]?4:1));
     if(![_device supportsTextureSampleCount:_samples]) {
         report(@"指定したMSAAのサンプル数を利用できません。");return nil;
     }
@@ -132,7 +136,12 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _transmit=[self pipeline:lib vertex:@"habitatVertex" fragment:@"transmitFragment" blend:Transmit];
     _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
     _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
-    _reflection=[self pipeline:lib vertex:@"mirrorVertex" fragment:@"mirrorFragment" blend:Replace samples:1];
+    _reflection=[self pipeline:lib vertex:@"mirrorVertex" fragment:@"mirrorFragment" blend:Replace samples:1 depth:depthFormat];
+    if(_lightweight) {
+        _upscale=[self pipeline:lib vertex:@"skyVertex" fragment:@"upscaleScene" blend:Replace
+                         samples:1 depth:MTLPixelFormatInvalid];
+        if(!_upscale)return nil;
+    }
     MTLTextureDescriptor *mirror=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorFormat
                                                                               width:1024 height:512 mipmapped:YES];
     mirror.storageMode=MTLStorageModePrivate;
@@ -197,6 +206,10 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     return self;
 }
 - (BOOL)prepareSceneWidth:(NSUInteger)width height:(NSUInteger)height {
+    if(_lightweight && (_resolved.width!=width || _resolved.height!=height)) {
+        _resolved=[self target:colorFormat width:width height:height samples:1 readback:NO];
+        if(!_resolved)return NO;
+    }
     if(_backdrop.width==width && _backdrop.height==height && _shellDepth && _opaqueDepth &&
        _sceneDepth && (_samples==1 || _multisampleColor))return YES;
     _backdrop=[self target:colorFormat width:width height:height samples:1 readback:NO];
@@ -348,9 +361,15 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     // depth attachments, including MSAA storage, belong to this renderer.
     NSUInteger width=output.width,height=output.height;
     if(!width||!height||output.sampleCount!=1||output.pixelFormat!=colorFormat)return nil;
+    // Preserve the camera framing even when the scaled dimensions round differently.
+    float aspect=(float)((double)width/height);
+    if(_lightweight) {
+        width=MAX(1,(width*85+50)/100);
+        height=MAX(1,(height*85+50)/100);
+    }
     if(![self prepareSceneWidth:width height:height])return nil;
     AquaDraw draw;
-    if(!aqua_frame(_scene->state,dt,(float)((double)width/height),&draw,sizeof(draw))) {
+    if(!aqua_frame(_scene->state,dt,aspect,&draw,sizeof(draw))) {
         report(@"Rust と描画側のデータ配置が一致しません。");return nil;
     }
     if(!draw.poses || !draw.poseBytes || draw.poseBytes>_device.maxBufferLength || draw.poseBytes%sizeof(AquaPose) ||
@@ -510,10 +529,10 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     MTLRenderPassDescriptor *finish=[MTLRenderPassDescriptor renderPassDescriptor];
     MTLRenderPassColorAttachmentDescriptor *color=finish.colorAttachments[0];
     if(_samples>1) {
-        // Continue the multisampled scene, then resolve directly to the caller.
+        // Resolve after the shell and all foreground layers, before any scaling.
         color.texture=_multisampleColor;
         color.loadAction=MTLLoadActionLoad;
-        color.resolveTexture=output;
+        color.resolveTexture=_lightweight?_resolved:output;
         color.storeAction=MTLStoreActionMultisampleResolve;
     }else{
         // _copyScene supplies the background before the foreground layers.
@@ -543,6 +562,19 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
     [self drawThinLayers:enc foreground:1 daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
+    if(_lightweight) {
+        MTLRenderPassDescriptor *present=[MTLRenderPassDescriptor renderPassDescriptor];
+        present.colorAttachments[0].texture=output;
+        present.colorAttachments[0].loadAction=MTLLoadActionDontCare;
+        present.colorAttachments[0].storeAction=MTLStoreActionStore;
+        enc=[cmd renderCommandEncoderWithDescriptor:present];
+        if(!enc)return nil;
+        enc.label=@"Upscale the resolved scene";
+        [enc setRenderPipelineState:_upscale];
+        [enc setFragmentTexture:_resolved atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+    }
     memcpy(_bedLight,draw.frame.light,sizeof(_bedLight));
     return cmd;
 }
@@ -819,7 +851,8 @@ static NSArray<NSString *> *fishNames(void) {
     }
     _window=[[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
-    _window.title=@"Igarapé";_window.minSize=NSMakeSize(540,345);_window.releasedWhenClosed=NO;
+    _window.title=_renderer.lightweight?@"Igarapé — 軽量版":@"Igarapé";
+    _window.minSize=NSMakeSize(540,345);_window.releasedWhenClosed=NO;
     _window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];_window.delegate=self;
     _tank=[[Tank alloc]initWithFrame:rect device:_renderer.device];
     _tank.scene=_scene;_tank.renderer=_renderer;_tank.smoke=_smoke;
@@ -885,9 +918,14 @@ static NSArray<NSString *> *fishNames(void) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {(void)app;return YES;}
 @end
 
-int aquarium_run(const AquaScene *scene,const char *snapshot,bool smoke,uint32_t samples,AquaBenchmark *benchmark){
+int aquarium_run(const AquaScene *scene,const char *snapshot,bool smoke,uint32_t samples,bool lightweight,AquaBenchmark *benchmark){
     @autoreleasepool {
-        Renderer *renderer=[[Renderer alloc]initWithScene:scene samples:samples];
+        // Explicit sample counts (including the standard benchmarks) override
+        // the Finder launch default of the separately packaged trial.
+        if(!samples && [[NSBundle.mainBundle objectForInfoDictionaryKey:@"IgarapeLightweight"] boolValue])
+            lightweight=true;
+        Renderer *renderer=[[Renderer alloc]initWithScene:scene samples:samples
+                                               lightweight:lightweight];
         if(!renderer)return 1;
         renderer.ssaoEnabled=aqua_ssao(scene->state);
         if(snapshot)return [renderer snapshot:[NSString stringWithUTF8String:snapshot] benchmark:benchmark]?0:1;

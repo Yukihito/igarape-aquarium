@@ -57,6 +57,6 @@ bool aqua_feed_shrimp(void *state);
 void aqua_focus_shrimp(void *state);
 void aqua_pan(void *state, float x, float y);
 void aqua_camera(void *state, float dx, float dy, float zoom, bool reset);
-int aquarium_run(const AquaScene *scene, const char *snapshot, bool smoke, uint32_t samples, AquaBenchmark *benchmark);
+int aquarium_run(const AquaScene *scene, const char *snapshot, bool smoke, uint32_t samples, bool lightweight, AquaBenchmark *benchmark);
 // Measure decoded differences only for the app's own 8-bit RGBA captures.
 bool aqua_pixel_diff(const char *before, const char *after, uint64_t *pixels, uint8_t *maxDelta);

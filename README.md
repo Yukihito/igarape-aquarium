@@ -175,6 +175,12 @@ open target/release/Igarapé.app
 
 Cargo の依存パッケージは0件です。ビルドスクリプトはローカルの Apple Clang と libtool を呼び出し、AppKit、Foundation、Metal、MetalKit、QuartzCore にリンクします。シェーダーをバイナリに埋め込み、起動時に Metal でコンパイルします。メッシュ、模様、水景はすべて手続き的に生成しています。
 
+### 軽量版を試す
+
+`./build-app.sh --lightweight` で、通常版を残したまま `target/release/Igarapé Light.app` を作成できます。軽量版は2倍MSAAに対応したMacで動きます。描画の幅と高さをそれぞれ85%にし、半透明の殻や鰭を合成した後にCatmull–Rom補間でウィンドウの解像度に戻します。画角とSSAOの初期設定は通常版と同じです。
+
+実行ファイルでは `target/release/igarape --lightweight` で同じ設定を選べます。撮影にも使えます。画像の出力サイズは通常版と同じです。`--msaa` と `--lightweight` は併用できません。
+
 ## 観察の記録と再生
 
 次の例はプロジェクトのルートで実行します。シーンは水槽内の時刻と操作を並べたテキストです。映像の保存は不要です。
@@ -294,7 +300,9 @@ target/release/igarape --compare-benchmarks target/before-metal target/after-met
 open target/after-metal/comparison.html
 ```
 
-全景とエビ接写を1600×1000と3200×2000で撮影します。各視点と解像度について4倍MSAA（SSAOオン・オフ）と1倍（SSAOオン）の計12条件です。条件ごとにレンダラーを作り直し、12秒のPNGを保存します。通常の撮影やウィンドウでも `--msaa 1` と `--msaa 4` を指定できます。既定は4倍、非対応の場合は1倍です。計測時は4倍非対応なら中止します。
+`--benchmark` は全景とエビ接写を1600×1000と3200×2000で撮影します。各視点と解像度について4倍MSAA（SSAOオン・オフ）と1倍（SSAOオン）の計12条件です。条件ごとにレンダラーを作り直し、12秒のPNGを保存します。通常の撮影やウィンドウでも `--msaa 1` と `--msaa 4` を指定できます。既定は4倍、非対応の場合は1倍です。計測時は4倍非対応なら中止します。
+
+`target/release/igarape --benchmark-lightweight target/quality-test` は全景とエビ接写を1600×1000、2240×1410、3200×2000で、通常設定と軽量設定の順に計測します。両方ともSSAOを有効にし、軽量設定では拡大処理もGPU時間に含めます。出力先には新しいディレクトリ名を指定してください。ファイル名に `2x-85pct` を含むものが軽量設定です。この比較用の出力は `--compare-benchmarks` の対象外です。
 
 - 12秒から1/60秒刻みで35枚を描き、最初の5枚を除く30枚の中央値とp95（小さい順で29番目）を記録します。
 - CPUは水槽の更新とMetalの描画命令の準備、GPUはコマンドバッファの実行時間です。起動、PNG保存、CPUでの完了待ちは含みません。各フレームで完了を待つため通常表示のfpsには換算できません。

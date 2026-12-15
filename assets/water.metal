@@ -2188,6 +2188,24 @@ vertex Sky skyVertex(uint i [[vertex_id]]) {
     float2 p=float2((i<<1)&2,i&2)*2.-1.;
     return {float4(p,.99999,1.),p};
 }
+// Catmull-Rom reconstruction after MSAA resolve. The two positive centre
+// weights on each axis share one bilinear lookup (nine taps instead of 16).
+fragment float4 upscaleScene(Sky in [[stage_in]], texture2d<float> scene [[texture(0)]]) {
+    constexpr sampler edge(coord::normalized,address::clamp_to_edge,filter::linear);
+    float2 size=float2(scene.get_width(),scene.get_height());
+    float2 p=(in.uv*float2(.5,-.5)+.5)*size-.5;
+    float2 f=fract(p), center=floor(p)+.5;
+    float2 left=-.5*f*(1.-f)*(1.-f), right=-.5*f*f*(1.-f);
+    float2 middle=1.-left-right;
+    float2 offset=f*(.5+f*(2.-1.5*f))/middle;
+    float2 uv[]={(center-1.)/size,(center+offset)/size,(center+2.)/size};
+    float2 weight[]={left,middle,right};
+    float3 color=0.;
+    for(uint y=0;y<3;y++) for(uint x=0;x<3;x++) {
+        color+=weight[x].x*weight[y].y*scene.sample(edge,float2(uv[x].x,uv[y].y),level(0.)).rgb;
+    }
+    return float4(saturate(color),1.);
+}
 fragment float4 copyScene(Sky in [[stage_in]], texture2d<float> scene [[texture(2)]]) {
     return scene.read(uint2(in.position.xy));
 }

@@ -19,6 +19,7 @@ struct Case {
     height: u32,
     shrimp: bool,
     samples: u32,
+    lightweight: bool,
     ssao: bool,
 }
 
@@ -26,29 +27,45 @@ impl Case {
     fn name(self) -> String {
         let view = if self.shrimp { "shrimp" } else { "tank" };
         let ao = if self.ssao { "on" } else { "off" };
+        let scale = if self.lightweight { "-85pct" } else { "" };
         format!(
-            "{}x{}-{view}-{}x-ssao-{ao}",
+            "{}x{}-{view}-{}x{scale}-ssao-{ao}",
             self.width, self.height, self.samples
         )
     }
 }
 
 fn cases() -> impl Iterator<Item = Case> {
-    [(1600, 1000), (3200, 2000)]
-        .into_iter()
-        .flat_map(|(width, height)| {
-            [false, true].into_iter().flat_map(move |shrimp| {
-                [(4, true), (4, false), (1, true)]
-                    .into_iter()
-                    .map(move |(samples, ssao)| Case {
-                        width,
-                        height,
-                        shrimp,
-                        samples,
-                        ssao,
-                    })
-            })
+    suite(false)
+}
+
+fn suite(compare_modes: bool) -> impl Iterator<Item = Case> {
+    // Keep the original 12-case suite compatible with saved reports.
+    // In a quality comparison, both modes include the same size output.
+    let sizes: &[(u32, u32)] = if compare_modes {
+        &[(1600, 1000), (2240, 1410), (3200, 2000)]
+    } else {
+        &[(1600, 1000), (3200, 2000)]
+    };
+    let settings: &[(u32, bool, bool)] = if compare_modes {
+        &[(4, true, false), (2, true, true)]
+    } else {
+        &[(4, true, false), (4, false, false), (1, true, false)]
+    };
+    sizes.iter().flat_map(move |&(width, height)| {
+        [false, true].into_iter().flat_map(move |shrimp| {
+            settings
+                .iter()
+                .map(move |&(samples, ssao, lightweight)| Case {
+                    width,
+                    height,
+                    shrimp,
+                    samples,
+                    ssao,
+                    lightweight,
+                })
         })
+    })
 }
 
 // Median of the two central observations for an even sample count.
@@ -88,14 +105,19 @@ fn metadata(b: &Benchmark) -> String {
     )
 }
 
-pub fn run(mut scene: Scene, session: &mut Session, dir: &Path) -> io::Result<()> {
+pub fn run(
+    mut scene: Scene,
+    session: &mut Session,
+    dir: &Path,
+    compare_modes: bool,
+) -> io::Result<()> {
     fs::create_dir(dir)?;
     let mut raw = File::create_new(dir.join("frames.csv"))?;
     let mut summary = File::create_new(dir.join("summary.csv"))?;
     writeln!(raw, "case,frame,time_s,warmup,cpu_ms,gpu_ms,metal_bytes")?;
     writeln!(summary, "{HEADER}")?;
     let mut machine = None;
-    for case in cases() {
+    for case in suite(compare_modes) {
         let name = case.name();
         let png = dir.join(format!("{name}.png"));
         let path = png_path(&png)?;
@@ -116,7 +138,16 @@ pub fn run(mut scene: Scene, session: &mut Session, dir: &Path) -> io::Result<()
         // Synchronous call. Keep the scene storage, session and output alive
         // until the last command buffer has completed and the renderer exits.
         scene.state = (session as *mut Session).cast();
-        let code = unsafe { aquarium_run(&scene, path.as_ptr(), false, case.samples, &mut result) };
+        let code = unsafe {
+            aquarium_run(
+                &scene,
+                path.as_ptr(),
+                false,
+                case.samples,
+                case.lightweight,
+                &mut result,
+            )
+        };
         if code != 0 {
             return Err(io::Error::other(format!("計測に失敗しました {name}")));
         }
@@ -292,6 +323,23 @@ mod tests {
             m.allocated = n as u64 * 3 * 1048576;
         }
         assert_eq!(summarize(&b), [15.5, 29., 31., 58., 46.5, 87.]);
+    }
+
+    #[test]
+    fn lightweight_comparison_pairs_the_same_view_and_output_size() {
+        let views: Vec<_> = suite(true).collect();
+        assert_eq!(views.len(), 12);
+        for pair in views.chunks_exact(2) {
+            let [normal, light] = [pair[0], pair[1]];
+            assert_eq!(
+                (normal.width, normal.height, normal.shrimp),
+                (light.width, light.height, light.shrimp)
+            );
+            assert!(normal.ssao && light.ssao);
+            assert!(!normal.lightweight && light.lightweight);
+            assert_eq!((normal.samples, light.samples), (4, 2));
+            assert!(light.name().contains("2x-85pct"));
+        }
     }
 
     #[test]

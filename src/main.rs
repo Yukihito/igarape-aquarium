@@ -468,6 +468,7 @@ unsafe extern "C" {
         snapshot: *const c_char,
         smoke: bool,
         samples: u32,
+        lightweight: bool,
         benchmark: *mut abi::Benchmark,
     ) -> c_int;
 }
@@ -511,6 +512,7 @@ fn run() -> std::io::Result<ExitCode> {
     let argc = args.len();
     let mut benchmark = None;
     let mut samples = 0;
+    let mut lightweight = false;
     let mut snapshot = None;
     let mut time = 0.;
     let mut smoke = false;
@@ -539,14 +541,15 @@ fn run() -> std::io::Result<ExitCode> {
                 benchmark::compare(&PathBuf::from(before), &PathBuf::from(after))?;
                 return Ok(ExitCode::SUCCESS);
             }
-            Some("--benchmark") if argc == 2 => {
+            Some(mode @ ("--benchmark" | "--benchmark-lightweight")) if argc == 2 => {
                 // This mode owns the time, camera, sample count and SSAO.
                 let Some(dir) = args.next() else {
                     return usage();
                 };
-                benchmark = Some(PathBuf::from(dir));
+                benchmark = Some((PathBuf::from(dir), mode == "--benchmark-lightweight"));
             }
-            Some("--msaa") => {
+            Some("--lightweight") if samples == 0 => lightweight = true,
+            Some("--msaa") if !lightweight => {
                 samples = match args.next().as_deref().and_then(|s| s.to_str()) {
                     Some("1") => 1,
                     Some("4") => 4,
@@ -692,8 +695,8 @@ fn run() -> std::io::Result<ExitCode> {
         pigment_layers: shrimp::COUNT,
         state: (&raw mut session).cast(),
     };
-    if let Some(dir) = benchmark {
-        benchmark::run(scene, &mut session, &dir)?;
+    if let Some((dir, compare_modes)) = benchmark {
+        benchmark::run(scene, &mut session, &dir, compare_modes)?;
         return Ok(ExitCode::SUCCESS);
     }
     let code = unsafe {
@@ -702,6 +705,7 @@ fn run() -> std::io::Result<ExitCode> {
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             smoke,
             samples,
+            lightweight,
             std::ptr::null_mut(),
         )
     };
@@ -714,7 +718,7 @@ fn run() -> std::io::Result<ExitCode> {
 }
 fn usage() -> std::io::Result<ExitCode> {
     eprintln!(
-        "igarape --benchmark NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--msaa 1|4] [--lighting white|evening] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--shrimp-view | --fish-view 1|2|3]"
+        "igarape --benchmark NEW_DIR\nigarape --benchmark-lightweight NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--lightweight | --msaa 1|4] [--lighting white|evening] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--shrimp-view | --fish-view 1|2|3]"
     );
     Ok(ExitCode::from(2))
 }
