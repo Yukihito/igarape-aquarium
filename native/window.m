@@ -27,15 +27,15 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _bubbles, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
     id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
-    id<MTLComputePipelineState> _ssao, _filterAO, _lightShafts;
+    id<MTLComputePipelineState> _gatherDepths, _ssao, _filterAO, _lightShafts;
     id<MTLComputePipelineState> _classifyShadows, _resolvePenumbra;
     id<MTLTexture> _bedDepth, _shadowBands, _penumbra;
     AquaFloat4 _bedLight;
     id<MTLTexture> _volume;
     id<MTLRenderPipelineState> _reflection;
     id<MTLTexture> _mirror, _mirrorDepth;
-    id<MTLRenderPipelineState> _occludedWorld;
-    id<MTLTexture> _aoDepth, _aoRaw, _aoMap;
+    id<MTLRenderPipelineState> _occludedWorld, _blendedWorld, _occludedBlendedWorld;
+    id<MTLTexture> _aoDepth, _aoPairs, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
     id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
@@ -93,6 +93,10 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 - (instancetype)initWithScene:(const AquaScene *)scene samples:(NSUInteger)samples {
     if(!(self=[super init]))return nil;
     _scene=scene;
+    if(!scene->sandEnd || scene->sandEnd>=scene->opaqueEnd || scene->opaqueEnd%3 ||
+       scene->opaqueEnd>scene->shellStart || scene->shellStart>scene->indexCount) {
+        report(@"不透明部分の描画範囲が不正です。");return nil;
+    }
     _device=MTLCreateSystemDefaultDevice();
     if(!_device){report(@"Metal GPU が見つかりません。");return nil;}
     _samples=samples ?: ([_device supportsTextureSampleCount:4]?4:1);
@@ -103,8 +107,14 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:@(scene->shader) options:nil error:&error];
     if(!lib){report(error.localizedDescription);return nil;}
-    _world=[self pipeline:lib vertex:@"habitatVertex" fragment:@"habitatFragment" blend:SourceOver];
-    _occludedWorld=[self pipeline:lib vertex:@"habitatVertex" fragment:@"occludedHabitatFragment" blend:SourceOver];
+    // Opaque scenery and fish let Metal reject hidden fragments before shading them.
+    // Animal geometry includes partially transparent pelvic rays and tail fans.
+    _world=[self pipeline:lib vertex:@"habitatVertex" fragment:@"habitatFragment" blend:Replace];
+    _occludedWorld=[self pipeline:lib vertex:@"habitatVertex" fragment:@"occludedHabitatFragment" blend:Replace];
+    _blendedWorld=[self pipeline:lib vertex:@"habitatVertex" fragment:@"habitatFragment" blend:SourceOver];
+    _occludedBlendedWorld=[self pipeline:lib vertex:@"habitatVertex" fragment:@"occludedHabitatFragment" blend:SourceOver];
+    _gatherDepths=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"gatherDepths"] error:&error];
+    if(!_gatherDepths){report(error.localizedDescription);return nil;}
     _ssao=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"screenOcclusion"] error:&error];
     if(!_ssao){report(error.localizedDescription);return nil;}
     _filterAO=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"filterOcclusion"] error:&error];
@@ -175,10 +185,13 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     soft.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
     _penumbra=[_device newTextureWithDescriptor:soft];
     _resolvePenumbra=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"resolvePenumbra"] error:&error];
-    if(!_resolvePenumbra || !_bedDepth || !_shadowBands || !_penumbra || !scene->sandEnd || scene->sandEnd>=scene->shellStart) {
+    if(!_resolvePenumbra || !_bedDepth || !_shadowBands || !_penumbra) {
         report(error.localizedDescription ?: @"砂面の影を計算する準備ができません。");return nil;
     }
-    if(!_queue||!_world||!_occludedWorld||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_bubbles||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
+    if(!_queue||!_world||!_occludedWorld||!_blendedWorld||!_occludedBlendedWorld||
+       !_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_bubbles||!_shellDepthOnly||
+       !_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||
+       !_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
     return self;
@@ -234,7 +247,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 - (BOOL)encodeOcclusion:(id<MTLCommandBuffer>)cmd width:(NSUInteger)width height:(NSUInteger)height
                   draw:(const AquaDraw *)draw {
     NSUInteger w=(width+1)/2, h=(height+1)/2;
-    if(!_aoRaw || !_aoMap || !_aoDepth || _aoDepth.width!=w || _aoDepth.height!=h) {
+    if(!_aoRaw || !_aoPairs || !_aoMap || !_aoDepth || _aoDepth.width!=w || _aoDepth.height!=h) {
         _aoDepth=[self target:depthFormat width:w height:h samples:1 readback:NO];
         MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float
                                                                                   width:w height:h mipmapped:NO];
@@ -242,7 +255,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         d.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
         _aoRaw=[_device newTextureWithDescriptor:d];
         _aoMap=[_device newTextureWithDescriptor:d];
-        if(!_aoDepth || !_aoRaw || !_aoMap)return NO;
+        d.pixelFormat=MTLPixelFormatRG32Float;
+        _aoPairs=[_device newTextureWithDescriptor:d];
+        if(!_aoDepth || !_aoRaw || !_aoPairs || !_aoMap)return NO;
     }
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.depthAttachment.texture=_aoDepth;
@@ -258,13 +273,20 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc endEncoding];
 
     id<MTLComputeCommandEncoder> ao=[cmd computeCommandEncoder];
-    ao.label=@"Half-resolution ambient occlusion";
-    [ao setComputePipelineState:_ssao];
+    ao.label=@"Gather opaque and cuticle depths";
+    [ao setComputePipelineState:_gatherDepths];
     [ao setTexture:_aoDepth atIndex:0];
     [ao setTexture:_shellDepth atIndex:1];
-    [ao setTexture:_aoRaw atIndex:2];
-    [ao setBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
+    [ao setTexture:_aoPairs atIndex:2];
     MTLSize groups=MTLSizeMake((w+7)/8,(h+7)/8,1), threads=MTLSizeMake(8,8,1);
+    [ao dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+    [ao endEncoding];
+    ao=[cmd computeCommandEncoder];
+    ao.label=@"Half-resolution ambient occlusion";
+    [ao setComputePipelineState:_ssao];
+    [ao setTexture:_aoPairs atIndex:0];
+    [ao setTexture:_aoRaw atIndex:1];
+    [ao setBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
     [ao dispatchThreadgroups:groups threadsPerThreadgroup:threads];
     [ao endEncoding];
     ao=[cmd computeCommandEncoder];
@@ -454,7 +476,11 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         [enc setFragmentBytes:viewport length:sizeof(viewport) atIndex:2];
     }
     [enc setDepthStencilState:_depthWrite];
-    [self draw:enc from:0 to:_scene->shellStart];
+    [self draw:enc from:0 to:_scene->opaqueEnd];
+    if(_scene->opaqueEnd<_scene->shellStart) {
+        [enc setRenderPipelineState:_ssaoEnabled?_occludedBlendedWorld:_blendedWorld];
+        [self draw:enc from:_scene->opaqueEnd to:_scene->shellStart];
+    }
     if(focus) {
         [enc endEncoding];
         if(_samples==1) {

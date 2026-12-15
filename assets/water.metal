@@ -1986,13 +1986,23 @@ float aoHorizon(float3 delta,float3 normal,float radius) {
     float angle=(dot(normal,delta)-.006)*rsqrt(max(d2,.000001));
     return saturate(angle-.045)*(1.-smoothstep(.08*radius,radius,sqrt(d2)));
 }
-kernel void screenOcclusion(depth2d<float,access::read> opaque [[texture(0)]],
-                            depth2d<float,access::read> shell [[texture(1)]],
-                            texture2d<half,access::write> result [[texture(2)]],
+// Each AO pixel looks up 32 neighbouring depth pairs. Gather the exact shell
+// samples once on the AO grid, retaining both depths at full precision.
+kernel void gatherDepths(depth2d<float,access::read> opaque [[texture(0)]],
+                         depth2d<float,access::read> shell [[texture(1)]],
+                         texture2d<float,access::write> depths [[texture(2)]],
+                         uint2 id [[thread_position_in_grid]]) {
+    uint2 size=uint2(opaque.get_width(),opaque.get_height());
+    if(any(id>=size)) return;
+    uint2 sq=uint2((float2(id)+.5)/float2(size)*float2(shell.get_width(),shell.get_height()));
+    depths.write(float4(opaque.read(id),cuticleDepth(shell.read(sq)),0.,1.),id);
+}
+kernel void screenOcclusion(texture2d<float,access::read> depths [[texture(0)]],
+                            texture2d<half,access::write> result [[texture(1)]],
                             constant Frame& f [[buffer(1)]],uint2 id [[thread_position_in_grid]]) {
-    int2 size=int2(opaque.get_width(),opaque.get_height()), p=int2(id);
+    int2 size=int2(depths.get_width(),depths.get_height()), p=int2(id);
     if(any(p>=size)) return;
-    float d=opaque.read(id),z=aoViewZ(d);
+    float d=depths.read(id).x,z=aoViewZ(d);
     float visibility=1.;
     if(d<1.) {
         float3 center=aoPosition(p,float2(size),z,f);
@@ -2000,10 +2010,10 @@ kernel void screenOcclusion(depth2d<float,access::read> opaque [[texture(0)]],
         // silhouettes do not tilt the receiving surface toward the background.
         int2 px=min(p+int2(1,0),size-1),mx=max(p-int2(1,0),0);
         int2 py=min(p+int2(0,1),size-1),my=max(p-int2(0,1),0);
-        float3 r=aoPosition(px,float2(size),aoViewZ(opaque.read(uint2(px))),f)-center;
-        float3 l=center-aoPosition(mx,float2(size),aoViewZ(opaque.read(uint2(mx))),f);
-        float3 b=aoPosition(py,float2(size),aoViewZ(opaque.read(uint2(py))),f)-center;
-        float3 t=center-aoPosition(my,float2(size),aoViewZ(opaque.read(uint2(my))),f);
+        float3 r=aoPosition(px,float2(size),aoViewZ(depths.read(uint2(px)).x),f)-center;
+        float3 l=center-aoPosition(mx,float2(size),aoViewZ(depths.read(uint2(mx)).x),f);
+        float3 b=aoPosition(py,float2(size),aoViewZ(depths.read(uint2(py)).x),f)-center;
+        float3 t=center-aoPosition(my,float2(size),aoViewZ(depths.read(uint2(my)).x),f);
         float3 dx=p.x>0 && (px.x==p.x || abs(l.z)<abs(r.z)) ? l:r;
         float3 dy=p.y>0 && (py.y==p.y || abs(t.z)<abs(b.z)) ? t:b;
         float3 n=cross(dx,dy);
@@ -2026,11 +2036,11 @@ kernel void screenOcclusion(depth2d<float,access::read> opaque [[texture(0)]],
             for(uint j=0;j<4;j++) {
                 int2 q=p+int2(round(dir*(pixels*rings[j]*jitter)));
                 if(any(q<0)||any(q>=size)||all(q==p)) continue;
-                float zd=aoViewZ(opaque.read(uint2(q)));
+                float2 pair=depths.read(uint2(q)).xy;
+                float zd=aoViewZ(pair.x);
                 float3 ray=aoPosition(q,float2(size),1.,f);
                 horizon=max(horizon,aoHorizon(ray*zd-center,n,radius));
-                uint2 sq=uint2((float2(q)+.5)/float2(size)*float2(shell.get_width(),shell.get_height()));
-                float zs=aoViewZ(cuticleDepth(shell.read(sq)));
+                float zs=aoViewZ(pair.y);
                 if(zs<zd) horizon=max(horizon,.38*aoHorizon(ray*zs-center,n,radius));
             }
             sum+=horizon;

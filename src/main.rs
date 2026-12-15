@@ -664,6 +664,7 @@ fn run() -> std::io::Result<ExitCode> {
     let bubble_count = sites.len();
     mesh.vertices.extend(sites);
     validate_mesh(&mesh, &session.state.poses)?;
+    let opaque_end = mesh.opaque_prefix();
     let reflection_start = mesh.append_reflections();
     let shader = CString::new(concat!(
         include_str!("../native/gpu.h"),
@@ -678,6 +679,7 @@ fn run() -> std::io::Result<ExitCode> {
         indices: mesh.indices.as_ptr(),
         index_count: mesh.indices.len(),
         sand_end: mesh.sand_end,
+        opaque_end,
         shell_start,
         translucent_start,
         tetra_tail_end,
@@ -837,10 +839,15 @@ mod tests {
         shrimp::build(&mut mesh, fish_count);
         food::build(&mut mesh, fish_count + shrimp::COUNT);
         let shell_start = mesh.indices.len();
+        let opaque_end = mesh.opaque_prefix();
         shrimp::build_shells(&mut mesh, fish_count);
         let translucent_start = mesh.indices.len();
         let tetra_tail_end = aquarium.build_translucent_fins(&mut mesh);
-        assert!((1..shell_start).contains(&mesh.sand_end));
+        assert!((1..opaque_end).contains(&mesh.sand_end));
+        assert!(opaque_end < shell_start);
+        assert_eq!(opaque_end % 3, 0);
+        let first_blended = mesh.vertices[mesh.indices[opaque_end] as usize];
+        assert_eq!((first_blended.material, first_blended.tint.1), (8., 3.));
         assert_eq!(mesh.sand_end % 3, 0);
         assert_ne!(
             mesh.vertices[mesh.indices[mesh.sand_end] as usize].material,
@@ -854,6 +861,9 @@ mod tests {
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let v = &mesh.vertices[vertex as usize];
             let material = v.material;
+            if index < opaque_end {
+                assert!(material < 8. || (9.0..=12.0).contains(&material));
+            }
             if index < mesh.sand_end {
                 assert_eq!(material, 0.);
                 assert_eq!(v.tint.0, 1.);

@@ -39,6 +39,19 @@ impl Skin {
     }
 }
 impl Mesh {
+    // Keep the original order and depth writes from the first translucent
+    // triangle onward (angelfish pelvic rays and shrimp tail fans).
+    pub fn opaque_prefix(&self) -> usize {
+        self.indices
+            .chunks_exact(3)
+            .take_while(|face| {
+                let material = self.vertices[face[0] as usize].material;
+                matches!(material as u8, 0..=7 | 9..=12)
+            })
+            .count()
+            * 3
+    }
+
     // Reuse the actual animated vertices in the water mirror. Only the upper
     // planting, branches, moving fish and falling food resolve in the ripples.
     pub fn append_reflections(&mut self) -> usize {
