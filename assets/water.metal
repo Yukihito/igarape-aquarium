@@ -769,7 +769,7 @@ float cardinalGlints(float2 pos,float footprint,float seed,float density,float a
 // tilt along the flank, with smaller deviations fixed to the skin.
 // Return the directional part separately so that it can receive shadows.
 float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
-                      thread float3& base,thread float3& irisTint) {
+                      thread float3& base,thread float3& irisTint,thread float& darkBand) {
     float x=in.uv.x, y=in.uv.y, seed=33.*in.tint.x;
     float2 eye=in.tint.yz;
     float2 pixel=fwidth(in.uv);
@@ -790,7 +790,7 @@ float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
              *(1.-smoothstep(.46+.42*stem,.54+.49*stem,y+edge));
     base=mix(base,float3(.87,.103,.077)*(1.+.18*patch+.17*grain+.24*fine),red);
 
-    float center=.591+.056*smoothstep(.56,.80,x)+.106*smoothstep(-2.16,-.05,eye.x);
+    float center=.605+.082*smoothstep(.55,.76,x)+.106*smoothstep(-2.16,-.05,eye.x);
     float halfWidth=.098-.025*smoothstep(.67,.81,x);
     float across=y-center-edge*.64;
     float aa=.069+.48*pixel.y;
@@ -807,13 +807,33 @@ float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
     snout.y-=.66*snout.x;
     float cheek=exp(-1.65*abs(eye.x+1.50)-2.9*abs(eye.y+.19));
     float scatter=(.61*exp(-dot(snout,snout))+.27*cheek)*(1.-smoothstep(.94,.98,x));
-    float density=mix(max(stripe,scatter),iris,socket);
     float2 pos=in.restPosition.xy;
     float px=max(length(dfdx(pos)),length(dfdy(pos)));
     // Thin the population at the margins instead of fading a solid line.
     float2 fleckPos=pos*475.;
     float fleckDetail=1.-smoothstep(.28,.94,px*475.);
     float fleck=noise3(float3(fleckPos,seed*3.))-.5;
+
+    // Eye coordinates span the entire flank. Follow the shallow rise from
+    // the peduncle to the orbit without pinching the line at the gill plate.
+    float line=eye.y+.61*(1.-smoothstep(.04,.75,x));
+    float footprintY=.5*fwidth(line);
+    float orbit=1.-smoothstep(.66,1.21,abs(eye.x));
+    float width=mix(.065,.087,smoothstep(.12,.45,x))+.023*smoothstep(.55,.71,x);
+    width=mix(width,.28,orbit);
+    line+=.03*patch+.037*grain+.023*fine+.026*fleck*fleckDetail;
+    // Integrate the narrow stripe across a pixel at shoal distance.
+    float extent=max(width,footprintY);
+    float feather=footprintY+.054+.056*orbit;
+    float mark=(1.-smoothstep(extent-feather,extent+feather,abs(line)))*width/extent;
+    float ends=smoothstep(.073,.225,x)*(1.-smoothstep(.91,1.32,eye.x));
+    float depth=.64+.19*smoothstep(.38,.73,x)+.11*orbit;
+    darkBand=mark*ends*saturate(depth+.16*patch+.18*grain-.23*fleck*fleckDetail);
+    // The red field covers the lower edge of the dark pigment. Leave
+    // isolated blue flecks on the cheek and the lower arc of the iris.
+    stripe*=smoothstep(-.21-footprintY,.04+footprintY,line);
+    float density=mix(max(stripe,scatter),iris,socket);
+    density*=1.-.80*darkBand;
     float amount=density+min(1.,5.*density)*(1.54*fleck+.21*fine);
     float coverage=mix(density,smoothstep(.32,.68,amount),fleckDetail);
 
@@ -1262,6 +1282,8 @@ float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBa
                      m==6?float3(.091,.070,.066):float3(.085,.074,.066);
     float3 pupilColor=mix(float3(.066,.067,.068),undertone,
                           .26+.74*smoothstep(.22,1.,radius/pupil));
+    // Extend the two dark sectors to the pupil before filtering its edge.
+    if(m==5) iris=mix(iris,pupilColor,eyeBar);
     float3 ocular=mix(pupilColor,iris,irisCoverage);
     float blend=1.-smoothstep(.96-aa,1.055+aa,radius);
     reflected*=1.-blend*(m==5?.38:1.);
@@ -1489,6 +1511,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     float3 base;
     float3 reflectedScales=0.;
     float pupilCoverage=0.;
+    float eyeBar=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     float transmission=0.;
     bool white=whiteLight(f);
@@ -1563,14 +1586,13 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     } else if(m==5||m==6||m==7) {
         float x=uv.x,y=uv.y;
         float3 irisTint=0.;
-        float bars=0.;
         if(m==5) {
             base=tetraBack(in,true,mix(float3(.85,.80,.66),float3(.51,.57,.47),y));
-            reflectedScales=cardinalStripe(in,n,view,l,h,base,irisTint);
+            reflectedScales=cardinalStripe(in,n,view,l,h,base,irisTint,eyeBar);
         } else if(m==6) {
             reflectedScales=rummyBody(in,n,h,base);
         } else {
-            base=angelPigment(in.restPosition.xy,in.tint.x,fwidth(in.restPosition.xy),bars);
+            base=angelPigment(in.restPosition.xy,in.tint.x,fwidth(in.restPosition.xy),eyeBar);
             // Ease the flank into the flat membrane instead of leaving a
             // bright, rounded rim at the attachment.
             attachment=smoothstep(.245,.475,abs(y-.5))*smoothstep(.045,.105,x)
@@ -1581,7 +1603,12 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
         flankScales(in,m,in.surfaceDetail,attachment,view,h,n,base,reflectedScales);
         gloss=m==5?.30:.22;
         shine=25.;
-        if(x>.58) pupilCoverage=fishHead(in,m,view,h,irisTint,bars,n,base,reflectedScales,gloss,shine);
+        if(m==5) base=mix(base,float3(.096,.106,.119),eyeBar);
+        if(x>.58) pupilCoverage=fishHead(in,m,view,h,irisTint,eyeBar,n,base,reflectedScales,gloss,shine);
+        if(m==5) {
+            reflectedScales*=1.-.79*eyeBar;
+            gloss*=1.-.83*eyeBar;
+        }
     } else if(m==9) {
         base=in.tint; gloss=.018;
     } else if(m==14) {
@@ -1903,7 +1930,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
             float grazing=1.-saturate(dot(normalize(in.normal+float3(0.,.000001,0.)),view));
             float3 scattered=tetraDiffuse(base,diffuseColor,transmitted,ambient*screenVisibility,
                                           ndl,back,grazing,width);
-            diffuseColor=mix(diffuseColor,scattered,tissue*(1.-ink));
+            diffuseColor=mix(diffuseColor,scattered,tissue*(1.-(rummy?ink:eyeBar)));
         }
         tailRoot=tetraTailRoot(in.restPosition.xy,rummy,ink,in.tetraLight.w,ambient,
                                fill*(white?.58:.44),transmitted,back);

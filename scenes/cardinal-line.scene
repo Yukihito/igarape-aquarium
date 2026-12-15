@@ -1,0 +1,23 @@
+# #73 カージナルの体側と瞳孔。横姿、鰓蓋と虹彩の接写、引いた視点、夕方、群泳。
+0 fish 1 3
+0 camera 74 -41 14
+1.5 mark
+3 R
+3 fish 1 3
+3 camera 74 -41 -26
+4 mark
+5 mark
+6 R
+6 fish 1 3
+6 camera 74 -41 64
+7.5 mark
+9 R
+9 fish 1 24
+9 camera 47 -60 14
+9 lighting evening
+10.5 mark
+12 R
+12 lighting white
+12 camera -120 -25 -58
+12 pan .35 .07
+13 mark
