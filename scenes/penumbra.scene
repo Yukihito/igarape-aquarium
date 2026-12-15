@@ -1,0 +1,26 @@
+# #72 中層の魚影が砂を横切る。小石の接地部分、葉先の影、夕方の光を見比べる。
+0 lighting white
+0 E
+0 camera 72 56 24
+0.5 mark
+2.5 mark
+3 R
+3 camera 0 100 -34
+4.5 mark
+6 R
+6 E
+6 camera 338 145 -15
+6.5 mark
+7.5 mark
+9 R
+9 lighting evening
+9 E
+9 camera 100 255 -32
+9.5 mark
+11.5 mark
+12 R
+12 camera 0 148 -32
+13.5 mark
+15 R
+15 lighting white
+15.5 mark

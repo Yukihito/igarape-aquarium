@@ -62,7 +62,7 @@ fn write_layout_checks(out: &std::path::Path) {
         frame => frame, waves => waves, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
     check!(Scene,
         state => state, vertices => vertices, vertex_bytes => vertexBytes, indices => indices,
-        index_count => indexCount, shell_start => shellStart, translucent_start => translucentStart,
+        index_count => indexCount, sand_end => sandEnd, shell_start => shellStart, translucent_start => translucentStart,
         tetra_tail_end => tetraTailEnd,
         reflection_start => reflectionStart, bubble_count => bubbleCount,
         shader => shader, pigment => pigment, pigment_width => pigmentWidth,

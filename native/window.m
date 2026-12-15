@@ -28,6 +28,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
     id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
     id<MTLComputePipelineState> _ssao, _filterAO, _lightShafts;
+    id<MTLComputePipelineState> _classifyShadows, _resolvePenumbra;
+    id<MTLTexture> _bedDepth, _shadowBands, _penumbra;
+    AquaFloat4 _bedLight;
     id<MTLTexture> _volume;
     id<MTLRenderPipelineState> _reflection;
     id<MTLTexture> _mirror, _mirrorDepth;
@@ -154,6 +157,27 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     sd.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
     _pigment=[self pigmentMap:scene];
     _shadow=[_device newTextureWithDescriptor:sd];
+    // A texel in the coverage map represents four light rays. Keep the
+    // unfiltered full-resolution depth for shadows at points of contact.
+    NSUInteger side=_shadow.width/2;
+    _bedDepth=[self target:depthFormat width:side height:side samples:1 readback:NO];
+    MTLTextureDescriptor *bands=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                               width:side height:side mipmapped:YES];
+    bands.storageMode=MTLStorageModePrivate;
+    bands.mipmapLevelCount=5; // Raw coverage and four penumbra widths.
+    bands.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+    _shadowBands=[_device newTextureWithDescriptor:bands];
+    _classifyShadows=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"classifyShadows"] error:&error];
+    if(!_classifyShadows){report(error.localizedDescription);return nil;}
+    MTLTextureDescriptor *soft=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                                                              width:side/2 height:side/2 mipmapped:NO];
+    soft.storageMode=MTLStorageModePrivate;
+    soft.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+    _penumbra=[_device newTextureWithDescriptor:soft];
+    _resolvePenumbra=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"resolvePenumbra"] error:&error];
+    if(!_resolvePenumbra || !_bedDepth || !_shadowBands || !_penumbra || !scene->sandEnd || scene->sandEnd>=scene->shellStart) {
+        report(error.localizedDescription ?: @"砂面の影を計算する準備ができません。");return nil;
+    }
     if(!_queue||!_world||!_occludedWorld||!_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_bubbles||!_shellDepthOnly||!_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||!_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
@@ -183,6 +207,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setFragmentTexture:_shellDepth atIndex:1];
     [enc setFragmentTexture:_pigment atIndex:4];
     [enc setFragmentTexture:_volume atIndex:6];
+    [enc setFragmentTexture:_shadowBands atIndex:8];
+    [enc setFragmentTexture:_penumbra atIndex:9];
     [enc setVertexTexture:_volume atIndex:6];
 }
 - (void)draw:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)first to:(NSUInteger)end {
@@ -250,6 +276,51 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [ao endEncoding];
     return YES;
 }
+- (BOOL)encodeBedShadows:(id<MTLCommandBuffer>)cmd draw:(const AquaDraw *)draw {
+    // The bare substrate is static in light space, independent of the camera.
+    if(memcmp(_bedLight,draw->frame.light,sizeof(_bedLight))) {
+        MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+        pass.depthAttachment.texture=_bedDepth;
+        pass.depthAttachment.loadAction=MTLLoadActionClear;
+        pass.depthAttachment.storeAction=MTLStoreActionStore;
+        pass.depthAttachment.clearDepth=1.;
+        id<MTLRenderCommandEncoder> enc=[cmd renderCommandEncoderWithDescriptor:pass];
+        if(!enc)return NO;
+        enc.label=@"Bare sand as seen from the light";
+        [enc setRenderPipelineState:_depthOnly];
+        [enc setDepthStencilState:_depthWrite];
+        [self bindMesh:enc draw:draw];
+        [self draw:enc from:0 to:_scene->sandEnd];
+        [enc endEncoding];
+    }
+
+    id<MTLComputeCommandEncoder> bands=[cmd computeCommandEncoder];
+    if(!bands)return NO;
+    bands.label=@"Shadow coverage by distance above sand";
+    [bands setComputePipelineState:_classifyShadows];
+    [bands setTexture:_shadow atIndex:0];
+    [bands setTexture:_bedDepth atIndex:1];
+    [bands setTexture:_shadowBands atIndex:2];
+    [bands setBytes:&draw->frame length:sizeof(draw->frame) atIndex:1];
+    [bands dispatchThreadgroups:MTLSizeMake(_bedDepth.width/8,_bedDepth.height/8,1)
+          threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [bands endEncoding];
+    id<MTLBlitCommandEncoder> filter=[cmd blitCommandEncoder];
+    if(!filter)return NO;
+    [filter generateMipmapsForTexture:_shadowBands];
+    [filter endEncoding];
+
+    id<MTLComputeCommandEncoder> soft=[cmd computeCommandEncoder];
+    if(!soft)return NO;
+    soft.label=@"Resolve penumbra over the bed";
+    [soft setComputePipelineState:_resolvePenumbra];
+    [soft setTexture:_shadowBands atIndex:0];
+    [soft setTexture:_penumbra atIndex:1];
+    [soft dispatchThreadgroups:MTLSizeMake(_penumbra.width/8,_penumbra.height/8,1)
+          threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [soft endEncoding];
+    return YES;
+}
 - (id<MTLCommandBuffer>)encode:(id<MTLTexture>)output delta:(double)dt {
     // The caller owns a single resolved image. All intermediate color and
     // depth attachments, including MSAA storage, belong to this renderer.
@@ -284,6 +355,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self bindMesh:enc draw:&draw];
     [self draw:enc from:0 to:_scene->shellStart];
     [enc endEncoding];
+
+    if(![self encodeBedShadows:cmd draw:&draw])return nil;
 
     id<MTLComputeCommandEncoder> light=[cmd computeCommandEncoder];
     if(!light)return nil;
@@ -444,6 +517,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
     [self drawThinLayers:enc foreground:1 daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
+    memcpy(_bedLight,draw.frame.light,sizeof(_bedLight));
     return cmd;
 }
 - (id<MTLTexture>)target:(MTLPixelFormat)format width:(NSUInteger)width height:(NSUInteger)height samples:(NSUInteger)count readback:(BOOL)readback {

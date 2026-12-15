@@ -505,9 +505,64 @@ float3 surfaceWaves(float2 q,float2 dx,float2 dy,constant AquaWaves& waves) {
     }
     return result;
 }
+bool whiteLight(constant Frame& f) { return f.light.w>.5; }
+
+// Measure the separation along the light ray, including on a sloping bank.
+// Distribute each ray between adjacent penumbra widths before averaging so
+// that a gap between fish stays lit. The remaining weight is the contact term.
+kernel void classifyShadows(uint2 id [[thread_position_in_grid]],constant Frame& f [[buffer(1)]],
+                            depth2d<float,access::read> shadow [[texture(0)]],
+                            depth2d<float,access::read> bed [[texture(1)]],
+                            texture2d<half,access::write> bands [[texture(2)]]) {
+    float floorDepth=bed.read(id);
+    float4 sum=0.;
+    // A wide overhead fixture by day, a narrower directional source at dusk.
+    float spread=lightDepthRange*(whiteLight(f)?.57:.33);
+    for(uint y=0;y<2;y++) for(uint x=0;x<2;x++) {
+        float gap=(floorDepth-shadow.read(2*id+uint2(x,y)))*spread;
+        float4 w=smoothstep(float4(.14,.42,.90,1.85),float4(.42,.90,1.85,3.7),float4(gap));
+        sum+=w-float4(w.yzw,0.);
+    }
+    bands.write(half4(sum*.25),id);
+}
+
+// Four bilinear reads reconstruct a cubic B-spline. Its footprint doubles
+// with each mip level and moves continuously across the light's texel grid.
+float4 softCoverage(texture2d<half> bands,float2 uv,uint mip) {
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::nearest);
+    float2 size=float2(bands.get_width(mip),bands.get_height(mip));
+    float2 p=uv*size-.5, t=fract(p), a=1.-t;
+    float2 left=(1.+3.*a+3.*a*a-2.*a*a*a)/6.;
+    float2 x0=(floor(p)+.5-a*a*a/(6.*left))/size;
+    float2 x1=(floor(p)+1.5+t*t*t/(6.*(1.-left)))/size;
+    float4 upper=mix(float4(bands.sample(s,float2(x1.x,x0.y),level(mip))),
+                     float4(bands.sample(s,x0,level(mip))),left.x);
+    float4 lower=mix(float4(bands.sample(s,x1,level(mip))),
+                     float4(bands.sample(s,float2(x0.x,x1.y),level(mip))),left.x);
+    return mix(lower,upper,left.y);
+}
+
+// Resolve once in light space. The narrowest filtered footprint is already
+// two texels across, even when the camera zooms in on a grain of sand.
+kernel void resolvePenumbra(uint2 id [[thread_position_in_grid]],
+                           texture2d<half> bands [[texture(0)]],
+                           texture2d<half,access::write> penumbra [[texture(1)]]) {
+    float2 uv=(float2(id)+.5)/float2(penumbra.get_width(),penumbra.get_height());
+    float soft=softCoverage(bands,uv,1).r+softCoverage(bands,uv,2).g
+              +softCoverage(bands,uv,3).b+softCoverage(bands,uv,4).a;
+    penumbra.write(half4(saturate(soft)),id);
+}
+
+float2 bedCoverage(Surface in,constant Frame& f,texture2d<half> bands,texture2d<half> penumbra) {
+    if(in.material!=0. && in.material!=10.) return 0.;
+    float2 uv=lightClip(in.world,f).xy*float2(.5,-.5)+.5;
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+    float projected=dot(float4(bands.sample(s,uv,level(0.))),float4(1.));
+    return float2(projected,penumbra.sample(s,uv,level(0.)).r);
+}
+
 // The white overhead fixture illuminates the width of the planting.
 // Keep a subtle falloff towards the glass and some moving surface detail.
-bool whiteLight(constant Frame& f) { return f.light.w>.5; }
 float fixture(float2 q) {
     float2 d=q*float2(.16,.25);
     return 1.-.24*smoothstep(.12,1.55,dot(d,d));
@@ -1424,7 +1479,8 @@ float4 tetraTailRoot(float2 p,bool rummy,float ink,float scale,float3 ambient,
 
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
-                    depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.) {
+                    depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.,
+                    float2 bed=0.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
     int m=int(in.material+.5);
@@ -1771,6 +1827,9 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     }
     float2 gradient=m==0 ? sandDepthGradient(p,f) : float2(0.);
     float visibility=shadowAt(receiver,ndl,f,shadow,gradient);
+    // Keep the full-resolution contact shadows of gravel, roots and feet.
+    // Replace only the distant part of the projected silhouette.
+    if(m==0 || m==10) visibility=saturate(visibility+bed.x)*(1.-bed.y);
     // Don't stretch the last shadow-map texel across distant sand.
     if(m==0) visibility=mix(visibility,1.,smoothstep(0.,.18,length(uv)));
     float diffuse=fin?.30+.70*abs(ndl):max(ndl,0.);
@@ -1880,11 +1939,13 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
 }
 
 fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
+                                texture2d<half> bands [[texture(8)]],
+                                texture2d<half> penumbra [[texture(9)]],
                                 depth2d<float> shadow [[texture(0)]],
                                 texture2d_array<float> shells [[texture(4)]],
                                 constant AquaWaves& waves [[buffer(3)]],
                                 texture3d<half> volume [[texture(6)]]) {
-    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
+    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells),1.,bedCoverage(in,f,bands,penumbra));
 }
 
 // The camera depth pass reserves its upper half for the nearest tetra fan.
@@ -1975,6 +2036,8 @@ kernel void filterOcclusion(texture2d<half,access::read> raw [[texture(0)]],
 }
 
 fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
+                                         texture2d<half> bands [[texture(8)]],
+                                         texture2d<half> penumbra [[texture(9)]],
                                          depth2d<float> shadow [[texture(0)]],
                                          texture2d_array<float> shells [[texture(4)]],
                                          texture2d<half,access::read> ao [[texture(5)]],
@@ -1991,7 +2054,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
         float w=(x?frac.x:1.-frac.x)*(y?frac.y:1.-frac.y);
         amount+=w*(1.-sample.x)*(1.-smoothstep(.015,.055+.01*z,abs(z-sample.y)));
     }
-    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells),1.-amount);
+    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells),1.-amount,bedCoverage(in,f,bands,penumbra));
 }
 
 // Where no shell needs the split, composite the nearest fan over the light

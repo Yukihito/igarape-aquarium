@@ -677,6 +677,7 @@ fn run() -> std::io::Result<ExitCode> {
         vertex_bytes: std::mem::size_of_val(&mesh.vertices[..]),
         indices: mesh.indices.as_ptr(),
         index_count: mesh.indices.len(),
+        sand_end: mesh.sand_end,
         shell_start,
         translucent_start,
         tetra_tail_end,
@@ -839,6 +840,12 @@ mod tests {
         shrimp::build_shells(&mut mesh, fish_count);
         let translucent_start = mesh.indices.len();
         let tetra_tail_end = aquarium.build_translucent_fins(&mut mesh);
+        assert!((1..shell_start).contains(&mesh.sand_end));
+        assert_eq!(mesh.sand_end % 3, 0);
+        assert_ne!(
+            mesh.vertices[mesh.indices[mesh.sand_end] as usize].material,
+            0.
+        );
         assert!(tetra_tail_end > translucent_start);
         shrimp::build_appendages(&mut mesh, fish_count);
         shrimp::build_pleopods(&mut mesh, fish_count);
@@ -847,6 +854,10 @@ mod tests {
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let v = &mesh.vertices[vertex as usize];
             let material = v.material;
+            if index < mesh.sand_end {
+                assert_eq!(material, 0.);
+                assert_eq!(v.tint.0, 1.);
+            }
             assert_eq!(
                 material == 8. && v.tint.1 == 1. && matches!(v.tint.0, 5. | 6.),
                 (translucent_start..tetra_tail_end).contains(&index)

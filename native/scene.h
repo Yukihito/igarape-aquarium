@@ -10,6 +10,7 @@ typedef struct {
     size_t vertexBytes;
     const uint32_t *indices;
     size_t indexCount;
+    size_t sandEnd;
     size_t shellStart;
     size_t translucentStart;
     size_t tetraTailEnd;

@@ -98,6 +98,7 @@ pub struct Scene {
     pub vertex_bytes: usize,
     pub indices: *const u32,
     pub index_count: usize,
+    pub sand_end: usize,
     pub shell_start: usize,
     pub translucent_start: usize,
     pub tetra_tail_end: usize,

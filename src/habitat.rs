@@ -156,6 +156,7 @@ pub fn build(mesh: &mut Mesh) {
 fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     sand(mesh);
     let first_solid = mesh.indices.len();
+    mesh.sand_end = first_solid;
     let relief = rocks(mesh);
     let rock_faces = first_solid..mesh.indices.len();
     driftwood(mesh);
