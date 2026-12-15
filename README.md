@@ -126,7 +126,7 @@
 
 **テトラの体型**　横からは腹びれの後ろで腹が持ち上がるところを、上からは鰓蓋のすぐ後ろから尾柄に向かって体幅が減るところを見比べられます。モデルの最大体高は吻から尾びれの付け根までの長さの約26%（カージナル）と約24%（ラミーノーズ）です。カージナルは[Weitzman & Fink の表2と記載](https://www.biodiversitylibrary.org/part/28701)と[側面写真](https://aquariumbg.com/images/fish/Paracheirodon_axelrodi_pic.jpg)、ラミーノーズは[側面と楕円断面のモデル（図10）](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0215265#pone-0215265-g010)と[上からの遊泳記録（図1）](https://doi.org/10.1098/rsif.2016.0734)を参考にしました。背と腹の輪郭、幅を別々に決め、断面は位置によって縦横比が変わる楕円で近似しています。
 
-**カージナルテトラの目を通る暗い線**　真横から少し引いて見ると、水色の帯の下の細い濃灰色が鰓蓋から瞳孔までつながります。近づくと、虹彩の上下には青緑の粒が残っています。[側面写真](https://aquariumbg.com/images/fish/Paracheirodon_axelrodi_pic.jpg)と、青帯の下の暗い色素が赤に隠れやすいという[Weitzman & Fink（1983）の記載（372頁）](https://www.biodiversitylibrary.org/part/28701)を参考にしました。線幅と濃さは水槽での観察に合わせた調整値です。
+**カージナルテトラの体側と目**　赤と水色が滲み合うところは、彩度が落ちて細い灰色に見えます。少し引くと鰓蓋から虹彩の淡い陰までつながり、接写では瞳孔の細い縁と虹彩の上下の青緑の粒が見えます。[側面写真](https://aquariumbg.com/images/fish/Paracheirodon_axelrodi_pic.jpg)と、青帯の下の暗い色素が赤に隠れやすいという[Weitzman & Fink（1983）の記載（372頁）](https://www.biodiversitylibrary.org/part/28701)を参考にしました。色の滲む幅と濃さは水槽での観察に合わせた調整値です。
 
 **カージナルテトラの赤と青**　`1` で横顔を追うと、胸の銀白色が腹びれのあたりで細くなり、尾柄では下端まで赤が回り込むのが見えます。近づくと、青い帯は縁ほど水色の粒がまばらになり、鰓蓋から虹彩、目と口の間にも粒が散っています。スペースで一時停止して視点を左右に回すと、一粒ずつ光る場所が移ります。[光による青緑の色の変化](https://animaldiversity.org/accounts/Paracheirodon_axelrodi/)を参考に、体表に固定した小さな反射面の集まりで近似しています。離れると粒を周囲の色になじませ、群泳中のちらつきを抑えます。
 
