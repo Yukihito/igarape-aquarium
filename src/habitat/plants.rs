@@ -1,6 +1,6 @@
 //! Rooted blades and opposite leaf pairs. The same node drives both the
 //! stem ring and the attached blades, including in the shadow pass.
-use super::{Mesh, PI, Rng, Skin, TAU, V, on_bed, rock::Relief};
+use super::{Mesh, PI, Rng, Skin, TAU, V, on_bed, rock::Relief, sand_height};
 use crate::mesh::Vertex;
 
 #[derive(Clone, Copy)]
@@ -93,6 +93,17 @@ impl Blade {
         let notch = 0.42 + 0.43 * (speck * 11.7).fract();
         let phase = TAU * speck;
         let hook = self.hook(length);
+        // Only the sheaths emerge from the substrate. Spread the older
+        // blades around the bud and seat each one in the actual sand mesh.
+        // Keep the upper arcs intact, including the shrimp shelters.
+        let anchor = if kind == 12 {
+            V::default()
+        } else {
+            let offset = (0.045 * length + 0.19 * width).min(0.063) * (0.31 + 0.69 * age);
+            let V(x, _, z) = node.position + flat * offset;
+            let depth = (0.11 * length).clamp(0.014, 0.066);
+            V(x, sand_height(x, z) - depth, z) - node.position
+        };
         let surface = |u: f32, t: f32| {
             let x = u * 2. - 1.;
             // A short petiole opens into an oval blade with a fine point.
@@ -113,6 +124,7 @@ impl Blade {
             let angle = twist * t + 0.22 * (4.4 * t).sin() + curl * t * t;
             let cup = (0.54 * young - 0.30 + 0.12 * (phase + t * 8.).sin()) * w * x;
             self.midrib(node.position, t, hook)
+                + anchor * (1. - t * 2.5).max(0.).powi(2)
                 + side * (w * angle.cos() - cup * angle.sin())
                 + V::UP * (w * angle.sin() + cup * angle.cos())
                 + flat * (0.095 * w.abs() * (1. - t * t))
@@ -258,7 +270,13 @@ pub(super) fn stem_patch(
         };
         mesh.patch(4, nodes, |u, t| {
             let n = V((TAU * u).cos(), 0., (TAU * u).sin());
-            node(t).attach(stem.v(at(t) + n * (0.009 - 0.005 * t), n, u, t, 0.))
+            // Extend the open base below the triangulated floor. All rings
+            // above it still meet their leaf pairs at the exact same node.
+            let mut p = at(t) + n * (0.009 - 0.005 * t);
+            if t == 0. {
+                p.1 = sand_height(p.0, p.2) - 0.022;
+            }
+            node(t).attach(stem.v(p, n, u, t, 0.))
         });
         for j in 1..=nodes {
             let t = j as f32 / nodes as f32;
@@ -379,15 +397,18 @@ mod tests {
     #[test]
     fn a_crown_has_fixed_roots_and_distinct_leaf_responses() {
         let mut mesh = Mesh::default();
-        let root = V(0.3, 0., 1.4);
+        let root = on_bed(0.3, 1.4);
         rosette(&mut mesh, None, &mut Rng::new(73), root, 1., 4, 9);
         let axis: Vec<_> = mesh.vertices.iter().filter(|v| v.uv[0] == 0.5).collect();
         let mut tips = Vec::new();
+        let mut bases = Vec::new();
         let mut previous = 0.;
         for v in axis {
             assert_eq!(v.jaw_gill, [Node::root(root).phase, 0.]);
             if v.uv[1] == 0. {
-                assert_eq!(v.p, root);
+                assert!(v.p.1 < sand_height(v.p.0, v.p.2));
+                assert!(!bases.contains(&v.p));
+                bases.push(v.p);
                 assert_eq!(v.motion, 0.);
             } else {
                 assert!(v.motion > previous);
@@ -398,6 +419,7 @@ mod tests {
             previous = v.motion;
         }
         assert_eq!(tips.len(), 9);
+        assert_eq!(bases.len(), tips.len());
         assert!(tips.iter().any(|v| v.tint.0 < 0.18));
         assert!(tips.iter().any(|v| v.tint.0 > 0.70));
         assert!(
@@ -492,6 +514,7 @@ mod tests {
         for v in &mesh.vertices {
             if v.material == 11. && v.uv[0] == 0. {
                 if v.uv[1] == 0. {
+                    assert!(v.p.1 < sand_height(v.p.0, v.p.2));
                     assert_eq!(v.motion, 0.);
                 } else {
                     rings.push(v);
