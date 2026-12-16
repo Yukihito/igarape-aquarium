@@ -91,7 +91,7 @@ impl Blade {
             if scale != 1. {
                 self.reach = reach.lerp(V::UP * length, 1. - scale).unit() * length;
             }
-            if (2..=9).all(|i| {
+            if (1..=10).all(|i| {
                 let t = i as f32 * 0.1;
                 relief.cover(self.midrib(root, t, hook)) < 0.045
             }) {
@@ -214,6 +214,36 @@ impl Blade {
     }
 }
 
+// Find a pocket large enough for the sheaths at the edge of a stone.
+// Search in expanding rings, with the first direction specific to this
+// plant so neighbouring crowns don't all line up on one grid axis.
+fn open_sand(map: &Relief, root: V, scale: f32, phase: f32) -> Option<V> {
+    let cover = map.cover(root);
+    if cover > scale * 0.55 {
+        return None;
+    }
+    if cover <= 0.045 {
+        return Some(root);
+    }
+    let radius = (0.36 * scale).min(0.27);
+    for ring in 1..=4 {
+        let r = radius * ring as f32 / 4.;
+        for j in 0..16 {
+            let (s, c) = (phase + TAU * j as f32 / 16.).sin_cos();
+            let p = on_bed(root.0 + r * c, root.2 + r * s);
+            let dx = V(0.05, 0., 0.);
+            let dz = V(0., 0., 0.05);
+            if [p, p + dx, p - dx, p + dz, p - dz]
+                .into_iter()
+                .all(|q| map.cover(q) <= 0.045)
+            {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn rosette(
     mesh: &mut Mesh,
     relief: Option<&Relief>,
@@ -223,8 +253,8 @@ pub(super) fn rosette(
     kind: Leaf,
     number: usize,
 ) {
-    let cover = relief.map_or(0., |map| map.cover(root));
     let phase = rng.f() * TAU;
+    let site = relief.map_or(Some(root), |map| open_sand(map, root, scale, phase));
     for j in 0..number {
         let a = phase + j as f32 * 2.40 + rng.range(-0.20, 0.2);
         let length = scale * rng.range(0.55, 1.2);
@@ -267,12 +297,9 @@ pub(super) fn rosette(
             blade.arch *= 0.83 - 0.35 * bud;
             blade.twist *= 0.64;
         }
-        // Keep the RNG sequence even for buried plants. Crowns partly
-        // inside crevices can still emerge, so only bend blades on open sand.
-        if cover > scale * 0.55 {
-            continue;
-        }
-        if cover <= 0.045 && relief.is_some_and(|map| !blade.clear_rock(root, map)) {
+        // Consume the same random draws even for a buried plant.
+        let Some(root) = site else { continue };
+        if relief.is_some_and(|map| !blade.clear_rock(root, map)) {
             continue;
         }
         blade.draw(mesh, Node::root(root));
@@ -547,6 +574,30 @@ mod tests {
             }
             assert_eq!(previous, 1.);
         }
+    }
+
+    #[test]
+    fn buried_crowns_find_nearby_sand_or_skip_without_shifting_the_next_plant() {
+        let mut stone = Mesh::default();
+        let skin = Skin::new(1, V::UP);
+        let root = on_bed(-0.07, 0.);
+        stone.patch(1, 1, |u, v| {
+            skin.v(V(u - 1., root.1 + 0.2, v - 0.5), V::UP, u, v, 0.)
+        });
+        let map = super::super::rock::weather(&mut stone, 0, 0);
+        let next = open_sand(&map, root, 1., 0.).unwrap();
+        assert!(next.0 > 0.05 && next.0 - root.0 <= 0.27);
+        assert_eq!(map.cover(next), 0.);
+        assert_eq!(open_sand(&map, next, 1., 0.), Some(next));
+        let mut draws = vec![];
+        for (site, visible) in [(root, true), (on_bed(-0.5, 0.), false), (next, true)] {
+            let mut mesh = Mesh::default();
+            let mut rng = Rng::new(5);
+            rosette(&mut mesh, Some(&map), &mut rng, site, 1., Leaf::Ribbon, 7);
+            assert_eq!(!mesh.vertices.is_empty(), visible);
+            draws.push(rng.f());
+        }
+        assert!(draws.windows(2).all(|pair| pair[0] == pair[1]));
     }
 
     #[test]
