@@ -2319,6 +2319,21 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
 
+// A sharp fin over a defocused body looks detached. Move its opacity
+// gradually into the pre-blur pass as it leaves the focal band.
+// In-focus membranes still transmit the already softened background.
+float thinCoverage(Surface in,constant Frame& f,depth2d<float,access::read> depth,uint layer) {
+    float farWeight=0.;
+    if(in.material==8. && f.focus.y>0.) {
+        float z=dot(in.world-f.eyeTime.xyz,f.forward.xyz);
+        float coc=f.focus.y*saturate(1.-f.focus.x/max(z,.07));
+        farWeight=smoothstep(.0006,.0032,coc);
+    }
+    if(layer==AquaDistantFins) return farWeight;
+    if(foregroundLayer(in.position,depth)!=bool(layer)) return 0.;
+    return 1.-farWeight;
+}
+
 // Transmit first multiplies the completed background. Scatter then screens
 // in the returning light. For an isolated layer the result is exactly
 // background*(1-alpha) + surface*alpha. Overlaps approximate layered cuticle
@@ -2326,23 +2341,35 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
 fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
                                  depth2d<float> shadow [[texture(0)]],
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
-                                 constant uint& foreground [[buffer(0)]],
+                                 constant uint& passIndex [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
                                  texture3d<half> volume [[texture(6)]]) {
-    if(foregroundLayer(in.position,shellDepth)!=bool(foreground)) discard_fragment();
+    float weight=thinCoverage(in,f,shellDepth,passIndex);
+    if(weight<=0.) discard_fragment();
     float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
+    layer.a*=weight;
     float3 light=layer.a*layer.rgb;
     return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
 }
 fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buffer(1)]],
                                 depth2d<float> shadow [[texture(0)]],
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
-                                 constant uint& foreground [[buffer(0)]],
+                                 constant uint& passIndex [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
                                  texture3d<half> volume [[texture(6)]]) {
-    if(foregroundLayer(in.position,shellDepth)!=bool(foreground)) discard_fragment();
+    float weight=thinCoverage(in,f,shellDepth,passIndex);
+    if(weight<=0.) discard_fragment();
     float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
-    return float4(layer.rgb*layer.a,1.);
+    layer.a*=weight;
+    // Limit the blur of opaque markings to the fin's own depth. Clear
+    // parts transmit the softer image behind them. Alpha is free until
+    // focusBackground resolves these layers back to an opaque image.
+    float limit=1.;
+    if(passIndex==AquaDistantFins) {
+        float z=dot(in.world-f.eyeTime.xyz,f.forward.xyz);
+        limit=mix(1.,saturate(1.-f.focus.x/max(z,.07)),smoothstep(.12,.84,layer.a));
+    }
+    return float4(layer.rgb*layer.a,limit);
 }
 
 struct Sky {float4 position [[position]]; float2 uv;};
@@ -2381,36 +2408,40 @@ fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(
     constexpr float nearClip=.07,farClip=50.;
     constexpr float invSpan=1./nearClip-1./farClip;
     float inverseZ=1./farClip+(1.-depth.read(pixel))*invSpan;
-    float defocus=saturate(1.-f.focus.x*inverseZ);
+    float defocus=min(center.a,saturate(1.-f.focus.x*inverseZ));
     float radius=defocus*f.focus.y*color.get_height();
     if(radius<.35) {
         if(preserveSamples) discard_fragment();
         return center;
     }
 
-    // Reject samples crossing a nearer silhouette, including the four texels
-    // contributing to each bilinear tap. This keeps the sharp animal out of
-    // the blurred sand immediately beside its outline.
-    float inverseLimit=(1.-.60*defocus)/f.focus.x;
-    float depthLimit=1.-(inverseLimit-1./farClip)/invSpan;
+    // A nearer surface can contribute only if its own blur disk reaches
+    // this pixel. Test all four texels of the bilinear tap. This softens
+    // distant silhouettes without pulling sharp scales into the background.
+    float focalDepth=1.-(1./f.focus.x-1./farClip)/invSpan;
+    float depthSpan=defocus/(f.focus.x*invSpan);
     constexpr sampler gate(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     constexpr sampler linearColor(coord::normalized,address::clamp_to_edge,filter::linear);
-    constexpr float2 disk[]={
-        { .35, .10},{-.10, .35},{-.35,-.10},{ .10,-.35},
-        { .59, .35},{-.35, .59},{-.59,-.35},{ .35,-.59},
-        { .94, .08},{-.08, .94},{-.94,-.08},{ .08,-.94},
-        { .59, .73},{-.73, .59},{-.59,-.73},{ .73,-.59}
-    };
+    // Rotate a sunflower disk per output pixel. The pattern is fixed
+    // across frames, and a bright edge no longer leaves a row of copies.
+    float angle=6.283185*fract(52.982*fract(dot(in.position.xy,float2(.06711056,.00583715))));
+    float2 direction=float2(cos(angle),sin(angle));
     float2 size=float2(color.get_width(),color.get_height());
-    float3 sum=center.rgb; float total=1.;
-    for(uint i=0;i<16;i++) {
-        float2 uv=(in.position.xy+disk[i]*radius)/size;
-        float weight=i<8 ? 1. : .55;
+    float total=mix(1.,.25,smoothstep(2.,7.,radius));
+    float3 sum=center.rgb*total;
+    constexpr uint taps=24;
+    for(uint i=0;i<taps;i++) {
+        float r2=(float(i)+.5)/float(taps);
+        float r=sqrt(r2);
+        float2 uv=(in.position.xy+direction*(r*radius))/size;
+        float depthLimit=focalDepth+r*depthSpan;
+        direction=-.7373689*direction+.6754903*float2(-direction.y,direction.x);
+        float weight=1.-.65*r2;
         if(depth.sample_compare(gate,uv,depthLimit)<.999) continue;
         sum+=color.sample(linearColor,uv).rgb*weight;
         total+=weight;
     }
-    return float4(sum/total,center.a);
+    return float4(sum/total,1.);
 }
 
 float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume) {

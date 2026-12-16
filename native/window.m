@@ -61,7 +61,10 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         a.sourceAlphaBlendFactor=MTLBlendFactorOne;
         a.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
         if(blend==Transmit || blend==Scatter) {
-            a.writeMask=MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
+            // For distant fins the otherwise opaque alpha carries a blur
+            // limit. Keep depth read-only through both transparent passes.
+            if(blend==Scatter) a.alphaBlendOperation=MTLBlendOperationMin;
+            else a.writeMask=MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
             a.sourceRGBBlendFactor=blend==Transmit ? MTLBlendFactorZero : MTLBlendFactorOne;
             a.destinationRGBBlendFactor=blend==Transmit ? MTLBlendFactorSourceColor : MTLBlendFactorOneMinusSourceColor;
         }
@@ -97,7 +100,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(!(self=[super init]))return nil;
     _scene=scene;
     if(!scene->sandEnd || scene->sandEnd>=scene->opaqueEnd || scene->opaqueEnd%3 ||
-       scene->opaqueEnd>scene->shellStart || scene->shellStart>scene->indexCount) {
+       scene->opaqueEnd>scene->shellStart || scene->shellStart>scene->translucentStart ||
+       scene->translucentStart>scene->tetraTailEnd || scene->tetraTailEnd>scene->finEnd ||
+       scene->finEnd>scene->reflectionStart || scene->reflectionStart>scene->indexCount) {
         report(@"不透明部分の描画範囲が不正です。");return nil;
     }
     _device=MTLCreateSystemDefaultDevice();
@@ -241,13 +246,17 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:end-first indexType:MTLIndexTypeUInt32
                    indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
 }
-- (void)drawThinLayers:(id<MTLRenderCommandEncoder>)enc foreground:(uint32_t)foreground daylight:(BOOL)daylight {
+- (void)drawThinLayers:(id<MTLRenderCommandEncoder>)enc layer:(uint32_t)layer daylight:(BOOL)daylight {
+    // Composite distant fins before the lens blur. Keep the
+    // normal two layers for nearby fins and all details of the shrimp.
+    NSUInteger end=layer==AquaDistantFins?_scene->finEnd:_scene->reflectionStart;
     [enc setDepthStencilState:_depthRead];
-    [enc setFragmentBytes:&foreground length:sizeof(foreground) atIndex:0];
+    [enc setFragmentBytes:&layer length:sizeof(layer) atIndex:0];
     [enc setRenderPipelineState:_transmit];
-    [self draw:enc from:_scene->translucentStart to:_scene->reflectionStart];
+    [self draw:enc from:_scene->translucentStart to:end];
     [enc setRenderPipelineState:_scatter];
-    [self draw:enc from:_scene->translucentStart to:_scene->reflectionStart];
+    [self draw:enc from:_scene->translucentStart to:end];
+    if(layer==AquaDistantFins)return;
     [enc setRenderPipelineState:_motes];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
     if(daylight && _scene->bubbleCount) {
@@ -501,6 +510,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         [self draw:enc from:_scene->opaqueEnd to:_scene->shellStart];
     }
     if(focus) {
+        [self drawThinLayers:enc layer:AquaDistantFins daylight:NO];
         [enc endEncoding];
         if(_samples==1) {
             id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
@@ -523,7 +533,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     }
     [enc setRenderPipelineState:_buriedShell];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
-    [self drawThinLayers:enc foreground:0 daylight:draw.frame.light[3]>.5];
+    [self drawThinLayers:enc layer:AquaBehindShell daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
 
     MTLRenderPassDescriptor *finish=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -560,7 +570,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setRenderPipelineState:_shell];
     [enc setDepthStencilState:_depthWrite];
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
-    [self drawThinLayers:enc foreground:1 daylight:draw.frame.light[3]>.5];
+    [self drawThinLayers:enc layer:AquaForeground daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
     if(_lightweight) {
         MTLRenderPassDescriptor *present=[MTLRenderPassDescriptor renderPassDescriptor];

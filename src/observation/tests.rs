@@ -185,6 +185,55 @@ fn dragging_during_a_lift_takes_over_without_moving_the_focus_or_zoom() {
 }
 
 #[test]
+fn portrait_bearing_survives_turns_and_manual_orbits() {
+    let mut s = session(include_str!("../../scenes/portrait.scene"));
+    for (start, end) in [(0.5, 4.), (5., 6.), (8., 10.)] {
+        s.seek(start);
+        let start_frame = s.state.frame(1.6);
+        assert!(start_frame.focus[1] > 0.01);
+        s.seek(end);
+        let end_frame = s.state.frame(1.6);
+        assert_eq!(start_frame.right_aspect, end_frame.right_aspect);
+        assert_ne!(&start_frame.eye_time[..3], &end_frame.eye_time[..3]);
+        s.input(Action::Camera(120., 0., 0.));
+        let manual = s.state.frame(1.6).right_aspect;
+        assert_ne!(manual, end_frame.right_aspect);
+        s.advance(0.37);
+        assert_eq!(s.state.frame(1.6).right_aspect, manual);
+    }
+}
+
+#[test]
+fn zooming_from_a_portrait_still_reaches_the_cheek_and_a_clear_wide_view() {
+    use crate::V;
+    let mut s = session("");
+    for kind in Species::ALL {
+        s.input(Action::Reset);
+        s.input(Action::Fish(kind, None));
+        let portrait = s.state.frame(1.6);
+        s.input(Action::Camera(0., 0., -100.));
+        let near = s.state.frame(1.6);
+        let pose = s.state.poses[s.state.aquarium.group(kind).start];
+        let [x, y, z, scale] = pose.center;
+        let [yaw, pitch, ..] = pose.attitude;
+        let cheek = V(x, y, z)
+            + V(
+                yaw.cos() * pitch.cos(),
+                pitch.sin(),
+                yaw.sin() * pitch.cos(),
+            ) * (0.22 * scale)
+            + V::UP * (0.025 * scale);
+        let [ex, ey, ez, _] = near.eye_time;
+        let [fx, fy, fz, _] = near.forward;
+        assert!((V(ex, ey, ez) + V(fx, fy, fz) * (0.68 * scale) - cheek).len() < 1e-4);
+        assert_eq!(near.right_aspect, portrait.right_aspect);
+        assert!(near.focus[1] > portrait.focus[1]);
+        s.input(Action::Camera(0., 0., 150.));
+        assert_eq!(s.state.frame(1.6).focus[1], 0.);
+    }
+}
+
+#[test]
 fn selection_and_rig_ranges_match_population() {
     use crate::population::{ANGELS, CARDINAL, RUMMY, SHRIMP};
     let mut s = session("");

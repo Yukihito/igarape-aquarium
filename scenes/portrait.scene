@@ -1,0 +1,20 @@
+# #89 接写の初期構図、旋回、夕方の背景ぼけ、手動で顔へ寄る様子
+0 mark
+0.5 fish 1 3
+0.5 mark
+2 mark
+4 mark
+5 fish 2 12
+5 mark
+6 mark
+8 fish 3 1
+8 mark
+10 mark
+12 E
+12 mark
+13 lighting evening
+13 mark
+14 fish 1 1
+14 mark
+15 camera 74 -41 -55
+15 mark

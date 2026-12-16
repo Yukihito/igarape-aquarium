@@ -217,16 +217,18 @@ impl Session {
             Action::Mark => (),
             Action::Pan(x, y) => s.pan(x, y),
             Action::Camera(dx, dy, zoom) => {
-                let yaw = s.yaw - dx * 0.0035;
-                s.yaw = if s.view == View::Tank {
-                    yaw.clamp(-0.69, 0.69)
-                } else {
-                    crate::math::shortest(yaw)
-                };
+                if dx != 0. {
+                    let yaw = s.yaw - dx * 0.0035;
+                    s.yaw = if s.view == View::Tank {
+                        yaw.clamp(-0.69, 0.69)
+                    } else {
+                        crate::math::shortest(yaw)
+                    };
+                }
                 let (low, high, near, far) = match s.view {
                     View::Tank => (-0.07, 0.32, 5.6, crate::TANK_OVERVIEW),
-                    View::Shrimp => (0.07, 1.50, 0.44, 4.2),
-                    View::Fish(_) => (-0.67, 1.0, 0.68, 4.2),
+                    View::Shrimp => (0.07, 1.50, 0.44, crate::MAX_CLOSEUP_DISTANCE),
+                    View::Fish(_) => (-0.67, 1.0, 0.68, crate::MAX_CLOSEUP_DISTANCE),
                 };
                 if dy != 0.
                     && let Some(subject) = s.subject()

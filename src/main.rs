@@ -37,6 +37,9 @@ enum View {
 
 const DAYLIGHT: V = V(-0.145, 0.96, 0.24);
 const TANK_OVERVIEW: f32 = 12.05;
+const MAX_CLOSEUP_DISTANCE: f32 = 4.2;
+const FISH_PORTRAIT: f32 = 2.65;
+const SHRIMP_PORTRAIT: f32 = 1.86;
 const HALF_FOV_TAN: f32 = 0.294;
 // Three arrow steps below the feeding view, without consuming any manual pan.
 const OVERVIEW_HEIGHT: f32 = 2.21 - 0.045 * (2. * TANK_OVERVIEW * HALF_FOV_TAN);
@@ -135,11 +138,11 @@ impl State {
         self.view = View::Shrimp;
         self.yaw = 0.;
         self.elevation = 0.26;
-        self.distance = 1.48;
-        self.acquire_shrimp();
+        self.distance = SHRIMP_PORTRAIT;
+        self.acquire_subject();
     }
-    fn acquire_shrimp(&mut self) {
-        let subject = self.subject().expect("shrimp view");
+    fn acquire_subject(&mut self) {
+        let subject = self.subject().expect("animal view");
         let mut follow = Follow::new(self.time, subject.heading);
         follow.acquire(&subject, self.yaw, self.elevation, &self.scenery);
         self.follow = Some(follow);
@@ -148,10 +151,10 @@ impl State {
         if !matches!(self.view, View::Fish(_)) {
             self.yaw = 0.26;
             self.elevation = 0.11;
-            self.distance = 1.45;
+            self.distance = FISH_PORTRAIT;
         }
         self.view = View::Fish(kind);
-        self.follow = None;
+        self.acquire_subject();
     }
 
     fn step_individual(&mut self, next: bool) {
@@ -165,11 +168,11 @@ impl State {
                     &mut self.individuals[kind as usize],
                     self.aquarium.group(kind).len(),
                 );
-                self.follow = None;
+                self.acquire_subject();
             }
             View::Shrimp => {
                 step(&mut self.shrimp_index, shrimp::COUNT);
-                self.acquire_shrimp();
+                self.acquire_subject();
             }
         }
     }
@@ -233,7 +236,7 @@ impl State {
                     mouth: track + (front * 0.32 - V::UP * 0.06) * scale,
                     eye: track + (front * 0.28 + V::UP * 0.05) * scale,
                     heading: 0.54 * heading.cos(),
-                    speed_limit: None,
+                    follow_heading: true,
                     distance: self.distance,
                     focus_margin: 0.32 * scale,
                 })
@@ -248,11 +251,22 @@ impl State {
                     pitch.sin(),
                     heading.sin() * pitch.cos(),
                 );
-                let cheek = V(x, y, z) + forward * (0.22 * scale) + V::UP * (0.025 * scale);
-                let angel = kind == Species::Angel;
+                // At portrait distance follow the body, so a stationary
+                // turn cannot swing the background. Dolly in toward the cheek.
+                let close =
+                    ((FISH_PORTRAIT - self.distance) / (FISH_PORTRAIT - 1.45)).clamp(0., 1.);
+                let close = close * close * (3. - 2. * close);
+                let cheek_offset = (forward * 0.22 + V::UP * 0.025) * scale;
+                // Allow for the tall dorsal and anal fins at the same
+                // zoom setting, converging to the same facial magnification.
+                let framing = if kind == Species::Angel {
+                    1. + 0.26 * (1. - close)
+                } else {
+                    1.
+                };
                 let (eye, mouth) = kind.face_targets(pose);
                 Some(Subject {
-                    look: cheek,
+                    look: V(x, y, z) + cheek_offset * close,
                     pecking: self
                         .aquarium
                         .food()
@@ -262,8 +276,8 @@ impl State {
                     mouth,
                     eye,
                     heading: -heading,
-                    speed_limit: Some(if angel { 0.70 } else { 1.08 }),
-                    distance: self.distance * scale,
+                    follow_heading: false,
+                    distance: self.distance * scale * framing,
                     focus_margin: 0.40 * scale,
                 })
             }
@@ -274,16 +288,13 @@ impl State {
     // evaluates the remainder without feeding it into the next frame.
     fn tracking(&self, subject: &Subject) -> Follow {
         self.follow
-            .unwrap_or_else(|| Follow::new(self.time, subject.heading))
+            .expect("acquired subject")
             .sample(self.time, subject)
     }
 
     fn advance_to(&mut self, time: f64) {
         debug_assert!(time >= self.time);
-        if let Some(subject) = self.subject() {
-            let mut follow = self
-                .follow
-                .unwrap_or_else(|| Follow::new(self.time, subject.heading));
+        if let Some(mut follow) = self.follow {
             const HZ: f64 = 32.;
             for tick in (follow.time * HZ) as u64 + 1..=(time * HZ) as u64 {
                 self.sample(tick as f64 / HZ);
@@ -295,6 +306,19 @@ impl State {
         if self.time != time {
             self.sample(time);
         }
+    }
+
+    // Maximum background blur radius as a fraction of the image height.
+    // Keep separation at portrait distance and fade toward the wide end.
+    fn aperture(&self) -> f32 {
+        let portrait = match self.view {
+            View::Tank => return 0.,
+            View::Fish(_) => FISH_PORTRAIT,
+            View::Shrimp => SHRIMP_PORTRAIT,
+        };
+        let wide = ((self.distance - portrait) / (MAX_CLOSEUP_DISTANCE - portrait)).clamp(0., 1.);
+        let close = (1. - self.distance / portrait).max(0.);
+        (0.016 + 0.004 * close) * (1. - wide * wide * (3. - 2. * wide))
     }
 
     fn frame(&self, aspect: f32) -> Frame {
@@ -333,10 +357,8 @@ impl State {
         let lr = V::UP.cross(light).unit();
         // The focus band follows the same individual as the camera. Its far
         // edge includes the fish's gill cover or the shrimp's feeding brushes.
-        let zoom = ((2.7 - self.distance) / 2.0).clamp(0., 1.);
-        let aperture = 0.007 * zoom * zoom * (3. - 2. * zoom);
         Frame {
-            focus: [distance + focus_margin, aperture, 0., 0.],
+            focus: [distance + focus_margin, self.aperture(), 0., 0.],
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
             up_tan: vec4(up, HALF_FOV_TAN),
@@ -646,6 +668,7 @@ fn run() -> std::io::Result<ExitCode> {
     shrimp::build_shells(&mut mesh, poses.len());
     let translucent_start = mesh.indices.len();
     let tetra_tail_end = aquarium.build_translucent_fins(&mut mesh);
+    let fin_end = mesh.indices.len();
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
@@ -703,6 +726,7 @@ fn run() -> std::io::Result<ExitCode> {
         shell_start,
         translucent_start,
         tetra_tail_end,
+        fin_end,
         reflection_start,
         bubble_count,
         shader: shader.as_ptr(),
@@ -765,21 +789,13 @@ mod tests {
                     state.advance_to(state.time + dt);
                     let f = state.frame(1.6);
                     let [x, y, z, scale] = state.poses[id].center;
-                    let [yaw, pitch, ..] = state.poses[id].attitude;
-                    let cheek = V(x, y, z)
-                        + V(
-                            yaw.cos() * pitch.cos(),
-                            pitch.sin(),
-                            yaw.sin() * pitch.cos(),
-                        ) * (0.22 * scale)
-                        + V::UP * (0.025 * scale);
                     let [ex, ey, ez, _] = f.eye_time;
                     let [fx, fy, fz, _] = f.forward;
-                    assert!(f.focus[0] > state.distance * scale && f.focus[1] > 0.);
-                    assert!(
-                        (V(ex, ey, ez) + V(fx, fy, fz) * (state.distance * scale) - cheek).len()
-                            < 1e-4
-                    );
+                    let distance = (V(ex, ey, ez) - V(x, y, z)).len();
+                    let half_height = distance * f.up_tan[3] / scale;
+                    assert!(half_height > if kind == Species::Angel { 0.93 } else { 0.70 });
+                    assert!(f.focus[0] > distance && f.focus[1] > 0.);
+                    assert!((V(ex, ey, ez) + V(fx, fy, fz) * distance - V(x, y, z)).len() < 1e-4);
                 }
                 state.step_individual(true);
             }
@@ -875,6 +891,7 @@ mod tests {
             0.
         );
         assert!(tetra_tail_end > translucent_start);
+        let fin_end = mesh.indices.len();
         shrimp::build_appendages(&mut mesh, fish_count);
         shrimp::build_pleopods(&mut mesh, fish_count);
         // Held morsels occlude the claws. Only translucent fins and shrimp parts
@@ -882,6 +899,10 @@ mod tests {
         for (index, &vertex) in mesh.indices.iter().enumerate() {
             let v = &mesh.vertices[vertex as usize];
             let material = v.material;
+            assert_eq!(
+                material == 8. && v.tint.1 != 3.,
+                (translucent_start..fin_end).contains(&index)
+            );
             if index < opaque_end {
                 assert!(material < 8. || (9.0..=12.0).contains(&material));
             }

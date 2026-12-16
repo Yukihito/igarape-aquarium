@@ -98,7 +98,7 @@ pub struct Subject {
     pub mouth: V,
     pub eye: V,
     pub heading: f32,
-    pub speed_limit: Option<f32>,
+    pub follow_heading: bool,
     pub distance: f32,
     pub focus_margin: f32,
 }
@@ -110,7 +110,6 @@ pub struct Follow {
     hold: f32,
     heading: f32,
     orbit_offset: f32,
-    speed: f32,
     obstructed: f32,
     clear: f32,
     goal: f32,
@@ -188,15 +187,10 @@ impl Follow {
             let retain = (-2.4 * dt).exp() * fade;
             subject.look + lag * (retain * limit / lag.len().max(limit))
         });
-        // Let the animal turn within the shot. Small reversals have little
-        // leverage; larger turns ease into a bounded pan and coast to rest.
-        let delta = shortest(subject.heading - self.heading);
-        if let Some(limit) = subject.speed_limit {
-            let gain = 1.0 + 1.4 * (delta.abs() / 0.45).min(1.);
-            let target = (delta * gain).clamp(-limit, limit);
-            self.speed += (target - self.speed) * -(-6. * dt).exp_m1();
-            self.heading += self.speed * dt;
-        } else {
+        // Only shrimp gently steer the camera. For fish the initial
+        // broadside is a world-space bearing, even during a U-turn.
+        if subject.follow_heading {
+            let delta = shortest(subject.heading - self.heading);
             self.heading += delta * -(-3. * dt).exp_m1();
         }
 
@@ -254,7 +248,7 @@ mod tests {
             mouth: V(0.08, 0., 0.),
             heading: 0.,
             distance: 1.,
-            speed_limit: Some(1.08),
+            follow_heading: false,
             focus_margin: 0.2,
         }
     }
@@ -280,21 +274,26 @@ mod tests {
     }
 
     #[test]
-    fn pan_eases_through_wrap_and_reversal_without_an_instant_flip() {
+    fn a_turn_stays_in_frame_without_steering_the_lens() {
         let mut shot = subject();
         let mut follow = Follow::new(0., 3.1);
-        shot.heading = -3.1;
-        follow = follow.sample(1. / 32., &shot);
-        assert!(follow.heading > 3.1);
-        let mut previous = follow.speed;
-        for i in 2..=160 {
-            shot.heading = if i < 32 { -1. } else { 2. };
+        let bearing = follow.yaw(0.26);
+        for i in 1..=160 {
+            shot.heading = shortest(3.1 + i as f32 * 0.05);
             follow = follow.sample(i as f64 / 32., &shot);
-            assert!(follow.speed.abs() <= 1.08);
-            assert!((follow.speed - previous).abs() < 0.4);
-            previous = follow.speed;
+            assert_eq!(follow.yaw(0.26), bearing);
         }
-        assert!(shortest(shot.heading - follow.heading).abs() < 0.02);
+        assert!((follow.yaw(0.46) - bearing - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shrimp_still_ease_through_wrap() {
+        let mut shot = subject();
+        shot.follow_heading = true;
+        shot.heading = -3.1;
+        let follow = Follow::new(0., 3.1).sample(1. / 32., &shot);
+        assert!(follow.heading > 3.1);
+        assert!(shortest(shot.heading - follow.sample(2., &shot).heading).abs() < 0.001);
     }
 
     #[test]
