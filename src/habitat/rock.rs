@@ -18,13 +18,25 @@ impl Relief {
     }
 
     fn new(mesh: &Mesh, start: usize, first_index: usize) -> Self {
-        let mut lo = mesh.vertices[start].p;
+        Self::projected(mesh, start, first_index, |p| p)
+    }
+
+    // A sheared projection also lets the planting measure cover along
+    // the lamp direction, using exactly the same triangle sampler.
+    pub(super) fn projected(
+        mesh: &Mesh,
+        start: usize,
+        first_index: usize,
+        project: impl Fn(V) -> V,
+    ) -> Self {
+        let mut lo = project(mesh.vertices[start].p);
         let mut hi = lo;
         for v in &mesh.vertices[start..] {
-            lo.0 = lo.0.min(v.p.0);
-            lo.2 = lo.2.min(v.p.2);
-            hi.0 = hi.0.max(v.p.0);
-            hi.2 = hi.2.max(v.p.2);
+            let p = project(v.p);
+            lo.0 = lo.0.min(p.0);
+            lo.2 = lo.2.min(p.2);
+            hi.0 = hi.0.max(p.0);
+            hi.2 = hi.2.max(p.2);
         }
         let extent = (hi - lo) / STEP;
         let width = extent.0.ceil() as usize + 1;
@@ -36,7 +48,10 @@ impl Relief {
         // Sample the triangles from above. Vertex samples alone would miss
         // broad faces on the largest boulders.
         for tri in mesh.indices[first_index..].chunks_exact(3) {
-            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| mesh.vertices[i as usize].p);
+            if mesh.vertices[tri[0] as usize].material == super::GRAVEL_MATERIAL as f32 {
+                continue;
+            }
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| project(mesh.vertices[i as usize].p));
             super::sample_xz([a, b, c], STEP * 0.5, |p| {
                 let k = relief.at(p);
                 relief.heights[k] = relief.heights[k].max(p.1);

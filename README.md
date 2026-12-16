@@ -174,11 +174,13 @@
 | 番号 | 水槽内の呼び名 | 正面から見た位置と特徴 |
 | --- | --- | --- |
 | 1 | [ルドウィジア・スーパーレッド](https://tropica.com/products/ludwigia-palustris-super-red-035b) | 右手前の小岩の左脇。赤い茎に小さな葉が対になって付き、先端は明るい赤、下葉は深紅 |
-| 2 | [ルドウィジア・レペンス](https://www.aquariumcoop.com/products/ludwigia-repens) | 左右の岩や流木の奥からのぞく銅色の葉 |
+| 2 | [ルドウィジア・レペンス](https://www.aquariumcoop.com/products/ludwigia-repens) | 左右の岩や流木の奥。光を受ける葉は赤く、陰になる葉は緑 |
 | 3 | [バコパ](https://tropica.com/products/bacopa-australis) | 両端と砂の道の奥に茂る黄緑の小葉。左手前の枝の下にも小さな株 |
 | 4 | [エキノドルス](https://tropica.com/en/plants/plantdetails/Echinodorusgrisebachii%27Tropica%27%28071ETC%29/29741) | 砂の道の両脇など。根元から濃い緑の幅広い葉を広げ、エビの隠れ家になる |
 | 5 | [テネルス](https://www.nparks.gov.sg/florafaunaweb/flora/5/7/5754) | 手前の砂地に点在する背の低い草。細い葉が先に向かって尖る |
 | 6 | [バリスネリア](https://tropica.com/products/vallisneria-spiralis-tiger) | 岩の後ろから水面に向かって伸びる長い帯状の葉。先端近くまで幅がある |
+
+[レペンスの緑と赤の葉](https://www.aquariumcoop.com/products/ludwigia-repens)を参考に、昼の照明の方向から見て葉や流木に覆われる度合いと、葉齢から発色を決めています。葉ごとの色は水景の生成時に決まります。夕方への切り替えや魚が横切るときは、照明や影によって見え方が変わります。
 
 ## ビルド
 
@@ -260,6 +262,7 @@ target/release/igarape --replay scenes/tetra.scene --time 10.25 \
 | [pearling.scene](scenes/pearling.scene) | 白色照明で葉に付く泡、水面までの上昇、左右の茂み、夕方との切り替え | 0.5、3、6、8、11、13、16、17.5、18.5 |
 | [surface.scene](scenes/surface.scene) | 水面に映る水草と魚、夕方の反射、給餌の波紋、魚の下から見上げた照明 | 2、6、10、13.25、13.625、14.5、18 |
 | [plants.scene](scenes/plants.scene) | 全景、中景の揺れ、エビの上の葉の黄ばみ、エンゼル越しの新芽 | 0.5、2、3.5、5、7、9、14 |
+| [repens.scene](scenes/repens.scene) | 昼の全景、右のレペンスを昼と夕方に接写、左の茂み、水草ガイド、夕方の全景 | 1、2、3、4、5、6 |
 | [planting.scene](scenes/planting.scene) | 全景、右手前の赤い葉を昼と夕方に接写、左手前の株元、エビと広葉、昼と夕方の全景 | 2、4、6、8、12、15、17 |
 | [midwater.scene](scenes/midwater.scene) | カージナル10匹目が左から中央へ抜ける様子、中層と左右の茂み | 0.5、3、6、9、12、15、18、22、27 |
 | [lighting.scene](scenes/lighting.scene) | 全景、葉の重なり、群れの上を照らす白色と夕方の切り替え | 0.5、1.125、2.25、2.75、4、5、7.75、8 |

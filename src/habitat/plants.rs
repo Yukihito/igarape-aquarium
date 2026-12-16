@@ -45,7 +45,7 @@ impl Leaf {
             Self::Tenellus => (3, 2. + seed),
             Self::Sword => (4, seed),
             Self::Pair(Stem::Bacopa) => (12, seed),
-            Self::Pair(Stem::Copper) => (12, -seed),
+            Self::Pair(Stem::Repens) => (12, -seed),
             Self::Pair(Stem::SuperRed) => (12, -2. - seed),
         }
     }
@@ -253,7 +253,7 @@ pub(super) fn rosette(
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Stem {
     Bacopa,
-    Copper,
+    Repens,
     SuperRed,
 }
 
@@ -350,6 +350,53 @@ pub(super) fn stem_patch(
     }
 }
 
+// Long-term colour follows the static planting. Ripple shadows and fish
+// still affect illumination, but cannot recolour a leaf in a single frame.
+pub(super) fn colour_repens(mesh: &mut Mesh) {
+    let project = |p: V| {
+        let slope = p.1 / crate::DAYLIGHT.1;
+        V(
+            p.0 - slope * crate::DAYLIGHT.0,
+            p.1,
+            p.2 - slope * crate::DAYLIGHT.2,
+        )
+    };
+    let canopy = Relief::projected(mesh, 0, mesh.sand_end, project);
+    // A patch owns its vertices in row order. Sample the middle of the
+    // blade and its surroundings, allowing for the blade's own curvature.
+    // Use a single maturity value per leaf (also used for pearling).
+    for blade in mesh.vertices.chunk_by_mut(|a, b| {
+        a.material == b.material && a.tint == b.tint && a.jaw_gill == b.jaw_gill
+    }) {
+        let v = blade[0];
+        if v.material != 12. || !(-1.0..0.).contains(&v.tint.1) {
+            continue;
+        }
+        let mut shade = 0.;
+        let mut weight = 0.;
+        for mid in blade
+            .iter()
+            .filter(|v| v.uv[0] == 0.5 && (0.31..0.89).contains(&v.uv[1]))
+        {
+            let p = project(mid.p);
+            for x in -2..=2 {
+                for z in -2..=2 {
+                    let w = 1. / (1. + (x * x + z * z) as f32);
+                    let cover = canopy.cover(p + V(x as f32 * 0.061, 0., z as f32 * 0.061));
+                    shade += w * ((cover - 0.045) / 0.17).clamp(0., 1.);
+                    weight += w;
+                }
+            }
+        }
+        if weight > 0. {
+            let maturity = 0.33 * v.tint.0 + 0.67 * shade / weight;
+            for point in blade {
+                point.tint.0 = maturity;
+            }
+        }
+    }
+}
+
 /// Pick one margin or the midrib of selected, exposed leaves. Keep the
 /// original vertices (including their bend weights) as instance data.
 /// Neither the plant generator nor the position of other meshes affects
@@ -397,6 +444,40 @@ pub fn bubble_sites(vertices: &[Vertex]) -> Vec<Vertex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wood_above_only_shades_the_covered_repens_blade() {
+        let mut mesh = Mesh::default();
+        let wood = Skin::new(2, V::UP);
+        mesh.patch(1, 1, |u, v| {
+            wood.v(V(u - 0.5, 1., v - 0.2), V::UP, u, v, 0.)
+        });
+        for (x, kind) in [(0., Stem::Repens), (2., Stem::Repens), (0., Stem::SuperRed)] {
+            Blade {
+                kind: Leaf::Pair(kind),
+                reach: V(0.3, 0., 0.),
+                width: 0.07,
+                arch: 0.02,
+                twist: 0.,
+                age: 0.4,
+                seed: 0.5,
+            }
+            .draw(&mut mesh, Node::root(V(x, 0., 0.)));
+        }
+        let original = mesh.vertices.clone();
+        colour_repens(&mut mesh);
+        for (v, mut prior) in mesh.vertices.iter().zip(original) {
+            if v.material == 12. && v.tint.1 == -0.5 {
+                if v.p.0 < 1. {
+                    assert!(v.tint.0 > 0.75);
+                } else {
+                    assert!(v.tint.0 < 0.25);
+                }
+                prior.tint.0 = v.tint.0;
+            }
+            assert!(*v == prior);
+        }
+    }
 
     #[test]
     fn ribbon_and_foreground_blades_keep_distinct_outlines() {
@@ -534,10 +615,10 @@ mod tests {
             (roots, leaves)
         };
         let (roots, red) = grow(Stem::SuperRed);
-        let (original, copper) = grow(Stem::Copper);
+        let (original, repens) = grow(Stem::Repens);
         assert_eq!(roots, original);
         assert!(!red.is_empty() && red.iter().all(|s| (-3.0..-2.0).contains(s)));
-        assert!(!copper.is_empty() && copper.iter().all(|s| (-1.0..0.0).contains(s)));
+        assert!(!repens.is_empty() && repens.iter().all(|s| (-1.0..0.0).contains(s)));
     }
 
     #[test]

@@ -641,7 +641,7 @@ static NSArray<NSString *> *fishNames(void) {
 // Indexed by the AquaPlant values in gpu.h, also used in scene recordings.
 static NSArray<NSString *> *plantNames(void) {
     static NSArray<NSString *> *names;
-    if(!names)names=@[@"通常表示", @"スーパーレッド（右手前）", @"ルドウィジア・レペンス（銅葉）",
+    if(!names)names=@[@"通常表示", @"スーパーレッド（右手前）", @"ルドウィジア・レペンス（中景の赤と緑）",
                       @"バコパ（黄緑の小葉）", @"エキノドルス（広葉）",
                       @"テネルス（前景の細葉）", @"バリスネリア（奥の帯葉）"];
     return names;

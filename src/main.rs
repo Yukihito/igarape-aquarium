@@ -35,6 +35,7 @@ enum View {
     Fish(Species),
 }
 
+const DAYLIGHT: V = V(-0.145, 0.96, 0.24);
 const TANK_OVERVIEW: f32 = 12.05;
 const HALF_FOV_TAN: f32 = 0.294;
 // Three arrow steps below the feeding view, without consuming any manual pan.
@@ -325,7 +326,7 @@ impl State {
         }
         // Keep the shadow camera, caustics and shafts on the same axis.
         let light = match self.lighting {
-            Lighting::White => V(-0.145, 0.96, 0.24),
+            Lighting::White => DAYLIGHT,
             Lighting::Evening => V(-0.42, 0.89, 0.29),
         }
         .unit();

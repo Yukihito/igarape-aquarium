@@ -1418,8 +1418,15 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
         base.g+=.049*shoot*(.33+.67*mottle);
         base.b+=.038*seed*(1.-old);
     } else if(in.tint.y<0.) {
-        base=mix(float3(.397,.237,.102),float3(.693,.427,.152),.61*shoot+.21*v);
-        base=mix(base,float3(.303,.153,.073),amber);
+        // Repens: sunlight is integrated over a whole blade at planting.
+        // Red develops at the margins and tip first. Keep green around
+        // the midrib on leaves where the red flush is just starting.
+        float sun=1.-age+.15*(seed-.5)+.12*(mottle-.5)+.08*(coarse-.5);
+        float flush=smoothstep(.50,.76,sun+.14*(v-.55)+.074*edge-.05*mid);
+        float3 green=mix(float3(.105,.342,.118),float3(.324,.585,.121),saturate(sun+.19*v));
+        float3 ruby=mix(float3(.59,.077,.146),float3(.855,.202,.248),saturate(.69*shoot+.28*v));
+        base=mix(green,ruby,flush);
+        base+=float3(.024,.041,.052)*(4.*flush*(1.-flush));
     }
     float specks=old*smoothstep(.69,.92,.61*coarse+.31*mottle+.40*fleck+.14*edge);
     base*=.57+.24*mottle+.17*coarse+.21*seed+.16*v+.16*fleck-.47*specks;
@@ -1521,7 +1528,7 @@ float3 guideBackground(float3 color) {
 int guidePlant(int material,float pigment) {
     if(material==3) return pigment>1.5 ? AquaTenellus : AquaRibbon;
     if(material==4) return AquaSword;
-    if(material==12) return pigment < -1.5 ? AquaSuperRed : pigment<0. ? AquaCopper : AquaBacopa;
+    if(material==12) return pigment < -1.5 ? AquaSuperRed : pigment<0. ? AquaRepens : AquaBacopa;
     return AquaNoPlant;
 }
 
@@ -1599,7 +1606,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
             // Separate the ruby stems from the green blades. Let pale
             // new growth and the amber edges of aging leaves survive.
             if(in.tint.y < -1.5) base*=float3(1.04,.97,1.);
-            else if(in.tint.y<0.) base*=float3(1.18,.78,1.23);
+            else if(in.tint.y<0.) base*=float3(1.04,1.06,1.03);
             else {
                 float green=smoothstep(.0,.14,base.g-base.r);
                 float lime=smoothstep(.18,.88,leafSeed(in.tint.y)*.56+.41*in.uv.y+.26*(1.-in.tint.x));
@@ -2344,7 +2351,7 @@ vertex MirrorImage mirrorVertex(uint id [[vertex_id]],device const Vertex* vs [[
         color=v.material<3. ? float3(.24,.19,.12) :
               v.material==11. ? float3(v.tint) :
               v.tint.y < -1.5 ? float3(.69,.10,.138) :
-              v.tint.y<0. ? float3(.63,.31,.12) : mix(float3(.09,.27,.065),float3(.46,.72,.18),saturate(v.uv.y-.45*v.tint.x));
+              v.tint.y<0. ? mix(float3(.73,.14,.18),float3(.17,.49,.12),smoothstep(.22,.58,v.tint.x)) : mix(float3(.09,.27,.065),float3(.46,.72,.18),saturate(v.uv.y-.45*v.tint.x));
     }
     color*=.56+.58*abs(dot(n,f.light.xyz));
     return {clip,float4(color*opacity,opacity)};

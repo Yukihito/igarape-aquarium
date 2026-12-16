@@ -31,7 +31,7 @@ typedef struct {
 
 typedef struct { AquaFloat4 center, attitude, breathing, pelvic, gaze; } AquaPose;
 
-enum { AquaNoPlant, AquaSuperRed, AquaCopper, AquaBacopa, AquaSword, AquaTenellus, AquaRibbon };
+enum { AquaNoPlant, AquaSuperRed, AquaRepens, AquaBacopa, AquaSword, AquaTenellus, AquaRibbon };
 
 enum { AquaSplashes = 8, AquaWaveCount = 8 };
 typedef struct {

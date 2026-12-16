@@ -173,6 +173,7 @@ fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     carpet(mesh, &relief);
     stems(mesh, &relief);
     shelters(mesh);
+    plants::colour_repens(mesh);
 }
 
 // Continue the same grid past the habitat. Keep every interior sample in
@@ -403,7 +404,7 @@ fn carpet(mesh: &mut Mesh, relief: &rock::Relief) {
 fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
     for ((x, z, r, h, variety), seed) in [
         (
-            (-3.4, -0.80, 0.84, 1.95, Stem::Copper),
+            (-3.4, -0.80, 0.84, 1.95, Stem::Repens),
             0x1c5a_e9a7_4fab_69cd,
         ),
         (
@@ -411,7 +412,7 @@ fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
             0x3f87_9e73_6250_92b3,
         ),
         (
-            (3.05, -1.46, 0.89, 1.94, Stem::Copper),
+            (3.05, -1.46, 0.89, 1.94, Stem::Repens),
             0x0951_a57f_85a3_fc33,
         ),
         (

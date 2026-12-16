@@ -1,0 +1,18 @@
+# 中景のレペンス。右と左の葉、夕方の葉、ガイドと全景。
+1 mark
+1.1 pan 0.39 -0.07
+1.1 camera 0 0 -57
+2 mark
+2.1 lighting evening
+3 mark
+3.1 R
+3.1 lighting white
+3.1 pan -0.40 -0.04
+3.1 camera 0 0 -57
+4 mark
+4.1 R
+4.1 plant 2
+5 mark
+5.1 plant 0
+5.1 lighting evening
+6 mark
