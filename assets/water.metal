@@ -1513,6 +1513,18 @@ float4 tetraTailRoot(float2 p,bool rummy,float ink,float scale,float3 ambient,
     return float4(mix(lit,dark,ink),join);
 }
 
+// The plant guide keeps the normal visibility and lighting of real leaves.
+// Suppress colour elsewhere, including foreground animals and the mirror.
+float3 guideBackground(float3 color) {
+    return dot(color,float3(.25,.64,.11))*float3(.38,.46,.51);
+}
+int guidePlant(int material,float pigment) {
+    if(material==3) return pigment>1.5 ? AquaTenellus : AquaRibbon;
+    if(material==4) return AquaSword;
+    if(material==12) return pigment < -1.5 ? AquaSuperRed : pigment<0. ? AquaCopper : AquaBacopa;
+    return AquaNoPlant;
+}
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
                     depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.,
@@ -1973,6 +1985,14 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     // Roll off the brightest channel and keep the colour of iridescent scales.
     float peak=max(color.r,max(color.g,color.b));
     if(peak>.79) color*=(.79+.205*(1.-exp(-4.88*(peak-.79))))/peak;
+    if(f.forward.w>0.) {
+        if(guidePlant(m,in.tint.y)==int(f.forward.w)) {
+            float3 pigment=base/max(.15,max(base.r,max(base.g,base.b)));
+            color=mix(color,pigment,.33)+.055;
+        } else {
+            color=guideBackground(color);
+        }
+    }
     return float4(color,alpha);
 }
 
@@ -2378,7 +2398,8 @@ fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]],
                             constant AquaWaves& waves [[buffer(3)]],
                             texture3d<half> volume [[texture(6)]],texture2d<float> mirror [[texture(7)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
-    return float4(waterMirror(waterBackground(dir,f,volume),dir,f,volume,mirror,waves),1.);
+    float3 color=waterMirror(waterBackground(dir,f,volume),dir,f,volume,mirror,waves);
+    return float4(f.forward.w>0. ? guideBackground(color) : color,1.);
 }
 
 struct Mote {float4 position [[position]]; float2 uv;float opacity;float3 tint;};

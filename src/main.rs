@@ -63,7 +63,10 @@ impl Lighting {
     }
 }
 
+const PLANT_COUNT: u32 = 6;
+
 struct State {
+    plant: u32,
     lighting: Lighting,
     aquarium: Aquarium,
     poses: Vec<Pose>,
@@ -84,6 +87,7 @@ struct State {
 impl State {
     fn new(aquarium: Aquarium, poses: Vec<Pose>, mesh: &Mesh) -> Self {
         let mut state = State {
+            plant: 0,
             lighting: Lighting::White,
             aquarium,
             poses,
@@ -107,6 +111,7 @@ impl State {
     }
 
     fn reset(&mut self) {
+        self.plant = 0;
         self.follow = None;
         self.view = View::Tank;
         self.yaw = 0.;
@@ -334,7 +339,7 @@ impl State {
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
             up_tan: vec4(up, HALF_FOV_TAN),
-            forward: vec4(-back, 0.),
+            forward: vec4(-back, self.plant as f32),
             light: vec4(light, f32::from(self.lighting == Lighting::White)),
             light_right: vec4(lr, 0.),
             light_up: vec4(light.cross(lr), 0.),
@@ -452,6 +457,17 @@ unsafe extern "C" fn aqua_toggle_lighting(state: *mut Session) {
         (*state).input(Action::ToggleLighting);
     }
 }
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_plant(state: *const Session) -> u32 {
+    unsafe { (*state).state.plant }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_show_plant(state: *mut Session, key: u32) {
+    if key <= PLANT_COUNT {
+        unsafe { (*state).input(Action::Plant(key)) };
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_ssao(state: *const Session) -> bool {
     unsafe { (*state).ssao }

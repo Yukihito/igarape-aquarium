@@ -638,6 +638,15 @@ static NSArray<NSString *> *fishNames(void) {
     return @[@"カージナルテトラ", @"ラミーノーズテトラ", @"エンゼルフィッシュ"];
 }
 
+// Indexed by the AquaPlant values in gpu.h, also used in scene recordings.
+static NSArray<NSString *> *plantNames(void) {
+    static NSArray<NSString *> *names;
+    if(!names)names=@[@"通常表示", @"スーパーレッド（右手前）", @"ルドウィジア・レペンス（銅葉）",
+                      @"バコパ（黄緑の小葉）", @"エキノドルス（広葉）",
+                      @"テネルス（前景の細葉）", @"バリスネリア（奥の帯葉）"];
+    return names;
+}
+
 @interface Tank : MTKView<MTKViewDelegate,NSMenuItemValidation>
 @property(nonatomic,strong) Renderer *renderer;
 @property(nonatomic,assign) const AquaScene *scene;
@@ -652,12 +661,14 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)toggleMotion:(id)sender;
 - (void)toggleLighting:(id)sender;
 - (void)toggleSSAO:(id)sender;
+- (void)showPlant:(NSMenuItem *)item;
+- (void)nextPlant:(id)sender;
 - (void)guide:(id)sender;
 @end
 
 @implementation Tank {
     CFTimeInterval _lastFrame;
-    unsigned _frames, _shownFood;
+    unsigned _frames, _shownFood, _shownPlant;
     AquaSelection _shownSelection;
     BOOL _shownSSAO, _shownWhite;
 }
@@ -694,6 +705,9 @@ static NSArray<NSString *> *fishNames(void) {
     _shownSSAO=_renderer.ssaoEnabled;
     _shownWhite=aqua_white_light(_scene->state);
     NSMutableArray<NSString *> *parts=[NSMutableArray array];
+    _shownPlant=aqua_plant(_scene->state);
+    if(_shownPlant && _shownPlant<plantNames().count)
+        [parts addObject:[NSString stringWithFormat:@"水草　%@　P で次へ・Esc で終了",plantNames()[_shownPlant]]];
     if(aqua_recording(_scene->state))[parts addObject:@"記録中　M で目印"];
     if(selected.count) {
         NSString *name=selected.fishKey?fishNames()[selected.fishKey-1]:@"ヤマトヌマエビ";
@@ -763,9 +777,23 @@ static NSArray<NSString *> *fishNames(void) {
     _renderer.ssaoEnabled=aqua_ssao(_scene->state);
     [self selectionChanged];
 }
+- (void)showPlant:(NSMenuItem *)item {
+    aqua_show_plant(_scene->state,(uint32_t)item.tag);
+    [self selectionChanged];
+}
+- (void)nextPlant:(id)sender {
+    (void)sender;
+    aqua_show_plant(_scene->state,(aqua_plant(_scene->state)+1)%plantNames().count);
+    [self selectionChanged];
+}
 - (void)keyDown:(NSEvent *)event {
     NSString *s=event.charactersIgnoringModifiers.lowercaseString;
     if([s isEqual:@" "])[self toggleMotion:nil];
+    else if([s isEqual:@"p"])[self nextPlant:nil];
+    else if(event.keyCode==53 && aqua_plant(_scene->state)){
+        aqua_show_plant(_scene->state,AquaNoPlant);
+        [self selectionChanged];
+    }
     else if([s isEqual:@"l"])[self toggleLighting:nil];
     else if([s isEqual:@"o"])[self toggleSSAO:nil];
     else if([s isEqual:@"m"] && aqua_mark(_scene->state)) {
@@ -791,6 +819,8 @@ static NSArray<NSString *> *fishNames(void) {
         AquaSelection selected=aqua_selection(_scene->state);
         item.state=selected.count && selected.fishKey==item.tag?NSControlStateValueOn:NSControlStateValueOff;
     }
+    if(item.action==@selector(showPlant:))
+        item.state=aqua_plant(_scene->state)==item.tag?NSControlStateValueOn:NSControlStateValueOff;
     if(item.action==@selector(toggleLighting:))
         item.title=aqua_white_light(_scene->state)?@"夕方の光に切り替える":@"白色照明に切り替える";
     if(item.action==@selector(toggleSSAO:))item.state=_renderer.ssaoEnabled?NSControlStateValueOn:NSControlStateValueOff;
@@ -800,7 +830,7 @@ static NSArray<NSString *> *fishNames(void) {
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\n全景で Shift＋ドラッグ・右ドラッグ　水景をつかんで移動\n全景で矢印キー　視点を上下左右に移動\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nL　白色照明と夕方の光を切り替える\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\n全景で Shift＋ドラッグ・右ドラッグ　水景をつかんで移動\n全景で矢印キー　視点を上下左右に移動\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nL　白色照明と夕方の光を切り替える\nP　水草ガイドを順に切り替え（Esc で終了）\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -814,7 +844,7 @@ static NSArray<NSString *> *fishNames(void) {
         id<MTLCommandBuffer> cmd=[_renderer encode:drawable.texture delta:dt];
         if(!cmd)return;
         AquaSelection selected=aqua_selection(_scene->state);
-        if(_shownFood!=aqua_food_count(_scene->state) || _shownSSAO!=_renderer.ssaoEnabled ||
+        if(_shownPlant!=aqua_plant(_scene->state) || _shownFood!=aqua_food_count(_scene->state) || _shownSSAO!=_renderer.ssaoEnabled ||
            _shownWhite!=aqua_white_light(_scene->state) ||
            _shownSelection.fishKey!=selected.fishKey || _shownSelection.number!=selected.number)[self updateSubtitle];
         [cmd presentDrawable:drawable];
@@ -877,6 +907,18 @@ static NSArray<NSString *> *fishNames(void) {
     ao.keyEquivalentModifierMask=0;ao.target=_tank;
     NSMenuItem *pause=[view addItemWithTitle:@"遊泳を一時停止" action:@selector(toggleMotion:) keyEquivalent:@" "];
     pause.keyEquivalentModifierMask=0;pause.target=_tank;
+    [view addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *guide=[view addItemWithTitle:@"水草ガイド" action:nil keyEquivalent:@""];
+    NSMenu *plants=[[NSMenu alloc]initWithTitle:guide.title];
+    guide.submenu=plants;
+    NSMenuItem *cycle=[plants addItemWithTitle:@"次の水草を表示" action:@selector(nextPlant:) keyEquivalent:@"p"];
+    cycle.keyEquivalentModifierMask=0;cycle.target=_tank;
+    [plants addItem:[NSMenuItem separatorItem]];
+    NSArray<NSString *> *labels=plantNames();
+    for(NSUInteger i=0;i<labels.count;i++){
+        NSMenuItem *item=[plants addItemWithTitle:labels[i] action:@selector(showPlant:) keyEquivalent:@""];
+        item.tag=i;item.target=_tank;
+    }
     [view addItem:[NSMenuItem separatorItem]];
     NSArray<NSString *> *names=fishNames();
     for(NSUInteger i=0;i<names.count;i++) {

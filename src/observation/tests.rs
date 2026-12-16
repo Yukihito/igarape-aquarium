@@ -153,6 +153,7 @@ fn recording_round_trips_paused_inputs_in_order() {
         Action::Camera(4.742, -3.01, -14.),
         Action::Reset,
         Action::Pan(-0.12, 0.075),
+        Action::Plant(3),
     ] {
         a.input(action);
         a.advance(0.);
@@ -256,6 +257,25 @@ fn wafer_from_fish_view_restores_the_selected_shrimp() {
 }
 
 #[test]
+fn plant_guide_changes_only_the_display_and_rewinds_with_the_camera() {
+    let mut s = session("1 plant 6\n2 plant 0\n3 plant 1\n4 R");
+    s.seek(1.);
+    let mut frame = s.state.frame(1.6);
+    assert_eq!(frame.forward[3], 6.);
+    frame.forward[3] = 0.;
+    s.input(Action::Plant(0));
+    assert_eq!(s.state.frame(1.6), frame);
+    s.seek(3.);
+    assert_eq!(s.state.plant, 1);
+    s.seek(4.);
+    assert_eq!(s.state.plant, 0);
+    s.seek(1.5);
+    assert_eq!(s.state.plant, 6);
+    s.seek(0.);
+    assert_eq!(s.state.plant, 0);
+}
+
+#[test]
 fn invalid_scripts_are_rejected_before_playback() {
     let s = session("");
     for bad in [
@@ -270,6 +290,8 @@ fn invalid_scripts_are_rejected_before_playback() {
         "0 camera nan 0 0",
         "0 pan 0 inf",
         "0 pan 1",
+        "0 plant 7",
+        "0 plant -1",
         "0 F extra",
     ] {
         assert!(parse(bad, &s.state).is_err(), "{bad}");

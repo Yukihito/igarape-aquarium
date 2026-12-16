@@ -21,6 +21,7 @@ pub enum Action {
     Pan(f32, f32),
     Toggle,
     Ssao(bool),
+    Plant(u32),
     ToggleLighting,
     Light(Lighting),
     Mark,
@@ -47,6 +48,7 @@ impl fmt::Display for Action {
             Self::Pan(x, y) => write!(f, "pan {x} {y}"),
             Self::Toggle => write!(f, "O"),
             Self::Ssao(on) => write!(f, "ssao {}", if *on { "on" } else { "off" }),
+            Self::Plant(key) => write!(f, "plant {key}"),
             Self::ToggleLighting => write!(f, "L"),
             Self::Light(Lighting::White) => write!(f, "lighting white"),
             Self::Light(Lighting::Evening) => write!(f, "lighting evening"),
@@ -72,6 +74,7 @@ fn parse_action(fields: &[&str], state: &State) -> Option<Action> {
         ["O"] => Action::Toggle,
         ["ssao", "on"] => Action::Ssao(true),
         ["ssao", "off"] => Action::Ssao(false),
+        ["plant", key] => Action::Plant(key.parse().ok().filter(|&k| k <= crate::PLANT_COUNT)?),
         ["next"] => Action::Step(true),
         ["prev"] => Action::Step(false),
         ["mark"] => Action::Mark,
@@ -206,6 +209,7 @@ impl Session {
                 s.focus_fish(k);
             }
             Action::Step(next) => s.step_individual(next),
+            Action::Plant(key) => s.plant = key,
             Action::Toggle => self.ssao = !self.ssao,
             Action::Ssao(on) => self.ssao = on,
             Action::ToggleLighting => s.lighting = s.lighting.other(),

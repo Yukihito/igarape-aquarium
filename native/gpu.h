@@ -22,6 +22,7 @@ typedef struct {
 } AquaVertex;
 
 typedef struct {
+    // forward.w selects a plant in the guide. Zero keeps normal lighting.
     AquaFloat4 eyeTime, rightAspect, upTan, forward;
     // light.xyz points to the source, light.w selects white (1) or evening (0).
     AquaFloat4 light, lightRight, lightUp;
@@ -29,6 +30,8 @@ typedef struct {
 } AquaFrame;
 
 typedef struct { AquaFloat4 center, attitude, breathing, pelvic, gaze; } AquaPose;
+
+enum { AquaNoPlant, AquaSuperRed, AquaCopper, AquaBacopa, AquaSword, AquaTenellus, AquaRibbon };
 
 enum { AquaSplashes = 8, AquaWaveCount = 8 };
 typedef struct {
