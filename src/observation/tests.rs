@@ -188,10 +188,36 @@ fn dragging_during_a_lift_takes_over_without_moving_the_focus_or_zoom() {
         let [fx, fy, fz, _] = frame.forward;
         let depth = (subject.look - crate::V(x, y, z)).dot(crate::V(fx, fy, fz));
         assert!((frame.focus[0] - depth - subject.focus_margin).abs() < 1e-5);
+        assert!((frame.focus[2] - depth + subject.focus_margin).abs() < 1e-5);
+        assert_eq!(frame.focus[3], before.focus[3]);
     }
     assert_eq!(before.right_aspect, after.right_aspect);
     s.advance(0.);
     assert_eq!(s.state.frame(1.6), after);
+}
+
+#[test]
+fn foreground_follows_the_subject_through_crossings_and_lighting_changes() {
+    use crate::V;
+    let mut s = session(include_str!("../../scenes/near.scene"));
+    let tank = s.state.frame(1.6).focus;
+    assert_eq!(tank[1], 0.);
+    assert!(tank[2] < tank[0] && tank[3] > 0.);
+    for t in [2., 5., 8., 12., 13., 15., 25., 28., 52., 55.] {
+        s.seek(t);
+        let subject = s.state.subject().unwrap();
+        let f = s.state.frame(1.6);
+        let [ex, ey, ez, _] = f.eye_time;
+        let [fx, fy, fz, _] = f.forward;
+        let depth = (subject.look - V(ex, ey, ez)).dot(V(fx, fy, fz));
+        let [far, _, near, aperture] = f.focus;
+        assert!(aperture > tank[3]);
+        assert!(near >= 0.07 && near < depth && depth < far);
+        assert!((near - (depth - subject.focus_margin).max(0.07)).abs() < 1e-5);
+        // Foreground is computed from camera space, independent of lighting.
+        s.input(Action::ToggleLighting);
+        assert_eq!(s.state.frame(1.6).focus, f.focus);
+    }
 }
 
 #[test]
@@ -239,7 +265,8 @@ fn zooming_from_a_portrait_still_reaches_the_cheek_and_a_clear_wide_view() {
         assert_eq!(near.right_aspect, portrait.right_aspect);
         assert!(near.focus[1] > portrait.focus[1]);
         s.input(Action::Camera(0., 0., 150.));
-        assert_eq!(s.state.frame(1.6).focus[1], 0.);
+        let wide = s.state.frame(1.6).focus;
+        assert_eq!([wide[1], wide[3]], [0., 0.]);
     }
 }
 

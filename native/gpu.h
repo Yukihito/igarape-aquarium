@@ -26,6 +26,7 @@ typedef struct {
     AquaFloat4 eyeTime, rightAspect, upTan, forward;
     // light.xyz points to the source, light.w selects white (1) or evening (0).
     AquaFloat4 light, lightRight, lightUp;
+    // Far band edge and aperture, near band edge and aperture (image heights).
     AquaFloat4 focus;
 } AquaFrame;
 

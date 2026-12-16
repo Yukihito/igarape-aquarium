@@ -2334,6 +2334,11 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
 
+// Projected radius in image heights, limited as objects pass the lens.
+float nearDisk(float inverseZ,constant Frame& f) {
+    return f.focus.w*saturate(f.focus.z*inverseZ-1.);
+}
+
 // A sharp fin over a defocused body looks detached. Move its opacity
 // gradually into the pre-blur pass as it leaves the focal band.
 // In-focus membranes still transmit the already softened background.
@@ -2385,6 +2390,11 @@ fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buf
     if(passIndex==AquaDistantFins) {
         float z=dot(in.world-f.eyeTime.xyz,f.forward.xyz);
         limit=mix(1.,saturate(1.-f.focus.x/max(z,.07)),smoothstep(.12,.84,layer.a));
+    } else if(f.focus.w>0.) {
+        // After background focus, the minimum alpha channel is free to
+        // carry the radius of translucent details that never write depth.
+        float z=dot(in.world-f.eyeTime.xyz,f.forward.xyz);
+        limit=1.-nearDisk(1./max(z,.07),f)*smoothstep(.015,.24,layer.a)/f.focus.w;
     }
     return float4(layer.rgb*layer.a,limit);
 }
@@ -2394,9 +2404,66 @@ vertex Sky skyVertex(uint i [[vertex_id]]) {
     float2 p=float2((i<<1)&2,i&2)*2.-1.;
     return {float4(p,.99999,1.),p};
 }
+float foregroundRadius(uint2 q,float alpha,constant Frame& f,depth2d<float,access::read> depth,
+                       depth2d<float,access::read> shells) {
+    // Shell depths are in [0,.5). Tetra fins in [.5,1] use alpha.
+    float d=min(depth.read(q),2.*shells.read(q));
+    float inverseZ=1./50.+(1.-d)*(1./.07-1./50.);
+    return max(nearDisk(inverseZ,f),f.focus.w*(1.-alpha));
+}
+
+// Work on the completed scene so the carapace, feelers and fins stay
+// together. Store the radius relative to the aperture in the fourth channel.
+kernel void gatherForeground(texture2d<half,access::read> scene [[texture(0)]],
+                             depth2d<float,access::read> depth [[texture(1)]],
+                             depth2d<float,access::read> shells [[texture(2)]],
+                             texture2d<half,access::write> layer [[texture(3)]],
+                             constant Frame& f [[buffer(0)]],uint2 p [[thread_position_in_grid]]) {
+    if(p.x>=layer.get_width() || p.y>=layer.get_height()) return;
+    uint2 end=uint2(scene.get_width(),scene.get_height())-1;
+    float3 color=0.;
+    float radius=0.;
+    for(uint y=0;y<2;y++) for(uint x=0;x<2;x++) {
+        uint2 q=min(2*p+uint2(x,y),end);
+        float4 c=float4(scene.read(q));
+        color+=c.rgb;
+        radius+=foregroundRadius(q,c.a,f,depth,shells);
+    }
+    layer.write(half4(float4(.25*color,.25*radius/f.focus.w)),p);
+}
+
+// Separable compact bell. A defocused neighbour can spread across a sharp
+// edge, but a sharp sample cannot pull a sharp outline into the foreground.
+// Integrate differences from the centre: missing coverage at the outside of
+// a silhouette keeps the original colour underneath instead of a dark rim.
+kernel void softenForeground(texture2d<half,access::read> src [[texture(0)]],
+                             texture2d<half,access::write> dst [[texture(1)]],
+                             constant int2& axis [[buffer(0)]],constant float& reach [[buffer(1)]],
+                             uint2 p [[thread_position_in_grid]]) {
+    if(p.x>=src.get_width() || p.y>=src.get_height()) return;
+    int2 end=int2(src.get_width(),src.get_height())-1;
+    float4 center=float4(src.read(p));
+    float spread=center.a;
+    float3 delta=0.;
+    float total=0.;
+    int bound=int(ceil(reach));
+    for(int i=-bound;i<=bound;i++) {
+        uint2 q=uint2(clamp(int2(p)+axis*i,int2(0),end));
+        float4 tap=float4(src.read(q));
+        float width=max(center.a,tap.a)*reach+.5;
+        float d=abs(float(i))/width;
+        float kernelWeight=max(0.,1.-d*d);
+        float w=.9375*kernelWeight*kernelWeight/width;
+        total+=w;
+        delta+=(tap.rgb-center.rgb)*w;
+        spread=max(spread,tap.a*kernelWeight);
+    }
+    dst.write(half4(float4(center.rgb+delta/max(total,1.),spread)),p);
+}
+
 // Catmull-Rom reconstruction after MSAA resolve. The two positive centre
 // weights on each axis share one bilinear lookup (nine taps instead of 16).
-fragment float4 upscaleScene(Sky in [[stage_in]], texture2d<float> scene [[texture(0)]]) {
+float3 upscaleScene(Sky in,texture2d<float> scene) {
     constexpr sampler edge(coord::normalized,address::clamp_to_edge,filter::linear);
     float2 size=float2(scene.get_width(),scene.get_height());
     float2 p=(in.uv*float2(.5,-.5)+.5)*size-.5;
@@ -2410,7 +2477,38 @@ fragment float4 upscaleScene(Sky in [[stage_in]], texture2d<float> scene [[textu
     for(uint y=0;y<3;y++) for(uint x=0;x<3;x++) {
         color+=weight[x].x*weight[y].y*scene.sample(edge,float2(uv[x].x,uv[y].y),level(0.)).rgb;
     }
-    return float4(saturate(color),1.);
+    return saturate(color);
+}
+fragment float4 presentScene(Sky in [[stage_in]],texture2d<float> scene [[texture(0)]],
+                             texture2d<half> foreground [[texture(1)]],
+                             depth2d<float,access::read> depth [[texture(2)]],
+                             depth2d<float,access::read> shells [[texture(3)]],
+                             constant Frame& f [[buffer(0)]],
+                             constant uint& upscale [[buffer(1)]]) {
+    constexpr sampler edge(coord::normalized,address::clamp_to_edge,filter::linear);
+    float2 uv=in.uv*float2(.5,-.5)+.5;
+    float2 size=float2(scene.get_width(),scene.get_height());
+    uint2 q=min(uint2(uv*size),uint2(size)-1);
+    float4 center=scene.read(q);
+    float3 sharp=upscale?upscaleScene(in,scene):center.rgb;
+    float reach=.5*f.focus.w*size.y;
+    if(reach<=.24) return float4(sharp,1.);
+    if(f.focus.y==0.) {
+        // The deep field of the tank only needs a small, local disk.
+        // Skip both intermediate textures and all taps on sharp surfaces.
+        float r=size.y*foregroundRadius(q,center.a,f,depth,shells);
+        if(r<.35) return float4(sharp,1.);
+        float3 sum=sharp*2.;
+        for(int i=0;i<8;i++) {
+            float angle=float(i)*.785398163;
+            float2 offset=float2(cos(angle),sin(angle))*(.62*r);
+            sum+=scene.sample(edge,uv+offset/size,level(0.)).rgb;
+        }
+        return float4(mix(sharp,sum*.1,smoothstep(.35,1.25,r)),1.);
+    }
+    uv*=size/(2.*float2(foreground.get_width(),foreground.get_height()));
+    float4 soft=float4(foreground.sample(edge,uv));
+    return float4(mix(sharp,soft.rgb,smoothstep(.24,1.12,soft.a*reach)),1.);
 }
 fragment float4 copyScene(Sky in [[stage_in]], texture2d<float> scene [[texture(2)]]) {
     return scene.read(uint2(in.position.xy));
@@ -2639,7 +2737,8 @@ vertex Bubble bubbleVertex(uint i [[vertex_id]], uint instance [[instance_id]],
     }
     float depth=dot(p-f.eyeTime.xyz,f.forward.xyz);
     float surface=1.-smoothstep(waterSurfaceY-.055,waterSurfaceY,p.y);
-    float blur=max(0.,depth-f.focus.x)*f.focus.y*(2.*f.upTan.w);
+    float blur=max(max(0.,depth-f.focus.x)*f.focus.y,
+                   max(depth,0.)*nearDisk(1./max(.07,depth),f))*(2.*f.upTan.w);
     float extent=sqrt(radius*radius+blur*blur);
     float clarity=radius/max(extent,.00001);
     float2 uv=corners[i]*1.45;

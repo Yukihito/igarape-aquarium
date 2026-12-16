@@ -357,9 +357,20 @@ impl State {
         let lr = V::UP.cross(light).unit();
         // The focus band follows the same individual as the camera. Its far
         // edge includes the fish's gill cover or the shrimp's feeding brushes.
-        let focal_depth = subject.map_or(distance, |s| (eye - s.look).dot(back) + s.focus_margin);
+        let focus = if let Some(s) = subject {
+            let depth = (eye - s.look).dot(back);
+            let aperture = self.aperture();
+            // Reserve room for the snout when the fish turns toward the
+            // camera. Follow actual subject depth even while the camera lags.
+            let front = (depth - s.focus_margin).max(0.07);
+            [depth + s.focus_margin, aperture, front, aperture]
+        } else {
+            // A deeper field for the tank. Leave the middle shoal and
+            // distant planting sharp even when panning across the glass.
+            [distance, 0., distance - 1.80, 0.0048]
+        };
         Frame {
-            focus: [focal_depth, self.aperture(), 0., 0.],
+            focus,
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
             up_tan: vec4(up, HALF_FOV_TAN),

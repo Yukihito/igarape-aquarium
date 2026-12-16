@@ -38,8 +38,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _occludedWorld, _blendedWorld, _occludedBlendedWorld;
     id<MTLTexture> _aoDepth, _aoPairs, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
-    id<MTLRenderPipelineState> _upscale;
-    id<MTLTexture> _resolved;
+    id<MTLRenderPipelineState> _present;
+    id<MTLComputePipelineState> _gatherForeground, _softenForeground;
+    id<MTLTexture> _foreground, _foregroundTemp;
     id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
 }
 - (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)lib vertex:(NSString *)v fragment:(NSString *)f blend:(BlendMode)blend {
@@ -155,11 +156,13 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
     _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
     _reflection=[self pipeline:lib vertex:@"mirrorVertex" fragment:@"mirrorFragment" blend:Replace samples:1 depth:depthFormat];
-    if(_lightweight) {
-        _upscale=[self pipeline:lib vertex:@"skyVertex" fragment:@"upscaleScene" blend:Replace
-                         samples:1 depth:MTLPixelFormatInvalid];
-        if(!_upscale)return nil;
-    }
+    _present=[self pipeline:lib vertex:@"skyVertex" fragment:@"presentScene" blend:Replace
+                     samples:1 depth:MTLPixelFormatInvalid];
+    if(!_present)return nil;
+    _gatherForeground=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"gatherForeground"] error:&error];
+    if(!_gatherForeground){report(error.localizedDescription);return nil;}
+    _softenForeground=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"softenForeground"] error:&error];
+    if(!_softenForeground){report(error.localizedDescription);return nil;}
     MTLTextureDescriptor *mirror=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorFormat
                                                                               width:1024 height:512 mipmapped:YES];
     mirror.storageMode=MTLStorageModePrivate;
@@ -224,10 +227,6 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     return self;
 }
 - (BOOL)prepareSceneWidth:(NSUInteger)width height:(NSUInteger)height {
-    if(_lightweight && (_resolved.width!=width || _resolved.height!=height)) {
-        _resolved=[self target:colorFormat width:width height:height samples:1 readback:NO];
-        if(!_resolved)return NO;
-    }
     if(_backdrop.width==width && _backdrop.height==height && _shellDepth && _opaqueDepth &&
        _sceneDepth && (_samples==1 || _multisampleColor))return YES;
     _backdrop=[self target:colorFormat width:width height:height samples:1 readback:NO];
@@ -279,6 +278,41 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         [enc setVertexBuffer:_vertices offset:offset atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:_scene->bubbleCount];
     }
+}
+- (BOOL)encodeForeground:(id<MTLCommandBuffer>)cmd scene:(id<MTLTexture>)scene
+                   frame:(const AquaFrame *)frame reach:(float)reach {
+    NSUInteger w=(scene.width+1)/2,h=(scene.height+1)/2;
+    if(!_foregroundTemp || !_foreground || _foreground.width!=w || _foreground.height!=h) {
+        MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                  width:w height:h mipmapped:NO];
+        d.storageMode=MTLStorageModePrivate;
+        d.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+        _foreground=[_device newTextureWithDescriptor:d];
+        _foregroundTemp=[_device newTextureWithDescriptor:d];
+        if(!_foreground || !_foregroundTemp)return NO;
+    }
+    id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
+    if(!enc)return NO;
+    enc.label=@"Foreground focus across opaque and transparent surfaces";
+    MTLSize groups=MTLSizeMake((w+7)/8,(h+7)/8,1),threads=MTLSizeMake(8,8,1);
+    [enc setComputePipelineState:_gatherForeground];
+    [enc setTexture:scene atIndex:0];
+    [enc setTexture:_opaqueDepth atIndex:1];
+    [enc setTexture:_shellDepth atIndex:2];
+    [enc setTexture:_foreground atIndex:3];
+    [enc setBytes:frame length:sizeof(*frame) atIndex:0];
+    [enc dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+    [enc setComputePipelineState:_softenForeground];
+    [enc setBytes:&reach length:sizeof(reach) atIndex:1];
+    for(int i=0;i<2;i++) {
+        int axis[2]={1-i,i};
+        [enc setBytes:axis length:sizeof(axis) atIndex:0];
+        [enc setTexture:i?_foregroundTemp:_foreground atIndex:0];
+        [enc setTexture:i?_foreground:_foregroundTemp atIndex:1];
+        [enc dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+    }
+    [enc endEncoding];
+    return YES;
 }
 - (BOOL)encodeOcclusion:(id<MTLCommandBuffer>)cmd width:(NSUInteger)width height:(NSUInteger)height
                   draw:(const AquaDraw *)draw {
@@ -485,12 +519,19 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         pass.depthAttachment.storeAction=MTLStoreActionStoreAndMultisampleResolve;
     }
     BOOL focus=draw.frame.focus[1]>0.;
+    float reach=.5f*height*draw.frame.focus[3];
+    BOOL foreground=reach>.24f;
+    // Reuse the background focus input for the final resolved image once
+    // the background pass has finished. Only allocate its depth for close-ups.
+    if((focus || foreground || _lightweight) && (_focusColor.width!=width || _focusColor.height!=height)) {
+        _focusColor=[self target:colorFormat width:width height:height samples:1 readback:NO];
+        if(!_focusColor)return nil;
+    }
     MTLRenderPassDescriptor *opaquePass=pass;
     if(focus) {
-        if(_focusColor.width!=width || _focusColor.height!=height || !_focusDepth) {
-            _focusColor=[self target:colorFormat width:width height:height samples:1 readback:NO];
+        if(_focusDepth.width!=width || _focusDepth.height!=height) {
             _focusDepth=[self target:depthFormat width:width height:height samples:1 readback:NO];
-            if(!_focusColor||!_focusDepth)return nil;
+            if(!_focusDepth)return nil;
         }
         // Resolve opaque color and depth before composing transparent feelers.
         opaquePass=[pass copy];
@@ -550,17 +591,18 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self drawThinLayers:enc layer:AquaBehindShell daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
 
+    id<MTLTexture> scene=(foreground || _lightweight)?_focusColor:output;
     MTLRenderPassDescriptor *finish=[MTLRenderPassDescriptor renderPassDescriptor];
     MTLRenderPassColorAttachmentDescriptor *color=finish.colorAttachments[0];
     if(_samples>1) {
         // Resolve after the shell and all foreground layers, before any scaling.
         color.texture=_multisampleColor;
         color.loadAction=MTLLoadActionLoad;
-        color.resolveTexture=_lightweight?_resolved:output;
+        color.resolveTexture=scene;
         color.storeAction=MTLStoreActionMultisampleResolve;
     }else{
         // _copyScene supplies the background before the foreground layers.
-        color.texture=output;
+        color.texture=scene;
         color.loadAction=MTLLoadActionClear;
         color.storeAction=MTLStoreActionStore;
         id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
@@ -586,16 +628,23 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
     [self drawThinLayers:enc layer:AquaForeground daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
-    if(_lightweight) {
+    if(focus && foreground && ![self encodeForeground:cmd scene:scene frame:&draw.frame reach:reach])return nil;
+    if(foreground || _lightweight) {
         MTLRenderPassDescriptor *present=[MTLRenderPassDescriptor renderPassDescriptor];
         present.colorAttachments[0].texture=output;
         present.colorAttachments[0].loadAction=MTLLoadActionDontCare;
         present.colorAttachments[0].storeAction=MTLStoreActionStore;
         enc=[cmd renderCommandEncoderWithDescriptor:present];
         if(!enc)return nil;
-        enc.label=@"Upscale the resolved scene";
-        [enc setRenderPipelineState:_upscale];
-        [enc setFragmentTexture:_resolved atIndex:0];
+        enc.label=@"Composite the foreground at output resolution";
+        [enc setRenderPipelineState:_present];
+        uint32_t upscale=_lightweight;
+        [enc setFragmentBytes:&draw.frame length:sizeof(draw.frame) atIndex:0];
+        [enc setFragmentBytes:&upscale length:sizeof(upscale) atIndex:1];
+        [enc setFragmentTexture:scene atIndex:0];
+        [enc setFragmentTexture:(focus && foreground)?_foreground:scene atIndex:1];
+        [enc setFragmentTexture:_opaqueDepth atIndex:2];
+        [enc setFragmentTexture:_shellDepth atIndex:3];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [enc endEncoding];
     }
