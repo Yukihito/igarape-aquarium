@@ -204,6 +204,8 @@ float2 currentAt(float phase) {
     return float2(.057*sin(phase)+.022*sin(1.89*phase+.47),
                   .021*sin(phase)+.023*cos(1.31*phase-.34));
 }
+// Decode the same [0,1] variation for green, copper and Super Red leaves.
+float leafSeed(float pigment) { return pigment < -1.5 ? -pigment-2. : abs(pigment); }
 void swayPlant(Vertex v,float time,thread float3& p,thread float3& n) {
     float stem=v.jawGill.y;
     float phase=time*1.13+v.jawGill.x-.95*stem;
@@ -213,7 +215,7 @@ void swayPlant(Vertex v,float time,thread float3& p,thread float3& n) {
     float t=v.uv.y;
     // amount = t^2 * flexible length. Delay grows down the leaf and
     // reaches the tip last, including when the flow reverses.
-    float delay=.26*t+.99*sqrt(amount)+.31*t*abs(v.tint.y);
+    float delay=.26*t+.99*sqrt(amount)+.31*t*leafSeed(v.tint.y);
     float2 flow=currentAt(phase-delay);
     float3 bend=float3(flow.x,-.62*v.tint.z*flow.x,flow.y);
     p+=amount*bend;
@@ -1381,7 +1383,7 @@ float3 driftwood(float3 p, float3 section, float2 uv, thread float3& n) {
 // even with a stack of blades between the camera and a shaded stem.
 float3 leafPigment(Surface in,int kind,thread float& transmission) {
     float u=2.*in.uv.x-1.,v=in.uv.y;
-    float age=in.tint.x,seed=abs(in.tint.y);
+    float age=in.tint.x,seed=leafSeed(in.tint.y);
     float shoot=1.-smoothstep(.04,.48,age),old=smoothstep(.58,.98,age);
     float edge=smoothstep(.72,1.,abs(u));
     float3 rest=in.restPosition;
@@ -1403,13 +1405,22 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
     if(kind==12) mature=float3(.205,.422,.127);
     float3 base=mix(mature,float3(.395,.604,.228),.74*shoot);
     base=mix(base,float3(.48,.353,.104),amber);
-    if(in.tint.y<0.) {
+    bool red=in.tint.y < -1.5;
+    if(red) {
+        // The shaded pairs stay wine-red. New, thinner blades are scarlet.
+        float flush=saturate(.19+.52*shoot+.26*v+.38*(mottle-.5)+.24*(seed-.5));
+        base=mix(float3(.48,.047,.087),float3(.89,.133,.154),flush);
+        base=mix(base,float3(.38,.05,.092),.52*amber);
+        base.g+=.049*shoot*(.33+.67*mottle);
+        base.b+=.038*seed*(1.-old);
+    } else if(in.tint.y<0.) {
         base=mix(float3(.397,.237,.102),float3(.693,.427,.152),.61*shoot+.21*v);
         base=mix(base,float3(.303,.153,.073),amber);
     }
     float specks=old*smoothstep(.69,.92,.61*coarse+.31*mottle+.40*fleck+.14*edge);
     base*=.57+.24*mottle+.17*coarse+.21*seed+.16*v+.16*fleck-.47*specks;
-    base+=float3(.148,.163,.057)*(mid+.47*rib+.43*edge);
+    float3 ribs=red ? float3(.16,.08,.059) : float3(.148,.163,.057);
+    base+=ribs*(mid+.47*rib+.43*edge);
     transmission=(.39+.31*shoot+.19*edge+.135*v-.13*old)
         *(1.-.66*mid-.34*rib)*(1.-.57*specks)*smoothstep(.0,.46,v);
     return base;
@@ -1571,7 +1582,8 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
         if(white) {
             // Separate the ruby stems from the green blades. Let pale
             // new growth and the amber edges of aging leaves survive.
-            if(in.tint.y<0.) base*=float3(1.18,.78,1.23);
+            if(in.tint.y < -1.5) base*=float3(1.04,.97,1.);
+            else if(in.tint.y<0.) base*=float3(1.18,.78,1.23);
             else {
                 float green=smoothstep(.0,.14,base.g-base.r);
                 float lime=smoothstep(.18,.88,abs(in.tint.y)*.56+.41*in.uv.y+.26*(1.-in.tint.x));
@@ -1581,7 +1593,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
         }
         ambientOcclusion=(.61+.39*smoothstep(-.16,1.,p.y))*(.57+.43*smoothstep(0.,.59,uv.y));
         gloss=.066;shine=36.;
-    } else if(m==11){base=float3(.29,.36,.17)*in.tint;
+    } else if(m==11){base=in.tint;
     } else if(m==5||m==6||m==7) {
         float x=uv.x,y=uv.y;
         float3 irisTint=0.;
@@ -2306,6 +2318,8 @@ vertex MirrorImage mirrorVertex(uint id [[vertex_id]],device const Vertex* vs [[
     } else {
         opacity=smoothstep(1.25,2.,p.y);
         color=v.material<3. ? float3(.24,.19,.12) :
+              v.material==11. ? float3(v.tint) :
+              v.tint.y < -1.5 ? float3(.69,.10,.138) :
               v.tint.y<0. ? float3(.63,.31,.12) : mix(float3(.09,.27,.065),float3(.46,.72,.18),saturate(v.uv.y-.45*v.tint.x));
     }
     color*=.56+.58*abs(dot(n,f.light.xyz));

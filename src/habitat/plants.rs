@@ -35,7 +35,8 @@ pub(super) struct Blade {
     pub arch: f32,
     pub twist: f32,
     pub age: f32,
-    // Negative for the copper-coloured stem variety.
+    // Signed seed ranges identify stem pigments without another vertex field.
+    // Green [0,1], copper [-1,0), Super Red [-3,-2]. See leafSeed in Metal.
     pub seed: f32,
 }
 
@@ -84,7 +85,8 @@ impl Blade {
         let flat = V(reach.0, 0., reach.2).unit();
         let side = V(-flat.2, 0., flat.0);
         let length = reach.len();
-        let speck = seed.abs();
+        let red = seed < -1.5;
+        let speck = if red { -seed - 2. } else { seed.abs() };
         let young = (1. - age * 2.4).max(0.);
         let wear = ((age - 0.58) * 2.38).max(0.);
         let curl = (speck - 0.5) * 0.8 + 0.48 * wear;
@@ -93,10 +95,16 @@ impl Blade {
         let hook = self.hook(length);
         let surface = |u: f32, t: f32| {
             let x = u * 2. - 1.;
-            let profile = (PI * t)
-                .sin()
-                .max(0.)
-                .powf(if kind == 4 { 0.64 } else { 0.48 });
+            // A short petiole opens into an oval blade with a fine point.
+            let profile = if red {
+                let blade = ((t - 0.12) / 0.88).clamp(0., 1.);
+                0.065 * (1. - blade) + (PI * blade).sin().max(0.).powf(0.77)
+            } else {
+                (PI * t)
+                    .sin()
+                    .max(0.)
+                    .powf(if kind == 4 { 0.64 } else { 0.48 })
+            };
             let mut edge = 1. + (0.022 + 0.065 * wear) * (t * 33. + phase + x * 2.1).sin();
             if x * twist > 0. {
                 edge -= 0.47 * wear * x.abs() * (1. - (t - notch).abs() * 11.).max(0.);
@@ -113,6 +121,7 @@ impl Blade {
             4 if length > 0.74 => (4, 16),
             4 => (4, 11),
             3 if length > 0.65 => (2, 14),
+            12 if red => (4, 10),
             12 if age < 0.42 => (2, 10),
             12 => (2, 8),
             _ => (2, 7),
@@ -193,6 +202,13 @@ pub(super) fn rosette(
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Stem {
+    Bacopa,
+    Copper,
+    SuperRed,
+}
+
 // Opposite pairs of leaves grow from each node on the smaller stem plants.
 pub(super) fn stem_patch(
     mesh: &mut Mesh,
@@ -201,7 +217,7 @@ pub(super) fn stem_patch(
     center: V,
     spread: f32,
     height: f32,
-    warm: bool,
+    variety: Stem,
 ) {
     for _ in 0..34 {
         let a = rng.range(0., TAU);
@@ -209,8 +225,20 @@ pub(super) fn stem_patch(
         let root = on_bed(center.0 + d * a.cos(), center.2 + d * a.sin());
         let h = height * (1. - 0.28 * d / spread) * rng.range(0.54, 1.14);
         let bend = V(a.cos() * 0.21, 0., a.sin() * 0.21) + V(0.12, 0., 0.04);
-        let at = |v: f32| root + V::UP * h * v + bend * v * v * h;
-        let stem = Skin::new(11, V(0.8, 0.91, 0.72));
+        let red = variety == Stem::SuperRed;
+        let at = |t: f32| {
+            // Pack the upper pairs closer to the tip, on the same curved stem.
+            let v = if red { t + 0.24 * t * (1. - t) } else { t };
+            root + V::UP * h * v + bend * v * v * h
+        };
+        let stem = Skin::new(
+            11,
+            if red {
+                V(0.42, 0.068, 0.087)
+            } else {
+                V(0.232, 0.3276, 0.1224)
+            },
+        );
         const MAX_NODES: usize = 16;
         let nodes = (h / 0.13).clamp(5., MAX_NODES as f32) as usize;
         // Sample the whole shoot before testing its root, so hidden stems
@@ -235,22 +263,36 @@ pub(super) fn stem_patch(
         for j in 1..=nodes {
             let t = j as f32 / nodes as f32;
             let size = (0.23 + 0.11 * h) * (1. - 0.65 * t * t) * sizes[j - 1];
-            let angle = phase + j as f32 * 1.72;
+            // Nearly perpendicular pairs of opposite leaves on the red shoots.
+            let angle = phase + j as f32 * if red { PI * 0.5 + 0.065 } else { 1.72 };
             for flip in [-1., 1.] {
+                let size = if red {
+                    size * (0.87 + 0.06 * flip * angle.sin())
+                } else {
+                    size
+                };
                 let reach = V(
                     flip * size * angle.cos(),
-                    size * (0.36 + 0.51 * t),
+                    size * if red {
+                        0.19 + 0.92 * t.powi(3)
+                    } else {
+                        0.36 + 0.51 * t
+                    },
                     flip * size * angle.sin(),
                 );
                 let seed = (angle * 0.873 + flip * 0.34).rem_euclid(1.).max(0.001);
                 Blade {
                     kind: 12,
                     reach,
-                    width: size * 0.25,
+                    width: size * if red { 0.292 } else { 0.25 },
                     arch: size * 0.21,
                     twist: flip * (0.34 + 0.44 * seed),
                     age: (1. - t + 0.28 * (seed - 0.4)).clamp(0., 1.),
-                    seed: if warm { -seed } else { seed },
+                    seed: match variety {
+                        Stem::Bacopa => seed,
+                        Stem::Copper => -seed,
+                        Stem::SuperRed => -2. - seed,
+                    },
                 }
                 .draw(mesh, node(t));
             }
@@ -374,7 +416,7 @@ mod tests {
             V(3., 0., -1.),
             0.37,
             1.7,
-            false,
+            Stem::Bacopa,
         );
         let sites = bubble_sites(&mesh.vertices);
         assert!(!sites.is_empty());
@@ -400,6 +442,40 @@ mod tests {
     }
 
     #[test]
+    fn super_red_has_distinct_pigment_without_moving_the_stand() {
+        let grow = |variety| {
+            let mut mesh = Mesh::default();
+            stem_patch(
+                &mut mesh,
+                None,
+                &mut Rng::new(8),
+                V::default(),
+                0.37,
+                0.88,
+                variety,
+            );
+            let roots: Vec<_> = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.material == 11. && v.uv == [0., 0.])
+                .map(|v| v.p)
+                .collect();
+            let leaves: Vec<_> = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.material == 12.)
+                .map(|v| v.tint.1)
+                .collect();
+            (roots, leaves)
+        };
+        let (roots, red) = grow(Stem::SuperRed);
+        let (original, copper) = grow(Stem::Copper);
+        assert_eq!(roots, original);
+        assert!(!red.is_empty() && red.iter().all(|s| (-3.0..-2.0).contains(s)));
+        assert!(!copper.is_empty() && copper.iter().all(|s| (-1.0..0.0).contains(s)));
+    }
+
+    #[test]
     fn each_leaf_pair_moves_with_its_own_stem_ring() {
         let mut mesh = Mesh::default();
         stem_patch(
@@ -409,7 +485,7 @@ mod tests {
             V::default(),
             0.37,
             1.5,
-            true,
+            Stem::SuperRed,
         );
         let mut rings = Vec::new();
         let mut bases = 0;

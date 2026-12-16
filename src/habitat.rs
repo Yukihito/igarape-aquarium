@@ -8,7 +8,7 @@ pub use plants::bubble_sites;
 mod rock;
 mod sediment;
 mod wood;
-use plants::{Blade, Node, rosette, stem_patch};
+use plants::{Blade, Node, Stem, rosette, stem_patch};
 
 use crate::{
     math::{Rng, V},
@@ -19,8 +19,8 @@ use std::f32::consts::{PI, TAU};
 // These two branch tips and two foreground plant clumps are also landmarks for fish.
 const LEFT_BRANCH: (f32, f32, V, f32) = (-4.1, 0.28, V(3.25, 2.14, -0.68), 0.30);
 const RIGHT_BRANCH: (f32, f32, V, f32) = (4.05, -0.67, V(-1.85, 1.10, 0.77), 0.17);
-const LEFT_PLANTS: (f32, f32, f32, f32, bool) = (-2.2, 0.75, 0.42, 0.67, false);
-const RIGHT_PLANTS: (f32, f32, f32, f32, bool) = (3.52, 1.31, 0.54, 0.88, true);
+const LEFT_PLANTS: (f32, f32, f32, f32, Stem) = (-2.2, 0.75, 0.42, 0.67, Stem::Bacopa);
+const RIGHT_PLANTS: (f32, f32, f32, f32, Stem) = (3.52, 1.31, 0.54, 0.88, Stem::SuperRed);
 
 const GRAVEL_COUNT: usize = 3400;
 const GRAVEL_MATERIAL: u8 = 10;
@@ -381,15 +381,33 @@ fn carpet(mesh: &mut Mesh, relief: &rock::Relief) {
 }
 
 fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
-    for ((x, z, r, h, warm), seed) in [
-        ((-3.4, -0.80, 0.84, 1.95, true), 0x1c5a_e9a7_4fab_69cd),
-        ((-2.36, -1.04, 0.81, 1.46, false), 0x3f87_9e73_6250_92b3),
-        ((3.05, -1.46, 0.89, 1.94, true), 0x0951_a57f_85a3_fc33),
-        ((4.07, -0.21, 0.67, 1.30, false), 0xff02_99df_8e38_d43c),
-        ((-1.83, -3.7, 0.90, 0.98, false), 0x4b39_33a7_e21f_2043),
-        ((1.23, -4.8, 1.08, 1.28, false), 0x1773_fec9_3da5_e9dc),
-        ((-5.9, -2.3, 0.8, 2.12, false), 0xe3bb_359c_5e11_cdfa),
-        ((5.8, -2.7, 0.80, 2.40, false), 0x79b7_87b4_db79_3b53),
+    for ((x, z, r, h, variety), seed) in [
+        (
+            (-3.4, -0.80, 0.84, 1.95, Stem::Copper),
+            0x1c5a_e9a7_4fab_69cd,
+        ),
+        (
+            (-2.36, -1.04, 0.81, 1.46, Stem::Bacopa),
+            0x3f87_9e73_6250_92b3,
+        ),
+        (
+            (3.05, -1.46, 0.89, 1.94, Stem::Copper),
+            0x0951_a57f_85a3_fc33,
+        ),
+        (
+            (4.07, -0.21, 0.67, 1.30, Stem::Bacopa),
+            0xff02_99df_8e38_d43c,
+        ),
+        (
+            (-1.83, -3.7, 0.90, 0.98, Stem::Bacopa),
+            0x4b39_33a7_e21f_2043,
+        ),
+        (
+            (1.23, -4.8, 1.08, 1.28, Stem::Bacopa),
+            0x1773_fec9_3da5_e9dc,
+        ),
+        ((-5.9, -2.3, 0.8, 2.12, Stem::Bacopa), 0xe3bb_359c_5e11_cdfa),
+        ((5.8, -2.7, 0.80, 2.40, Stem::Bacopa), 0x79b7_87b4_db79_3b53),
         (LEFT_PLANTS, 0x490e_4a15_d473_2bac),
         (RIGHT_PLANTS, 0x34a6_13d3_5622_7b2e),
     ] {
@@ -400,7 +418,7 @@ fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
             V(x, 0., z),
             r,
             h,
-            warm,
+            variety,
         );
     }
 }
