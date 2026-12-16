@@ -54,7 +54,9 @@ fn caudal(mesh: &mut Mesh, skin: Skin, kind: Species) {
             // Keep the deep cleft between the two lobes free of crossed triangles.
             let (length, slope) = match kind {
                 Species::Cardinal => (0.171 + 0.123 * a.powf(1.55) - 0.033 * a.powi(11), 0.56),
-                Species::Rummy => (0.162 + 0.159 * a.powf(1.48) - 0.046 * a.powi(10), 0.545),
+                // In profile the clear outer rays extend well beyond the
+                // oblique bars. Keep a deep fork between the tapered lobes.
+                Species::Rummy => (0.149 + 0.174 * a.powf(1.58) - 0.047 * a.powi(10), 0.445),
                 Species::Angel => (0.269 + 0.020 * a.powi(2) + 0.077 * a.powi(17), 0.79),
             };
             let spread = 0.74 * h * s;

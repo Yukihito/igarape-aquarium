@@ -870,13 +870,23 @@ float3 cardinalStripe(Surface in,float3 n,float3 view,float3 light,float3 h,
 
 // Body and caudal membrane have different UVs. Anchor the central blotch
 // in their shared rest space so it stays continuous through the tail beat.
-float rummyMidline(float2 p) {
+float rummyCaudalInk(float2 p) {
     float d=-p.x-.51;
     float y=p.y-.078*max(-d,0.)-.002;
-    float width=.017*smoothstep(-.089,-.016,d)+.002;
-    width-=.004*smoothstep(.042,.125,d);
-    float aa=.002+.004*smoothstep(.082,.135,d)+.48*fwidth(y);
-    return (1.-smoothstep(width-aa,width+aa,abs(y)))*smoothstep(-.094,-.049,d);
+    float aa=.0016+.52*fwidth(y);
+    float edge=0.;
+    if(d>-.09 && aa<.008)
+        edge=(noise3(float3(p*216.,2.1))-.5)*(1.-smoothstep(.002,.008,aa));
+    // A dense lozenge on the peduncle tapers into the median rays.
+    float width=.006+.014*exp(-410.*(d-.007)*(d-.007))+.002*smoothstep(.02,.06,d);
+    float axis=(1.-smoothstep(width-aa,width+aa,abs(y)+.005*edge))
+              *smoothstep(-.069,-.023,d)*(1.-smoothstep(.098,.14,d));
+    // Smaller dorsal and ventral spots straddle the last scales. Use
+    // body coordinates on both sides of the skin / membrane seam.
+    float2 q=float2((d+.013-.004*sign(y))/.021,(abs(y)-.044-.14*d)/.010);
+    float r=length(q)+.32*edge;
+    float blur=.16+.42*fwidth(r);
+    return max(axis,.93*(1.-smoothstep(1.-blur,1.+blur,r)));
 }
 
 // u counts the intervals built by fins::membrane. Keep the two
@@ -895,29 +905,32 @@ float finRays(float ray,float v,float seed,float soft) {
     return mix(rib,.26-.11*v,smoothstep(.26,.84,px));
 }
 
-float4 rummyTail(Surface in,float ribs) {
+float4 rummyTail(Surface in,float ribs,float rootInk) {
     float2 p=in.restPosition.xy;
     float ray=in.uv.x, reach=in.uv.y;
     float d=-p.x-.51, y=abs(p.y-.002);
     float detail=1.-smoothstep(.25,.85,fwidth(ray));
     float grain=(noise3(float3(p*156.,in.tint.z))-.5)*detail;
 
-    // Each lobe carries a separate dark oval bordered by milky, broken
-    // patches of white. Leave the last few rays almost clear.
-    float shift=.006*sin(in.tint.z+sign(p.y));
-    float2 oval=float2(d-.129-shift,y-.083-.46*(d-.129));
-    float radius=length(oval/float2(.053,.028+shift*.37))+.19*grain;
-    float aa=.15+.44*fwidth(radius);
-    float ink=max(rummyMidline(p),1.-smoothstep(1.-aa,1.+aa,radius));
-    float streak=noise3(float3(ray*1.87,reach*3.,in.tint.z))-.5;
-    float white=1.-smoothstep(.104,.143,y+.012*grain+.028*streak);
-    white*=1.-smoothstep(.20,.242,d);
-    white*=.30+.70*smoothstep(.006,.038,abs(oval.x+.32*oval.y)+.015*streak);
-    white=saturate(white*(.86+.32*grain+.36*streak+.24*ribs));
-    float3 color=mix(float3(.44,.51,.48),float3(1.04,1.07,1.15),white);
-    color=mix(color,float3(.034,.039,.057),ink)+(.078-.054*ink)*ribs;
-    float alpha=mix(.10+.24*ribs,.85,white);
-    return float4(color,mix(alpha,.96-.21*smoothstep(.099,.143,d)*(1.-smoothstep(.017,.039,y)),ink));
+    // Follow a sheaf of rays rather than stamping an oval across them.
+    // The proximal white wedge is wider than the flash at the distal end.
+    float streak=noise3(float3(ray*1.91,reach*3.,in.tint.z))-.5;
+    float shift=.005*sin(in.tint.z+sign(p.y));
+    float u=d-shift+.021*streak+.008*grain;
+    float v=y-.365*d-.025;
+    float width=.027+.006*sin(in.tint.z+2.*sign(p.y));
+    float radius=length(float2((u-.111)/.053,(v+.005*grain)/width));
+    float aa=.105+.48*fwidth(radius);
+    float bar=1.-smoothstep(1.-aa,1.+aa,radius);
+    float ink=max(rootInk,bar);
+    float rays=1.-smoothstep(.018,.051,abs(v)+.015*streak);
+    float white=(1.-smoothstep(.050,.093,u))*(1.-smoothstep(.044,.062,y-.36*d));
+    white=max(white,rays*smoothstep(.125,.157,u)*(1.-smoothstep(.164,.199,u)));
+    white=saturate(white*(.88+.36*grain+.46*streak+.33*ribs));
+    float3 color=mix(float3(.44,.51,.48),float3(1.02,1.05,1.14),white);
+    color=mix(color,float3(.028,.039,.064)*(1.+.57*grain+.48*streak),ink)+(.084-.054*ink)*ribs;
+    float alpha=mix(.068+.26*ribs,.88,white);
+    return float4(color,mix(alpha,.95+.08*streak,ink));
 }
 
 // Fine pigment continues across the dorsal midline and onto the nape.
@@ -939,7 +952,7 @@ float3 tetraBack(Surface in,bool cardinal,float3 base) {
     return mix(base,back,amount);
 }
 
-float3 rummyBody(Surface in,float3 n,float3 h,thread float3& base) {
+float3 rummyBody(Surface in,float3 n,float3 h,float ink,thread float3& base) {
     float x=in.uv.x,y=in.uv.y,seed=31.*in.tint.x;
     float2 pixel=fwidth(in.uv);
     float detail=1.-smoothstep(.32,.94,max(84.*pixel.x,22.*pixel.y));
@@ -961,7 +974,6 @@ float3 rummyBody(Surface in,float3 n,float3 h,thread float3& base) {
     base=mix(base,cheek*(1.+.31*fleck),red);
     float stem=1.-smoothstep(.018,.105,x);
     base=mix(base,float3(1.09,1.09,1.14),stem*.75);
-    float ink=rummyMidline(in.restPosition.xy);
     base=mix(base,float3(.035,.038,.051),ink);
 
     // Broad reflected light below the lateral line with small glints
@@ -1527,14 +1539,14 @@ constant float tailRootExtent=.066+.006; // End of fade plus the longest ray ext
 float4 tetraTailRoot(float2 p,bool rummy,float ink,float scale,float3 ambient,
                      float3 fill,float3 transmitted,float back) {
     float d=-p.x-.51, y=p.y-.001;
-    float ray=9.*y/max(.034,.034+.55*(d+.03));
+    float ray=9.*y/max(.034,.034+(rummy?.445:.55)*(d+.03));
     float detail=1.-smoothstep(.15,.64,fwidth(ray));
     float outwards=d+8.*y*y;
     if(d<=-.057 || outwards>=tailRootExtent) return 0.;
     float ribs=cos(6.283185*ray+.4*sin(2.7*ray))*detail;
     float join=smoothstep(-.057,-.007,d)*(1.-smoothstep(.022,.066,outwards-.006*ribs));
     float spread=smoothstep(-.03,.045,d);
-    float3 pigment=rummy?float3(1.02,1.04,1.10):float3(.84,.103,.074);
+    float3 pigment=rummy?mix(float3(.59,.69,.63),float3(1.02,1.04,1.10),spread):float3(.84,.103,.074);
     pigment*=1.+(.14*ribs+.05*detail*sin(2.45*ray))*spread;
     float slope=.14+.13*clamp(y/.046,-1.,1.);
     float3 diffuse=pigment*(fill+slope*transmitted);
@@ -1568,6 +1580,8 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     float3 base;
     float3 reflectedScales=0.;
     float pupilCoverage=0.;
+    bool rummy=m==6 || (m==8 && in.tint.x==6. && in.tint.y==1.);
+    float ink=rummy?rummyCaudalInk(in.restPosition.xy):0.;
     float overlap=0.;
     float gloss=0.,shine=24., ambientOcclusion=1., shellAlpha=1.;
     float transmission=0.;
@@ -1649,7 +1663,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
             base=tetraBack(in,true,mix(float3(.85,.80,.66),float3(.51,.57,.47),y));
             reflectedScales=cardinalStripe(in,n,view,l,h,base,irisTint,overlap);
         } else if(m==6) {
-            reflectedScales=rummyBody(in,n,h,base);
+            reflectedScales=rummyBody(in,n,h,ink,base);
         } else {
             base=angelPigment(in.restPosition.xy,in.tint.x,fwidth(in.restPosition.xy),eyeBar);
             // Ease the flank into the flat membrane instead of leaving a
@@ -1805,7 +1819,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
             float alpha=.32+.28*strength+.065*rim+.12*sheen+.14*grain;
             shellAlpha=mix(.995,alpha,exposed*(1.-.87*bars));
         } else if(caudal && in.tint.x==6.) {
-            float4 tail=rummyTail(in,strength);
+            float4 tail=rummyTail(in,strength,ink);
             base=tail.rgb;
             shellAlpha=tail.a;
             gloss*=.61;
@@ -1973,8 +1987,6 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     float4 tailRoot=0.;
     bool tetra=m==5 || m==6;
     if(tetra || tetraCaudal(in.material,in.tint.xy)) {
-        bool rummy=tetra?m==6:in.tint.x==6.;
-        float ink=rummy?rummyMidline(in.restPosition.xy):0.;
         float3 transmitted=0.;
         if(tetra || -in.restPosition.x-.51<tailRootExtent)
             transmitted=key*direct*tissueLight(p,f,shadow);
