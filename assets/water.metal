@@ -1297,6 +1297,22 @@ float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBa
     return blend*(1.-irisCoverage);
 }
 
+// Value and local slope of the same cubic noise, from eight corners.
+// At the scale of a pore, differencing adjacent screen pixels otherwise
+// gives visible pairs of identical slopes as the camera passes a rock.
+float4 mineralNoise(float3 p) {
+    float3 i=floor(p), f=fract(p), t=f*f*(3.-2.*f);
+    float4 a=float4(hash3(i),hash3(i+float3(0,1,0)),
+                    hash3(i+float3(0,0,1)),hash3(i+float3(0,1,1)));
+    float4 b=float4(hash3(i+float3(1,0,0)),hash3(i+float3(1,1,0)),
+                    hash3(i+float3(1,0,1)),hash3(i+float3(1,1,1)));
+    float4 x=mix(a,b,t.x), dx=b-a;
+    float2 y=mix(x.xz,x.yw,t.y);
+    float3 slope=float3(mix(mix(dx.x,dx.y,t.y),mix(dx.z,dx.w,t.y),t.z),
+                        mix(x.y-x.x,x.w-x.z,t.z),y.y-y.x);
+    return float4(mix(y.x,y.y,t.z)-.5,slope*(6.*f*(1.-f)));
+}
+
 // A pair of broken joint systems runs through each boulder. Domain warp
 // and mineral variation live in stone space, not on a spherical UV seam.
 float3 rockSkin(Surface in, thread float3& n, thread float& gloss) {
@@ -1308,8 +1324,14 @@ float3 rockSkin(Surface in, thread float3& n, thread float& gloss) {
     float footprint=max(length(dfdx(p)),length(dfdy(p)));
     float cloud=noise3(q*2.9);
     float rough=noise3(q*12.6)-.5;
-    float pits=(noise3(q*54.)-.5)*(1.-smoothstep(.007,.022,footprint));
-    float grit=(noise3(q*172.)-.5)*(1.-smoothstep(.002,.008,footprint));
+    // Different orientations keep the two grain sizes from lining up.
+    // Rotate each gradient back into tank space before projecting it.
+    const float3x3 axes=float3x3(float3(.36,.48,-.8),float3(-.8,.6,0.),float3(.48,.64,.6));
+    float4 pores=mineralNoise((axes*q)*54.)*(1.-smoothstep(.006,.020,footprint));
+    float4 grains=0.;
+    if(footprint<.007)
+        grains=mineralNoise((q*axes)*172.)*(1.-smoothstep(.0018,.007,footprint));
+    float pits=pores.x,grit=grains.x;
     float3 axis=normalize(float3(1.35*seed.x-.60,1.,seed.y-.48));
     float across=dot(q,axis)+.18*cloud+.034*rough+.009*pits;
     float shear=dot(q,float3(axis.y,-axis.x,.33))+.32*noise3(q*.93)+.039*rough;
@@ -1342,8 +1364,10 @@ float3 rockSkin(Surface in, thread float3& n, thread float& gloss) {
     float sand=1.-smoothstep(.0,.21,aboveBed+.084*rough+.044*pits);
     base=mix(base,float3(.48,.396,.284),sand*.51);
     base*=(1.+.25*pits+.35*grit+.16*rough)*(1.-.13*rim-.53*crack);
-    float height=.028*cloud+.011*rough+.004*pits+.0011*grit+.003*feldspar-.009*rim-.006*crack+.004*growth;
+    float height=.028*cloud+.011*rough+.003*feldspar-.009*rim-.006*crack;
     n=weatheredNormal(p,n,height);
+    float3 slope=(pores.yzw*axes)*(.004*54.)+(axes*grains.yzw)*(.0011*172.);
+    n=normalize(n-(slope-n*dot(slope,n)));
     gloss=mix(.049,.019,growth)*(1.-.80*crack);
     return base;
 }
