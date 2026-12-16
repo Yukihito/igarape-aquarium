@@ -226,6 +226,19 @@ void swayPlant(Vertex v,float time,thread float3& p,thread float3& n) {
     n+=cross(n,rotation);
 }
 
+// In the rear of a rummy, interpret the lateral wave as a function of
+// distance along the spine. With dz/ds known, dx/ds = sqrt(1 - (dz/ds)^2).
+// Integrate the lost forward projection from just behind the operculum.
+// Four Gauss nodes capture the bend even when the tail reverses mid-stroke.
+float rummyShortening(float station,float phase,float k,float bend) {
+    float span=.10-station;
+    float4 x=.10-span*float4(.06943184,.33000948,.66999052,.93056816);
+    float4 s=(.28-x)/1.05, wave=phase+4.1*x;
+    float4 dz=4.1*k*s*s*cos(wave)-(2./1.05)*s*(k*sin(wave)+bend);
+    float4 loss=1.-sqrt(max(.01,1.-dz*dz));
+    return span*dot(loss,float4(.17392742,.32607258,.32607258,.17392742));
+}
+
 void deform(Vertex v,constant Frame& f,device const Pose* poses,device const AquaShrimpRig* rigs,thread float3& p,thread float3& n) {
     p=float3(v.position); n=float3(v.normal);
     if(v.animal>=0.) {
@@ -352,8 +365,19 @@ void deform(Vertex v,constant Frame& f,device const Pose* poses,device const Aqu
             float bend=.058*animal.breathing.z;
             float offset=k*sin(wave)+bend;
             if(v.material==8. && v.tint.y==3.) pelvicRay(v,animal,f.eyeTime.w,p,n);
-            p.z+=tail*tail*offset;
             float dz=4.1*k*tail*tail*cos(wave)-1.905*tail*offset;
+            bool rummy=v.material==6. || (v.material==8. && v.tint.x==6.);
+            if(rummy && station<.10) {
+                // Sweep the section (including buried fin rays) around
+                // the bent spine. Ease into rotation behind the gills.
+                float s=dz*smoothstep(.0,.16,.10-station);
+                float c=sqrt(max(.01,1.-s*s));
+                p.x+=rummyShortening(station,a,k,bend)-s*p.z;
+                p.z*=c;
+                n.xz=float2(c*n.x-s*n.z,s*n.x+c*n.z);
+                dz-=s;
+            }
+            p.z+=tail*tail*offset;
             if(paired) pectoral(v,animal,f.eyeTime.w,p,n);
             else if(v.material==8. && v.tint.y!=3.) flexFin(v,animal,f.eyeTime.w,wave,p,n);
             n.x-=dz*n.z;
