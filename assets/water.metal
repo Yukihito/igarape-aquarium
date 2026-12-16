@@ -945,7 +945,7 @@ float3 tetraBack(Surface in,bool cardinal,float3 base) {
     float amount=smoothstep(cardinal?.64:.38,.77,y);
     float ridge=smoothstep(.78,1.,y);
     float3 back=cardinal?mix(float3(.17,.17,.19),float3(.32,.28,.20),ridge)
-                        :mix(float3(.46,.55,.51),float3(.40,.47,.33),ridge);
+                        :mix(float3(.42,.51,.43),float3(.42,.47,.29),ridge);
     float seam=(1.-smoothstep(.002,.012+px,abs(p.z)))*min(1.,.012/max(px,.001));
     float pepper=smoothstep(.14,.43,dust+.23*patch);
     back*=1.+.28*patch-.27*dust-(cardinal?.40:.25)*pepper-seam*(cardinal?.25:.12);
@@ -959,10 +959,28 @@ float3 rummyBody(Surface in,float3 n,float3 h,float ink,thread float3& base) {
     float patch=noise3(float3(in.uv*float2(26.,7.),seed))-.5;
     float grain=(noise3(float3(in.uv*float2(84.,22.),seed))-.5)*detail;
     float fleck=patch+.76*grain;
-    base=mix(float3(.84,.84,.81),float3(.43,.49,.36),smoothstep(.36,.94,y));
+    // A pale keel below the deeper, cool flank. In the silhouette the
+    // abdomen ends well before the tail, just ahead of the anal fin.
+    float belly=smoothstep(.21,.46,x)*(1.-smoothstep(.66,.79,x));
+    float keel=1.-smoothstep(.025,.25,y);
+    float3 flanks=mix(float3(.405,.491,.433),float3(.53,.585,.518),belly);
+    base=mix(flanks,float3(.82,.83,.753),keel*(.54+.46*belly));
+    float flecks=0.;
+    if(detail>0.)
+        flecks=(noise3(in.restPosition*278.+seed)-.5)*(1.-smoothstep(.24,.95,pixel.x*278.));
+    base*=1.+.19*patch+.17*grain+.23*flecks;
     base=tetraBack(in,false,base);
-    float line=y-.54+.017*patch;
-    base*=1.-.33*exp(-30.*abs(line))*(1.-smoothstep(.08,.55,x));
+    // The narrow smoky trace is separate from the black caudal marking.
+    // It follows the midline into a warm strip beneath the upper scale rows.
+    float spine=y-.515-.092*smoothstep(.10,.58,x)+.019*patch;
+    float trace=smoothstep(.016,.079,x)*(1.-smoothstep(.46,.69,x));
+    float w=.013+.57*pixel.y;
+    float axis=exp(-spine*spine/(w*w))*.013/w;
+    float glimmer=exp(-230.*(spine-.058)*(spine-.058));
+    base+=trace*glimmer*float3(.135,.106,.028);
+    base*=1.-trace*(.46+.45*grain+.18*patch)*axis;
+    float flank=exp(-66.*(spine+.111)*(spine+.111));
+    base*=1.-.19*belly*flank*(1.+.54*patch);
 
     // Crimson extends behind the eye along the shoulder, thinning over
     // the silver throat and the lower edge of the gill cover.
@@ -973,17 +991,17 @@ float3 rummyBody(Surface in,float3 n,float3 h,float ink,thread float3& base) {
     float3 cheek=mix(float3(.71,.058,.095),float3(.99,.102,.076),smoothstep(.71,.94,x));
     base=mix(base,cheek*(1.+.31*fleck),red);
     float stem=1.-smoothstep(.018,.105,x);
-    base=mix(base,float3(1.09,1.09,1.14),stem*.75);
+    base=mix(base,float3(.73,.79,.76),stem*.49);
     base=mix(base,float3(.035,.038,.051),ink);
 
     // Broad reflected light below the lateral line with small glints
     // on the scales. Fade the fine variation as the school recedes.
-    float band=y-.39+.093*n.y+.043*fleck;
-    float silver=exp(-11.*band*band)*smoothstep(.03,.32,x)*(1.-smoothstep(.68,.815,x));
+    float band=y-.33+.11*n.y+.057*fleck;
+    float silver=exp(-19.*band*band)*smoothstep(.03,.32,x)*(1.-smoothstep(.68,.815,x));
     float shine=smoothstep(.41,.97,dot(n,h)+.15*fleck);
     float glints=smoothstep(.13,.48,grain+.27*patch)*detail;
     float gill=smoothstep(.63,.74,x)*(1.-smoothstep(.77,.865,x))*exp(-37.*(y-.32)*(y-.32));
-    return float3(.77,.89,1.)*(silver*(.19+.48*shine)*(1.-red)*(1.+.28*fleck+.44*glints)
+    return float3(.74,.86,1.)*(silver*(.095+.34*shine)*(1.-red)*(1.+.48*fleck+.68*glints)
                             +gill*(.055+.38*glints));
 }
 
@@ -1170,6 +1188,16 @@ void flankScales(Surface in,int species,float gill,float attachment,float3 view,
         // Keep red shoulders, the scarlet caudal root and the blue stripe clear.
         dorsal*=1.-smoothstep(.08,.27,base.r-base.g);
         tetraScale(q,edge,y,tilt,roll,seed,relief*dorsal,footprint,dot(facet,h),cardinal,base,reflected);
+        if(!cardinal) {
+            // Small silvery windows low on the flank flash one scale
+            // at a time as the animal turns. Anchor them in scale space.
+            float ventral=1.-smoothstep(.045,.235,abs(in.uv.y-.28+.05*tilt));
+            float chip=exp(-54.*(edge-.26)*(edge-.26)-11.*y*y);
+            chip*=smoothstep(.08,.31,in.uv.x)*(.62+.38*lip);
+            float flash=smoothstep(.26,.82,dot(facet,h)+.73*tilt-.19*roll);
+            float sparkle=ventral*weight*chip*flash*smoothstep(-.25,.31,roll);
+            reflected+=float3(.48,.70,1.)*sparkle*.79;
+        }
     }
 }
 
