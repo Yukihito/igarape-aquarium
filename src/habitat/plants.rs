@@ -28,15 +28,54 @@ impl Node {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Leaf {
+    Ribbon,
+    Tenellus,
+    Sword,
+    Pair(Stem),
+}
+
+impl Leaf {
+    // Keep the phase seed independent of pigment. Metal decodes these
+    // non-overlapping ranges in leafSeed before bending or shading a blade.
+    fn material(self, seed: f32) -> (u8, f32) {
+        match self {
+            Self::Ribbon => (3, seed),
+            Self::Tenellus => (3, 2. + seed),
+            Self::Sword => (4, seed),
+            Self::Pair(Stem::Bacopa) => (12, seed),
+            Self::Pair(Stem::Copper) => (12, -seed),
+            Self::Pair(Stem::SuperRed) => (12, -2. - seed),
+        }
+    }
+
+    fn profile(self, t: f32) -> f32 {
+        match self {
+            // Strap leaves stay nearly parallel until the rounded cap.
+            Self::Ribbon => {
+                let tip = ((t - 0.84) / 0.16).max(0.);
+                (0.89 - 0.49 * (1. - 5. * t).max(0.).powi(2)) * (1. - tip * tip).max(0.).sqrt()
+            }
+            // A narrow sheath, a shallow shoulder and a long tapered point.
+            Self::Tenellus => (0.46 + 0.67 * (PI * t).sin()) * (1. - t).max(0.).powf(0.54),
+            Self::Sword => (PI * t).sin().max(0.).powf(0.64),
+            Self::Pair(Stem::SuperRed) => {
+                let blade = ((t - 0.12) / 0.88).clamp(0., 1.);
+                0.065 * (1. - blade) + (PI * blade).sin().max(0.).powf(0.77)
+            }
+            Self::Pair(_) => (PI * t).sin().max(0.).powf(0.48),
+        }
+    }
+}
+
 pub(super) struct Blade {
-    pub kind: u8,
+    pub kind: Leaf,
     pub reach: V,
     pub width: f32,
     pub arch: f32,
     pub twist: f32,
     pub age: f32,
-    // Signed seed ranges identify stem pigments without another vertex field.
-    // Green [0,1], copper [-1,0), Super Red [-3,-2]. See leafSeed in Metal.
     pub seed: f32,
 }
 
@@ -85,18 +124,17 @@ impl Blade {
         let flat = V(reach.0, 0., reach.2).unit();
         let side = V(-flat.2, 0., flat.0);
         let length = reach.len();
-        let red = seed < -1.5;
-        let speck = if red { -seed - 2. } else { seed.abs() };
+        let (material, pigment) = kind.material(seed);
         let young = (1. - age * 2.4).max(0.);
         let wear = ((age - 0.58) * 2.38).max(0.);
-        let curl = (speck - 0.5) * 0.8 + 0.48 * wear;
-        let notch = 0.42 + 0.43 * (speck * 11.7).fract();
-        let phase = TAU * speck;
+        let curl = (seed - 0.5) * 0.8 + 0.48 * wear;
+        let notch = 0.42 + 0.43 * (seed * 11.7).fract();
+        let phase = TAU * seed;
         let hook = self.hook(length);
         // Only the sheaths emerge from the substrate. Spread the older
         // blades around the bud and seat each one in the actual sand mesh.
         // Keep the upper arcs intact, including the shrimp shelters.
-        let anchor = if kind == 12 {
+        let anchor = if matches!(kind, Leaf::Pair(_)) {
             V::default()
         } else {
             let offset = (0.045 * length + 0.19 * width).min(0.063) * (0.31 + 0.69 * age);
@@ -106,16 +144,7 @@ impl Blade {
         };
         let surface = |u: f32, t: f32| {
             let x = u * 2. - 1.;
-            // A short petiole opens into an oval blade with a fine point.
-            let profile = if red {
-                let blade = ((t - 0.12) / 0.88).clamp(0., 1.);
-                0.065 * (1. - blade) + (PI * blade).sin().max(0.).powf(0.77)
-            } else {
-                (PI * t)
-                    .sin()
-                    .max(0.)
-                    .powf(if kind == 4 { 0.64 } else { 0.48 })
-            };
+            let profile = kind.profile(t);
             let mut edge = 1. + (0.022 + 0.065 * wear) * (t * 33. + phase + x * 2.1).sin();
             if x * twist > 0. {
                 edge -= 0.47 * wear * x.abs() * (1. - (t - notch).abs() * 11.).max(0.);
@@ -130,21 +159,21 @@ impl Blade {
                 + flat * (0.095 * w.abs() * (1. - t * t))
         };
         let (cols, rows) = match kind {
-            4 if length > 0.74 => (4, 16),
-            4 => (4, 11),
-            3 if length > 0.65 => (2, 14),
-            12 if red => (4, 10),
-            12 if age < 0.42 => (2, 10),
-            12 => (2, 8),
-            _ => (2, 7),
+            Leaf::Sword if length > 0.74 => (4, 16),
+            Leaf::Sword => (4, 11),
+            Leaf::Ribbon => (2, 16),
+            Leaf::Tenellus => (2, 10),
+            Leaf::Pair(Stem::SuperRed) => (4, 10),
+            Leaf::Pair(_) if age < 0.42 => (2, 10),
+            Leaf::Pair(_) => (2, 8),
         };
-        let flexible =
-            (0.76 + 0.55 * speck + 0.23 * young - 0.21 * age) * (if kind == 4 { 0.87 } else { 1. });
+        let flexible = (0.76 + 0.55 * seed + 0.23 * young - 0.21 * age)
+            * (if kind == Leaf::Sword { 0.87 } else { 1. });
         let travel = (length * flexible).min(2.65);
         // tint carries age, signed pigment seed and the projection onto
         // the flow direction. Horizontal blades lift as they bow.
         let projection = reach.unit().dot(V(0.94, 0., 0.34));
-        let skin = Skin::new(kind, V(age, seed, projection));
+        let skin = Skin::new(material, V(age, pigment, projection));
         mesh.patch(cols, rows, |u, t| {
             // Concentrate rings near the pointed end, where width changes fastest.
             let t = t + 0.76 * t * t * (1. - t);
@@ -162,7 +191,7 @@ pub(super) fn rosette(
     rng: &mut Rng,
     root: V,
     scale: f32,
-    kind: u8,
+    kind: Leaf,
     number: usize,
 ) {
     let cover = relief.map_or(0., |map| map.cover(root));
@@ -173,10 +202,11 @@ pub(super) fn rosette(
         let spread = length * rng.range(0.23, 0.83);
         let height = length * rng.range(0.38, 1.);
         let width = length
-            * if kind == 4 {
-                rng.range(0.095, 0.19)
-            } else {
-                rng.range(0.014, 0.048)
+            * match kind {
+                Leaf::Sword => rng.range(0.095, 0.19),
+                Leaf::Ribbon => rng.range(0.016, 0.041),
+                Leaf::Tenellus => rng.range(0.021, 0.041),
+                Leaf::Pair(_) => unreachable!("paired leaves grow on stems"),
             };
         // Keep the three original tint draws local to each blade. Outer
         // blades are generally older, with at least one bud per crown.
@@ -202,6 +232,12 @@ pub(super) fn rosette(
             age,
             seed,
         };
+        if kind == Leaf::Tenellus {
+            // New blades still unfolding in the centre of the tuft.
+            blade.reach = blade.reach * (1. - 0.4 * bud);
+            blade.arch *= 0.83 - 0.35 * bud;
+            blade.twist *= 0.64;
+        }
         // Keep the RNG sequence even for buried plants. Crowns partly
         // inside crevices can still emerge, so only bend blades on open sand.
         if cover > scale * 0.55 {
@@ -300,17 +336,13 @@ pub(super) fn stem_patch(
                 );
                 let seed = (angle * 0.873 + flip * 0.34).rem_euclid(1.).max(0.001);
                 Blade {
-                    kind: 12,
+                    kind: Leaf::Pair(variety),
                     reach,
                     width: size * if red { 0.292 } else { 0.25 },
                     arch: size * 0.21,
                     twist: flip * (0.34 + 0.44 * seed),
                     age: (1. - t + 0.28 * (seed - 0.4)).clamp(0., 1.),
-                    seed: match variety {
-                        Stem::Bacopa => seed,
-                        Stem::Copper => -seed,
-                        Stem::SuperRed => -2. - seed,
-                    },
+                    seed,
                 }
                 .draw(mesh, node(t));
             }
@@ -367,6 +399,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ribbon_and_foreground_blades_keep_distinct_outlines() {
+        for kind in [Leaf::Ribbon, Leaf::Tenellus] {
+            assert!(kind.profile(1.) < 0.001);
+            assert!(kind.profile(0.4) > 0.8);
+        }
+        assert!(Leaf::Ribbon.profile(0.83) > 0.85);
+        assert!(Leaf::Tenellus.profile(0.83) < 0.35);
+        assert!(Leaf::Tenellus.material(0.).1 > Leaf::Ribbon.material(1.).1);
+    }
+
+    #[test]
     fn a_blade_can_clear_a_rock_between_its_root_and_tip() {
         let mut mesh = Mesh::default();
         let skin = Skin::new(1, V::UP);
@@ -376,7 +419,7 @@ mod tests {
         let map = super::super::rock::weather(&mut mesh, 0, 0);
         let root = V::default();
         let mut blade = Blade {
-            kind: 3,
+            kind: Leaf::Ribbon,
             reach: V(1., 0.55, 0.),
             width: 0.03,
             arch: 0.08,
@@ -398,7 +441,7 @@ mod tests {
     fn a_crown_has_fixed_roots_and_distinct_leaf_responses() {
         let mut mesh = Mesh::default();
         let root = on_bed(0.3, 1.4);
-        rosette(&mut mesh, None, &mut Rng::new(73), root, 1., 4, 9);
+        rosette(&mut mesh, None, &mut Rng::new(73), root, 1., Leaf::Sword, 9);
         let axis: Vec<_> = mesh.vertices.iter().filter(|v| v.uv[0] == 0.5).collect();
         let mut tips = Vec::new();
         let mut bases = Vec::new();

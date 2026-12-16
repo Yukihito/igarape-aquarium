@@ -204,8 +204,11 @@ float2 currentAt(float phase) {
     return float2(.057*sin(phase)+.022*sin(1.89*phase+.47),
                   .021*sin(phase)+.023*cos(1.31*phase-.34));
 }
-// Decode the same [0,1] variation for green, copper and Super Red leaves.
-float leafSeed(float pigment) { return pigment < -1.5 ? -pigment-2. : abs(pigment); }
+// Leaf::material offsets the foreground grass and scarlet pairs by two.
+float leafSeed(float pigment) {
+    float seed=abs(pigment);
+    return seed>1.5 ? seed-2. : seed;
+}
 void swayPlant(Vertex v,float time,thread float3& p,thread float3& n) {
     float stem=v.jawGill.y;
     float phase=time*1.13+v.jawGill.x-.95*stem;
@@ -1402,6 +1405,7 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
     float rib=filteredLeafRibs(vein)*(1.-.64*abs(u));
     float amber=old*smoothstep(.43,.88,.32*mottle+.27*coarse+.39*v+.16*edge+.17*fleck);
     float3 mature=kind==4?float3(.119,.315,.128):float3(.186,.394,.157);
+    if(kind==3 && in.tint.y>1.5) mature=float3(.226,.449,.115);
     if(kind==12) mature=float3(.205,.422,.127);
     float3 base=mix(mature,float3(.395,.604,.228),.74*shoot);
     base=mix(base,float3(.48,.353,.104),amber);
@@ -1586,7 +1590,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
             else if(in.tint.y<0.) base*=float3(1.18,.78,1.23);
             else {
                 float green=smoothstep(.0,.14,base.g-base.r);
-                float lime=smoothstep(.18,.88,abs(in.tint.y)*.56+.41*in.uv.y+.26*(1.-in.tint.x));
+                float lime=smoothstep(.18,.88,leafSeed(in.tint.y)*.56+.41*in.uv.y+.26*(1.-in.tint.x));
                 float3 blade=mix(float3(.95,1.19,1.09),float3(1.44,1.37,.77),lime);
                 base*=mix(float3(1.09,1.02,.97),blade,green);
             }

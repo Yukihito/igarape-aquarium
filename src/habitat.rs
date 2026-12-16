@@ -8,7 +8,7 @@ pub use plants::bubble_sites;
 mod rock;
 mod sediment;
 mod wood;
-use plants::{Blade, Node, Stem, rosette, stem_patch};
+use plants::{Blade, Leaf, Node, Stem, rosette, stem_patch};
 
 use crate::{
     math::{Rng, V},
@@ -349,7 +349,15 @@ fn background_plants(mesh: &mut Mesh, relief: &rock::Relief) {
         } else {
             rng.range(0.6, 1.7)
         };
-        rosette(mesh, Some(relief), &mut rng, on_bed(x, z), h, 3, 8);
+        rosette(
+            mesh,
+            Some(relief),
+            &mut rng,
+            on_bed(x, z),
+            h,
+            Leaf::Ribbon,
+            8,
+        );
     }
 }
 
@@ -362,7 +370,7 @@ fn outcrop_plants(mesh: &mut Mesh, relief: &rock::Relief) {
             let d = s * rng.range(0.62, 1.47);
             let root = on_bed(x + d * a.cos(), z + d * a.sin());
             let h = rng.range(0.35, 0.87);
-            rosette(mesh, Some(relief), &mut rng, root, h, 4, 7);
+            rosette(mesh, Some(relief), &mut rng, root, h, Leaf::Sword, 7);
         }
     }
 }
@@ -375,8 +383,20 @@ fn carpet(mesh: &mut Mesh, relief: &rock::Relief) {
         if edge < 1.45 || (3.8 * x + 1.8 * z).sin() + 0.8 * (2.3 * z - x).cos() < -0.35 {
             continue;
         }
-        let h = rng.range(0.12, 0.42);
-        rosette(mesh, Some(relief), &mut rng, on_bed(x, z), h, 3, 5);
+        // Shorter tufts grade into the open sand. Neighbours in the same
+        // patch share a little of their height without changing placement.
+        let pocket = 0.5 + 0.25 * (3.8 * x + 1.8 * z).sin() + 0.25 * (2.3 * z - x).cos();
+        let bank = ((edge - 1.45) / 0.85).clamp(0., 1.);
+        let h = rng.range(0.12, 0.42) * (0.56 + 0.38 * pocket + 0.23 * bank);
+        rosette(
+            mesh,
+            Some(relief),
+            &mut rng,
+            on_bed(x, z),
+            h,
+            Leaf::Tenellus,
+            5,
+        );
     }
 }
 
@@ -428,7 +448,7 @@ fn shelters(mesh: &mut Mesh) {
     // above bare sand, while the crown remains dense.
     for (site, spread, seed) in SHELTERS {
         let root = on_bed(site.0, site.2);
-        rosette(mesh, None, &mut Rng::new(seed), root, 0.59, 4, 9);
+        rosette(mesh, None, &mut Rng::new(seed), root, 0.59, Leaf::Sword, 9);
         let side = V(-spread.2, 0., spread.0).unit();
         let outward = V(spread.0, 0., spread.2);
         // Two overlapping blades for shade and an older, drooping side
@@ -439,7 +459,7 @@ fn shelters(mesh: &mut Mesh) {
             (0.62, 0.60, 0.96, 0.16, 0.26, 0.94),
         ] {
             Blade {
-                kind: 4,
+                kind: Leaf::Sword,
                 reach: outward * length + side * offset + V::UP * (height * spread.1),
                 width,
                 arch,
