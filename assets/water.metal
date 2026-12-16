@@ -428,9 +428,9 @@ vertex ClippedSurface habitatVertex(uint id [[vertex_id]],device const Vertex* v
     o.facing[0]=v.material==14. ? dot(o.normal,f.eyeTime.xyz-o.world) : 1.;
     return o;
 }
-// Depth change per unit of shadow UV on the actual sand triangle. The light
+// Depth change per unit of shadow UV on the receiving triangle. The light
 // camera is orthographic and texture V runs opposite to its up vector.
-float2 sandDepthGradient(float3 p,constant Frame& f) {
+float2 receiverDepthGradient(float3 p,constant Frame& f) {
     float3 plane=cross(dfdx(p),dfdy(p));
     float facing=dot(plane,f.light.xyz);
     float2 slope=float2(dot(plane,f.lightRight.xyz),-dot(plane,f.lightUp.xyz));
@@ -1882,7 +1882,9 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
         float slope=sqrt(saturate(1.-cosine*cosine))/max(.15,cosine);
         receiver+=l*min(.046,.022*slope);
     }
-    float2 gradient=m==0 ? sandDepthGradient(p,f) : float2(0.);
+    // Standing blades cross several shadow-map depth levels per texel.
+    // Follow their animated plane to avoid horizontal self-shadow bands.
+    float2 gradient=(m==0 || leaf) ? receiverDepthGradient(p,f) : float2(0.);
     float visibility=shadowAt(receiver,ndl,f,shadow,gradient);
     // Keep the full-resolution contact shadows of gravel, roots and feet.
     // Replace only the distant part of the projected silhouette.

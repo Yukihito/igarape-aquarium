@@ -105,6 +105,10 @@ impl Blade {
         root + self.reach * t + V::UP * (self.arch * (PI * t).sin() + hook * t.powi(4))
     }
 
+    fn tangent(&self, t: f32, hook: f32) -> V {
+        self.reach + V::UP * (PI * self.arch * (PI * t).cos() + 4. * hook * t.powi(3))
+    }
+
     fn hook(&self, length: f32) -> f32 {
         let young = (1. - self.age * 2.4).max(0.);
         let wear = ((self.age - 0.58) * 2.38).max(0.);
@@ -152,6 +156,18 @@ impl Blade {
             let w = width * x * (profile + 0.015) * edge * (1. - 0.22 * young);
             let angle = twist * t + 0.22 * (4.4 * t).sin() + curl * t * t;
             let cup = (0.54 * young - 0.30 + 0.12 * (phase + t * 8.).sin()) * w * x;
+            if kind == Leaf::Ribbon {
+                // Twist about the local midrib. Rotating into world Y
+                // collapses the blade wherever the stem is nearly upright.
+                let sheath = (1. - t * 2.5).max(0.);
+                let tangent = self.tangent(t, hook) - anchor * (5. * sheath);
+                let normal = side.cross(tangent).unit();
+                let (s, c) = angle.sin_cos();
+                return self.midrib(node.position, t, hook)
+                    + anchor * sheath.powi(2)
+                    + side * (w * c - cup * s)
+                    + normal * (w * s + cup * c);
+            }
             self.midrib(node.position, t, hook)
                 + anchor * (1. - t * 2.5).max(0.).powi(2)
                 + side * (w * angle.cos() - cup * angle.sin())
@@ -161,7 +177,14 @@ impl Blade {
         let (cols, rows) = match kind {
             Leaf::Sword if length > 0.74 => (4, 16),
             Leaf::Sword => (4, 11),
-            Leaf::Ribbon => (2, 16),
+            Leaf::Ribbon => (
+                2,
+                if self.tangent(1., hook).1 < 0. {
+                    22
+                } else {
+                    16
+                },
+            ),
             Leaf::Tenellus => (2, 10),
             Leaf::Pair(Stem::SuperRed) => (4, 10),
             Leaf::Pair(_) if age < 0.42 => (2, 10),
@@ -176,7 +199,13 @@ impl Blade {
         let skin = Skin::new(material, V(age, pigment, projection));
         mesh.patch(cols, rows, |u, t| {
             // Concentrate rings near the pointed end, where width changes fastest.
-            let t = t + 0.76 * t * t * (1. - t);
+            let mut t = t + 0.76 * t * t * (1. - t);
+            if kind == Leaf::Ribbon {
+                // Keep more rings near the crown of a strong bend without
+                // adding triangles to upright leaves. Preserve both ends.
+                let slope = self.tangent(t, hook).1;
+                t += 0.26 * t * (1. - t) * slope / (length + slope.abs());
+            }
             let n = (surface(u + 0.003, t) - surface(u - 0.003, t))
                 .cross(surface(u, (t + 0.002).min(1.)) - surface(u, (t - 0.002).max(0.)))
                 .unit();
@@ -488,6 +517,36 @@ mod tests {
         assert!(Leaf::Ribbon.profile(0.83) > 0.85);
         assert!(Leaf::Tenellus.profile(0.83) < 0.35);
         assert!(Leaf::Tenellus.material(0.).1 > Leaf::Ribbon.material(1.).1);
+    }
+
+    #[test]
+    fn twisting_ribbons_keep_their_width_and_never_double_back_in_uv() {
+        for reach in [V(0.25, 1., 0.), V(0.23, 0.38, 0.)] {
+            let blade = Blade {
+                kind: Leaf::Ribbon,
+                reach,
+                width: 0.027,
+                arch: 0.34,
+                twist: 1.3,
+                age: 0.55,
+                seed: 0.85,
+            };
+            let mut mesh = Mesh::default();
+            blade.draw(&mut mesh, Node::root(on_bed(1., 2.)));
+            let mut previous = -1.;
+            for row in mesh.vertices.chunks_exact(3) {
+                let t = row[1].uv[1];
+                assert!(t > previous && t <= 1.);
+                previous = t;
+                if (0.45..0.84).contains(&t) {
+                    let cross = row[2].p - row[0].p;
+                    let axis = blade.tangent(t, blade.hook(reach.len()));
+                    assert!(cross.unit().dot(axis.unit()).abs() < 0.001);
+                    assert!((1.7..1.96).contains(&(cross.len() / blade.width)));
+                }
+            }
+            assert_eq!(previous, 1.);
+        }
     }
 
     #[test]
