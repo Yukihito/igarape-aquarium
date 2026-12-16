@@ -230,17 +230,27 @@ impl Session {
                     View::Shrimp => (0.07, 1.50, 0.44, crate::MAX_CLOSEUP_DISTANCE),
                     View::Fish(_) => (-0.67, 1.0, 0.68, crate::MAX_CLOSEUP_DISTANCE),
                 };
-                if dy != 0.
+                let distance = (s.distance * (zoom * 0.018).exp()).clamp(near, far);
+                let zooming = distance != s.distance;
+                // Start from the visible pose, including any fraction of
+                // a camera tick since the last update.
+                if (dy != 0. || zooming)
                     && let Some(subject) = s.subject()
                 {
-                    // Hand over the current on-screen angle, including the
-                    // fraction of a camera tick since the last update.
                     let mut follow = s.tracking(&subject);
-                    s.elevation += follow.take_lift();
+                    if dy != 0. {
+                        s.elevation += follow.take_lift();
+                    }
                     s.follow = Some(follow);
                 }
+                s.distance = distance;
+                if zooming && let Some(subject) = s.subject() {
+                    s.follow
+                        .as_mut()
+                        .expect("acquired subject")
+                        .reframe(subject.look);
+                }
                 s.elevation = (s.elevation + dy * 0.0027).clamp(low, high);
-                s.distance = (s.distance * (zoom * 0.018).exp()).clamp(near, far);
             }
         }
         0

@@ -143,7 +143,7 @@ impl State {
     }
     fn acquire_subject(&mut self) {
         let subject = self.subject().expect("animal view");
-        let mut follow = Follow::new(self.time, subject.heading);
+        let mut follow = Follow::new(self.time, &subject);
         follow.acquire(&subject, self.yaw, self.elevation, &self.scenery);
         self.follow = Some(follow);
     }
@@ -323,21 +323,21 @@ impl State {
 
     fn frame(&self, aspect: f32) -> Frame {
         let t = self.time as f32;
-        let (look, yaw, elevation, distance, focus_margin) = if let Some(subject) = self.subject() {
-            let follow = self.tracking(&subject);
+        let subject = self.subject();
+        let (look, yaw, elevation, distance) = if let Some(subject) = &subject {
+            let follow = self.tracking(subject);
             (
-                follow.look(&subject),
+                follow.look(subject),
                 follow.yaw(self.yaw),
                 follow.elevation(self.elevation),
                 subject.distance,
-                subject.focus_margin,
             )
         } else {
             // Blend only the wide end of the zoom into the lower overview.
             const MIDWATER: f32 = 8.65;
             let wide = (self.distance - MIDWATER).max(0.) / (TANK_OVERVIEW - MIDWATER);
             let look = V(0., 1.80 + (OVERVIEW_HEIGHT - 1.80) * wide, -0.18);
-            (look, self.yaw, self.elevation, self.distance, 0.)
+            (look, self.yaw, self.elevation, self.distance)
         };
         let (s, c) = yaw.sin_cos();
         let (e, k) = elevation.sin_cos();
@@ -357,8 +357,9 @@ impl State {
         let lr = V::UP.cross(light).unit();
         // The focus band follows the same individual as the camera. Its far
         // edge includes the fish's gill cover or the shrimp's feeding brushes.
+        let focal_depth = subject.map_or(distance, |s| (eye - s.look).dot(back) + s.focus_margin);
         Frame {
-            focus: [distance + focus_margin, self.aperture(), 0., 0.],
+            focus: [focal_depth, self.aperture(), 0., 0.],
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
             up_tan: vec4(up, HALF_FOV_TAN),
@@ -783,19 +784,29 @@ mod tests {
             state.step_individual(true);
             for (i, id) in group.clone().enumerate() {
                 assert_eq!(state.selection().number, i as u32 + 1);
-                // The final, separated position must be the camera's target
-                // both in motion and on a repeated draw during pause.
-                for dt in [0.13, 0.] {
+                // Cut directly to each new fish, then let it move in frame.
+                let mut previous = None;
+                for dt in [0., 0.13, 0.] {
                     state.advance_to(state.time + dt);
                     let f = state.frame(1.6);
                     let [x, y, z, scale] = state.poses[id].center;
                     let [ex, ey, ez, _] = f.eye_time;
                     let [fx, fy, fz, _] = f.forward;
-                    let distance = (V(ex, ey, ez) - V(x, y, z)).len();
-                    let half_height = distance * f.up_tan[3] / scale;
-                    assert!(half_height > if kind == Species::Angel { 0.93 } else { 0.70 });
-                    assert!(f.focus[0] > distance && f.focus[1] > 0.);
-                    assert!((V(ex, ey, ez) + V(fx, fy, fz) * distance - V(x, y, z)).len() < 1e-4);
+                    let delta = V(x, y, z) - V(ex, ey, ez);
+                    let forward = V(fx, fy, fz);
+                    let depth = delta.dot(forward);
+                    let error = (delta - forward * depth).len();
+                    if previous.is_none() {
+                        let half_height = depth * f.up_tan[3] / scale;
+                        assert!(half_height > if kind == Species::Angel { 0.93 } else { 0.70 });
+                        assert!(error < 1e-4);
+                    } else if dt == 0. {
+                        assert_eq!(previous.as_ref(), Some(&f));
+                    }
+                    assert!(error < 0.12 * depth);
+                    assert!((f.focus[0] - depth - 0.40 * scale).abs() < 1e-5);
+                    assert!(f.focus[1] > 0.);
+                    previous = Some(f);
                 }
                 state.step_individual(true);
             }

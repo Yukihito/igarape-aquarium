@@ -173,12 +173,22 @@ fn dragging_during_a_lift_takes_over_without_moving_the_focus_or_zoom() {
     let mut s = session(include_str!("../../scenes/leaf.scene"));
     s.seek(54.543);
     let before = s.state.frame(1.6);
+    let subject = s.state.subject().unwrap();
     let angle = |f: &crate::Frame| (-f.forward[1]).asin();
     let target = angle(&before) - 0.027;
     s.input(Action::Camera(0., -10., 0.));
     let after = s.state.frame(1.6);
     assert!((angle(&after) - target).abs() < 1e-5);
-    assert_eq!(before.focus, after.focus);
+    // Rotating around a lagging camera anchor changes the optical
+    // depth of the shrimp slightly, but the same animal stays in focus.
+    assert_eq!(s.state.distance, subject.distance);
+    assert_eq!(before.focus[1], after.focus[1]);
+    for frame in [&before, &after] {
+        let [x, y, z, _] = frame.eye_time;
+        let [fx, fy, fz, _] = frame.forward;
+        let depth = (subject.look - crate::V(x, y, z)).dot(crate::V(fx, fy, fz));
+        assert!((frame.focus[0] - depth - subject.focus_margin).abs() < 1e-5);
+    }
     assert_eq!(before.right_aspect, after.right_aspect);
     s.advance(0.);
     assert_eq!(s.state.frame(1.6), after);
