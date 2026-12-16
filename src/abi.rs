@@ -91,8 +91,14 @@ pub struct Selection {
     pub count: u32,
 }
 
+pub const CANOPY_X: usize = 176;
+pub const CANOPY_Z: usize = 120;
+pub const CANOPY_Y: usize = 56;
+
 #[repr(C)]
 pub struct Scene {
+    pub canopy: *const u8,
+    pub canopy_bytes: usize,
     pub state: *mut c_void,
     pub vertices: *const Vertex,
     pub vertex_bytes: usize,

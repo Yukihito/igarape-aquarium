@@ -60,7 +60,16 @@ fn write_layout_checks(out: &std::path::Path) {
     header.push_str("AQUA_CHECK(sizeof(AquaFrame) <= 4096);\n#ifndef __METAL_VERSION__\n");
     check!(Draw,
         frame => frame, waves => waves, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
+    writeln!(
+        header,
+        "enum {{ CanopyX = {}, CanopyZ = {}, CanopyY = {} }};",
+        abi::CANOPY_X,
+        abi::CANOPY_Z,
+        abi::CANOPY_Y
+    )
+    .unwrap();
     check!(Scene,
+        canopy => canopy, canopy_bytes => canopyBytes,
         state => state, vertices => vertices, vertex_bytes => vertexBytes, indices => indices,
         index_count => indexCount, sand_end => sandEnd, opaque_end => opaqueEnd,
         shell_start => shellStart, translucent_start => translucentStart,

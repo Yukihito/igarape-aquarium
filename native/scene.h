@@ -5,6 +5,8 @@
 #include "gpu.h"
 
 typedef struct {
+    const uint8_t *canopy;
+    size_t canopyBytes;
     void *state;
     const AquaVertex *vertices;
     size_t vertexBytes;

@@ -590,11 +590,17 @@ float2 bedCoverage(Surface in,constant Frame& f,texture2d<half> bands,texture2d<
     return float2(projected,penumbra.sample(s,uv,level(0.)).r);
 }
 
-// The white overhead fixture illuminates the width of the planting.
-// Keep a subtle falloff towards the glass and some moving surface detail.
+// A broad white panel centred over the sand. Use the wave intersection
+// rather than the screen position so panning never moves the pool of light.
 float fixture(float2 q) {
-    float2 d=q*float2(.16,.25);
-    return 1.-.24*smoothstep(.12,1.55,dot(d,d));
+    float2 d=(q-float2(-.55,.68))*float2(.154,.222);
+    return 1.11-.76*smoothstep(.12,1.55,dot(d,d));
+}
+float overheadLight(float3 p,texture3d<half> canopy) {
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+    // XZ slices from habitat::canopy. Look just above the surface itself.
+    float3 uv=(p.xzy+float3(11.,9.,1.5+.10))/float3(22.,15.,7.);
+    return float(canopy.sample(s,uv,level(0.)).r);
 }
 float3 waterTint(float h,constant Frame& f) {
     if(whiteLight(f))
@@ -1651,8 +1657,8 @@ int guidePlant(int material,float pigment) {
 
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
-                    depth2d<float> shadow, texture3d<half> volume, float2 pigment=0.,float screenVisibility=1.,
-                    float2 bed=0.) {
+                    depth2d<float> shadow, texture3d<half> volume, texture3d<half> canopy,
+                    float2 pigment=0.,float screenVisibility=1.,float2 bed=0.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
     int m=int(in.material+.5);
@@ -2042,25 +2048,30 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
     float3 reflection=float3(1.,.96,.78);
     float flash=pool*(.26+.74*sqrt(ca));
     if(white) {
-        // A broad neutral source provides fill alongside the directional
-        // shadow. Preserve occlusion in crevices and under overlapping leaves.
-        float beam=fixture(q);
+        // Upper leaves close to the panel see its full width.
+        float crown=smoothstep(.25,2.40,p.y);
+        float beam=mix(fixture(q),1.09,.71*crown);
+        float sky=overheadLight(p,canopy);
+        bool mobile=(m>=5 && m<=9) || m>=13;
         fill=float3(1.02,1.04,1.08);
         key=float3(1.,1.,1.01);
         reflection=float3(1.);
-        direct=beam*(.62+.34*pool+(.14+.23*pool)*ca);
+        // Swimmers also receive light scattered back from the open water.
+        if(mobile) beam=mix(1.,beam,.54);
+        direct=beam*(.68+.34*pool+(.14+.23*pool)*ca);
         flash=beam*(.18+.62*flash);
-        // Soft light from the rest of the panel reaches points in
-        // cast shadow. Contact darkening still comes from SSAO.
+        float panel=(.42+.58*beam)*(.44+.56*sky);
+        amb*=mobile?mix(1.,panel,.46):panel;
         if(m==0 || m==10) {
-            visibility=.29+.71*visibility;
+            visibility=mix(visibility,1.,.19*sky);
             direct*=.94;
         }
         if(leaf) {
-            // Soft top light reaches the upper blades from both sides,
-            // while the low stems stay anchored in the shade.
-            amb*=1.05+.20*smoothstep(.14,1.35,p.y);
-            direct*=1.09;
+            // A thin exposed blade catches light from the whole panel,
+            // including some that wraps onto its underside.
+            amb*=.80+.51*crown;
+            diffuse+=.24*sky*transmission*(.25+.75*crown);
+            direct*=1.24;
         }
         if(m>=5&&m<=7) amb*=1.32;
     }
@@ -2128,8 +2139,9 @@ fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                 depth2d<float> shadow [[texture(0)]],
                                 texture2d_array<float> shells [[texture(4)]],
                                 constant AquaWaves& waves [[buffer(3)]],
+                                texture3d<half> canopy [[texture(10)]],
                                 texture3d<half> volume [[texture(6)]]) {
-    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells),1.,bedCoverage(in,f,bands,penumbra));
+    return habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells),1.,bedCoverage(in,f,bands,penumbra));
 }
 
 // The camera depth pass reserves its upper half for the nearest tetra fan.
@@ -2237,6 +2249,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
                                          texture2d<half,access::read> ao [[texture(5)]],
                                          constant float2& viewport [[buffer(2)]],
                                          constant AquaWaves& waves [[buffer(3)]],
+                                         texture3d<half> canopy [[texture(10)]],
                                          texture3d<half> volume [[texture(6)]]) {
     int2 size=int2(ao.get_width(),ao.get_height());
     float2 q=in.position.xy/viewport*float2(size)-.5,frac=fract(q);
@@ -2248,7 +2261,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
         float w=(x?frac.x:1.-frac.x)*(y?frac.y:1.-frac.y);
         amount+=w*(1.-sample.x)*(1.-smoothstep(.015,.055+.01*z,abs(z-sample.y)));
     }
-    return habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells),1.-amount,bedCoverage(in,f,bands,penumbra));
+    return habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells),1.-amount,bedCoverage(in,f,bands,penumbra));
 }
 
 // Where no shell needs the split, composite the nearest fan over the light
@@ -2264,13 +2277,14 @@ fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[
                                     depth2d<float,access::read> shellDepth [[texture(1)]],
                                     texture2d_array<float> shells [[texture(4)]],
                                     constant AquaWaves& waves [[buffer(3)]],
+                                    texture3d<half> canopy [[texture(10)]],
                                     texture3d<half> volume [[texture(6)]]) {
     float3 opticalNormal=cuticleNormal(in);
     float tolerance=2.*fwidth(in.position.z)+.000015;
     if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
        in.position.z<=cuticleDepth(shellDepth.read(uint2(in.position.xy)))+tolerance) discard_fragment();
     in.normal=opticalNormal;
-    float4 surface=habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
+    float4 surface=habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells));
     // The buried base blends into the tissue under the carapace.
     if(in.material==23. || in.material==24.) surface.a*=smoothstep(.06,.49,in.uv.x);
     return surface;
@@ -2282,6 +2296,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
                               depth2d<float,access::read> opaqueDepth [[texture(3)]],
                               texture2d_array<float> shells [[texture(4)]],
                               constant AquaWaves& waves [[buffer(3)]],
+                              texture3d<half> canopy [[texture(10)]],
                               texture3d<half> volume [[texture(6)]]) {
     float3 n=normalize(in.normal);
     float3 opticalNormal=cuticleNormal(in);
@@ -2315,7 +2330,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     }
     float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
     in.normal=opticalNormal;
-    float4 cuticle=habitatColor<false>(in,f,waves,shadow,volume,shellPigment(in,shells));
+    float4 cuticle=habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells));
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
 
@@ -2343,10 +2358,11 @@ fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[bu
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& passIndex [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
+                                 texture3d<half> canopy [[texture(10)]],
                                  texture3d<half> volume [[texture(6)]]) {
     float weight=thinCoverage(in,f,shellDepth,passIndex);
     if(weight<=0.) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
+    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume,canopy));
     layer.a*=weight;
     float3 light=layer.a*layer.rgb;
     return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
@@ -2356,10 +2372,11 @@ fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& passIndex [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
+                                 texture3d<half> canopy [[texture(10)]],
                                  texture3d<half> volume [[texture(6)]]) {
     float weight=thinCoverage(in,f,shellDepth,passIndex);
     if(weight<=0.) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume));
+    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume,canopy));
     layer.a*=weight;
     // Limit the blur of opaque markings to the fin's own depth. Clear
     // parts transmit the softer image behind them. Alpha is free until
@@ -2450,8 +2467,8 @@ float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume) {
     float3 bg=waterTint(p.y,f)+sun*(whiteLight(f)?float3(.014,.022,.029):float3(.07,.082,.055))*smoothstep(-2.,6.,p.y);
     float farBank=fbm(float3(p.x*.54,p.y*.6,p.z*.42));
     if(whiteLight(f)) {
-        float open=1.-smoothstep(1.,10.,abs(p.x));
-        bg*=.63+.29*open+.15*smoothstep(.33,.78,farBank+.052*p.y);
+        float open=1.-smoothstep(.7,9.,abs(p.x));
+        bg*=.49+.49*open+.15*smoothstep(.33,.78,farBank+.052*p.y);
     } else bg*=.68+.32*smoothstep(.33,.78,farBank+.052*p.y);
     bg=throughWater(bg,p,f,volume);
     return bg;
@@ -2534,7 +2551,7 @@ float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume
     float3 bank=waterTint(waterSurfaceY+depth*reflected.y,f);
     bank+=smoothstep(.32,.76,-reflected.y)*(white?float3(.065,.096,.094):float3(.039,.047,.033));
     float opening=smoothstep(-.28,-.07,reflected.y);
-    float light=white?fixture(q):(.68+.64*pool);
+    float light=white?mix(1.,fixture(q),.34):(.68+.64*pool);
     bank=mix(bank,lamp,opening*.65)*light;
     float3 surface=bank*(1.-.82*image.a)+.82*image.rgb*(white?1.:.78);
     float crest=dot(slope,dir.xz);

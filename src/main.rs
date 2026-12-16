@@ -709,6 +709,7 @@ fn run() -> std::io::Result<ExitCode> {
     mesh.vertices.extend(sites);
     validate_mesh(&mesh, &session.state.poses)?;
     let opaque_end = mesh.opaque_prefix();
+    let canopy = habitat::canopy::bake(&mesh);
     let reflection_start = mesh.append_reflections();
     let shader = CString::new(concat!(
         include_str!("../native/gpu.h"),
@@ -718,6 +719,8 @@ fn run() -> std::io::Result<ExitCode> {
     .unwrap();
     let pigment = shrimp::pigment::generate();
     let scene = Scene {
+        canopy: canopy.as_ptr(),
+        canopy_bytes: canopy.len(),
         vertices: mesh.vertices.as_ptr(),
         vertex_bytes: std::mem::size_of_val(&mesh.vertices[..]),
         indices: mesh.indices.as_ptr(),
