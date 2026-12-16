@@ -96,6 +96,17 @@ impl Head {
         [(x - eye_x) / radius, (y - self.eye_y) / (0.97 * radius)]
     }
 
+    // The upper part of the rummy's cover lies against the skull.
+    // Share its hinge with the lining to keep the dorsal scales closed.
+    fn cover_lift(&self, s: f32, c: f32) -> f32 {
+        let side = c * c.abs();
+        if self.kind == Species::Rummy {
+            side * (1. - smooth(0.09, 0.72, s))
+        } else {
+            side
+        }
+    }
+
     fn cover_edge(&self, s: f32) -> f32 {
         // The dorsal hinge is short. The lower branch sweeps under the cheek
         // towards the throat, especially on the deep-bodied cichlid.
@@ -362,7 +373,7 @@ pub(super) fn body_and_eyes(mesh: &mut Mesh, kind: Species, skin: Skin) {
             let edge = head.cover_edge(s);
             let (u, weight) = if plate {
                 let u = edge + (head.hinge - edge) * t;
-                let weight = c * c.abs() * (1. - smooth(edge, edge + 0.075, u));
+                let weight = head.cover_lift(s, c) * (1. - smooth(edge, edge + 0.075, u));
                 (u, weight)
             } else {
                 (NECK + (edge - NECK) * t, 0.)
@@ -373,8 +384,8 @@ pub(super) fn body_and_eyes(mesh: &mut Mesh, kind: Species, skin: Skin) {
     // The recessed tissue spans the two edges only when the plate is open.
     mesh.patch(2, RING, |t, v| {
         let angle = concentrate(TAU * v, 1.);
-        let c = angle.cos();
-        let edge = surface(head.cover_edge(angle.sin()), angle, 0., t * c * c.abs());
+        let (s, c) = angle.sin_cos();
+        let edge = surface(head.cover_edge(s), angle, 0., t * head.cover_lift(s, c));
         lining(edge, t)
     });
 

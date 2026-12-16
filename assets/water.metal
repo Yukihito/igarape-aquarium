@@ -982,14 +982,33 @@ float3 rummyBody(Surface in,float3 n,float3 h,float ink,thread float3& base) {
     float flank=exp(-66.*(spine+.111)*(spine+.111));
     base*=1.-.19*belly*flank*(1.+.54*patch);
 
-    // Crimson extends behind the eye along the shoulder, thinning over
-    // the silver throat and the lower edge of the gill cover.
-    float crown=exp(-51.*(y-.65)*(y-.65));
-    float red=smoothstep(.618,.784,x+.116*crown+.064*fleck);
-    red*=smoothstep(.16,.44,y+.093*fleck+.32*smoothstep(.79,.96,x));
-    red*=.72+.28*smoothstep(.56,.705,x);
-    float3 cheek=mix(float3(.71,.058,.095),float3(.99,.102,.076),smoothstep(.71,.94,x));
-    base=mix(base,cheek*(1.+.31*fleck),red);
+    // A short spray of pigment narrows from the eye to the shoulder.
+    // Resolve individual red cells on approach, then converge to their
+    // average coverage long before a cell is smaller than a pixel.
+    float variation=(in.tint.x-.94)*12.;
+    float temple=x+.025*variation+.024*patch+.012*grain;
+    float path=y-.623-.019*variation+.024*fleck;
+    float spread=.021+.113*smoothstep(.51,.76,temple);
+    float density=smoothstep(.485,.723,temple)*(1.-smoothstep(.32,1.27,abs(path)/spread));
+    float pepper=density;
+    float3 pos=in.restPosition*347.;
+    float px=max(length(dfdx(pos)),length(dfdy(pos)));
+    if(px<.92 && density>0. && x<.80) {
+        // Two oblique fields break the pigment into irregular islands.
+        // Keep the speckles fixed while the gill plate lifts.
+        float3 q=float3(dot(pos,float3(.8,.48,-.36)),dot(pos,float3(-.6,.64,-.48)),
+                        dot(pos,float3(0.,.6,.8)))+seed;
+        float granules=.68*noise3(q)+.32*noise3(pos*1.53-seed);
+        float threshold=.70-.36*density;
+        float aa=.065+.126*px;
+        float cells=smoothstep(threshold-aa,threshold+aa,granules);
+        pepper=mix(density,cells*smoothstep(0.,.23,density),1.-smoothstep(.31,.92,px));
+    }
+    float face=smoothstep(.635,.774,temple+.046*fleck-.046*smoothstep(.72,.96,y));
+    face*=smoothstep(.16,.50,y+.137*fleck+.43*smoothstep(.79,.955,x));
+    float red=max(face,.42*density+.58*pepper);
+    float3 cheek=mix(float3(.55,.046,.091),float3(.91,.088,.094),smoothstep(.68,.96,x));
+    base=mix(base,cheek*(1.+.29*fleck+.17*flecks+.068*variation),red);
     float stem=1.-smoothstep(.018,.105,x);
     base=mix(base,float3(.73,.79,.76),stem*.49);
     base=mix(base,float3(.035,.038,.051),ink);
@@ -1245,6 +1264,12 @@ float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBa
     float flash=smoothstep(.35,.95,dot(n,h)+.31*mottling);
     float glints=detail*smoothstep(.11,.51,fleck+.63*patch+.57*grain);
     float3 pearl=mix(float3(.55,.75,.84),float3(.93,.83,.60),saturate(.42+patch+.24*n.y));
+    if(m==6) {
+        // Broken silver-blue arcs lie under the orbit on the lower cheek.
+        float shield=under+fold+.52*shelf;
+        pearl=mix(pearl,float3(.53,.73,1.),.79);
+        reflected+=pearl*shield*(.044+.34*glints)*(.47+.53*flash);
+    }
     float shineThrough=m==7?smoothstep(.08,.54,base.r):1.;
     reflected+=pearl*silver*(.055+.17*flash+.32*glints)*shineThrough;
     base+=pearl*silver*(.072+.15*mottling)*shineThrough;
@@ -1305,7 +1330,7 @@ float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBa
                  smoothstep(-.65,-.05,eye.y+.24*aft+.17*mottling+.12*variation));
     } else {
         iris=m==5?irisTint:
-                  mix(float3(.36,.22,.18),float3(.94,.13,.06),smoothstep(-.65,.35,eye.y));
+                  mix(float3(.54,.063,.091),float3(.88,.094,.077),smoothstep(-.65,.35,eye.y));
     }
     iris*=.88+.048*ray*detail+.068*fibers+.33*mottling+.21*grain;
     float sparkle=detail*smoothstep(.15,.43,fleck+.5*patch+grain);
@@ -1314,12 +1339,16 @@ float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBa
     float pupil=m==5?.55:m==6?.50:.54;
     float ring=m==7?1.35+.75*mottling+.17*fibers:1.;
     iris+=float3(.23,.21,.17)*ring*exp(-32.*abs(radius-pupil-.045));
-    iris*=1.-.72*smoothstep(.77,.99,radius+.037*patch);
+    iris*=1.-(m==6?.50:.72)*smoothstep(.77,.99,radius+.037*patch);
+    if(m==6) {
+        float shade=smoothstep(.57,.97,radius+.065*fleck);
+        iris*=1.-.41*shade*(1.-smoothstep(-.99,.33,eye.y));
+    }
     // Keep the reflected surface light on the iris. Use the same filtered
     // edge for the black opening and the direct light in both lighting modes.
     float irisCoverage=smoothstep(pupil-.018-aa,pupil+.018+aa,radius);
     float3 sky=reflect(-view,n);
-    float reflection=m==7?1.-smoothstep(.53,.94,radius):1.;
+    float reflection=m==7?1.-smoothstep(.53,.94,radius):m==6?.43:1.;
     iris+=reflection*float3(.068,.079,.094)*smoothstep(.08,.70,sky.y);
     iris+=reflection*float3(.19,.22,.23)*exp(-pow(abs((sky.y-.76)/.098),2.))*(.30+.70*smoothstep(-.45,.55,sky.x));
     // Keep the centre near neutral. Pick up a little of the iris hue
@@ -1332,7 +1361,7 @@ float fishHead(Surface in,int m,float3 view,float3 h,float3 irisTint,float eyeBa
     float blend=1.-smoothstep(.96-aa,1.055+aa,radius);
     reflected*=1.-blend*(m==5?.38:1.);
     base=mix(base,ocular,blend);
-    gloss=mix(gloss,.54,blend);
+    gloss=mix(gloss,m==6?.31:.54,blend);
     shine=mix(shine,92.,blend);
     return blend*(1.-irisCoverage);
 }
