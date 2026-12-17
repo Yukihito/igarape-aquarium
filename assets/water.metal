@@ -82,7 +82,15 @@ void feedingClaw(Vertex v, Pose animal, device const AquaShrimpRig* rigs, thread
     float3 tip=mix(touch,mouth,lift);
     float arc=4.*lift*(1.-lift);
     tip+=arc*float3(.012,0.,side*.027);
-    tip=mix(tip,root+float3(-.05,-.065,side*.05),animal.attitude.w);
+    // The two short pairs relax separately under the head. Keep the
+    // food constraint last so a carried wafer stays between the claws.
+    if(animal.attitude.w>0.) {
+        float drift=animal.attitude.z*(.64+.09*pair)+side*1.36+pair*2.2;
+        float3 rest=float3(-.065+.032*pair+.014*sin(drift),
+                           -.085+.019*pair+.014*cos(drift),side*(.057+.009*sin(1.4*drift)));
+        float tuck=smoothstep(.07+.12*pair+.06*side,1.,animal.attitude.w);
+        tip=mix(tip,root+rest,tuck);
+    }
     tip=mix(tip,touch,grip);
     float gape=mix(.021,.004,pinch);
     gape=mix(gape,.006,grip);

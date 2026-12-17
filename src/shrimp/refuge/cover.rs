@@ -55,7 +55,7 @@ impl Cover {
         self.bins[i].push(face);
     }
 
-    fn screened(&self, from: V, delta: V) -> bool {
+    pub(super) fn screened(&self, from: V, delta: V) -> bool {
         let (Some(a), Some(b)) = (cell(from), cell(from + delta)) else {
             return false;
         };

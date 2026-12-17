@@ -1,5 +1,7 @@
 //! Foot contacts live in tank coordinates. The rendered hip is solved against
 //! the same contact after interpolating the body, even between simulation ticks.
+mod swim;
+
 use super::{
     COUNT, SHRIMP, ShrimpProfile,
     antennae::{Bend, Search},
@@ -104,11 +106,18 @@ pub(super) fn world_vector(p: V, pose: &Pose) -> V {
     V(x * h - side * y, p.0 * s + up * c, x * y + side * h)
 }
 
-fn joints(floor: &Floor, pose: &Pose, leg: usize, toe: V) -> [[f32; 4]; JOINTS] {
+fn joints(floor: &Floor, pose: &Pose, leg: usize, toe: V, fold: f32) -> [[f32; 4]; JOINTS] {
     let [x, y, z, scale] = pose.center;
     let hip = V(x, y, z) + world_vector(hip(leg), pose) * scale;
-    let mut ankle =
-        toe + world_vector(V(-0.030, 0.025, if leg < 3 { 0.012 } else { -0.012 }), pose) * scale;
+    let side = if leg < 3 { -1. } else { 1. };
+    // The terminal segment trails once the toe has left its foothold.
+    let link = V(-0.030, 0.025, -side * 0.012);
+    let digit = if fold > 0. {
+        link.lerp(V(0.034, 0.019, -side * 0.012), fold).unit() * link.len()
+    } else {
+        link
+    };
+    let mut ankle = toe + world_vector(digit, pose) * scale;
     // Fold the last joint upright against a chip's edge. Keep the toe
     // planted and the distal link at its original length.
     let link = ankle - toe;
@@ -128,9 +137,9 @@ fn joints(floor: &Floor, pose: &Pose, leg: usize, toe: V) -> [[f32; 4]; JOINTS] 
     let axis = chord / d;
     let pole = world_vector(
         V(
-            -0.80,
-            0.36 - 1.12 * pose.attitude[3],
-            if leg < 3 { -0.55 } else { 0.55 },
+            -0.80 + 0.82 * fold,
+            0.36 - 0.82 * fold,
+            side * (0.55 + 0.28 * fold),
         ),
         pose,
     );
@@ -147,6 +156,7 @@ struct Sample {
     rise: f32,
     pose: Pose,
     toes: [V; LEGS],
+    fold: [f32; LEGS],
     feeding: FeedingPose,
     feelers: [Bend; crate::abi::FEELERS],
 }
@@ -160,6 +170,7 @@ struct Swim {
     elapsed: f32,
     duration: f32,
     height: f32,
+    probing: [f32; 2],
 }
 
 fn smooth(t: f32) -> f32 {
@@ -204,6 +215,7 @@ impl Walker {
             track: position,
             rise: support.rise,
             toes,
+            fold: [0.; LEGS],
             pose: Pose {
                 center: [
                     position.0,
@@ -331,13 +343,14 @@ impl Walker {
 
     fn swim_step(
         &mut self,
-        floor: &Floor,
+        map: &RefugeMap,
         mut trip: Swim,
         patch: &ShrimpProfile,
         time: f32,
         dt: f32,
         sub: usize,
     ) {
+        let floor = &map.floor;
         trip.elapsed = (trip.elapsed + dt).min(trip.duration);
         let t = trip.elapsed / trip.duration;
         let scale = patch.scale;
@@ -381,26 +394,7 @@ impl Walker {
             ],
             ..Pose::default()
         };
-        let centre = V(p.0, pose.center[1], p.2);
-        let toes = std::array::from_fn(|i| {
-            let h = hip(i);
-            let tucked =
-                centre + world_vector(V(h.0 - 0.15, 0.091, h.2.signum() * 0.105), &pose) * scale;
-            // Keep the exact landing coordinates thereafter. Reconstructing
-            // via a relative offset can cross a triangle edge by one ulp.
-            if t >= 1. {
-                return ground_foot(floor, i, p, yaw, scale);
-            }
-            if power >= 1. {
-                return tucked;
-            }
-            let extended = if t < 0.5 {
-                trip.start.toes[i] + (p - trip.start.track) + V::UP * lift
-            } else {
-                ground_foot(floor, i, trip.end, yaw, scale) + (p - trip.end) + V::UP * lift
-            };
-            extended.lerp(tucked, power)
-        });
+        let (toes, fold) = trip.feet(map, &pose, patch.phase, dt);
         self.position = p;
         self.yaw = yaw;
         self.samples[sub] = Sample {
@@ -410,6 +404,7 @@ impl Walker {
             rise,
             pose,
             toes,
+            fold,
         };
         if trip.elapsed >= trip.duration {
             self.swim = None;
@@ -434,7 +429,7 @@ impl Walker {
         passage: &Passage,
     ) {
         if let Some(trip) = self.swim {
-            self.swim_step(&passage.map.floor, trip, patch, time, dt, sub);
+            self.swim_step(passage.map, trip, patch, time, dt, sub);
             return;
         }
         let scale = patch.scale;
@@ -518,10 +513,11 @@ impl Walker {
                     start: self.samples[sub - 1],
                     end,
                     elapsed: 0.,
+                    probing: [0.; 2],
                     duration: 1.20 + distance / (1.20 * scale),
                     height: (distance * 0.43).clamp(0.38, 0.94),
                 };
-                self.swim_step(&passage.map.floor, trip, patch, time, dt, sub);
+                self.swim_step(passage.map, trip, patch, time, dt, sub);
                 return;
             }
         }
@@ -639,6 +635,7 @@ impl Walker {
             track: self.position,
             rise,
             toes,
+            fold: [0.; LEGS],
             pose: Pose {
                 center: [
                     p.0,
@@ -832,7 +829,8 @@ impl Foragers {
                 let mut toe = a.toes[leg] + (b.toes[leg] - a.toes[leg]) * u;
                 // A short ridge can lie between two swing samples.
                 toe.1 = toe.1.max(self.floor().height(toe) + 0.003 * pose.center[3]);
-                rig[index].walking[leg] = joints(self.floor(), pose, leg, toe);
+                rig[index].walking[leg] =
+                    joints(self.floor(), pose, leg, toe, mix(a.fold[leg], b.fold[leg]));
             }
         }
         (rig, tracks)
@@ -1168,6 +1166,7 @@ mod swim_tests {
         let mut food = Food::default();
         let mut completed = [0; COUNT];
         let mut since_launch = [None; COUNT];
+        let mut staggered = [[false; 2]; COUNT];
         let mut peak = [0f32; COUNT];
         let mut poses = [Pose::default(); COUNT];
         for tick in 1..=8 * 125 {
@@ -1189,6 +1188,17 @@ mod swim_tests {
                         if since_launch[i].is_none() {
                             since_launch[i] = Some(a.track);
                         }
+                        let planted = b.fold.iter().filter(|&&f| f == 0.).count();
+                        if (1..LEGS).contains(&planted) {
+                            let landing = h < a.track.1;
+                            staggered[i][landing as usize] = true;
+                            for (toe, &fold) in b.toes.iter().zip(&b.fold) {
+                                if fold == 0. {
+                                    let gap = toe.1 - foragers.floor().height(*toe);
+                                    assert!((gap - 0.003 * SHRIMP[i].scale).abs() < 1e-6);
+                                }
+                            }
+                        }
                         peak[i] = peak[i].max(h);
                         if h > 0.3 {
                             assert!(row > 0.65);
@@ -1205,6 +1215,8 @@ mod swim_tests {
                                 .all(|p| (p.1 - sand_height(p.0, p.2)).abs() < 0.003)
                         );
                         completed[i] += 1;
+                        assert_eq!(staggered[i], [true, true], "shrimp {i}");
+                        staggered[i] = [false; 2];
                         peak[i] = 0.;
                     } else {
                         assert!(h.abs() < 0.0001);

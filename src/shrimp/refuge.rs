@@ -149,6 +149,14 @@ impl RefugeMap {
     pub(super) fn solid_clearance(&self, p: V) -> f32 {
         Self::distance(p, &self.solid)
     }
+    // Probe at swimming height. A leaf high above the animal also casts
+    // a footprint on the navigation map, but isn't within reach of a leg.
+    pub(super) fn beside_surface(&self, body: V, outward: V, scale: f32) -> bool {
+        [-0.52, -0.12, 0.18].into_iter().any(|down| {
+            let ray = (outward * 0.52 + V::UP * down) * scale;
+            self.cover.screened(body, ray)
+        })
+    }
     fn distance(p: V, field: &[f32]) -> f32 {
         let Some(i) = cell(p) else {
             return -1.;
