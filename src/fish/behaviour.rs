@@ -627,17 +627,20 @@ impl Group {
         let mut rng = Rng::new(plan.behaviour_seed);
         let level = if cardinal { 1.85 } else { 2.65 };
         let depth = if cardinal { 1.65 } else { 0.85 };
+        // Stagger the two schools across the channel, above and below
+        // the angelfish. They swim towards each other on the first leg.
+        let start = if cardinal {
+            V(-1.06, -0.22, 0.27)
+        } else {
+            V(1.43, 0.58, 0.27)
+        };
         let mut agents = Vec::with_capacity(fish.len());
         for (i, f) in fish.iter().enumerate() {
             let x = (i as f32 / fish.len() as f32 - 0.5) * 3.15 + rng.range(-0.18, 0.18);
-            let p = open_water(V(
-                x + f.offset.0 + if cardinal { -0.5 } else { 0.8 },
-                level + f.offset.1,
-                depth + f.offset.2,
-            ));
+            let p = open_water(V(x, level, depth) + f.offset + start);
             let body = Body {
                 p,
-                yaw: if cardinal { 0.1 } else { 3.0 },
+                yaw: (if cardinal { 0.1 } else { 3.0 }) + f.offset.2 * 0.46,
                 pitch: 0.,
                 yaw_rate: 0.,
                 pitch_rate: 0.,
@@ -703,9 +706,11 @@ impl Group {
     fn step(&mut self, others: impl Iterator<Item = V> + Clone, angels: &[Passage], food: &Food) {
         let mut centre = V::default();
         let mut members = 0;
+        let mut heading = V::default();
         for a in &self.agents {
             if a.mode == Activity::Shoal {
                 centre = centre + a.body.p;
+                heading = heading + a.body.forward();
                 members += 1;
             }
         }
@@ -729,8 +734,25 @@ impl Group {
             self.leg_left = self.rng.range(5.2, 12.5);
         }
         let travel = (self.waypoint - centre).unit();
+        // Tighten on a shared run. When the leaders turn, the rear of
+        // the shoal has space to fan out and follow on a wider arc.
+        // Mean heading length measures agreement, independent of group size.
+        let order = heading.len() / members as f32;
+        let cohesion = if self.kind == Species::Rummy {
+            0.76
+        } else {
+            0.46
+        } + 0.24 * order;
+        let axis = V(heading.0, 0., heading.2).unit();
         for (i, a) in self.agents.iter_mut().enumerate() {
             let p = a.body.p;
+            let schooling =
+                a.mode == Activity::Shoal && a.meal.is_none() && a.retreat <= 0. && p.1 >= 0.76;
+            let spacing = if schooling {
+                0.84 - 0.132 * cohesion
+            } else {
+                0.84
+            };
             let mut nearest = f32::INFINITY;
             let mut avoid = V::default();
             let mut local_velocity = V::default();
@@ -742,9 +764,9 @@ impl Group {
                 let delta = p - b.p;
                 let d2 = delta.dot(delta);
                 nearest = nearest.min(d2);
-                if d2 < 0.84 * 0.84 {
+                if d2 < spacing * spacing {
                     let d = d2.sqrt().max(0.001);
-                    avoid = avoid + delta * ((0.84 - d) * 3.0 / d);
+                    avoid = avoid + delta * ((spacing - d) * 3.0 / d);
                 }
                 let w = (1. - d2 / 2.25).max(0.);
                 if w > 0. {
@@ -791,12 +813,21 @@ impl Group {
                 (a.body.forward() + V::UP * 2., 0.94)
             } else {
                 match a.mode {
-                    Activity::Shoal => (
-                        travel * 0.62
-                            + (centre - p) * 0.36
-                            + local_velocity * (0.58 / weight.max(1.)),
-                        0.51,
-                    ),
+                    Activity::Shoal => {
+                        let offset = centre - p;
+                        // Close lateral gaps by steering. Along the run,
+                        // let the leaders ease off and stragglers catch up.
+                        let behind = offset.dot(axis) * order;
+                        let across = offset - axis * behind;
+                        let drift = local_velocity / weight.max(1.);
+                        (
+                            travel * 0.71
+                                + offset * 0.32
+                                + across * (0.60 * cohesion)
+                                + drift * (0.66 + 2.20 * cohesion),
+                            0.51 + (behind * 0.21).clamp(-0.16, 0.26),
+                        )
+                    }
                     Activity::Return => ((centre - p).unit() + travel * 0.26, 0.96),
                     Activity::Explore => {
                         let delta = a.goal - p;
@@ -891,7 +922,7 @@ impl Tetras {
             for a in &mut g.agents {
                 let initial = a.body.p;
                 let mut best = initial;
-                let mut best_room = 0.;
+                let mut best_score = 0.;
                 for attempt in 0..96 {
                     let p = if attempt == 0 {
                         initial
@@ -899,8 +930,8 @@ impl Tetras {
                         open_water(
                             initial
                                 + V(
-                                    rng.range(-2.35, 2.35),
-                                    rng.range(-0.80, 0.80),
+                                    rng.range(-1.65, 1.65),
+                                    rng.range(-0.62, 0.62),
                                     rng.range(-1.25, 1.25),
                                 ),
                         )
@@ -914,11 +945,25 @@ impl Tetras {
                                 .map(|&(q, s): &(V, f32)| (p - q).len() / (0.65 * (s + a.scale))),
                         )
                         .fold(f32::INFINITY, f32::min);
-                    if room > best_room {
+                    // Physical clearance takes priority. Among safe sites,
+                    // prefer distinct side silhouettes at stocking time only.
+                    let score = if room < 1. {
+                        room
+                    } else {
+                        1. + placed
+                            .iter()
+                            .map(|&(q, s)| {
+                                let dx = p.0 - q.0;
+                                let dy = p.1 - q.1;
+                                (dx * dx + 6.25 * dy * dy).sqrt() / (0.44 * (s + a.scale))
+                            })
+                            .fold(1., f32::min)
+                    };
+                    if score > best_score {
                         best = p;
-                        best_room = room;
+                        best_score = score;
                     }
-                    if room >= 1. {
+                    if score >= 2. {
                         break;
                     }
                 }
@@ -1510,6 +1555,51 @@ mod tests {
             let gap = b.agents[0].body.p - a.agents[0].body.p;
             let allowed = (0.64 * 2. * fish[0].scale - 0.1) * (DT * 2.8);
             assert!(gap.0 >= 0.1 + allowed - 1e-6);
+        }
+    }
+
+    #[test]
+    fn schools_alternate_between_close_runs_and_looser_turns() {
+        let (mut angels, mut tetras) = Shoal::new(&mut Mesh::default()).swimmers();
+        let mut food = Food::default();
+        let mut runs = vec![0; tetras.groups.len()];
+        let mut turns = runs.clone();
+        // Include scouts and resting fish. A shared heading alone could
+        // also describe fish travelling independently across the tank.
+        for _ in 0..360 {
+            for _ in 0..4 {
+                angels.step(&mut food, |g, a| tetras.contender(g, a));
+                tetras.step(&angels.passages(), &mut food);
+            }
+            for (k, group) in tetras.groups.iter().enumerate() {
+                let fish = &group.agents;
+                let mut heading = V::default();
+                let mut close = 0;
+                for (i, a) in fish.iter().enumerate() {
+                    heading = heading + a.body.forward();
+                    if fish
+                        .iter()
+                        .enumerate()
+                        .any(|(j, b)| i != j && (a.body.p - b.body.p).len() < 0.8)
+                    {
+                        close += 1;
+                    }
+                }
+                let agreement = heading.len() / fish.len() as f32;
+                runs[k] += usize::from(agreement > 0.7 && close * 4 >= fish.len() * 3);
+                turns[k] += usize::from(agreement < 0.45);
+            }
+        }
+        for (i, group) in tetras.groups.iter().enumerate() {
+            if group.agents.len() >= 10 {
+                assert!(
+                    runs[i] > 30 && turns[i] > 10,
+                    "{:?}: {} runs, {} turns",
+                    group.kind,
+                    runs[i],
+                    turns[i]
+                );
+            }
         }
     }
 

@@ -1,0 +1,18 @@
+# 通常遊泳の群れと余白を定点で比較。昼の全景、夕方、斜めから。
+0 lighting white
+0 mark
+4 mark
+9 mark
+15 mark
+22 mark
+30 mark
+42 mark
+55 mark
+60 lighting evening
+62 mark
+75 mark
+85 R
+85 lighting white
+85 camera 130 62 -10
+88 mark
+110 mark

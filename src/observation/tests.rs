@@ -396,13 +396,14 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
     for (source, end, events) in [
         (
             include_str!("../../scenes/tetra.scene"),
-            if reference { 10.625 } else { 20. },
+            if reference { 10. } else { 20. },
             if reference {
                 &[
-                    "7,bite,Angel,2,11,",
-                    "10,peck,Cardinal,6,5,",
-                    "10.25,peck,Cardinal,6,5,",
-                    "10.625,bite,Cardinal,6,5,",
+                    "5.25,bite,Angel,3,9,",
+                    "9,peck,Cardinal,20,10,",
+                    "9.375,peck,Cardinal,20,10,",
+                    "9.625,peck,Cardinal,20,10,",
+                    "10,bite,Cardinal,20,10,4,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -410,13 +411,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/overlap.scene"),
-            9.25,
+            9.75,
             if reference {
                 &[
-                    "7.5,peck,Rummy,7,4,",
-                    "8.5,peck,Rummy,7,4,",
-                    "8.875,peck,Rummy,7,4,",
-                    "9.25,bite,Rummy,7,4,",
+                    "8.625,peck,Rummy,6,4,",
+                    "9,peck,Rummy,6,4,",
+                    "9.375,peck,Rummy,6,4,",
+                    "9.75,bite,Rummy,6,4,9,",
                 ][..]
             } else {
                 &[][..]
@@ -424,14 +425,14 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/sand.scene"),
-            22.625,
+            27.625,
             if reference {
                 &[
-                    "21.125,peck,Cardinal,24,10,",
-                    "21.5,peck,Cardinal,24,10,",
-                    "21.875,peck,Cardinal,24,10,",
-                    "22.25,peck,Cardinal,24,10,",
-                    "22.625,bite,Cardinal,24,10,",
+                    "26.125,peck,Cardinal,2,10,4,",
+                    "26.5,peck,Cardinal,2,10,4,",
+                    "26.875,peck,Cardinal,2,10,4,",
+                    "27.25,peck,Cardinal,2,10,4,",
+                    "27.625,bite,Cardinal,2,10,3,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -439,13 +440,13 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/rummy-peck.scene"),
-            14.375,
+            11.25,
             if reference {
                 &[
-                    "13.25,peck,Rummy,17,8,11,",
-                    "13.625,peck,Rummy,17,8,11,",
-                    "14,peck,Rummy,17,8,11,",
-                    "14.375,bite,Rummy,17,8,10,",
+                    "10.125,peck,Rummy,16,11,4,",
+                    "10.5,peck,Rummy,16,11,4,",
+                    "10.875,peck,Rummy,16,11,4,",
+                    "11.25,bite,Rummy,16,11,3,",
                 ][..]
             } else {
                 &[][..]
@@ -453,14 +454,12 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/passing.scene"),
-            17.5,
+            14.125,
             if reference {
                 &[
-                    "15.75,peck,Cardinal,17,12,",
-                    "17,peck,Cardinal,17,12,",
-                    // The last bite lands one tick earlier in debug builds.
-                    // Both pecks and the swallow must occur by the final mark.
-                    ",bite,Cardinal,17,12,",
+                    "12.875,peck,Cardinal,8,12,",
+                    "13.75,peck,Cardinal,8,12,",
+                    "14.125,bite,Cardinal,8,12,",
                 ][..]
             } else {
                 &[][..]
@@ -468,13 +467,15 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/snap.scene"),
-            2.25,
+            2.625,
             if reference {
                 &[
-                    "1.5,peck,Rummy,8,11,",
-                    "1.875,peck,Rummy,8,11,",
-                    "2.25,bite,Rummy,8,11,",
-                    "2.25,bite,Rummy,9,12,",
+                    "1.5,peck,Rummy,1,4,",
+                    "1.5,peck,Rummy,9,5,",
+                    "1.875,peck,Rummy,1,4,",
+                    "1.875,peck,Rummy,9,5,",
+                    "2.625,bite,Rummy,4,3,",
+                    "2.625,bite,Rummy,9,5,",
                 ][..]
             } else {
                 &[][..]
