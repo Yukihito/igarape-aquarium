@@ -1,0 +1,35 @@
+# #100 水槽の外から。正面、側面、上面、給餌、夕方、追跡への復帰。
+0 V
+0 mark
+1 camera -151 14 2
+1 mark
+2 camera 318 38 1
+2 mark
+3 camera -167 -52 -3
+3 lighting evening
+3 mark
+4 camera -177 10 0
+4 mark
+5 lighting white
+5 camera -60 90 7
+5 mark
+6 R
+6 V
+6 camera 0 0 -20
+6 F
+6.25 mark
+7 mark
+8 V
+8 fish 1 2
+8 mark
+9 V
+9 mark
+10 V
+10 mark
+11 R
+11 mark
+12 V
+12 camera 400 160 50
+12 mark
+13 camera -720 0 0
+13 mark

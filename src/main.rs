@@ -2,6 +2,7 @@ mod abi;
 mod aquarium;
 mod benchmark;
 mod camera;
+mod exterior;
 mod fish;
 mod food;
 mod habitat;
@@ -75,6 +76,7 @@ struct State {
     aquarium: Aquarium,
     poses: Vec<Pose>,
     view: View,
+    exterior: Option<exterior::Exterior>,
     individuals: [usize; Species::ALL.len()],
     shrimp_index: usize,
     follow: Option<Follow>,
@@ -96,6 +98,7 @@ impl State {
             aquarium,
             poses,
             view: View::Tank,
+            exterior: None,
             individuals: [0; Species::ALL.len()],
             shrimp_index: 0,
             follow: None,
@@ -117,6 +120,7 @@ impl State {
     fn reset(&mut self) {
         self.plant = 0;
         self.follow = None;
+        self.exterior = None;
         self.view = View::Tank;
         self.yaw = 0.;
         self.elevation = 0.;
@@ -125,6 +129,9 @@ impl State {
     }
 
     fn pan(&mut self, x: f32, y: f32) {
+        if let Some(camera) = &mut self.exterior {
+            return camera.pan(x, y);
+        }
         if self.view != View::Tank {
             return;
         }
@@ -135,6 +142,7 @@ impl State {
         self.pan[1] = (self.pan[1] + y * height).clamp(-1.6, 1.8);
     }
     fn focus_shrimp(&mut self) {
+        self.exterior = None;
         self.view = View::Shrimp;
         self.yaw = 0.;
         self.elevation = 0.26;
@@ -148,6 +156,7 @@ impl State {
         self.follow = Some(follow);
     }
     fn focus_fish(&mut self, kind: Species) {
+        self.exterior = None;
         if !matches!(self.view, View::Fish(_)) {
             self.yaw = 0.26;
             self.elevation = 0.11;
@@ -178,6 +187,9 @@ impl State {
     }
 
     fn selection(&self) -> Selection {
+        if self.exterior.is_some() {
+            return Selection::default();
+        }
         match self.view {
             View::Tank => Selection::default(),
             View::Shrimp => Selection {
@@ -324,7 +336,9 @@ impl State {
     fn frame(&self, aspect: f32) -> Frame {
         let t = self.time as f32;
         let subject = self.subject();
-        let (look, yaw, elevation, distance) = if let Some(subject) = &subject {
+        let (look, yaw, elevation, distance) = if let Some(camera) = &self.exterior {
+            camera.look(aspect)
+        } else if let Some(subject) = &subject {
             let follow = self.tracking(subject);
             (
                 follow.look(subject),
@@ -345,7 +359,7 @@ impl State {
         let right = V(c, 0., -s);
         let up = back.cross(right);
         let mut eye = look + back * distance;
-        if self.view == View::Tank {
+        if self.exterior.is_none() && self.view == View::Tank {
             eye = eye + right * self.pan[0] + up * self.pan[1];
         }
         // Keep the shadow camera, caustics and shafts on the same axis.
@@ -357,7 +371,9 @@ impl State {
         let lr = V::UP.cross(light).unit();
         // The focus band follows the same individual as the camera. Its far
         // edge includes the fish's gill cover or the shrimp's feeding brushes.
-        let focus = if let Some(s) = subject {
+        let focus = if self.exterior.is_some() {
+            [distance, 0., 0., 0.]
+        } else if let Some(s) = subject {
             let depth = (eye - s.look).dot(back);
             let aperture = self.aperture();
             // Reserve room for the snout when the fish turns toward the
@@ -373,10 +389,23 @@ impl State {
             focus,
             eye_time: vec4(eye, t),
             right_aspect: vec4(right, aspect),
-            up_tan: vec4(up, HALF_FOV_TAN),
+            up_tan: vec4(
+                up,
+                self.exterior
+                    .as_ref()
+                    .map_or(HALF_FOV_TAN, |c| c.tan(aspect)),
+            ),
             forward: vec4(-back, self.plant as f32),
             light: vec4(light, f32::from(self.lighting == Lighting::White)),
-            light_right: vec4(lr, 0.),
+            // Skip the air in front of the tank when sampling the shaft volume.
+            light_right: vec4(
+                lr,
+                if self.exterior.is_some() {
+                    distance - 14.
+                } else {
+                    0.
+                },
+            ),
             light_up: vec4(light.cross(lr), 0.),
         }
     }
@@ -427,6 +456,14 @@ unsafe extern "C" fn aqua_camera(state: *mut Session, dx: f32, dy: f32, zoom: f3
             Action::Camera(dx, dy, zoom)
         });
     }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_outside(state: *const Session) -> bool {
+    unsafe { (*state).state.exterior.is_some() }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn aqua_toggle_outside(state: *mut Session) {
+    unsafe { (*state).input(Action::Outside) };
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn aqua_pan(state: *mut Session, x: f32, y: f32) {
@@ -570,6 +607,7 @@ fn run() -> std::io::Result<ExitCode> {
     let mut ssao = true;
     let mut lighting = None;
     let mut initial_view = View::Tank;
+    let mut outside = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some(flag @ ("--replay" | "--record" | "--trace")) => {
@@ -624,6 +662,7 @@ fn run() -> std::io::Result<ExitCode> {
                 };
                 time = t;
             }
+            Some("--outside") => outside = true,
             Some("--shrimp-view") => initial_view = View::Shrimp,
             Some("--fish-view") => {
                 let Some(kind) = args
@@ -652,7 +691,8 @@ fn run() -> std::io::Result<ExitCode> {
             _ => return usage(),
         }
     }
-    if replay.is_some() && (record.is_some() || initial_view != View::Tank)
+    if replay.is_some() && (record.is_some() || initial_view != View::Tank || outside)
+        || outside && initial_view != View::Tank
         || trace.is_some() && replay.is_none()
         || record.is_some() && snapshot.is_some()
     {
@@ -703,6 +743,9 @@ fn run() -> std::io::Result<ExitCode> {
         if let Some(path) = record {
             session.record(&path)?;
         }
+        if outside {
+            session.input(Action::Outside);
+        }
         match initial_view {
             View::Tank => (),
             View::Shrimp => {
@@ -716,15 +759,18 @@ fn run() -> std::io::Result<ExitCode> {
     // Non-indexed instances follow the scene mesh in the immutable vertex buffer.
     let sites = habitat::bubble_sites(&mesh.vertices);
     let bubble_count = sites.len();
-    mesh.vertices.extend(sites);
-    validate_mesh(&mesh, &session.state.poses)?;
     let opaque_end = mesh.opaque_prefix();
     let canopy = habitat::canopy::bake(&mesh);
     let reflection_start = mesh.append_reflections();
+    let outer_start = mesh.indices.len();
+    habitat::outer_banks(&mut mesh);
+    mesh.vertices.extend(sites);
+    validate_mesh(&mesh, &session.state.poses)?;
     let shader = CString::new(concat!(
         include_str!("../native/gpu.h"),
         include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
         include_str!("../assets/water.metal"),
+        include_str!("../assets/exterior.metal"),
     ))
     .unwrap();
     let pigment = shrimp::pigment::generate();
@@ -741,6 +787,7 @@ fn run() -> std::io::Result<ExitCode> {
         translucent_start,
         tetra_tail_end,
         reflection_start,
+        outer_start,
         bubble_count,
         shader: shader.as_ptr(),
         pigment: pigment.as_ptr().cast(),
@@ -772,7 +819,7 @@ fn run() -> std::io::Result<ExitCode> {
 }
 fn usage() -> std::io::Result<ExitCode> {
     eprintln!(
-        "igarape --benchmark NEW_DIR\nigarape --benchmark-lightweight NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--lightweight | --msaa 1|4] [--lighting white|evening] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--shrimp-view | --fish-view 1|2|3]"
+        "igarape --benchmark NEW_DIR\nigarape --benchmark-lightweight NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--lightweight | --msaa 1|4] [--lighting white|evening] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--outside | --shrimp-view | --fish-view 1|2|3]"
     );
     Ok(ExitCode::from(2))
 }

@@ -74,7 +74,7 @@ fn write_layout_checks(out: &std::path::Path) {
         index_count => indexCount, sand_end => sandEnd, opaque_end => opaqueEnd,
         shell_start => shellStart, translucent_start => translucentStart,
         tetra_tail_end => tetraTailEnd,
-        reflection_start => reflectionStart, bubble_count => bubbleCount,
+        reflection_start => reflectionStart, outer_start => outerStart, bubble_count => bubbleCount,
         shader => shader, pigment => pigment, pigment_width => pigmentWidth,
         pigment_height => pigmentHeight, pigment_layers => pigmentLayers);
     check!(Measurement, cpu_ms => cpuMS, gpu_ms => gpuMS, allocated => allocated);

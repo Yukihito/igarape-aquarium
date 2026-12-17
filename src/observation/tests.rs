@@ -764,3 +764,92 @@ fn a_paused_refill_cannot_replace_a_grain_on_its_way_to_the_lips() {
     assert!(s.state.poses[index].center[1] > 5.);
     assert_eq!(count(&s), food::SLOTS);
 }
+
+#[test]
+fn outside_orbit_leaves_the_previous_camera_and_simulation_running() {
+    for start in [
+        "0 camera 34 10 -8\n0 pan 0.2 0.1",
+        "0 fish 2 7",
+        "0 shrimp 3",
+    ] {
+        let mut s = session(start);
+        let mut control = session(start);
+        s.input(Action::Outside);
+        assert!(s.state.exterior.is_some());
+        assert_eq!(s.state.selection().count, 0);
+        s.input(Action::Camera(-150., 50., -12.));
+        s.input(Action::Pan(0.05, 0.07));
+        s.input(Action::Step(true));
+        let frame = s.state.frame(1.6);
+        assert!(frame.eye_time[2] > 6.);
+        assert_eq!(frame.focus[1], 0.);
+        for camera in [&mut s, &mut control] {
+            camera.input(Action::ToggleLighting);
+            camera.input(Action::Feed);
+            camera.advance(0.5);
+        }
+        s.input(Action::Outside);
+        assert_same(&s, &control);
+    }
+}
+
+#[test]
+fn outside_replays_and_releases_to_subject_and_reset_keys() {
+    let mut s = session(include_str!("../../scenes/outside.scene"));
+    s.seek(3.);
+    let frame = s.state.frame(1.6);
+    assert!(s.state.exterior.is_some());
+    assert_eq!(frame.light[3], 0.);
+    s.seek(8.);
+    assert!(s.state.exterior.is_none());
+    assert_eq!(s.state.selection().number, 2);
+    s.seek(9.);
+    assert!(s.state.exterior.is_some());
+    s.seek(10.);
+    assert_eq!(s.state.selection().number, 2);
+    s.seek(3.);
+    assert_eq!(frame, s.state.frame(1.6));
+    s.input(Action::Wafer);
+    assert!(s.state.exterior.is_none());
+    assert_eq!(s.state.view, View::Shrimp);
+    s.input(Action::Outside);
+    s.input(Action::Reset);
+    assert!(s.state.exterior.is_none());
+    assert_eq!(s.state.view, View::Tank);
+}
+
+#[test]
+fn outside_fits_the_glass_and_pendant_in_portrait_and_landscape() {
+    use crate::V;
+    let mut s = session("0 V");
+    let xyz = |[x, y, z, _]: [f32; 4]| V(x, y, z);
+    for (dx, dy) in [
+        (0., 0.),
+        (-120., 0.),
+        (-120., 0.),
+        (480., 0.),
+        (0., 160.),
+        (-480., 0.),
+        (0., -240.),
+    ] {
+        s.input(Action::Camera(dx, dy, 0.));
+        for aspect in [0.64, 1., 1.6, 2.4] {
+            let f = s.state.frame(aspect);
+            for x in [-11.16, 11.16] {
+                for (y, z) in [
+                    (-1.69, 6.16),
+                    (5.63, 6.16),
+                    (5.63, -9.16),
+                    (-1.69, -9.16),
+                    (8.48, 0.72),
+                ] {
+                    let p = V(x, y, z) - xyz(f.eye_time);
+                    let d = p.dot(xyz(f.forward));
+                    assert!((0.07..50.).contains(&d));
+                    assert!(p.dot(xyz(f.right_aspect)).abs() < d * aspect * f.up_tan[3]);
+                    assert!(p.dot(xyz(f.up_tan)).abs() < d * f.up_tan[3]);
+                }
+            }
+        }
+    }
+}

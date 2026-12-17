@@ -14,6 +14,7 @@ pub enum Action {
     Feed,
     Wafer,
     Reset,
+    Outside,
     Shrimp(Option<usize>),
     Fish(Species, Option<usize>),
     Step(bool),
@@ -32,6 +33,7 @@ impl fmt::Display for Action {
         match self {
             Self::Feed => write!(f, "F"),
             Self::Wafer => write!(f, "G"),
+            Self::Outside => write!(f, "V"),
             Self::Reset => write!(f, "R"),
             Self::Shrimp(None) => write!(f, "E"),
             Self::Shrimp(Some(i)) => write!(f, "shrimp {}", i + 1),
@@ -66,6 +68,7 @@ fn parse_action(fields: &[&str], state: &State) -> Option<Action> {
     Some(match fields {
         ["F"] => Action::Feed,
         ["G"] => Action::Wafer,
+        ["V"] => Action::Outside,
         ["R"] => Action::Reset,
         ["E"] => Action::Shrimp(None),
         ["shrimp", n] => Action::Shrimp(Some(index(n, crate::shrimp::COUNT)?)),
@@ -186,7 +189,7 @@ impl Session {
                 let count = if action == Action::Feed {
                     s.aquarium.feed(s.time) as u32
                 } else {
-                    if s.view != View::Shrimp {
+                    if s.view != View::Shrimp || s.exterior.is_some() {
                         s.focus_shrimp();
                     }
                     s.aquarium.feed_shrimp(s.shrimp_index) as u32
@@ -201,6 +204,11 @@ impl Session {
                 }
                 s.focus_shrimp();
             }
+            Action::Outside => {
+                if s.exterior.take().is_none() {
+                    s.exterior = Some(Default::default());
+                }
+            }
             Action::Reset => s.reset(),
             Action::Fish(k, n) => {
                 if let Some(id) = n {
@@ -208,7 +216,11 @@ impl Session {
                 }
                 s.focus_fish(k);
             }
-            Action::Step(next) => s.step_individual(next),
+            Action::Step(next) => {
+                if s.exterior.is_none() {
+                    s.step_individual(next);
+                }
+            }
             Action::Plant(key) => s.plant = key,
             Action::Toggle => self.ssao = !self.ssao,
             Action::Ssao(on) => self.ssao = on,
@@ -217,6 +229,10 @@ impl Session {
             Action::Mark => (),
             Action::Pan(x, y) => s.pan(x, y),
             Action::Camera(dx, dy, zoom) => {
+                if let Some(camera) = &mut s.exterior {
+                    camera.orbit(dx, dy, zoom);
+                    return 0;
+                }
                 if dx != 0. {
                     let yaw = s.yaw - dx * 0.0035;
                     s.yaw = if s.view == View::Tank {

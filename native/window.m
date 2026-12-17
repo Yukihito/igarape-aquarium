@@ -38,7 +38,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLRenderPipelineState> _occludedWorld, _blendedWorld, _occludedBlendedWorld;
     id<MTLTexture> _aoDepth, _aoPairs, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
-    id<MTLRenderPipelineState> _present;
+    id<MTLRenderPipelineState> _present, _exterior;
     id<MTLComputePipelineState> _extractLight, _spreadLight;
     id<MTLTexture> _highlights, _bloom, _glow;
     id<MTLComputePipelineState> _gatherForeground, _softenForeground;
@@ -105,7 +105,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(!scene->sandEnd || scene->sandEnd>=scene->opaqueEnd || scene->opaqueEnd%3 ||
        scene->opaqueEnd>scene->shellStart || scene->shellStart>scene->translucentStart ||
        scene->translucentStart>scene->tetraTailEnd || scene->tetraTailEnd>scene->reflectionStart ||
-       scene->reflectionStart>scene->indexCount) {
+       scene->reflectionStart>scene->outerStart || scene->outerStart>scene->indexCount) {
         report(@"不透明部分の描画範囲が不正です。");return nil;
     }
     _device=MTLCreateSystemDefaultDevice();
@@ -160,7 +160,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _reflection=[self pipeline:lib vertex:@"mirrorVertex" fragment:@"mirrorFragment" blend:Replace samples:1 depth:depthFormat];
     _present=[self pipeline:lib vertex:@"skyVertex" fragment:@"presentScene" blend:Replace
                      samples:1 depth:MTLPixelFormatInvalid];
-    if(!_present)return nil;
+    _exterior=[self pipeline:lib vertex:@"skyVertex" fragment:@"presentExterior" blend:Replace
+                     samples:1 depth:MTLPixelFormatInvalid];
+    if(!_present||!_exterior)return nil;
     _extractLight=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"extractLight"] error:&error];
     if(!_extractLight){report(error.localizedDescription);return nil;}
     _spreadLight=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"spreadLight"] error:&error];
@@ -397,6 +399,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setDepthStencilState:_depthWrite];
     [self bindMesh:enc draw:draw];
     [self draw:enc from:0 to:_scene->shellStart];
+    if(draw->frame.lightRight[3]>0.)[self draw:enc from:_scene->outerStart to:_scene->indexCount];
     [enc endEncoding];
 
     id<MTLComputeCommandEncoder> ao=[cmd computeCommandEncoder];
@@ -487,7 +490,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setVertexBytes:&rear length:sizeof(rear) atIndex:4];
     [enc setRenderPipelineState:_reflection];
     [enc setDepthStencilState:_depthWrite];
-    [self draw:enc from:_scene->reflectionStart to:_scene->indexCount];
+    NSUInteger end=draw->frame.lightRight[3]>0.?_scene->indexCount:_scene->outerStart;
+    [self draw:enc from:_scene->reflectionStart to:end];
     [enc endEncoding];
     id<MTLBlitCommandEncoder> filter=[cmd blitCommandEncoder];
     if(!filter)return NO;
@@ -534,6 +538,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setDepthStencilState:_depthWrite];
     [self bindMesh:enc draw:&draw];
     [self draw:enc from:0 to:_scene->shellStart];
+    if(draw.frame.lightRight[3]>0.)[self draw:enc from:_scene->outerStart to:_scene->indexCount];
     [enc endEncoding];
 
     if(![self encodeBedShadows:cmd draw:&draw])return nil;
@@ -567,7 +572,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
 
     // The mirror includes an overscan strip for rays bent beyond the viewport.
     // Its depth is local to this pass. Clear alpha denotes open water.
-    if(draw.frame.forward[1]+draw.frame.upTan[1]*draw.frame.upTan[3]>0.) {
+    if(draw.frame.lightRight[3]>0. || draw.frame.forward[1]+draw.frame.upTan[1]*draw.frame.upTan[3]>0.) {
         if(![self encodeReflection:cmd draw:&draw rear:NO])return nil;
     }
     // Skip the back pane when every corner of the view faces away.
@@ -630,6 +635,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     }
     [enc setDepthStencilState:_depthWrite];
     [self draw:enc from:0 to:_scene->opaqueEnd];
+    if(draw.frame.lightRight[3]>0.)[self draw:enc from:_scene->outerStart to:_scene->indexCount];
     if(_scene->opaqueEnd<_scene->shellStart) {
         [enc setRenderPipelineState:_ssaoEnabled?_occludedBlendedWorld:_blendedWorld];
         [self draw:enc from:_scene->opaqueEnd to:_scene->shellStart];
@@ -708,7 +714,9 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     enc=[cmd renderCommandEncoderWithDescriptor:present];
     if(!enc)return nil;
     enc.label=@"Lens focus, bloom and display tone curve";
-    [enc setRenderPipelineState:_present];
+    BOOL outside=aqua_outside(_scene->state);
+    [enc setRenderPipelineState:outside?_exterior:_present];
+    if(outside)[enc setFragmentBytes:&draw.waves length:sizeof(draw.waves) atIndex:2];
     uint32_t upscale=_lightweight;
     [enc setFragmentBytes:&draw.frame length:sizeof(draw.frame) atIndex:0];
     [enc setFragmentBytes:&upscale length:sizeof(upscale) atIndex:1];
@@ -718,6 +726,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setFragmentTexture:_shellDepth atIndex:3];
     [enc setFragmentTexture:bloom?_bloom:scene atIndex:4];
     [enc setFragmentTexture:bloom?_glow:scene atIndex:5];
+    if(outside)[enc setFragmentTexture:_mirror atIndex:6];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc endEncoding];
     memcpy(_bedLight,draw.frame.light,sizeof(_bedLight));
@@ -800,6 +809,7 @@ static NSArray<NSString *> *plantNames(void) {
 - (void)focusFish:(NSMenuItem *)item;
 - (void)arrow:(NSMenuItem *)item;
 - (void)focusShrimp:(id)sender;
+- (void)toggleOutside:(id)sender;
 - (void)resetCamera:(id)sender;
 - (void)feed:(id)sender;
 - (void)feedShrimp:(id)sender;
@@ -815,7 +825,7 @@ static NSArray<NSString *> *plantNames(void) {
     CFTimeInterval _lastFrame;
     unsigned _frames, _shownFood, _shownPlant;
     AquaSelection _shownSelection;
-    BOOL _shownSSAO, _shownWhite;
+    BOOL _shownSSAO, _shownWhite, _shownOutside;
 }
 - (BOOL)acceptsFirstResponder{return YES;}
 - (void)mouseDown:(NSEvent *)event { (void)event;[self.window makeFirstResponder:self]; }
@@ -847,6 +857,7 @@ static NSArray<NSString *> *plantNames(void) {
 - (void)updateSubtitle {
     AquaSelection selected=aqua_selection(_scene->state);
     _shownSelection=selected;
+    _shownOutside=aqua_outside(_scene->state);
     _shownSSAO=_renderer.ssaoEnabled;
     _shownWhite=aqua_white_light(_scene->state);
     NSMutableArray<NSString *> *parts=[NSMutableArray array];
@@ -854,6 +865,7 @@ static NSArray<NSString *> *plantNames(void) {
     if(_shownPlant && _shownPlant<plantNames().count)
         [parts addObject:[NSString stringWithFormat:@"水草　%@　P で次へ・Esc で終了",plantNames()[_shownPlant]]];
     if(aqua_recording(_scene->state))[parts addObject:@"記録中　M で目印"];
+    if(_shownOutside)[parts addObject:@"水槽の外から　V で戻る"];
     if(selected.count) {
         NSString *name=selected.fishKey?fishNames()[selected.fishKey-1]:@"ヤマトヌマエビ";
         [parts addObject:[NSString stringWithFormat:@"%@　%u / %u",
@@ -891,6 +903,9 @@ static NSArray<NSString *> *plantNames(void) {
 }
 - (void)focusShrimp:(id)sender {
     (void)sender; aqua_focus_shrimp(_scene->state); [self selectionChanged];
+}
+- (void)toggleOutside:(id)sender {
+    (void)sender; aqua_toggle_outside(_scene->state); [self selectionChanged];
 }
 - (void)resetCamera:(id)sender {
     (void)sender; aqua_camera(_scene->state,0.,0.,0.,true); [self selectionChanged];
@@ -948,6 +963,7 @@ static NSArray<NSString *> *plantNames(void) {
     else if([s isEqual:@"f"])[self feed:nil];
     else if([s isEqual:@"g"])[self feedShrimp:nil];
     else if([s isEqual:@"e"])[self focusShrimp:nil];
+    else if([s isEqual:@"v"])[self toggleOutside:nil];
     else if([s isEqual:@"r"])[self resetCamera:nil];
     else [super keyDown:event];
 }
@@ -966,6 +982,8 @@ static NSArray<NSString *> *plantNames(void) {
     }
     if(item.action==@selector(showPlant:))
         item.state=aqua_plant(_scene->state)==item.tag?NSControlStateValueOn:NSControlStateValueOff;
+    if(item.action==@selector(toggleOutside:))
+        item.title=aqua_outside(_scene->state)?@"水槽内の視点に戻る":@"水槽の外から鑑賞";
     if(item.action==@selector(toggleLighting:))
         item.title=aqua_white_light(_scene->state)?@"夕方の光に切り替える":@"白色照明に切り替える";
     if(item.action==@selector(toggleSSAO:))item.state=_renderer.ssaoEnabled?NSControlStateValueOn:NSControlStateValueOff;
@@ -975,7 +993,7 @@ static NSArray<NSString *> *plantNames(void) {
 - (void)guide:(id)sender {
     (void)sender;
     NSAlert *panel=[NSAlert new];panel.messageText=@"Igarapé の水槽";
-    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nドラッグ　水槽を見回す\n全景で Shift＋ドラッグ・右ドラッグ　水景をつかんで移動\n全景で矢印キー　視点を上下左右に移動\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nL　白色照明と夕方の光を切り替える\nP　水草ガイドを順に切り替え（Esc で終了）\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
+    panel.informativeText=@"カージナルテトラの青い帯、ラミーノーズテトラの赤い吻と縞模様の尾、エンゼルフィッシュの長い腹びれを観察できます。砂地ではヤマトヌマエビが前脚で餌をつまんでいます。\n\nV　水槽の外から鑑賞／元の視点に戻る\nドラッグ　水槽を見回す\n全景・水槽外で Shift＋ドラッグ・右ドラッグ　水景をつかんで移動\n全景・水槽外で矢印キー　視点を上下左右に移動\nスクロール・ピンチ　近づく／離れる\nF　餌をひとつまみ落とす\nG　選んだエビの前に沈下餌を1粒落として接写\nスペース　遊泳を一時停止・再開\nL　白色照明と夕方の光を切り替える\nP　水草ガイドを順に切り替え（Esc で終了）\nO　SSAO オン／オフ\n1・2・3　魚種を選んで接写\nE　ヤマトヌマエビを接写\n←・→　魚やエビを同じ種類の前・次の個体に切り替え\nR　最初の視点に戻る";
     [panel beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {(void)view;(void)size;}
@@ -990,7 +1008,7 @@ static NSArray<NSString *> *plantNames(void) {
         if(!cmd)return;
         AquaSelection selected=aqua_selection(_scene->state);
         if(_shownPlant!=aqua_plant(_scene->state) || _shownFood!=aqua_food_count(_scene->state) || _shownSSAO!=_renderer.ssaoEnabled ||
-           _shownWhite!=aqua_white_light(_scene->state) ||
+           _shownOutside!=aqua_outside(_scene->state) || _shownWhite!=aqua_white_light(_scene->state) ||
            _shownSelection.fishKey!=selected.fishKey || _shownSelection.number!=selected.number)[self updateSubtitle];
         [cmd presentDrawable:drawable];
         BOOL check=self.smoke&&++_frames==6;
@@ -1065,6 +1083,8 @@ static NSArray<NSString *> *plantNames(void) {
         item.tag=i;item.target=_tank;
     }
     [view addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *outside=[view addItemWithTitle:@"水槽の外から鑑賞" action:@selector(toggleOutside:) keyEquivalent:@"v"];
+    outside.keyEquivalentModifierMask=0;outside.target=_tank;
     NSArray<NSString *> *names=fishNames();
     for(NSUInteger i=0;i<names.count;i++) {
         NSString *key=[@(i+1) stringValue];

@@ -365,6 +365,66 @@ fn background_scale(x: f32, z: f32) -> f32 {
     0.19 + (bank - 0.19) * t * t * (3. - 2. * t)
 }
 
+// The side panes reveal the strip beyond the planted banks. This separate
+// detail range keeps the normal view, navigation and replay seeds unchanged.
+pub fn outer_banks(mesh: &mut Mesh) {
+    let mut rng = Rng::new(0xcd62_893b_31ab_8e00);
+    let site = Planting::default();
+    for side in [-1., 1.] {
+        let first = mesh.vertices.len();
+        for i in 0..52 {
+            let z = rng.range(-7.3, 3.7);
+            let x = side * rng.range(7.82, 10.35);
+            let (leaf, size) = if i < 20 {
+                (Leaf::Ribbon, rng.range(2.6, 4.55))
+            } else if i < 34 {
+                (Leaf::Sword, rng.range(0.73, 1.65))
+            } else {
+                (Leaf::Tenellus, rng.range(0.26, 0.58))
+            };
+            let z = if i < 20 { z.min(0.) - rng.f() * 0.8 } else { z };
+            let root = V(x, sand_height(x, z) - 0.028, z);
+            rosette(mesh, &site, &mut rng, root, size, leaf, 6);
+        }
+        for i in 0..180 {
+            let x = side * rng.range(7.68, 10.86);
+            let z = rng.range(-5.6, 5.79);
+            let r = if i < 11 {
+                rng.range(0.28, 0.79)
+            } else {
+                rng.range(0.024, 0.113)
+            };
+            let center = V(x, sand_height(x, z), z);
+            let seed = rng.f() * 63.;
+            let skin = Skin::new(
+                if i < 11 { 1 } else { 10 },
+                V(rng.range(0.7, 1.1), 0.95, 1.),
+            );
+            stone(
+                mesh,
+                center,
+                V(r, 0.76 * r, 0.85 * r),
+                seed,
+                skin,
+                if i < 11 { 12 } else { 5 },
+            );
+        }
+        for v in &mut mesh.vertices[first..] {
+            // Ease the long leaves back from the glass, including their sway.
+            let limit = |x: f32, edge: f32| edge - 0.7 / (1. + (x - edge + 0.7) / 0.7);
+            if v.p.0.abs() > 10.08 {
+                v.p.0 = side * limit(v.p.0.abs(), 10.78);
+            }
+            if v.p.2 < -8.1 {
+                v.p.2 = -limit(-v.p.2, 8.8);
+            }
+            if v.p.1 > 4.28 {
+                v.p.1 = limit(v.p.1, 4.98);
+            }
+        }
+    }
+}
+
 fn background_plants(mesh: &mut Mesh, planting: &Planting) {
     let mut rng = Rng::new(BACKGROUND_SEED);
     for _ in 0..245 {

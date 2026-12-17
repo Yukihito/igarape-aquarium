@@ -25,6 +25,7 @@ typedef struct {
     // forward.w selects a plant in the guide. Zero keeps normal lighting.
     AquaFloat4 eyeTime, rightAspect, upTan, forward;
     // light.xyz points to the source, light.w selects white (1) or evening (0).
+    // lightRight.w skips the air before the shaft volume in the exterior view.
     AquaFloat4 light, lightRight, lightUp;
     // Far band edge and aperture, near band edge and aperture (image heights).
     AquaFloat4 focus;

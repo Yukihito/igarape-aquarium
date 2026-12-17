@@ -450,6 +450,10 @@ vertex ClippedSurface habitatVertex(uint id [[vertex_id]],device const Vertex* v
     if(v.material==2.) o.surfaceDetail=v.jawGill.y>0. ? v.jawGill.x : 1.;
     // Clip the open corneal cap at its silhouette, also in the SSAO depth pass.
     o.facing[0]=v.material==14. ? dot(o.normal,f.eyeTime.xyz-o.world) : 1.;
+    // The underwater view has a soft continuation of the sand. The
+    // exterior view ends at the physical pane, including in the AO pass.
+    if(f.lightRight.w>0. && v.material==0.)
+        o.facing[0]=min(11.-abs(o.world.x),min(o.world.z+9.,6.-o.world.z));
     return o;
 }
 // Depth change per unit of shadow UV on the receiving triangle. The light
@@ -630,13 +634,14 @@ kernel void lightShafts(uint2 id [[thread_position_in_grid]],constant Frame& f [
     float3 dir=normalize(f.forward.xyz+(ndc.x*f.rightAspect.w*f.rightAspect.xyz+ndc.y*f.upTan.xyz)*f.upTan.w);
     float3 eye=f.eyeTime.xyz;
     float2 interval=waterInterval(eye,dir);
-    float step=shaftRange/float(volume.get_depth()-1);
+    float startAir=f.lightRight.w;
+    float step=(startAir>0.?30.:shaftRange)/float(volume.get_depth()-1);
     float sum=0.;
     constexpr sampler compare(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     volume.write(half4(0.),uint3(id,0));
     for(uint i=1;i<volume.get_depth();i++){
-        float start=max(interval.x,float(i-1)*step);
-        float end=min(interval.y,float(i)*step);
+        float start=max(interval.x,startAir+float(i-1)*step);
+        float end=min(interval.y,startAir+float(i)*step);
         if(end>start) {
             float3 p=eye+dir*((start+end)*.5);
             float3 light=lightClip(p,f);
@@ -662,7 +667,8 @@ float3 throughWater(float3 rgb,float3 point,constant Frame& f,texture3d<half> vo
     float4 clip=cameraClip(point,f);
     float2 uv=clip.xy/max(clip.w,1.e-6)*float2(.5,-.5)+.5;
     float slices=float(volume.get_depth());
-    float z=(.5+(slices-1.)*length(ray)/shaftRange)/slices;
+    float range=f.lightRight.w>0.?30.:shaftRange;
+    float z=(.5+(slices-1.)*(length(ray)-f.lightRight.w)/range)/slices;
     constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
     float shafts=float(volume.sample(linear,float3(uv,z),level(0.)).x);
     if(white) {
@@ -2787,6 +2793,16 @@ vertex MirrorImage mirrorVertex(uint id [[vertex_id]],device const Vertex* vs [[
         float2 q=f.eyeTime.xy+(p.xy-f.eyeTime.xy)*h/max(.01,z);
         float2 xy=paneUV(q)*float2(2.,-2.)+float2(-1.,1.);
         clip=float4(xy*z,p.z-rearZ,z);
+    } else if(f.lightRight.w>0.) {
+        // Seen from air, this map looks down through the free surface.
+        // Iterate the point of refraction on the still plane. The short
+        // ripples perturb this lookup only at presentation time.
+        float2 q=p.xz;
+        for(int i=0;i<3;i++) {
+            float3 d=normalize(float3(q.x,waterSurfaceY,q.y)-f.eyeTime.xyz);
+            q=p.xz-d.xz*(waterSurfaceY-p.y)*rsqrt(1.333*1.333-dot(d.xz,d.xz));
+        }
+        clip=float4(q.x/paneHalfWidth,-(q.y+1.5)/7.5,(waterSurfaceY-p.y)/7.,1.);
     } else {
         float3 ray=p-f.eyeTime.xyz;
         ray.y=2.*waterSurfaceY-f.eyeTime.y-p.y;
@@ -2873,6 +2889,14 @@ fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]],
                             texture3d<half> volume [[texture(6)]],texture2d<float> mirror [[texture(7)]],
                             texture2d<float> glass [[texture(11)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
+    if(f.lightRight.w>0.) {
+        float3 end=f.eyeTime.xyz+dir*max(.1,waterInterval(f.eyeTime.xyz,dir).y);
+        float sun=sunPool(end.xz,f.eyeTime.w);
+        float3 sky=waterTint(end.y+.68,f)*(.97-.33*smoothstep(2.,11.,abs(end.x)));
+        sky+=float3(.026,.038,.049)*sun;
+        float3 back=behindGlass<true>(throughWater(sky,end,f,volume),f.eyeTime.xyz,dir,f,glass);
+        return float4(f.forward.w>0.?guideBackground(back):back,1.);
+    }
     float3 bg=behindGlass<true>(waterBackground(dir,f,volume),f.eyeTime.xyz,dir,f,glass);
     float3 color=waterMirror(bg,dir,f,volume,mirror,glass,waves);
     return float4(f.forward.w>0. ? guideBackground(color) : color,1.);
