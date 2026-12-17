@@ -17,9 +17,10 @@ use crate::{
 };
 use std::f32::consts::{PI, TAU};
 
-// These two branch tips and two foreground plant clumps are also landmarks for fish.
-const LEFT_BRANCH: (f32, f32, V, f32) = (-4.1, 0.28, V(3.25, 2.14, -0.68), 0.30);
-const RIGHT_BRANCH: (f32, f32, V, f32) = (4.05, -0.67, V(-1.85, 1.10, 0.77), 0.17);
+// Keep the two world-space tips at their original f32 positions. Angelfish
+// visit them and even rounding a waypoint can change a feeding replay.
+const LEFT_TIP: V = V(-0.8499999, 1.9236296, -0.4);
+const RIGHT_TIP: V = V(2.2000003, 0.93394643, 0.099999964);
 const LEFT_PLANTS: (f32, f32, f32, f32, Stem) = (-2.2, 0.75, 0.42, 0.67, Stem::Bacopa);
 const RIGHT_PLANTS: (f32, f32, f32, f32, Stem) = (3.52, 1.31, 0.54, 0.88, Stem::SuperRed);
 
@@ -57,11 +58,10 @@ pub fn shrimp_roots() -> impl Iterator<Item = V> {
 }
 
 pub fn angelfish_landmarks() -> [V; 4] {
-    let tip = |(x, z, direction, _)| on_bed(x, z) - V::UP * 0.16 + direction;
     let foliage = |(x, z, _, height, _)| on_bed(x, z) + V::UP * height;
     [
-        tip(LEFT_BRANCH),
-        tip(RIGHT_BRANCH),
+        LEFT_TIP,
+        RIGHT_TIP,
         foliage(LEFT_PLANTS),
         foliage(RIGHT_PLANTS),
     ]
@@ -306,28 +306,37 @@ fn rocks(mesh: &mut Mesh) -> rock::Relief {
     rock::weather(mesh, start, first_index)
 }
 
+// Bury the open base of each sweep, including the downhill edge of an
+// inclined trunk.
+fn trunk_base(x: f32, z: f32, radius: f32) -> V {
+    on_bed(x, z) - V::UP * (radius + 0.02)
+}
+
+// Tall trunks start behind the outcrops. The two low limbs come up on
+// the near side, keeping their forks clear of the rock faces.
 fn driftwood(mesh: &mut Mesh) {
+    let toward = |x, z, tip: V, r| (x, z, tip - trunk_base(x, z, r), r);
     for ((x, z, d, r), seed) in [
-        (LEFT_BRANCH, 0xa104_b64f_b9e6_c4c7),
+        (toward(-2.75, -2.84, LEFT_TIP, 0.30), 0xa104_b64f_b9e6_c59c),
         (
-            (-3.9, -0.69, V(1.83, 3.46, -0.42), 0.27),
+            (-2.94, -3.68, V(0.87, 3.54, 2.57), 0.27),
             0x0b06_541a_1b7d_c9b2,
         ),
         (
-            (-3.15, 0.24, V(2.69, 0.73, 0.42), 0.18),
+            (-2.64, 1.28, V(2.18, 0.88, -0.62), 0.18),
             0x33cd_1ee2_fd0f_06e1,
         ),
         (
-            (4.14, -1.15, V(-2.99, 2.28, -0.70), 0.26),
+            (4.14, -2.35, V(-2.99, 2.16, 0.50), 0.26),
             0xdbbf_7f37_da8f_ae84,
         ),
-        (RIGHT_BRANCH, 0x8980_ff74_1a66_410b),
+        (toward(3.02, 0.49, RIGHT_TIP, 0.17), 0x8980_ff74_1a66_411e),
         (
-            (-4.8, -2.9, V(2.18, 2.95, -0.35), 0.22),
+            (-5.17, -3.68, V(2.55, 3.07, 0.43), 0.22),
             0xd5e0_6bd2_ad80_a826,
         ),
     ] {
-        wood::trunk(mesh, &mut Rng::new(seed), on_bed(x, z) - V::UP * 0.16, d, r);
+        wood::trunk(mesh, &mut Rng::new(seed), trunk_base(x, z, r), d, r);
     }
 }
 
@@ -487,6 +496,24 @@ fn shelters(mesh: &mut Mesh) {
 mod tests {
     use super::*;
     use crate::mesh::Vertex;
+
+    #[test]
+    fn driftwood_clears_both_rock_banks() {
+        let mut mesh = Mesh::default();
+        let relief = rocks(&mut mesh);
+        let first = mesh.indices.len();
+        driftwood(&mut mesh);
+        wood::fallen_root(&mut mesh);
+
+        // Probe between the vertices too. A narrow spur can cross a
+        // rock face even when the centre line of its parent is clear.
+        for tri in mesh.indices[first..].chunks_exact(3) {
+            let face = [tri[0], tri[1], tri[2]].map(|i| mesh.vertices[i as usize].p);
+            sample_xz(face, 0.025, |p| {
+                assert_eq!(relief.cover(p), 0., "wood intersects rock at {p:?}");
+            });
+        }
+    }
 
     #[test]
     fn the_school_has_open_water_between_two_planted_banks() {
