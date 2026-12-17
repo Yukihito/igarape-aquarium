@@ -5,9 +5,11 @@ use super::{Mesh, V, sand_height};
 
 const STEP: f32 = 0.05;
 
-pub(super) struct Relief {
+#[derive(Default)]
+pub(crate) struct Relief {
     origin: V,
     width: usize,
+    highest: f32,
     heights: Vec<f32>,
 }
 
@@ -33,6 +35,7 @@ impl Relief {
         let mut hi = lo;
         for v in &mesh.vertices[start..] {
             let p = project(v.p);
+            hi.1 = hi.1.max(p.1);
             lo.0 = lo.0.min(p.0);
             lo.2 = lo.2.min(p.2);
             hi.0 = hi.0.max(p.0);
@@ -43,6 +46,7 @@ impl Relief {
         let mut relief = Self {
             origin: lo,
             width,
+            highest: hi.1,
             heights: vec![f32::NEG_INFINITY; width * (extent.2.ceil() as usize + 1)],
         };
         // Sample the triangles from above. Vertex samples alone would miss
@@ -68,6 +72,42 @@ impl Relief {
         self.heights
             .get(self.at(p))
             .map_or(0., |h| (h - p.1).max(0.))
+    }
+
+    // Shortest vector out from a nearby rock. Treat each sample as a
+    // vertical column so a fish can pass over a summit or round its flank.
+    pub(crate) fn offset(&self, p: V, range: f32) -> Option<V> {
+        if self.width == 0 || p.1 > self.highest + range {
+            return None;
+        }
+        let span = |x: f32, n: usize| {
+            let lo = ((x - range) / STEP).ceil() as usize;
+            let hi = ((x + range) / STEP + 1.) as usize;
+            lo..hi.min(n)
+        };
+        let d = p - self.origin;
+        let xs = span(d.0, self.width);
+        let mut nearest = None;
+        let mut limit = range * range;
+        for z in span(d.2, self.heights.len() / self.width) {
+            let dz = d.2 - z as f32 * STEP;
+            if dz * dz >= limit {
+                continue;
+            }
+            for x in xs.clone() {
+                let h = self.heights[z * self.width + x];
+                if h < p.1 - range {
+                    continue;
+                }
+                let gap = V(d.0 - x as f32 * STEP, (p.1 - h).max(0.), dz);
+                let squared = gap.dot(gap);
+                if squared < limit {
+                    nearest = Some(gap);
+                    limit = squared;
+                }
+            }
+        }
+        nearest
     }
 
     fn shelter(&self, p: V) -> f32 {

@@ -246,6 +246,7 @@ target/release/igarape --replay scenes/tetra.scene --time 9.375 \
 | [foliage.scene](scenes/foliage.scene) | 昼と夕方の茂み、砂の道、エビを覆う広葉、両岸の水草とガイド | 0、1、2、3、4、6、8、9、10、12、13、14、15、16、17、18 |
 | [outside.scene](scenes/outside.scene) | 水槽外の正面、側面と水面、昼と夕方、給餌、追跡への復帰 | 0、1、2、3、4、5、6.25、7、8、9、10、11、12、13 |
 | [room.scene](scenes/room.scene) | 背面の窓明かりと棚、左右からの視差、水面の反射、夕方と接写 | 0、2、3、4、5、6、7、8、9、10、11、12 |
+| [rock-pass.scene](scenes/rock-pass.scene) | 右岸の岩に近づくカージナル21匹目の進路と旋回時の尾 | 15.5、17.25、18、19.125、20.5 |
 | [shoal.scene](scenes/shoal.scene) | 昼と夕方の群れのまとまり、旋回時の広がり、斜めから見た奥行き | 0、4、9、15、22、30、42、55、62、75、88、110 |
 | [joinery.scene](scenes/joinery.scene) | 岩と流木の重なり。右岸と左岸を正面と斜めから確認し、昼と夕方の全景を比較 | 0、1、2、3、4、5、6、7 |
 | [bloom.scene](scenes/bloom.scene) | 昼と夕方の水面、葉先、エンゼルの銀鱗、カージナルの青い帯、砂地のエビと前ぼけ | 0、1、2、4、6、8、9、10、12、13、14、15、18、25 |
@@ -261,10 +262,10 @@ target/release/igarape --replay scenes/tetra.scene --time 9.375 \
 | [feeding.scene](scenes/feeding.scene) | 全景から `↑` 3回分上げて着水から最初のついばみまで | 0、1.375、1.5、1.875、2.375 |
 | [feeding-burst.scene](scenes/feeding-burst.scene) | 5秒間隔で7回給餌し、中層のついばみと底床の混み具合、残った粒を観察 | 1.875、9、30、60、90、120 |
 | [overlap.scene](scenes/overlap.scene) | ラミーノーズ6匹目が向きを変えながら沈む餌をつついて飲み込む | 8.5、8.625、9、9.375、9.75 |
-| [passing.scene](scenes/passing.scene) | カージナル8匹目が沈む粒に一度口を寄せ、再び追いついて食べる | 12.75、12.875、13.25、13.75、14.125 |
+| [passing.scene](scenes/passing.scene) | カージナル8匹目が沈む粒に一度口を寄せ、再び追いついて食べる | 12.75、12.875、13.25、13.5、13.875 |
 | [snap.scene](scenes/snap.scene) | 水面近くでラミーノーズ1匹目と9匹目が同時に餌をつつく | 1.375、1.5、1.875、2.375、2.625 |
 | [tetra.scene](scenes/tetra.scene) | カージナル20匹目が沈む粒を3回つつき、残りを飲み込む | 8.875、9、9.375、9.625、10 |
-| [sand.scene](scenes/sand.scene) | カージナル2匹目が砂の上で4回つついてから食べ切る | 26、26.125、26.5、26.875、27.25、27.625 |
+| [sand.scene](scenes/sand.scene) | カージナル2匹目が砂の上で4回つついてから食べ切る | 36.375、36.5、36.875、37.25、37.625、38 |
 | [rummy-peck.scene](scenes/rummy-peck.scene) | ラミーノーズ16匹目が水中で大粒を3回つついて食べ切る | 10、10.125、10.5、10.875、11.25 |
 | [rummy.scene](scenes/rummy.scene) | ラミーノーズ12匹目の加速、滑走、方向転換 | 40.5、41.125、41.75 |
 | [shrimp-eyes.scene](scenes/shrimp-eyes.scene) | 横、斜め後ろ、正面、上から見る複眼と眼柄の境目、夕方の反射 | 0.5、1、1.5、2、2.5、3、3.5 |

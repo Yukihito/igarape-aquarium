@@ -6,7 +6,7 @@ use super::{
 use crate::math::{Rng, V, shortest};
 use crate::{
     food::{Bite, Eater, Food, Grain, Mouth},
-    habitat::bed,
+    habitat::{Relief, bed},
 };
 
 use crate::aquarium::DT;
@@ -397,6 +397,26 @@ impl Agent {
         self.yielding = self.yielding.lerp(steering, response);
     }
 
+    // Leave room for a turn, including the swept tail, plus the error of
+    // the rock height samples and the short chord between simulation ticks.
+    fn rock_room(&self) -> f32 {
+        0.81 * self.scale + 0.06
+    }
+
+    fn skirt_rocks(&self, rocks: &Relief) -> V {
+        let room = self.rock_room();
+        let look = 0.32 + 0.38 * self.body.speed;
+        let Some(gap) = rocks.offset(self.body.p, room + look) else {
+            return V::default();
+        };
+        let normal = gap.unit();
+        let closing = (-normal.dot(self.body.forward())).clamp(0., 1.);
+        let near = (1. - (gap.len() - room) / look).clamp(0., 1.);
+        // Lead into an arc above a head-on face. Release the bias as soon
+        // as the fish is running alongside the rock.
+        (normal + V::UP * (0.60 * closing)) * (near * near * (0.7 + 4.3 * closing))
+    }
+
     fn swim(&mut self, kind: Species, desired: V, pace: f32, repulsion: V) {
         self.previous_stroke = self.stroke;
         // If a shoalmate blocks the lane, brake and steer around it. A
@@ -703,7 +723,13 @@ impl Group {
         }
     }
 
-    fn step(&mut self, others: impl Iterator<Item = V> + Clone, angels: &[Passage], food: &Food) {
+    fn step(
+        &mut self,
+        others: impl Iterator<Item = V> + Clone,
+        angels: &[Passage],
+        food: &Food,
+        rocks: &Relief,
+    ) {
         let mut centre = V::default();
         let mut members = 0;
         let mut heading = V::default();
@@ -859,7 +885,12 @@ impl Group {
                 Attention::Cruise
             };
             a.gaze.step(a.body, a.scale, attention);
-            a.swim(self.kind, desired + wall, pace, avoid);
+            a.swim(
+                self.kind,
+                desired + wall + a.skirt_rocks(rocks),
+                pace,
+                avoid,
+            );
             a.aim = a.strike_target(self.kind, food);
             if let Some(g) = a.aim.and_then(|id| food.grain(id)) {
                 a.approach_grain(self.kind, p, &g);
@@ -1020,7 +1051,7 @@ impl Tetras {
         }
     }
 
-    pub fn step(&mut self, angels: &[Passage], food: &mut Food) {
+    pub fn step(&mut self, angels: &[Passage], food: &mut Food, rocks: &Relief) {
         self.plan_meals(angels, food);
         // All groups see the same start positions, even those that move last.
         for i in 0..self.groups.len() {
@@ -1030,7 +1061,7 @@ impl Tetras {
                 .iter()
                 .chain(after.iter())
                 .flat_map(|g| g.previous.iter().map(|b| b.p));
-            group.step(others, angels, food);
+            group.step(others, angels, food, rocks);
         }
         // Relaxation passes share the available room in a crowd. The
         // start positions stay fixed throughout, including across species.
@@ -1077,6 +1108,22 @@ impl Tetras {
                 let mut displacement = a.body.p - start;
                 if displacement.len() > DT * 1.60 {
                     a.body.p = tank_bounds(start + displacement.unit() * (DT * 1.60), a.diving);
+                    displacement = a.body.p - start;
+                }
+                // Neighbours and a last lunge for food can override steering.
+                // Keep the tangential part of the step, even at the glass.
+                let room = a.rock_room();
+                if let Some(gap) = rocks.offset(a.body.p, room) {
+                    let slide = displacement + gap.unit() * (room - gap.len() + 0.001);
+                    let next = tank_bounds(
+                        start + slide * (DT * 1.60 / slide.len().max(DT * 1.60)),
+                        a.diving,
+                    );
+                    a.body.p = if rocks.offset(next, room).is_none() {
+                        next
+                    } else {
+                        start
+                    };
                     displacement = a.body.p - start;
                 }
                 a.forward_speed = displacement.dot(a.body.forward()).max(0.) / DT;
@@ -1520,7 +1567,7 @@ mod tests {
         let mut rates = vec![[0_f32; 16]; shoal.group(Species::Angel).start];
         for tick in 0..120 * 8 {
             angels.step(&mut food, |_, _| None);
-            tetras.step(&angels.passages(), &mut food);
+            tetras.step(&angels.passages(), &mut food, &Relief::default());
             for g in &tetras.groups {
                 for (id, (a, prev)) in shoal.group(g.kind).zip(g.agents.iter().zip(&g.previous)) {
                     let history = &mut rates[id];
@@ -1548,7 +1595,7 @@ mod tests {
             tetras.groups[1 - neighbour].agents[0].body.p = V(3., 2., 1.);
             tetras.groups[neighbour].agents[0].body.p = start;
             tetras.groups[2].agents[0].body.p = start + V(0.1, 0., 0.);
-            tetras.step(&[], &mut Food::default());
+            tetras.step(&[], &mut Food::default(), &Relief::default());
             let a = &tetras.groups[neighbour];
             let b = &tetras.groups[2];
             assert_eq!(a.previous[0].p, start);
@@ -1569,7 +1616,7 @@ mod tests {
         for _ in 0..360 {
             for _ in 0..4 {
                 angels.step(&mut food, |g, a| tetras.contender(g, a));
-                tetras.step(&angels.passages(), &mut food);
+                tetras.step(&angels.passages(), &mut food, &Relief::default());
             }
             for (k, group) in tetras.groups.iter().enumerate() {
                 let fish = &group.agents;
@@ -1618,7 +1665,7 @@ mod tests {
                 let group = &tetras.groups[index];
                 let old_modes: Vec<_> = group.agents.iter().map(|a| a.mode).collect();
                 angels.step(&mut food, |g, a| tetras.contender(g, a));
-                tetras.step(&angels.passages(), &mut food);
+                tetras.step(&angels.passages(), &mut food, &Relief::default());
                 let group = &tetras.groups[index];
                 let mut moving_group = V::default();
                 let mut count = 0;

@@ -7,6 +7,7 @@ mod gravel;
 mod plants;
 pub use plants::bubble_sites;
 mod rock;
+pub(crate) use rock::Relief;
 mod sediment;
 mod wood;
 use plants::{Blade, Leaf, Node, Planting, Stem, rosette, stem_patch};
@@ -150,11 +151,11 @@ fn stone(mesh: &mut Mesh, c: V, r: V, seed: f32, skin: Skin, detail: usize) {
     });
 }
 
-pub fn build(mesh: &mut Mesh) {
-    build_with_gravel(mesh, GRAVEL_COUNT);
+pub fn build(mesh: &mut Mesh) -> Relief {
+    build_with_gravel(mesh, GRAVEL_COUNT)
 }
 
-fn build_with_gravel(mesh: &mut Mesh, count: usize) {
+fn build_with_gravel(mesh: &mut Mesh, count: usize) -> Relief {
     sand(mesh);
     let first_solid = mesh.indices.len();
     mesh.sand_end = first_solid;
@@ -181,6 +182,7 @@ fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     planting.rocks = None;
     shelters(mesh, &planting);
     plants::colour_repens(mesh);
+    relief
 }
 
 // Continue the same grid past the habitat. Keep every interior sample in

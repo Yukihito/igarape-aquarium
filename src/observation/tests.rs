@@ -425,14 +425,14 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/sand.scene"),
-            27.625,
+            38.,
             if reference {
                 &[
-                    "26.125,peck,Cardinal,2,10,4,",
-                    "26.5,peck,Cardinal,2,10,4,",
-                    "26.875,peck,Cardinal,2,10,4,",
-                    "27.25,peck,Cardinal,2,10,4,",
-                    "27.625,bite,Cardinal,2,10,3,",
+                    "36.5,peck,Cardinal,2,10,4,",
+                    "36.875,peck,Cardinal,2,10,4,",
+                    "37.25,peck,Cardinal,2,10,4,",
+                    "37.625,peck,Cardinal,2,10,4,",
+                    "38,bite,Cardinal,2,10,3,",
                 ][..]
             } else {
                 &[",bite,"][..]
@@ -454,12 +454,12 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
         (
             include_str!("../../scenes/passing.scene"),
-            14.125,
+            13.875,
             if reference {
                 &[
                     "12.875,peck,Cardinal,8,12,",
-                    "13.75,peck,Cardinal,8,12,",
-                    "14.125,bite,Cardinal,8,12,",
+                    "13.5,peck,Cardinal,8,12,",
+                    "13.875,bite,Cardinal,8,12,",
                 ][..]
             } else {
                 &[][..]
