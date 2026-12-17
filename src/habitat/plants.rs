@@ -59,12 +59,17 @@ impl Leaf {
             }
             // A narrow sheath, a shallow shoulder and a long tapered point.
             Self::Tenellus => (0.46 + 0.67 * (PI * t).sin()) * (1. - t).max(0.).powf(0.54),
-            Self::Sword => (PI * t).sin().max(0.).powf(0.64),
+            // A short petiole opens into a broad blade beyond the crown.
+            Self::Sword => {
+                let blade = ((t - 0.12) / 0.88).max(0.);
+                0.09 * (1. - blade) + (PI * blade).sin().max(0.).powf(0.72)
+            }
             Self::Pair(Stem::SuperRed) => {
                 let blade = ((t - 0.12) / 0.88).clamp(0., 1.);
                 0.065 * (1. - blade) + (PI * blade).sin().max(0.).powf(0.77)
             }
-            Self::Pair(_) => (PI * t).sin().max(0.).powf(0.48),
+            Self::Pair(Stem::Bacopa) => (0.55 + 0.9 * t) * (PI * t).sin().max(0.).powf(0.46),
+            Self::Pair(Stem::Repens) => (PI * t).sin().max(0.).powf(0.78),
         }
     }
 }
@@ -101,12 +106,25 @@ impl Blade {
         false
     }
 
+    // Rise out of the crown before spreading. Endpoints and the tangent
+    // used for the transverse fold follow the same centreline as rock tests.
+    fn bow(&self) -> V {
+        let amount = match self.kind {
+            Leaf::Sword => 0.48,
+            Leaf::Ribbon => 0.28,
+            _ => 0.,
+        };
+        V(self.reach.0, 0., self.reach.2) * amount
+    }
+
     fn midrib(&self, root: V, t: f32, hook: f32) -> V {
-        root + self.reach * t + V::UP * (self.arch * (PI * t).sin() + hook * t.powi(4))
+        root + self.reach * t - self.bow() * (t * (1. - t))
+            + V::UP * (self.arch * (PI * t).sin() + hook * t.powi(4))
     }
 
     fn tangent(&self, t: f32, hook: f32) -> V {
-        self.reach + V::UP * (PI * self.arch * (PI * t).cos() + 4. * hook * t.powi(3))
+        self.reach - self.bow() * (1. - 2. * t)
+            + V::UP * (PI * self.arch * (PI * t).cos() + 4. * hook * t.powi(3))
     }
 
     fn hook(&self, length: f32) -> f32 {
@@ -151,32 +169,35 @@ impl Blade {
             let profile = kind.profile(t);
             let mut edge = 1. + (0.022 + 0.065 * wear) * (t * 33. + phase + x * 2.1).sin();
             if x * twist > 0. {
-                edge -= 0.47 * wear * x.abs() * (1. - (t - notch).abs() * 11.).max(0.);
+                let cut = (1. - (t - notch).abs() * 11.).max(0.);
+                edge -= 0.36 * wear * x.abs() * cut * cut * (3. - 2. * cut);
             }
             let w = width * x * (profile + 0.015) * edge * (1. - 0.22 * young);
             let angle = twist * t + 0.22 * (4.4 * t).sin() + curl * t * t;
-            let cup = (0.54 * young - 0.30 + 0.12 * (phase + t * 8.).sin()) * w * x;
-            if kind == Leaf::Ribbon {
-                // Twist about the local midrib. Rotating into world Y
-                // collapses the blade wherever the stem is nearly upright.
-                let sheath = (1. - t * 2.5).max(0.);
-                let tangent = self.tangent(t, hook) - anchor * (5. * sheath);
-                let normal = side.cross(tangent).unit();
-                let (s, c) = angle.sin_cos();
-                return self.midrib(node.position, t, hook)
-                    + anchor * sheath.powi(2)
-                    + side * (w * c - cup * s)
-                    + normal * (w * s + cup * c);
-            }
+            // Fold and roll perpendicular to the midrib, including on
+            // upright leaves. Sword margins undulate independently while
+            // the central vein and the attached bubbles stay on the blade.
+            let sheath = (1. - t * 2.5).max(0.);
+            let tangent = self.tangent(t, hook) - anchor * (5. * sheath);
+            let normal = side.cross(tangent).unit();
+            let cup = if kind == Leaf::Sword {
+                let fold = 0.43 * young - 0.28 + 0.19 * (t * 6. + phase).cos();
+                let ripple = (t * (19. + 6. * seed) + phase + x * 1.7).sin();
+                w * x * (fold + 0.105 * x * x * ripple)
+            } else {
+                (0.54 * young - 0.30 + 0.12 * (phase + t * 8.).sin()) * w * x
+            };
+            let (s, c) = angle.sin_cos();
             self.midrib(node.position, t, hook)
-                + anchor * (1. - t * 2.5).max(0.).powi(2)
-                + side * (w * angle.cos() - cup * angle.sin())
-                + V::UP * (w * angle.sin() + cup * angle.cos())
-                + flat * (0.095 * w.abs() * (1. - t * t))
+                + anchor * sheath.powi(2)
+                + side * (w * c - cup * s)
+                + normal * (w * s + cup * c)
         };
         let (cols, rows) = match kind {
-            Leaf::Sword if length > 0.74 => (4, 16),
-            Leaf::Sword => (4, 11),
+            // Resolve the rippled silhouettes that fill a shrimp portrait.
+            Leaf::Sword if length > 1. || width > 0.18 => (6, 34),
+            Leaf::Sword if length > 0.74 => (6, 20),
+            Leaf::Sword => (4, 14),
             Leaf::Ribbon => (
                 2,
                 if self.tangent(1., hook).1 < 0. {
@@ -262,8 +283,8 @@ pub(super) fn rosette(
         let height = length * rng.range(0.38, 1.);
         let width = length
             * match kind {
-                Leaf::Sword => rng.range(0.095, 0.19),
-                Leaf::Ribbon => rng.range(0.016, 0.041),
+                Leaf::Sword => rng.range(0.147, 0.236),
+                Leaf::Ribbon => rng.range(0.018, 0.045),
                 Leaf::Tenellus => rng.range(0.021, 0.041),
                 Leaf::Pair(_) => unreachable!("paired leaves grow on stems"),
             };
@@ -291,6 +312,16 @@ pub(super) fn rosette(
             age,
             seed,
         };
+        if kind == Leaf::Sword {
+            // The central spear is narrow and vertical. Older leaves fan
+            // out over the sand, leaving the younger blades visible inside.
+            let fan = 0.88 + 0.62 * age;
+            blade.reach.0 *= fan;
+            blade.reach.2 *= fan;
+            blade.reach.1 *= 1.14 - 0.44 * age;
+            blade.arch = 0.58 * blade.arch + length * (0.08 + 0.14 * age);
+            blade.twist *= 0.77;
+        }
         if kind == Leaf::Tenellus {
             // New blades still unfolding in the centre of the tuft.
             blade.reach = blade.reach * (1. - 0.4 * bud);
@@ -327,8 +358,14 @@ pub(super) fn stem_patch(
         let a = rng.range(0., TAU);
         let d = spread * rng.f().sqrt();
         let root = on_bed(center.0 + d * a.cos(), center.2 + d * a.sin());
-        let h = height * (1. - 0.28 * d / spread) * rng.range(0.54, 1.14);
-        let bend = V(a.cos() * 0.21, 0., a.sin() * 0.21) + V(0.12, 0., 0.04);
+        let vigour = rng.range(0.54, 1.14);
+        let radius = d / spread;
+        let node_span = height * (1. - 0.28 * radius) * vigour;
+        // A patch has a common slope and an off-centre crest. The outer
+        // stems lean out of its shade, rather than all ending at one level.
+        let slope = 0.15 * a.sin() + 0.11 * center.0.signum() * a.cos();
+        let h = height * (1.13 - 0.46 * radius * radius - slope * radius) * (0.52 + 0.56 * vigour);
+        let bend = V(a.cos(), 0., a.sin()) * (0.07 + 0.24 * radius) + V(0.10, 0., 0.04);
         let red = variety == Stem::SuperRed;
         let at = |t: f32| {
             // Pack the upper pairs closer to the tip, on the same curved stem.
@@ -344,7 +381,8 @@ pub(super) fn stem_patch(
             },
         );
         const MAX_NODES: usize = 16;
-        let nodes = (h / 0.13).clamp(5., MAX_NODES as f32) as usize;
+        // Preserve the number of node draws and hence all subsequent roots.
+        let nodes = (node_span / 0.13).clamp(5., MAX_NODES as f32) as usize;
         // Sample the whole shoot before testing its root, so hidden stems
         // do not change the position of the next plant in the patch.
         let phase = rng.f() * TAU;
@@ -394,8 +432,13 @@ pub(super) fn stem_patch(
                 Blade {
                     kind: Leaf::Pair(variety),
                     reach,
-                    width: size * if red { 0.292 } else { 0.25 },
-                    arch: size * 0.21,
+                    width: size
+                        * match variety {
+                            Stem::Bacopa => 0.326,
+                            Stem::Repens => 0.295,
+                            Stem::SuperRed => 0.292,
+                        },
+                    arch: size * (0.13 + 0.13 * seed),
                     twist: flip * (0.34 + 0.44 * seed),
                     age: (1. - t + 0.28 * (seed - 0.4)).clamp(0., 1.),
                     seed,
@@ -574,6 +617,41 @@ mod tests {
             }
             assert_eq!(previous, 1.);
         }
+    }
+
+    #[test]
+    fn arching_sword_has_a_narrow_petiole_and_a_fold_across_the_midrib() {
+        let blade = Blade {
+            kind: Leaf::Sword,
+            reach: V(0.88, 0.54, 0.21),
+            width: 0.22,
+            arch: 0.34,
+            twist: -0.62,
+            age: 0.75,
+            seed: 0.35,
+        };
+        let mut mesh = Mesh::default();
+        let root = on_bed(0., 1.);
+        blade.draw(&mut mesh, Node::root(root));
+        let hook = blade.hook(blade.reach.len());
+        assert!(blade.kind.profile(0.1) < 0.15);
+        assert!(blade.kind.profile(0.57) > 0.95);
+        let mut folded = false;
+        for row in mesh.vertices.chunk_by(|a, b| a.uv[1] == b.uv[1]) {
+            let t = row[0].uv[1];
+            if !(0.42..0.85).contains(&t) {
+                continue;
+            }
+            let axis = blade.tangent(t, hook).unit();
+            let mid = blade.midrib(root, t, hook);
+            let left = row.first().unwrap().p - mid;
+            let right = row.last().unwrap().p - mid;
+            assert!((row[row.len() / 2].p - mid).len() < 1e-5);
+            assert!(left.dot(axis).abs() < 1e-5 && right.dot(axis).abs() < 1e-5);
+            assert!(left.dot(right) < 0.);
+            folded |= (left.unit() + right.unit()).len() > 0.2;
+        }
+        assert!(folded);
     }
 
     #[test]

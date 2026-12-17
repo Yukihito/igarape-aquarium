@@ -336,7 +336,16 @@ fn driftwood(mesh: &mut Mesh) {
 fn background_scale(x: f32, z: f32) -> f32 {
     let lateral = (x - 0.72 * channel(z)).abs();
     let t = ((lateral - 1.05) / 2.5).clamp(0., 1.);
-    0.21 + 0.79 * t * t * (3. - 2. * t)
+    // Link adjacent crowns into two unequal banks, with a dip between
+    // peaks. Bend the ridge with depth so the side views have layers too.
+    let ridge = x + 0.25 * (1.2 * z).sin();
+    let crest = |center: f32, width: f32| (-((ridge - center) / width).powi(2)).exp();
+    let bank = 0.61
+        + 0.48 * crest(-4.65, 1.26)
+        + 0.26 * crest(-7.55, 0.95)
+        + 0.30 * crest(3.68, 1.12)
+        + 0.40 * crest(6.74, 1.13);
+    0.19 + (bank - 0.19) * t * t * (3. - 2. * t)
 }
 
 fn background_plants(mesh: &mut Mesh, relief: &rock::Relief) {
@@ -347,7 +356,7 @@ fn background_plants(mesh: &mut Mesh, relief: &rock::Relief) {
             continue;
         }
         let h = if z < -3.0 {
-            rng.range(1.35, 4.45) * background_scale(x, z)
+            rng.range(2.52, 4.38) * background_scale(x, z)
         } else {
             rng.range(0.6, 1.7)
         };
@@ -371,7 +380,7 @@ fn outcrop_plants(mesh: &mut Mesh, relief: &rock::Relief) {
             let a = rng.f() * TAU;
             let d = s * rng.range(0.62, 1.47);
             let root = on_bed(x + d * a.cos(), z + d * a.sin());
-            let h = rng.range(0.35, 0.87);
+            let h = rng.range(0.49, 1.02);
             rosette(mesh, Some(relief), &mut rng, root, h, Leaf::Sword, 7);
         }
     }
@@ -456,9 +465,9 @@ fn shelters(mesh: &mut Mesh) {
         // Two overlapping blades for shade and an older, drooping side
         // blade to break the sightline across the channel.
         for (offset, length, height, width, arch, age) in [
-            (-0.38, 1.39, 1.07, 0.19, 0.30, 0.72),
-            (-0.06, 1.26, 1.12, 0.15, 0.37, 0.80),
-            (0.62, 0.60, 0.96, 0.16, 0.26, 0.94),
+            (-0.38, 1.39, 1.07, 0.235, 0.30, 0.72),
+            (-0.06, 1.26, 1.12, 0.205, 0.37, 0.80),
+            (0.62, 0.60, 0.96, 0.185, 0.26, 0.94),
         ] {
             Blade {
                 kind: Leaf::Sword,
@@ -486,6 +495,13 @@ mod tests {
         // Project resting leaves and branches onto the front view. Count
         // occupied cells, not vertices, so tessellation has little influence.
         let mut occupied = [[false; 90]; 20];
+        let highest = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.material == 3.)
+            .map(|v| v.p.1)
+            .fold(0., f32::max);
+        assert!(highest < 5.14, "ribbon above water at {highest}");
         for v in &mesh.vertices {
             if !matches!(v.material as u8, 2..=4 | 11 | 12) {
                 continue;

@@ -1511,7 +1511,11 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
     float u=2.*in.uv.x-1.,v=in.uv.y;
     float age=in.tint.x,seed=leafSeed(in.tint.y);
     float shoot=1.-smoothstep(.04,.48,age),old=smoothstep(.58,.98,age);
-    float edge=smoothstep(.72,1.,abs(u));
+    float edge=smoothstep(.73,1.,abs(u));
+    // Broad colour changes run along the blade, independent of its world
+    // size. Both faces share these pigment clouds as the leaf turns.
+    float field=noise3(float3(.88*u+.7*v,(kind==3?5.8:2.65)*v,37.*seed)+seed*7.);
+    float wash=smoothstep(.14,.86,field);
     float3 rest=in.restPosition;
     float mottle=noise3(rest*11.7+seed*31.);
     // Fine freckles only resolve up close. Anchor all scales of pigment
@@ -1527,11 +1531,16 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
     float vein=kind==3 ? u*21.+v*2. : (v-.19*abs(u)-.094*u*u)*(kind==4?82.:49.)+1.85*mottle;
     float rib=filteredLeafRibs(vein)*(1.-.64*abs(u));
     float amber=old*smoothstep(.43,.88,.32*mottle+.27*coarse+.39*v+.16*edge+.17*fleck);
-    float3 mature=kind==4?float3(.119,.315,.128):float3(.186,.394,.157);
+    float3 mature=kind==4?float3(.108,.315,.145):float3(.164,.389,.164);
     if(kind==3 && in.tint.y>1.5) mature=float3(.226,.449,.115);
     if(kind==12) mature=float3(.205,.422,.127);
-    float3 base=mix(mature,float3(.395,.604,.228),.74*shoot);
-    base=mix(base,float3(.48,.353,.104),amber);
+    // Between the folded lime tip and the dense blue-green outer
+    // leaves, keep a range of middle ages even in a single crown.
+    float youth=saturate(1.-age+.27*(seed-.5)+.23*(wash-.5));
+    float3 deep=kind==4?float3(.060,.235,.115):float3(.088,.272,.129);
+    float3 base=mix(deep,mature,smoothstep(.04,.63,youth));
+    base=mix(base,float3(.363,.555,.214),.80*smoothstep(.49,1.,youth));
+    base=mix(base,float3(.42,.335,.090),.72*amber);
     bool red=in.tint.y < -1.5;
     if(red) {
         // The shaded pairs stay wine-red. New, thinner blades are scarlet.
@@ -1552,10 +1561,15 @@ float3 leafPigment(Surface in,int kind,thread float& transmission) {
         base+=float3(.024,.041,.052)*(4.*flush*(1.-flush));
     }
     float specks=old*smoothstep(.69,.92,.61*coarse+.31*mottle+.40*fleck+.14*edge);
-    base*=.57+.24*mottle+.17*coarse+.21*seed+.16*v+.16*fleck-.47*specks;
+    base*=.62+.18*mottle+.16*coarse+.15*seed+.16*v+.16*fleck-.42*specks;
+    float area=(kind==4?.42:.30)*(wash-.5);
+    base*=1.+area*(in.tint.y<0.?float3(.68,.76,.77):float3(1.28,.86,.38));
     float3 ribs=red ? float3(.16,.08,.059) : float3(.148,.163,.057);
-    base+=ribs*(mid+.47*rib+.43*edge);
-    transmission=(.39+.31*shoot+.19*edge+.135*v-.13*old)
+    base+=ribs*(mid+.47*rib+.19*edge);
+    // Thin margins pass more direct light, but cannot outline a shaded
+    // leaf. The bloom pass spreads only the brightest of these reflections.
+    float rim=edge*smoothstep(.1,.6,v)*(.65+.35*wash);
+    transmission=(.36+.29*shoot+.49*rim+.15*v-.14*old+.11*area)
         *(1.-.66*mid-.34*rib)*(1.-.57*specks)*smoothstep(.0,.46,v);
     return base;
 }
@@ -1735,7 +1749,7 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
             else {
                 float green=smoothstep(.0,.14,base.g-base.r);
                 float lime=smoothstep(.18,.88,leafSeed(in.tint.y)*.56+.41*in.uv.y+.26*(1.-in.tint.x));
-                float3 blade=mix(float3(.95,1.19,1.09),float3(1.44,1.37,.77),lime);
+                float3 blade=mix(float3(.95,1.19,1.09),float3(1.38,1.32,.87),lime);
                 base*=mix(float3(1.09,1.02,.97),blade,green);
             }
         }
