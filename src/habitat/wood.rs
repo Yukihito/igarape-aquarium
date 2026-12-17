@@ -37,11 +37,66 @@ pub(super) fn fallen_root(mesh: &mut Mesh) {
 }
 
 const TRUNK_DEPTH: u8 = 2;
-pub(super) fn trunk(mesh: &mut Mesh, rng: &mut Rng, start: V, dir: V, radius: f32) {
-    limb(mesh, rng, start, dir, radius, TRUNK_DEPTH);
+
+// Stacked limbs leave room for plants underneath. Keep overlapping
+// cross-sections in 3D, indexed by the patch of sand below them.
+#[derive(Default)]
+pub(super) struct Branches {
+    cells: std::collections::HashMap<(i32, i32), Vec<(V, f32)>>,
 }
 
-fn limb(mesh: &mut Mesh, rng: &mut Rng, start: V, dir: V, radius: f32, depth: u8) -> Limb {
+impl Branches {
+    // The longest ribbons sway by up to 0.28 (see swayPlant).
+    const PADDING: f32 = 0.32;
+
+    fn cell(x: f32) -> i32 {
+        (x * 4.).floor() as i32
+    }
+
+    fn record(&mut self, limb: &Limb, mesh: &Mesh, first: usize) {
+        let (cols, rows) = limb.resolution();
+        for j in 0..=rows {
+            let center = limb.center(j as f32 / rows as f32);
+            let start = first + j * (cols + 1);
+            // Include the ridges and the flared collars at forks.
+            let radius = mesh.vertices[start..start + cols]
+                .iter()
+                .map(|v| (v.p - center).len())
+                .fold(0., f32::max);
+            let reach = radius + Self::PADDING;
+            for x in Self::cell(center.0 - reach)..=Self::cell(center.0 + reach) {
+                for z in Self::cell(center.2 - reach)..=Self::cell(center.2 + reach) {
+                    self.cells.entry((x, z)).or_default().push((center, radius));
+                }
+            }
+        }
+    }
+
+    pub(super) fn touches(&self, p: V, margin: f32) -> bool {
+        debug_assert!(margin <= Self::PADDING);
+        let key = (Self::cell(p.0), Self::cell(p.2));
+        self.cells.get(&key).is_some_and(|rings| {
+            rings.iter().any(|&(c, r)| {
+                let d = p - c;
+                d.dot(d) < (r + margin).powi(2)
+            })
+        })
+    }
+
+    pub(super) fn trunk(&mut self, mesh: &mut Mesh, rng: &mut Rng, start: V, dir: V, radius: f32) {
+        limb(self, mesh, rng, start, dir, radius, TRUNK_DEPTH);
+    }
+}
+
+fn limb(
+    wood: &mut Branches,
+    mesh: &mut Mesh,
+    rng: &mut Rng,
+    start: V,
+    dir: V,
+    radius: f32,
+    depth: u8,
+) -> Limb {
     let side = V(
         rng.range(-0.4, 0.4),
         rng.range(-0.28, 0.34),
@@ -80,9 +135,11 @@ fn limb(mesh: &mut Mesh, rng: &mut Rng, start: V, dir: V, radius: f32, depth: u8
             v
         };
         let child_radius = radius * (1. - t) * rng.range(0.40, 0.67);
-        forks.push(limb(mesh, rng, origin, v, child_radius, depth - 1));
+        forks.push(limb(wood, mesh, rng, origin, v, child_radius, depth - 1));
     }
+    let first = mesh.vertices.len();
     branch.sweep(mesh, &forks, depth == TRUNK_DEPTH);
+    wood.record(&branch, mesh, first);
     branch
 }
 
@@ -250,6 +307,7 @@ mod tests {
     fn upright_bend_has_continuous_seam_and_closed_fracture() {
         let mut mesh = Mesh::default();
         let branch = limb(
+            &mut Branches::default(),
             &mut mesh,
             &mut Rng::new(741),
             V::default(),

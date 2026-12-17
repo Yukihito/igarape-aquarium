@@ -1,7 +1,40 @@
 //! Rooted blades and opposite leaf pairs. The same node drives both the
 //! stem ring and the attached blades, including in the shadow pass.
+use super::wood::Branches;
 use super::{Mesh, PI, Rng, Skin, TAU, V, on_bed, rock::Relief, sand_height};
 use crate::mesh::Vertex;
+
+#[derive(Default)]
+pub(super) struct Planting<'a> {
+    pub rocks: Option<&'a Relief>,
+    pub wood: Branches,
+}
+
+impl Planting<'_> {
+    fn clears_blade(&self, blade: &[Vertex], stride: usize) -> bool {
+        // currentAt and the vertical bend in swayPlant bound travel by
+        // 0.104 * motion. Check between rows too on long, sparse ribbons.
+        for (i, v) in blade.iter().enumerate() {
+            let margin = 0.024 + 0.104 * v.motion;
+            if self.wood.touches(v.p, margin) {
+                return false;
+            }
+            if i >= stride {
+                let prev = blade[i - stride].p;
+                let delta = v.p - prev;
+                if delta.dot(delta) > 0.08 * 0.08 && self.wood.touches((prev + v.p) * 0.5, margin) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn turn(v: V, angle: f32) -> V {
+    let (s, c) = angle.sin_cos();
+    V(c * v.0 - s * v.2, v.1, s * v.0 + c * v.2)
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Node {
@@ -133,7 +166,35 @@ impl Blade {
         (0.065 * young - 0.11 * wear) * length
     }
 
-    pub(super) fn draw(&self, mesh: &mut Mesh, node: Node) {
+    // Try a small turn at the petiole first. Test both edges of the
+    // actual folded blade and leave space for its motion in swayPlant.
+    pub(super) fn grow(mut self, mesh: &mut Mesh, node: Node, site: &Planting) {
+        let rocks = site.rocks.filter(|_| !matches!(self.kind, Leaf::Pair(_)));
+        if rocks.is_some_and(|map| !self.clear_rock(node.position, map)) {
+            return;
+        }
+        let reach = self.reach;
+        let first = mesh.vertices.len();
+        let index = mesh.indices.len();
+        let side = if self.seed < 0.5 { -1. } else { 1. };
+        for angle in [0., 0.26, -0.26, 0.58, -0.58, 0.96, -0.96] {
+            if angle != 0. {
+                self.reach = turn(reach, angle * side);
+                if rocks.is_some_and(|map| !self.clear_rock(node.position, map)) {
+                    continue;
+                }
+            }
+            let stride = self.draw(mesh, node);
+            if site.clears_blade(&mesh.vertices[first..], stride) {
+                return;
+            }
+            mesh.vertices.truncate(first);
+            mesh.indices.truncate(index);
+        }
+    }
+
+    // Return the row stride of this patch for clearance sampling.
+    fn draw(&self, mesh: &mut Mesh, node: Node) -> usize {
         let Self {
             kind,
             reach,
@@ -232,6 +293,7 @@ impl Blade {
                 .unit();
             node.attach(skin.v(surface(u, t), n, u, t, t * t * travel))
         });
+        cols + 1
     }
 }
 
@@ -267,7 +329,7 @@ fn open_sand(map: &Relief, root: V, scale: f32, phase: f32) -> Option<V> {
 
 pub(super) fn rosette(
     mesh: &mut Mesh,
-    relief: Option<&Relief>,
+    planting: &Planting,
     rng: &mut Rng,
     root: V,
     scale: f32,
@@ -275,7 +337,9 @@ pub(super) fn rosette(
     number: usize,
 ) {
     let phase = rng.f() * TAU;
-    let site = relief.map_or(Some(root), |map| open_sand(map, root, scale, phase));
+    let site = planting
+        .rocks
+        .map_or(Some(root), |map| open_sand(map, root, scale, phase));
     for j in 0..number {
         let a = phase + j as f32 * 2.40 + rng.range(-0.20, 0.2);
         let length = scale * rng.range(0.55, 1.2);
@@ -330,10 +394,7 @@ pub(super) fn rosette(
         }
         // Consume the same random draws even for a buried plant.
         let Some(root) = site else { continue };
-        if relief.is_some_and(|map| !blade.clear_rock(root, map)) {
-            continue;
-        }
-        blade.draw(mesh, Node::root(root));
+        blade.grow(mesh, Node::root(root), planting);
     }
 }
 
@@ -347,7 +408,7 @@ pub(super) enum Stem {
 // Opposite pairs of leaves grow from each node on the smaller stem plants.
 pub(super) fn stem_patch(
     mesh: &mut Mesh,
-    relief: Option<&Relief>,
+    planting: &Planting,
     rng: &mut Rng,
     center: V,
     spread: f32,
@@ -367,7 +428,7 @@ pub(super) fn stem_patch(
         let h = height * (1.13 - 0.46 * radius * radius - slope * radius) * (0.52 + 0.56 * vigour);
         let bend = V(a.cos(), 0., a.sin()) * (0.07 + 0.24 * radius) + V(0.10, 0., 0.04);
         let red = variety == Stem::SuperRed;
-        let at = |t: f32| {
+        let shoot = |t: f32, bend: V| {
             // Pack the upper pairs closer to the tip, on the same curved stem.
             let v = if red { t + 0.24 * t * (1. - t) } else { t };
             root + V::UP * h * v + bend * v * v * h
@@ -390,9 +451,27 @@ pub(super) fn stem_patch(
         for size in &mut sizes[..nodes] {
             *size = rng.range(0.76, 1.12);
         }
-        if relief.is_some_and(|map| map.cover(root) > h * 0.65) {
+        if planting.rocks.is_some_and(|map| map.cover(root) > h * 0.65) {
             continue;
         }
+        // Bend the shoot as a whole so opposite leaves still share a
+        // moving stem ring. Keep the same random draws for the next shoot.
+        let steps = ((h / 0.04).ceil() as usize).max(1);
+        let Some(bend) = [0., 0.42, -0.42, 0.9, -0.9, 1.6, -1.6, PI]
+            .into_iter()
+            .map(|angle| turn(bend, angle))
+            .find(|&candidate| {
+                (0..=steps).all(|i| {
+                    let t = i as f32 / steps as f32;
+                    !planting
+                        .wood
+                        .touches(shoot(t, candidate), 0.037 + t * t * h * 0.03)
+                })
+            })
+        else {
+            continue;
+        };
+        let at = |t| shoot(t, bend);
         let node = |t: f32| Node {
             position: at(t),
             sway: t * t * h * 0.29,
@@ -443,7 +522,7 @@ pub(super) fn stem_patch(
                     age: (1. - t + 0.28 * (seed - 0.4)).clamp(0., 1.),
                     seed,
                 }
-                .draw(mesh, node(t));
+                .grow(mesh, node(t), planting);
             }
         }
     }
@@ -671,7 +750,18 @@ mod tests {
         for (site, visible) in [(root, true), (on_bed(-0.5, 0.), false), (next, true)] {
             let mut mesh = Mesh::default();
             let mut rng = Rng::new(5);
-            rosette(&mut mesh, Some(&map), &mut rng, site, 1., Leaf::Ribbon, 7);
+            rosette(
+                &mut mesh,
+                &Planting {
+                    rocks: Some(&map),
+                    ..Planting::default()
+                },
+                &mut rng,
+                site,
+                1.,
+                Leaf::Ribbon,
+                7,
+            );
             assert_eq!(!mesh.vertices.is_empty(), visible);
             draws.push(rng.f());
         }
@@ -710,7 +800,15 @@ mod tests {
     fn a_crown_has_fixed_roots_and_distinct_leaf_responses() {
         let mut mesh = Mesh::default();
         let root = on_bed(0.3, 1.4);
-        rosette(&mut mesh, None, &mut Rng::new(73), root, 1., Leaf::Sword, 9);
+        rosette(
+            &mut mesh,
+            &Planting::default(),
+            &mut Rng::new(73),
+            root,
+            1.,
+            Leaf::Sword,
+            9,
+        );
         let axis: Vec<_> = mesh.vertices.iter().filter(|v| v.uv[0] == 0.5).collect();
         let mut tips = Vec::new();
         let mut bases = Vec::new();
@@ -745,7 +843,7 @@ mod tests {
         let mut mesh = Mesh::default();
         stem_patch(
             &mut mesh,
-            None,
+            &Planting::default(),
             &mut Rng::new(8),
             V(3., 0., -1.),
             0.37,
@@ -781,7 +879,7 @@ mod tests {
             let mut mesh = Mesh::default();
             stem_patch(
                 &mut mesh,
-                None,
+                &Planting::default(),
                 &mut Rng::new(8),
                 V::default(),
                 0.37,
@@ -814,7 +912,7 @@ mod tests {
         let mut mesh = Mesh::default();
         stem_patch(
             &mut mesh,
-            None,
+            &Planting::default(),
             &mut Rng::new(8),
             V::default(),
             0.37,

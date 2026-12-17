@@ -9,7 +9,7 @@ pub use plants::bubble_sites;
 mod rock;
 mod sediment;
 mod wood;
-use plants::{Blade, Leaf, Node, Stem, rosette, stem_patch};
+use plants::{Blade, Leaf, Node, Planting, Stem, rosette, stem_patch};
 
 use crate::{
     math::{Rng, V},
@@ -160,7 +160,7 @@ fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     mesh.sand_end = first_solid;
     let relief = rocks(mesh);
     let rock_faces = first_solid..mesh.indices.len();
-    driftwood(mesh);
+    let wood = driftwood(mesh);
     let first_detail = mesh.indices.len();
     gravel::scatter(mesh, first_solid, count);
     let first_root = mesh.indices.len();
@@ -169,11 +169,17 @@ fn build_with_gravel(mesh: &mut Mesh, count: usize) {
     // Include the raised sand and its chips in the same probe as the root.
     sediment::settle(mesh, rock_faces, root_faces, &relief);
     mesh.floor_detail = first_detail..mesh.indices.len();
-    background_plants(mesh, &relief);
-    outcrop_plants(mesh, &relief);
-    carpet(mesh, &relief);
-    stems(mesh, &relief);
-    shelters(mesh);
+    let mut planting = Planting {
+        rocks: Some(&relief),
+        wood,
+    };
+    background_plants(mesh, &planting);
+    outcrop_plants(mesh, &planting);
+    carpet(mesh, &planting);
+    stems(mesh, &planting);
+    // Keep the three shelter crowns at their established sites.
+    planting.rocks = None;
+    shelters(mesh, &planting);
     plants::colour_repens(mesh);
 }
 
@@ -314,7 +320,8 @@ fn trunk_base(x: f32, z: f32, radius: f32) -> V {
 
 // Tall trunks start behind the outcrops. The two low limbs come up on
 // the near side, keeping their forks clear of the rock faces.
-fn driftwood(mesh: &mut Mesh) {
+fn driftwood(mesh: &mut Mesh) -> wood::Branches {
+    let mut branches = wood::Branches::default();
     let toward = |x, z, tip: V, r| (x, z, tip - trunk_base(x, z, r), r);
     for ((x, z, d, r), seed) in [
         (toward(-2.75, -2.84, LEFT_TIP, 0.30), 0xa104_b64f_b9e6_c59c),
@@ -336,8 +343,9 @@ fn driftwood(mesh: &mut Mesh) {
             0xd5e0_6bd2_ad80_a826,
         ),
     ] {
-        wood::trunk(mesh, &mut Rng::new(seed), trunk_base(x, z, r), d, r);
+        branches.trunk(mesh, &mut Rng::new(seed), trunk_base(x, z, r), d, r);
     }
+    branches
 }
 
 // Keep the channel visible above the sand. Tall blades return gradually
@@ -357,7 +365,7 @@ fn background_scale(x: f32, z: f32) -> f32 {
     0.19 + (bank - 0.19) * t * t * (3. - 2. * t)
 }
 
-fn background_plants(mesh: &mut Mesh, relief: &rock::Relief) {
+fn background_plants(mesh: &mut Mesh, planting: &Planting) {
     let mut rng = Rng::new(BACKGROUND_SEED);
     for _ in 0..245 {
         let (x, z) = (rng.range(-8., 8.), rng.range(-7.3, 1.5));
@@ -369,19 +377,11 @@ fn background_plants(mesh: &mut Mesh, relief: &rock::Relief) {
         } else {
             rng.range(0.6, 1.7)
         };
-        rosette(
-            mesh,
-            Some(relief),
-            &mut rng,
-            on_bed(x, z),
-            h,
-            Leaf::Ribbon,
-            8,
-        );
+        rosette(mesh, planting, &mut rng, on_bed(x, z), h, Leaf::Ribbon, 8);
     }
 }
 
-fn outcrop_plants(mesh: &mut Mesh, relief: &rock::Relief) {
+fn outcrop_plants(mesh: &mut Mesh, planting: &Planting) {
     for group in OUTCROPS {
         let (x, z, s) = group.site;
         let mut rng = Rng::new(group.plants);
@@ -390,12 +390,12 @@ fn outcrop_plants(mesh: &mut Mesh, relief: &rock::Relief) {
             let d = s * rng.range(0.62, 1.47);
             let root = on_bed(x + d * a.cos(), z + d * a.sin());
             let h = rng.range(0.49, 1.02);
-            rosette(mesh, Some(relief), &mut rng, root, h, Leaf::Sword, 7);
+            rosette(mesh, planting, &mut rng, root, h, Leaf::Sword, 7);
         }
     }
 }
 
-fn carpet(mesh: &mut Mesh, relief: &rock::Relief) {
+fn carpet(mesh: &mut Mesh, planting: &Planting) {
     let mut rng = Rng::new(CARPET_SEED);
     for _ in 0..750 {
         let (x, z) = (rng.range(-7.8, 7.8), rng.range(-4.0, 4.2));
@@ -408,19 +408,11 @@ fn carpet(mesh: &mut Mesh, relief: &rock::Relief) {
         let pocket = 0.5 + 0.25 * (3.8 * x + 1.8 * z).sin() + 0.25 * (2.3 * z - x).cos();
         let bank = ((edge - 1.45) / 0.85).clamp(0., 1.);
         let h = rng.range(0.12, 0.42) * (0.56 + 0.38 * pocket + 0.23 * bank);
-        rosette(
-            mesh,
-            Some(relief),
-            &mut rng,
-            on_bed(x, z),
-            h,
-            Leaf::Tenellus,
-            5,
-        );
+        rosette(mesh, planting, &mut rng, on_bed(x, z), h, Leaf::Tenellus, 5);
     }
 }
 
-fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
+fn stems(mesh: &mut Mesh, planting: &Planting) {
     for ((x, z, r, h, variety), seed) in [
         (
             (-3.4, -0.80, 0.84, 1.95, Stem::Repens),
@@ -453,7 +445,7 @@ fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
     ] {
         stem_patch(
             mesh,
-            Some(relief),
+            planting,
             &mut Rng::new(seed),
             V(x, 0., z),
             r,
@@ -463,12 +455,20 @@ fn stems(mesh: &mut Mesh, relief: &rock::Relief) {
     }
 }
 
-fn shelters(mesh: &mut Mesh) {
+fn shelters(mesh: &mut Mesh, planting: &Planting) {
     // Mature outer leaves arch over the channel. Their high tips provide shade
     // above bare sand, while the crown remains dense.
     for (site, spread, seed) in SHELTERS {
         let root = on_bed(site.0, site.2);
-        rosette(mesh, None, &mut Rng::new(seed), root, 0.59, Leaf::Sword, 9);
+        rosette(
+            mesh,
+            planting,
+            &mut Rng::new(seed),
+            root,
+            0.59,
+            Leaf::Sword,
+            9,
+        );
         let side = V(-spread.2, 0., spread.0).unit();
         let outward = V(spread.0, 0., spread.2);
         // Two overlapping blades for shade and an older, drooping side
@@ -487,7 +487,7 @@ fn shelters(mesh: &mut Mesh) {
                 age,
                 seed: (site.0 * 1.37 + offset).rem_euclid(1.),
             }
-            .draw(mesh, Node::root(root));
+            .grow(mesh, Node::root(root), planting);
         }
     }
 }
@@ -513,6 +513,29 @@ mod tests {
                 assert_eq!(relief.cover(p), 0., "wood intersects rock at {p:?}");
             });
         }
+    }
+
+    #[test]
+    fn planted_banks_keep_room_for_leaf_motion_beside_driftwood() {
+        let mut mesh = Mesh::default();
+        build(&mut mesh);
+        let branches = driftwood(&mut Mesh::default());
+        let mut close_leaves = [0; 2];
+        for v in &mesh.vertices {
+            if !matches!(v.material as u8, 3 | 4 | 11 | 12) {
+                continue;
+            }
+            assert!(
+                !branches.touches(v.p, 0.09 * v.motion),
+                "plant crosses driftwood at {:?}",
+                v.p
+            );
+            // Foliage should still reach the wood on both banks.
+            if v.material != 11. && branches.touches(v.p, 0.12) {
+                close_leaves[usize::from(v.p.0 > 0.)] += 1;
+            }
+        }
+        assert!(close_leaves.iter().all(|&n| n > 100));
     }
 
     #[test]
