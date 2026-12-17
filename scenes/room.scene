@@ -1,0 +1,32 @@
+# #99 背面の窓とガラス。正面、左右の斜め視点、水面、昼と夕方、接写。
+0 lighting white
+0 mark
+2 mark
+3 camera 68 0 0
+3 mark
+4 R
+4 camera -80 0 0
+4 mark
+5 R
+5 pan 0 0.14
+5 mark
+6 R
+6 lighting evening
+6 mark
+7 camera 105 12 0
+7 mark
+8 R
+8 lighting white
+8 fish 3 2
+8 mark
+9 fish 2 7
+9 camera 74 -40 5
+9 mark
+10 camera 900 0 0
+10 mark
+11 R
+11 camera 195 -16 -20
+11 mark
+12 R
+12 camera 0 0 -26
+12 mark

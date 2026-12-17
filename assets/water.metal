@@ -479,6 +479,9 @@ float shadowAt(float3 p,float ndl,constant Frame& f,depth2d<float> shadow,float2
     return .25*sum;
 }
 constant float waterSurfaceY=5.14;
+constant float rearZ=-9.;
+constant float paneBottom=-1.5;
+constant float paneHalfWidth=11.;
 // Follow the shadow camera's light direction up to the ripples. All surfaces
 // along one light ray see the same opening in the canopy above the tank.
 float2 surfacePoint(float3 p,constant Frame& f) {
@@ -609,8 +612,8 @@ float3 waterTint(float h,constant Frame& f) {
 }
 float2 waterInterval(float3 eye,float3 ray) {
     float3 invRay=1./copysign(max(abs(ray),float3(1e-6)),ray);
-    float3 a=(float3(-11.,-1.5,-9.)-eye)*invRay;
-    float3 b=(float3(11.,waterSurfaceY,6.)-eye)*invRay;
+    float3 a=(float3(-paneHalfWidth,paneBottom,rearZ)-eye)*invRay;
+    float3 b=(float3(paneHalfWidth,waterSurfaceY,6.)-eye)*invRay;
     float3 entry=min(a,b), exit=max(a,b);
     return float2(max(0.,max(entry.x,max(entry.y,entry.z))),min(exit.x,min(exit.y,exit.z)));
 }
@@ -2690,6 +2693,73 @@ float3 waterBackground(float3 dir,constant Frame& f,texture3d<half> volume) {
     return bg;
 }
 
+// The sand and the light volume end at the same pane. Its reflection is
+// parameterized in tank space, with the surface along the top of the map.
+float2 paneUV(float2 p) {
+    return float2(.5+.5*p.x/paneHalfWidth,(waterSurfaceY-p.y)/(waterSurfaceY-paneBottom));
+}
+
+float softPanel(float2 p,float2 center,float2 extent,float blur) {
+    float2 edge=smoothstep(-blur,blur,extent-abs(p-center));
+    return edge.x*edge.y;
+}
+
+// Soft window light through a sheer curtain, broken up by the garden
+// outside. Keep the darkest part of the wall behind the lower shoal.
+float3 windowLight(float2 wall,bool day) {
+    float window=softPanel(wall,float2(-7.25,6.),float2(8.15,6.25),1.12);
+    float frame=softPanel(wall,float2(-6.55,5.),float2(.39,8.),.70);
+    float crossbar=softPanel(wall,float2(-7.,3.86),float2(8.5,.19),.78);
+    float folds=sin(wall.x*3.3+.12*wall.y+sin(wall.x*1.37));
+    float curtain=1.-smoothstep(-10.,-7.8,wall.x+.05*wall.y);
+    float garden=noise3(float3(wall*.57,3.71));
+    float high=smoothstep(1.25,6.7,wall.y+2.45*(garden-.52));
+    float sky=window*(.11+.77*high+.27*garden)*(1.-.78*frame)*(1.-.53*crossbar);
+    sky*=1.-curtain*(.34+.14*folds);
+    float3 room=(day?float3(.165,.164,.141):float3(.094,.069,.037))*sky;
+    room-=float3(.048,.054,.061)*window*(frame+.67*crossbar);
+    room+=float3(.022,.018,.014)*curtain*window*(1.-folds);
+    return room;
+}
+
+// Two out-of-focus planes outside the aquarium. Follow the refracted ray
+// from the glass to the window and to a closer shelf in front of it.
+template<bool direct>
+float3 behindGlass(float3 bg,float3 origin,float3 ray,constant Frame& f,texture2d<float> glass) {
+    if(ray.z>=0. || origin.z<=rearZ)return bg;
+    float distance=(origin.z-rearZ)/max(-ray.z,.001);
+    float2 pane=origin.xy+distance*ray.xy;
+    float edge=paneHalfWidth-abs(pane.x);
+    float visibility=smoothstep(0.,1.45,edge)*smoothstep(.15,1.95,pane.y)
+                    *(1.-smoothstep(waterSurfaceY-.25,waterSurfaceY+.65,pane.y));
+    if(visibility<=0.)return bg;
+    // Parallel glass faces: only the net water-to-air bend changes the
+    // outgoing direction. Fade the room before total internal reflection.
+    bool day=whiteLight(f);
+    float2 tangent=ray.xy*1.333;
+    float cosine2=1.-dot(tangent,tangent);
+    float2 slope=tangent*rsqrt(max(.06,cosine2));
+    float3 room=windowLight(pane+10.*slope,day);
+    float2 shelf=pane+3.2*slope;
+    float cabinet=softPanel(shelf,float2(8.2,.65),float2(4.4,3.1),.60);
+    float ledge=softPanel(shelf,float2(8.2,3.77),float2(4.5,.16),.38);
+    float books=softPanel(shelf,float2(5.35,5.),float2(.74,1.33),.56)
+               +softPanel(shelf,float2(7.1,4.77),float2(.80,1.1),.49);
+    float shade=softPanel(shelf,float2(6.9,4.91),float2(.3,1.),.29);
+    float light=smoothstep(.0,.32,cosine2);
+    room+=float3(.085,.059,.035)*(ledge+.59*shade);
+    float3 result=bg*(1.-light*(.28*cabinet+.185*books))+room*light;
+    // The reflection map is projected for the eye, not for a second
+    // bounce off the water surface. Only reflect the room on that path.
+    if(direct) {
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        float4 reflected=glass.sample(linear,paneUV(pane),level(1.2));
+        float weight=.15+.22*(1.-light);
+        result+=weight*(reflected.rgb*(day?.53:.30)-reflected.a*result);
+    }
+    return mix(bg,result,visibility);
+}
+
 // Off-axis view from the eye reflected across the mean water level.
 // Keep the horizon at one edge so every texel covers an upward view ray.
 struct MirrorImage { float4 position [[position]]; float4 color; };
@@ -2705,16 +2775,26 @@ float mirrorDepth(float3 ray,constant Frame& f) {
 }
 vertex MirrorImage mirrorVertex(uint id [[vertex_id]],device const Vertex* vs [[buffer(0)]],
         constant Frame& f [[buffer(1)]],device const Pose* poses [[buffer(2)]],
-        device const AquaShrimpRig* rigs [[buffer(3)]]) {
+        device const AquaShrimpRig* rigs [[buffer(3)]],constant uint& rear [[buffer(4)]]) {
     Vertex v=vs[id];
     float3 p,n;
     deform(v,f,poses,rigs,p,n);
-    float3 ray=p-f.eyeTime.xyz;
-    ray.y=2.*waterSurfaceY-f.eyeTime.y-p.y;
-    float z=mirrorDepth(ray,f);
-    float2 xy=mirrorPlane(ray,f);
-    float4 clip=float4(xy.x,xy.y-z,z-.05,z);
-    // The reflection is filtered over several pixels. Resolve the broad
+    float4 clip;
+    if(rear) {
+        // Project the real geometry through the back pane from the reflected eye.
+        float h=f.eyeTime.z-rearZ;
+        float z=h+p.z-rearZ;
+        float2 q=f.eyeTime.xy+(p.xy-f.eyeTime.xy)*h/max(.01,z);
+        float2 xy=paneUV(q)*float2(2.,-2.)+float2(-1.,1.);
+        clip=float4(xy*z,p.z-rearZ,z);
+    } else {
+        float3 ray=p-f.eyeTime.xyz;
+        ray.y=2.*waterSurfaceY-f.eyeTime.y-p.y;
+        float z=mirrorDepth(ray,f);
+        float2 xy=mirrorPlane(ray,f);
+        clip=float4(xy.x,xy.y-z,z-.05,z);
+    }
+    // Both reflections are filtered over several pixels. Resolve the broad
     // pigmentation and silhouettes here, leaving scales and veins to the main view.
     float3 color;
     float opacity=1.;
@@ -2737,12 +2817,13 @@ vertex MirrorImage mirrorVertex(uint id [[vertex_id]],device const Vertex* vs [[
               v.tint.y<0. ? mix(float3(.73,.14,.18),float3(.17,.49,.12),smoothstep(.22,.58,v.tint.x)) : mix(float3(.09,.27,.065),float3(.46,.72,.18),saturate(v.uv.y-.45*v.tint.x));
     }
     color*=.56+.58*abs(dot(n,f.light.xyz));
+    if(rear) opacity*=1.-smoothstep(2.,13.,p.z-rearZ);
     return {clip,float4(color*opacity,opacity)};
 }
 fragment float4 mirrorFragment(MirrorImage in [[stage_in]]) { return in.color; }
 
 float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume,
-                   texture2d<float> mirror,constant AquaWaves& waves) {
+                   texture2d<float> mirror,texture2d<float> glass,constant AquaWaves& waves) {
     float h=waterSurfaceY-f.eyeTime.y;
     float hit=h/max(.01,dir.y);
     float3 p=f.eyeTime.xyz+dir*hit;
@@ -2769,6 +2850,9 @@ float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume
     float opening=smoothstep(-.28,-.07,reflected.y);
     float light=white?mix(1.,fixture(q),.34):(.68+.64*pool);
     bank=mix(bank,lamp,opening*.65)*light;
+    // The upper part of the window also reaches the eye via the ripples.
+    // Start this ray at the surface; the incident segment stays straight.
+    bank=mix(bank,behindGlass<false>(bank,p,reflected,f,glass),.60);
     float3 surface=bank*(1.-.82*image.a)+.82*image.rgb*(white?1.:.78);
     float crest=dot(slope,dir.xz);
     float sheen=exp(-pow(abs((crest-.041)/.017),2.));
@@ -2786,9 +2870,11 @@ float3 waterMirror(float3 bg,float3 dir,constant Frame& f,texture3d<half> volume
 
 fragment float4 skyFragment(Sky in [[stage_in]],constant Frame& f [[buffer(1)]],
                             constant AquaWaves& waves [[buffer(3)]],
-                            texture3d<half> volume [[texture(6)]],texture2d<float> mirror [[texture(7)]]) {
+                            texture3d<half> volume [[texture(6)]],texture2d<float> mirror [[texture(7)]],
+                            texture2d<float> glass [[texture(11)]]) {
     float3 dir=normalize(f.forward.xyz+in.uv.x*f.upTan.w*f.rightAspect.w*f.rightAspect.xyz+in.uv.y*f.upTan.w*f.upTan.xyz);
-    float3 color=waterMirror(waterBackground(dir,f,volume),dir,f,volume,mirror,waves);
+    float3 bg=behindGlass<true>(waterBackground(dir,f,volume),f.eyeTime.xyz,dir,f,glass);
+    float3 color=waterMirror(bg,dir,f,volume,mirror,glass,waves);
     return float4(f.forward.w>0. ? guideBackground(color) : color,1.);
 }
 

@@ -34,7 +34,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     AquaFloat4 _bedLight;
     id<MTLTexture> _volume, _canopy;
     id<MTLRenderPipelineState> _reflection;
-    id<MTLTexture> _mirror, _mirrorDepth;
+    id<MTLTexture> _mirror, _mirrorDepth, _glass, _glassDepth;
     id<MTLRenderPipelineState> _occludedWorld, _blendedWorld, _occludedBlendedWorld;
     id<MTLTexture> _aoDepth, _aoPairs, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
@@ -176,7 +176,12 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _mirror=[_device newTextureWithDescriptor:mirror];
     if(!_mirror)return nil;
     _mirrorDepth=[self target:depthFormat width:_mirror.width height:_mirror.height samples:1 readback:NO];
-    if(!_reflection||!_mirrorDepth)return nil;
+    // The pane always covers the same 22 by 6.64 world units. Its soft,
+    // low-contrast reflection only uses the first two mip reductions.
+    mirror.width=640; mirror.height=192; mirror.mipmapLevelCount=3;
+    _glass=[_device newTextureWithDescriptor:mirror];
+    _glassDepth=[self target:depthFormat width:mirror.width height:mirror.height samples:1 readback:NO];
+    if(!_reflection||!_mirrorDepth||!_glass||!_glassDepth)return nil;
     _depthOnly=[self pipeline:lib vertex:@"shadowVertex" fragment:nil blend:Replace];
     _shellDepthOnly=[self pipeline:lib vertex:@"habitatVertex" fragment:nil blend:Replace];
     _layeredShell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"layeredShellFragment" blend:SourceOver];
@@ -465,6 +470,31 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [soft endEncoding];
     return YES;
 }
+- (BOOL)encodeReflection:(id<MTLCommandBuffer>)cmd draw:(const AquaDraw *)draw rear:(uint32_t)rear {
+    id<MTLTexture> image=rear?_glass:_mirror;
+    MTLRenderPassDescriptor *mirror=[MTLRenderPassDescriptor renderPassDescriptor];
+    mirror.colorAttachments[0].texture=image;
+    mirror.colorAttachments[0].loadAction=MTLLoadActionClear;
+    mirror.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);
+    mirror.colorAttachments[0].storeAction=MTLStoreActionStore;
+    mirror.depthAttachment.texture=rear?_glassDepth:_mirrorDepth;
+    mirror.depthAttachment.loadAction=MTLLoadActionClear;
+    mirror.depthAttachment.storeAction=MTLStoreActionDontCare;
+    id<MTLRenderCommandEncoder> enc=[cmd renderCommandEncoderWithDescriptor:mirror];
+    if(!enc)return NO;
+    enc.label=rear?@"Rear glass":@"Reflected planting and swimmers";
+    [self bindMesh:enc draw:draw];
+    [enc setVertexBytes:&rear length:sizeof(rear) atIndex:4];
+    [enc setRenderPipelineState:_reflection];
+    [enc setDepthStencilState:_depthWrite];
+    [self draw:enc from:_scene->reflectionStart to:_scene->indexCount];
+    [enc endEncoding];
+    id<MTLBlitCommandEncoder> filter=[cmd blitCommandEncoder];
+    if(!filter)return NO;
+    [filter generateMipmapsForTexture:image];
+    [filter endEncoding];
+    return YES;
+}
 - (id<MTLCommandBuffer>)encode:(id<MTLTexture>)output delta:(double)dt {
     // The caller owns a single resolved image. All intermediate color and
     // depth attachments, including MSAA storage, belong to this renderer.
@@ -538,26 +568,13 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     // The mirror includes an overscan strip for rays bent beyond the viewport.
     // Its depth is local to this pass. Clear alpha denotes open water.
     if(draw.frame.forward[1]+draw.frame.upTan[1]*draw.frame.upTan[3]>0.) {
-        MTLRenderPassDescriptor *mirror=[MTLRenderPassDescriptor renderPassDescriptor];
-        mirror.colorAttachments[0].texture=_mirror;
-        mirror.colorAttachments[0].loadAction=MTLLoadActionClear;
-        mirror.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);
-        mirror.colorAttachments[0].storeAction=MTLStoreActionStore;
-        mirror.depthAttachment.texture=_mirrorDepth;
-        mirror.depthAttachment.loadAction=MTLLoadActionClear;
-        mirror.depthAttachment.storeAction=MTLStoreActionDontCare;
-        enc=[cmd renderCommandEncoderWithDescriptor:mirror];
-        if(!enc)return nil;
-        enc.label=@"Reflected planting and swimmers";
-        [self bindMesh:enc draw:&draw];
-        [enc setRenderPipelineState:_reflection];
-        [enc setDepthStencilState:_depthWrite];
-        [self draw:enc from:_scene->reflectionStart to:_scene->indexCount];
-        [enc endEncoding];
-        id<MTLBlitCommandEncoder> filter=[cmd blitCommandEncoder];
-        if(!filter)return nil;
-        [filter generateMipmapsForTexture:_mirror];
-        [filter endEncoding];
+        if(![self encodeReflection:cmd draw:&draw rear:NO])return nil;
+    }
+    // Skip the back pane when every corner of the view faces away.
+    float spreadZ=draw.frame.upTan[3]*(fabsf(draw.frame.upTan[2])+
+                  draw.frame.rightAspect[3]*fabsf(draw.frame.rightAspect[2]));
+    if(draw.frame.forward[2]<spreadZ) {
+        if(![self encodeReflection:cmd draw:&draw rear:YES])return nil;
     }
 
     pass.colorAttachments[0].texture=_samples>1?_multisampleColor:_backdrop;
@@ -602,6 +619,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self bindSurfaces:enc draw:&draw];
     [enc setRenderPipelineState:_sky];
     [enc setFragmentTexture:_mirror atIndex:7];
+    [enc setFragmentTexture:_glass atIndex:11];
     [enc setDepthStencilState:_depthRead];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc setRenderPipelineState:_ssaoEnabled?_occludedWorld:_world];
