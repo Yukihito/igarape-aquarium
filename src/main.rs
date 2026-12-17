@@ -680,7 +680,6 @@ fn run() -> std::io::Result<ExitCode> {
     shrimp::build_shells(&mut mesh, poses.len());
     let translucent_start = mesh.indices.len();
     let tetra_tail_end = aquarium.build_translucent_fins(&mut mesh);
-    let fin_end = mesh.indices.len();
     shrimp::build_appendages(&mut mesh, poses.len());
     shrimp::build_pleopods(&mut mesh, poses.len());
     poses.resize(poses.len() + shrimp::COUNT + food::SLOTS, Pose::default());
@@ -741,7 +740,6 @@ fn run() -> std::io::Result<ExitCode> {
         shell_start,
         translucent_start,
         tetra_tail_end,
-        fin_end,
         reflection_start,
         bubble_count,
         shader: shader.as_ptr(),

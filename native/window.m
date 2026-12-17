@@ -27,7 +27,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLBuffer> _vertices, _indices;
     id<MTLRenderPipelineState> _world, _sky, _depthOnly, _motes, _bubbles, _transmit, _scatter;
     id<MTLDepthStencilState> _depthWrite, _depthRead, _depthAlways;
-    id<MTLRenderPipelineState> _shellDepthOnly, _buriedShell, _shell, _copyScene, _focusBackground;
+    id<MTLRenderPipelineState> _shellDepthOnly, _layeredShell, _shell, _copyScene, _focusBackground;
     id<MTLComputePipelineState> _gatherDepths, _ssao, _filterAO, _lightShafts;
     id<MTLComputePipelineState> _classifyShadows, _resolvePenumbra;
     id<MTLTexture> _bedDepth, _shadowBands, _penumbra;
@@ -64,7 +64,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         a.sourceAlphaBlendFactor=MTLBlendFactorOne;
         a.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
         if(blend==Transmit || blend==Scatter) {
-            // For distant fins the otherwise opaque alpha carries a blur
+            // For distant details the otherwise opaque alpha carries a blur
             // limit. Keep depth read-only through both transparent passes.
             if(blend==Scatter) a.alphaBlendOperation=MTLBlendOperationMin;
             else a.writeMask=MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
@@ -104,8 +104,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _scene=scene;
     if(!scene->sandEnd || scene->sandEnd>=scene->opaqueEnd || scene->opaqueEnd%3 ||
        scene->opaqueEnd>scene->shellStart || scene->shellStart>scene->translucentStart ||
-       scene->translucentStart>scene->tetraTailEnd || scene->tetraTailEnd>scene->finEnd ||
-       scene->finEnd>scene->reflectionStart || scene->reflectionStart>scene->indexCount) {
+       scene->translucentStart>scene->tetraTailEnd || scene->tetraTailEnd>scene->reflectionStart ||
+       scene->reflectionStart>scene->indexCount) {
         report(@"不透明部分の描画範囲が不正です。");return nil;
     }
     _device=MTLCreateSystemDefaultDevice();
@@ -179,7 +179,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(!_reflection||!_mirrorDepth)return nil;
     _depthOnly=[self pipeline:lib vertex:@"shadowVertex" fragment:nil blend:Replace];
     _shellDepthOnly=[self pipeline:lib vertex:@"habitatVertex" fragment:nil blend:Replace];
-    _buriedShell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"buriedShellFragment" blend:SourceOver];
+    _layeredShell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"layeredShellFragment" blend:SourceOver];
     _shell=[self pipeline:lib vertex:@"habitatVertex" fragment:@"shellFragment" blend:Replace];
     _copyScene=[self pipeline:lib vertex:@"skyVertex" fragment:@"copyScene" blend:Replace];
     _focusBackground=[self pipeline:lib vertex:@"skyVertex" fragment:@"focusBackground" blend:Replace];
@@ -226,7 +226,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     }
     if(!_queue||!_world||!_occludedWorld||!_blendedWorld||!_occludedBlendedWorld||
        !_sky||!_depthOnly||!_transmit||!_scatter||!_motes||!_bubbles||!_shellDepthOnly||
-       !_buriedShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||
+       !_layeredShell||!_shell||!_copyScene||!_focusBackground||!_vertices||!_indices||!_pigment||
        !_shadow||!_depthWrite||!_depthRead||!_depthAlways){
         report(@"Metal の描画リソースを作成できません。");return nil;
     }
@@ -265,17 +265,23 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:end-first indexType:MTLIndexTypeUInt32
                    indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*first];
 }
+- (void)drawLayeredShell:(id<MTLRenderCommandEncoder>)enc distant:(uint32_t)distant {
+    // The background lens needs the opaque depth behind translucent tissue.
+    [enc setDepthStencilState:distant?_depthRead:_depthWrite];
+    [enc setFragmentBytes:&distant length:sizeof(distant) atIndex:0];
+    [enc setRenderPipelineState:_layeredShell];
+    [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
+}
 - (void)drawThinLayers:(id<MTLRenderCommandEncoder>)enc layer:(uint32_t)layer daylight:(BOOL)daylight {
-    // Composite distant fins before the lens blur. Keep the
-    // normal two layers for nearby fins and all details of the shrimp.
-    NSUInteger end=layer==AquaDistantFins?_scene->finEnd:_scene->reflectionStart;
+    // Both fins and shrimp appendages straddle the focus pass.
+    NSUInteger end=_scene->reflectionStart;
     [enc setDepthStencilState:_depthRead];
     [enc setFragmentBytes:&layer length:sizeof(layer) atIndex:0];
     [enc setRenderPipelineState:_transmit];
     [self draw:enc from:_scene->translucentStart to:end];
     [enc setRenderPipelineState:_scatter];
     [self draw:enc from:_scene->translucentStart to:end];
-    if(layer==AquaDistantFins)return;
+    if(layer==AquaDistantDetail)return;
     [enc setRenderPipelineState:_motes];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:320];
     if(daylight && _scene->bubbleCount) {
@@ -579,7 +585,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
             _focusDepth=[self target:depthFormat width:width height:height samples:1 readback:NO];
             if(!_focusDepth)return nil;
         }
-        // Resolve opaque color and depth before composing transparent feelers.
+        // Resolve the background before applying the close-up lens.
         opaquePass=[pass copy];
         if(_samples>1) {
             opaquePass.colorAttachments[0].resolveTexture=_focusColor;
@@ -611,7 +617,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         [self draw:enc from:_scene->opaqueEnd to:_scene->shellStart];
     }
     if(focus) {
-        [self drawThinLayers:enc layer:AquaDistantFins daylight:NO];
+        [self drawThinLayers:enc layer:AquaDistantDetail daylight:NO];
+        [self drawLayeredShell:enc distant:YES];
         [enc endEncoding];
         if(_samples==1) {
             id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
@@ -630,10 +637,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         [enc setFragmentTexture:_focusColor atIndex:2];
         [enc setFragmentTexture:_focusDepth atIndex:3];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [enc setDepthStencilState:_depthWrite];
     }
-    [enc setRenderPipelineState:_buriedShell];
-    [self draw:enc from:_scene->shellStart to:_scene->translucentStart];
+    [self drawLayeredShell:enc distant:NO];
     [self drawThinLayers:enc layer:AquaBehindShell daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
 

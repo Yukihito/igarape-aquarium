@@ -1,0 +1,22 @@
+# #98 給餌後の砂地。手前のエビの触角と、奥で動く別個体の脚や斑点を比較。
+0 mark
+8 F
+26 shrimp 2
+26 camera -140 0 -12
+27 mark
+28 mark
+29 mark
+32 lighting evening
+32 mark
+33 R
+33 lighting white
+33 shrimp 4
+33 camera 900 -30 -10
+33 mark
+35 R
+35 fish 1 8
+35 camera 420 5 -6
+35 mark
+35.5 camera -180 0 0
+36 camera 0 0 120
+36 mark

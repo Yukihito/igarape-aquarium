@@ -2286,7 +2286,24 @@ bool foregroundLayer(float4 position,depth2d<float,access::read> depth) {
     return separator<1. && position.z<=2.*separator-1.+.000002;
 }
 
-fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
+// Move transparent detail into the background pass as the projected
+// blur grows. In-focus membranes still transmit a softened background.
+float distantCoverage(float defocus,constant Frame& f) {
+    return smoothstep(.0006,.0032,f.focus.y*defocus);
+}
+float distantCoverage(float3 world,constant Frame& f) {
+    float z=dot(world-f.eyeTime.xyz,f.forward.xyz);
+    return distantCoverage(saturate(1.-f.focus.x/max(z,.07)),f);
+}
+
+// Split source-over opacity a across the lens. The two transmissions
+// must multiply to 1-a, even where the two passes partially overlap.
+float remainingOpacity(float a,float weight) {
+    return a*(1.-weight)/max(1.-a*weight,.0001);
+}
+
+fragment float4 layeredShellFragment(Surface in [[stage_in]],constant Frame& f [[buffer(1)]],
+                                    constant uint& distant [[buffer(0)]],
                                     depth2d<float> shadow [[texture(0)]],
                                     depth2d<float,access::read> shellDepth [[texture(1)]],
                                     texture2d_array<float> shells [[texture(4)]],
@@ -2295,12 +2312,15 @@ fragment float4 buriedShellFragment(Surface in [[stage_in]],constant Frame& f [[
                                     texture3d<half> volume [[texture(6)]]) {
     float3 opticalNormal=cuticleNormal(in);
     float tolerance=2.*fwidth(in.position.z)+.000015;
-    if(dot(in.normal,f.eyeTime.xyz-in.world)<=0. ||
-       in.position.z<=cuticleDepth(shellDepth.read(uint2(in.position.xy)))+tolerance) discard_fragment();
+    if(dot(in.normal,f.eyeTime.xyz-in.world)<=0.) discard_fragment();
+    float weight=distantCoverage(in.world,f);
+    bool buried=in.position.z>cuticleDepth(shellDepth.read(uint2(in.position.xy)))+tolerance;
+    if(distant ? weight<=0. : (!buried || weight>=1.)) discard_fragment();
     in.normal=opticalNormal;
     float4 surface=habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells));
     // The buried base blends into the tissue under the carapace.
-    if(in.material==23. || in.material==24.) surface.a*=smoothstep(.06,.49,in.uv.x);
+    if(buried && (in.material==23. || in.material==24.)) surface.a*=smoothstep(.06,.49,in.uv.x);
+    surface.a=distant ? surface.a*weight : remainingOpacity(surface.a,weight);
     return surface;
 }
 
@@ -2319,6 +2339,8 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     if(facing<=0.) discard_fragment();
     float2 size=float2(scene.get_width(),scene.get_height());
     float distance=max(.07,dot(in.world-f.eyeTime.xyz,f.forward.xyz));
+    float farWeight=distantCoverage(saturate(1.-f.focus.x/distance),f);
+    if(farWeight>=1.) discard_fragment();
     float core=smoothstep(.01,.52,in.uv.x)*(1.-smoothstep(.85,1.,in.uv.x));
     float thickness=(.36+.64*core)*(.38+.62*facing);
     if(in.material==13.) thickness*=1.-.83*smoothstep(.92,1.08,in.uv.x);
@@ -2345,6 +2367,9 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
     in.normal=opticalNormal;
     float4 cuticle=habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells));
+    // Fade the local tissue filter too, leaving just the lens at full blur.
+    if(farWeight>0.) behind=mix(behind,scene.read(uint2(in.position.xy)).rgb,farWeight);
+    cuticle.a=remainingOpacity(cuticle.a,farWeight);
     return float4(mix(behind,cuticle.rgb,cuticle.a),1.);
 }
 
@@ -2353,17 +2378,9 @@ float nearDisk(float inverseZ,constant Frame& f) {
     return f.focus.w*saturate(f.focus.z*inverseZ-1.);
 }
 
-// A sharp fin over a defocused body looks detached. Move its opacity
-// gradually into the pre-blur pass as it leaves the focal band.
-// In-focus membranes still transmit the already softened background.
 float thinCoverage(Surface in,constant Frame& f,depth2d<float,access::read> depth,uint layer) {
-    float farWeight=0.;
-    if(in.material==8. && f.focus.y>0.) {
-        float z=dot(in.world-f.eyeTime.xyz,f.forward.xyz);
-        float coc=f.focus.y*saturate(1.-f.focus.x/max(z,.07));
-        farWeight=smoothstep(.0006,.0032,coc);
-    }
-    if(layer==AquaDistantFins) return farWeight;
+    float farWeight=distantCoverage(in.world,f);
+    if(layer==AquaDistantDetail) return farWeight;
     if(foregroundLayer(in.position,depth)!=bool(layer)) return 0.;
     return 1.-farWeight;
 }
@@ -2397,11 +2414,11 @@ fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buf
     if(weight<=0.) discard_fragment();
     float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume,canopy));
     layer.a*=weight;
-    // Limit the blur of opaque markings to the fin's own depth. Clear
+    // Limit the blur of opaque markings to the layer's own depth. Clear
     // parts transmit the softer image behind them. Alpha is free until
     // focusBackground resolves these layers back to an opaque image.
     float limit=1.;
-    if(passIndex==AquaDistantFins) {
+    if(passIndex==AquaDistantDetail) {
         float z=dot(in.world-f.eyeTime.xyz,f.forward.xyz);
         limit=mix(1.,saturate(1.-f.focus.x/max(z,.07)),smoothstep(.12,.84,layer.a));
     } else if(f.focus.w>0.) {
@@ -2609,6 +2626,7 @@ fragment float4 copyScene(Sky in [[stage_in]], texture2d<float> scene [[texture(
 // Background-only circle of confusion. Projected depth is affine in 1/z.
 fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(1)]],
                                 constant uint& preserveSamples [[buffer(0)]],
+                                depth2d<float,access::read> shells [[texture(1)]],
                                 texture2d<float> color [[texture(2)]],
                                 depth2d<float> depth [[texture(3)]]) {
     uint2 pixel=uint2(in.position.xy);
@@ -2617,6 +2635,13 @@ fragment float4 focusBackground(Sky in [[stage_in]], constant Frame& f [[buffer(
     constexpr float invSpan=1./nearClip-1./farClip;
     float inverseZ=1./farClip+(1.-depth.read(pixel))*invSpan;
     float defocus=min(center.a,saturate(1.-f.focus.x*inverseZ));
+    // The transparent pass leaves opaque depth intact. Only constrain the
+    // disk where the shell itself is moving into the background image.
+    float shellDepth=2.*shells.read(pixel);
+    if(shellDepth<1.) {
+        float shellBlur=saturate(1.-f.focus.x*(1./farClip+(1.-shellDepth)*invSpan));
+        defocus=mix(defocus,min(defocus,shellBlur),distantCoverage(shellBlur,f));
+    }
     float radius=defocus*f.focus.y*color.get_height();
     if(radius<.35) {
         if(preserveSamples) discard_fragment();

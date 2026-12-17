@@ -35,7 +35,7 @@ typedef struct { AquaFloat4 center, attitude, breathing, pelvic, gaze; } AquaPos
 // Reduction factors for the two light diffusion buffers.
 enum { AquaBloomBlock = 4, AquaBloomScale = 3 };
 
-enum { AquaBehindShell, AquaForeground, AquaDistantFins };
+enum { AquaBehindShell, AquaForeground, AquaDistantDetail };
 
 enum { AquaNoPlant, AquaSuperRed, AquaRepens, AquaBacopa, AquaSword, AquaTenellus, AquaRibbon };
 

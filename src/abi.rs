@@ -109,7 +109,6 @@ pub struct Scene {
     pub shell_start: usize,
     pub translucent_start: usize,
     pub tetra_tail_end: usize,
-    pub fin_end: usize,
     pub reflection_start: usize,
     pub bubble_count: usize,
     pub shader: *const c_char,
