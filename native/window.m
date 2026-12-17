@@ -39,6 +39,8 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLTexture> _aoDepth, _aoPairs, _aoRaw, _aoMap;
     id<MTLTexture> _focusColor, _focusDepth;
     id<MTLRenderPipelineState> _present;
+    id<MTLComputePipelineState> _extractLight, _spreadLight;
+    id<MTLTexture> _highlights, _bloom, _glow;
     id<MTLComputePipelineState> _gatherForeground, _softenForeground;
     id<MTLTexture> _foreground, _foregroundTemp;
     id<MTLTexture> _pigment, _shadow, _shellDepth, _backdrop, _multisampleColor, _sceneDepth, _opaqueDepth;
@@ -159,6 +161,10 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     _present=[self pipeline:lib vertex:@"skyVertex" fragment:@"presentScene" blend:Replace
                      samples:1 depth:MTLPixelFormatInvalid];
     if(!_present)return nil;
+    _extractLight=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"extractLight"] error:&error];
+    if(!_extractLight){report(error.localizedDescription);return nil;}
+    _spreadLight=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"spreadLight"] error:&error];
+    if(!_spreadLight){report(error.localizedDescription);return nil;}
     _gatherForeground=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"gatherForeground"] error:&error];
     if(!_gatherForeground){report(error.localizedDescription);return nil;}
     _softenForeground=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"softenForeground"] error:&error];
@@ -278,6 +284,46 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
         [enc setVertexBuffer:_vertices offset:offset atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:_scene->bubbleCount];
     }
+}
+// Keep the full-resolution scene in its usual format. Only the reduced
+// light buffers need extra precision for small, slowly moving highlights.
+- (BOOL)encodeBloom:(id<MTLCommandBuffer>)cmd scene:(id<MTLTexture>)scene
+              frame:(const AquaFrame *)frame foreground:(BOOL)foreground {
+    NSUInteger w=(scene.width+AquaBloomBlock-1)/AquaBloomBlock;
+    NSUInteger h=(scene.height+AquaBloomBlock-1)/AquaBloomBlock;
+    if(!_highlights || !_bloom || !_glow || _highlights.width!=w || _highlights.height!=h) {
+        MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                                  width:w height:h mipmapped:NO];
+        d.storageMode=MTLStorageModePrivate;
+        d.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+        _highlights=[_device newTextureWithDescriptor:d];
+        _bloom=[_device newTextureWithDescriptor:d];
+        d.width=(w+AquaBloomScale-1)/AquaBloomScale;
+        d.height=(h+AquaBloomScale-1)/AquaBloomScale;
+        _glow=[_device newTextureWithDescriptor:d];
+        if(!_highlights || !_bloom || !_glow)return NO;
+    }
+    id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
+    if(!enc)return NO;
+    enc.label=@"Light around the brightest reflections";
+    MTLSize threads=MTLSizeMake(8,8,1);
+    [enc setComputePipelineState:_extractLight];
+    [enc setTexture:scene atIndex:0];
+    [enc setTexture:_highlights atIndex:1];
+    [enc setTexture:foreground?_foreground:scene atIndex:2];
+    [enc setBytes:frame length:sizeof(*frame) atIndex:0];
+    [enc dispatchThreadgroups:MTLSizeMake((w+7)/8,(h+7)/8,1) threadsPerThreadgroup:threads];
+    [enc setComputePipelineState:_spreadLight];
+    for(int i=0;i<2;i++) {
+        id<MTLTexture> dst=i?_glow:_bloom;
+        float stride=i?AquaBloomScale:1;
+        [enc setBytes:&stride length:sizeof(stride) atIndex:0];
+        [enc setTexture:i?_bloom:_highlights atIndex:0];
+        [enc setTexture:dst atIndex:1];
+        [enc dispatchThreadgroups:MTLSizeMake((dst.width+7)/8,(dst.height+7)/8,1) threadsPerThreadgroup:threads];
+    }
+    [enc endEncoding];
+    return YES;
 }
 - (BOOL)encodeForeground:(id<MTLCommandBuffer>)cmd scene:(id<MTLTexture>)scene
                    frame:(const AquaFrame *)frame reach:(float)reach {
@@ -523,7 +569,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     BOOL foreground=reach>.24f;
     // Reuse the background focus input for the final resolved image once
     // the background pass has finished. Only allocate its depth for close-ups.
-    if((focus || foreground || _lightweight) && (_focusColor.width!=width || _focusColor.height!=height)) {
+    if(_focusColor.width!=width || _focusColor.height!=height) {
         _focusColor=[self target:colorFormat width:width height:height samples:1 readback:NO];
         if(!_focusColor)return nil;
     }
@@ -591,7 +637,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self drawThinLayers:enc layer:AquaBehindShell daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
 
-    id<MTLTexture> scene=(foreground || _lightweight)?_focusColor:output;
+    id<MTLTexture> scene=_focusColor;
     MTLRenderPassDescriptor *finish=[MTLRenderPassDescriptor renderPassDescriptor];
     MTLRenderPassColorAttachmentDescriptor *color=finish.colorAttachments[0];
     if(_samples>1) {
@@ -629,25 +675,28 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [self drawThinLayers:enc layer:AquaForeground daylight:draw.frame.light[3]>.5];
     [enc endEncoding];
     if(focus && foreground && ![self encodeForeground:cmd scene:scene frame:&draw.frame reach:reach])return nil;
-    if(foreground || _lightweight) {
-        MTLRenderPassDescriptor *present=[MTLRenderPassDescriptor renderPassDescriptor];
-        present.colorAttachments[0].texture=output;
-        present.colorAttachments[0].loadAction=MTLLoadActionDontCare;
-        present.colorAttachments[0].storeAction=MTLStoreActionStore;
-        enc=[cmd renderCommandEncoderWithDescriptor:present];
-        if(!enc)return nil;
-        enc.label=@"Composite the foreground at output resolution";
-        [enc setRenderPipelineState:_present];
-        uint32_t upscale=_lightweight;
-        [enc setFragmentBytes:&draw.frame length:sizeof(draw.frame) atIndex:0];
-        [enc setFragmentBytes:&upscale length:sizeof(upscale) atIndex:1];
-        [enc setFragmentTexture:scene atIndex:0];
-        [enc setFragmentTexture:(focus && foreground)?_foreground:scene atIndex:1];
-        [enc setFragmentTexture:_opaqueDepth atIndex:2];
-        [enc setFragmentTexture:_shellDepth atIndex:3];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [enc endEncoding];
-    }
+    // The plant guide uses a separate identification palette.
+    BOOL bloom=draw.frame.forward[3]==0.;
+    if(bloom && ![self encodeBloom:cmd scene:scene frame:&draw.frame foreground:(focus && foreground)])return nil;
+    MTLRenderPassDescriptor *present=[MTLRenderPassDescriptor renderPassDescriptor];
+    present.colorAttachments[0].texture=output;
+    present.colorAttachments[0].loadAction=MTLLoadActionDontCare;
+    present.colorAttachments[0].storeAction=MTLStoreActionStore;
+    enc=[cmd renderCommandEncoderWithDescriptor:present];
+    if(!enc)return nil;
+    enc.label=@"Lens focus, bloom and display tone curve";
+    [enc setRenderPipelineState:_present];
+    uint32_t upscale=_lightweight;
+    [enc setFragmentBytes:&draw.frame length:sizeof(draw.frame) atIndex:0];
+    [enc setFragmentBytes:&upscale length:sizeof(upscale) atIndex:1];
+    [enc setFragmentTexture:scene atIndex:0];
+    [enc setFragmentTexture:(focus && foreground)?_foreground:scene atIndex:1];
+    [enc setFragmentTexture:_opaqueDepth atIndex:2];
+    [enc setFragmentTexture:_shellDepth atIndex:3];
+    [enc setFragmentTexture:bloom?_bloom:scene atIndex:4];
+    [enc setFragmentTexture:bloom?_glow:scene atIndex:5];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
     memcpy(_bedLight,draw.frame.light,sizeof(_bedLight));
     return cmd;
 }

@@ -2479,10 +2479,100 @@ float3 upscaleScene(Sky in,texture2d<float> scene) {
     }
     return saturate(color);
 }
+float3 focusedScene(float2 uv,float3 sharp,float4 center,uint2 q,float2 size,
+                    texture2d<float> scene,texture2d<half> foreground,
+                    depth2d<float,access::read> depth,depth2d<float,access::read> shells,
+                    constant Frame& f) {
+    constexpr sampler edge(coord::normalized,address::clamp_to_edge,filter::linear);
+    float reach=.5*f.focus.w*size.y;
+    if(reach<=.24) return sharp;
+    if(f.focus.y==0.) {
+        // The deep field of the tank only needs a small, local disk.
+        // Skip both intermediate textures and all taps on sharp surfaces.
+        float r=size.y*foregroundRadius(q,center.a,f,depth,shells);
+        if(r<.35) return sharp;
+        float3 sum=sharp*2.;
+        for(int i=0;i<8;i++) {
+            float angle=float(i)*.785398163;
+            float2 offset=float2(cos(angle),sin(angle))*(.62*r);
+            sum+=scene.sample(edge,uv+offset/size,level(0.)).rgb;
+        }
+        return mix(sharp,sum*.1,smoothstep(.35,1.25,r));
+    }
+    uv*=size/(2.*float2(foreground.get_width(),foreground.get_height()));
+    float4 soft=float4(foreground.sample(edge,uv));
+    return mix(sharp,soft.rgb,smoothstep(.24,1.12,soft.a*reach));
+}
+// The input uses display-like values. Approximate light energy before
+// averaging: the flash from one scale must survive a dark 4x4 neighbourhood.
+kernel void extractLight(texture2d<half,access::read> scene [[texture(0)]],
+                         texture2d<half,access::write> highlights [[texture(1)]],
+                         texture2d<half,access::read> foreground [[texture(2)]],
+                         constant Frame& f [[buffer(0)]],uint2 p [[thread_position_in_grid]]) {
+    if(p.x>=highlights.get_width() || p.y>=highlights.get_height()) return;
+    uint2 end=uint2(scene.get_width(),scene.get_height())-1;
+    float reach=.5*f.focus.w*scene.get_height();
+    bool close=f.focus.y>0. && reach>.24;
+    half threshold=whiteLight(f)?.49h:.395h;
+    half3 sum=0.h;
+    for(uint y=0;y<AquaBloomBlock;y++) for(uint x=0;x<AquaBloomBlock;x++) {
+        uint2 q=min(uint(AquaBloomBlock)*p+uint2(x,y),end);
+        half3 c=scene.read(q).rgb;
+        if(close) {
+            half4 soft=foreground.read(q/2);
+            c=mix(c,soft.rgb,half(smoothstep(.24,1.12,float(soft.a)*reach)));
+        }
+        half peak=max(c.r,max(c.g,c.b));
+        half brightness=mix(dot(c,half3(.22h,.70h,.08h)),peak,.43h);
+        half gate=smoothstep(threshold,threshold+.43h,brightness);
+        sum+=c*c*gate;
+    }
+    highlights.write(half4(sum*(1.h/half(AquaBloomBlock*AquaBloomBlock)),1.h),p);
+}
+
+// A short core, followed by a much wider and fainter skirt. The same
+// normalised filter runs at both scales. Clamp rather than wrap at the glass.
+kernel void spreadLight(texture2d<half> src [[texture(0)]],
+                        texture2d<half,access::write> dst [[texture(1)]],
+                        constant float& stride [[buffer(0)]],uint2 p [[thread_position_in_grid]]) {
+    if(p.x>=dst.get_width() || p.y>=dst.get_height()) return;
+    constexpr sampler edge(coord::pixel,address::clamp_to_edge,filter::linear);
+    float2 center=(float2(p)+.5)*stride;
+    half3 sum=0.h;
+    for(int j=0;j<4;j++) for(int i=0;i<4;i++) {
+        float2 offset=(float2(i,j)-1.5)*(stride==1.?1.52:3.55);
+        half w=(i==1 || i==2?3.h:1.h)*(j==1 || j==2?3.h:1.h);
+        sum+=src.sample(edge,center+offset,level(0.)).rgb*w;
+    }
+    dst.write(half4(sum*(1.h/64.h),1.h),p);
+}
+
+// Apply one curve after the transparent layers and focus passes. Both
+// exposures are fixed, so a passing silver flank cannot dim the whole tank.
+float3 develop(float3 c,float3 light,bool day) {
+    float luma=dot(c,float3(.22,.70,.08));
+    float contrast=(day?.46:.35)*(luma-.305)*(1.-luma);
+    c*=1.+contrast;
+    // Diffusion picks up a little neutral light alongside the reflected hue.
+    light=mix(light,float3(dot(light,float3(.22,.70,.08))),.18);
+    // Reduce the extra exposure inside a broad bright surface. Its
+    // neighbours still receive the light and its fine texture remains.
+    light*=(.45+.55*smoothstep(.025,.24,luma))*(1.-.83*smoothstep(.27,.86,luma));
+    c=sqrt((c+.11)*(c+.11)+light)-.11;
+    float peak=max(c.r,max(c.g,c.b));
+    // A smooth shoulder approaches white from below even when one
+    // channel dominates. Scale all three together to retain the hue.
+    constexpr float knee=.815;
+    if(peak<=knee) return c;
+    float x=(peak-knee)/(1.-knee);
+    float mapped=knee+(peak-knee)*rsqrt(sqrt(1.+x*x*x*x));
+    return c*(mapped/peak);
+}
 fragment float4 presentScene(Sky in [[stage_in]],texture2d<float> scene [[texture(0)]],
                              texture2d<half> foreground [[texture(1)]],
                              depth2d<float,access::read> depth [[texture(2)]],
                              depth2d<float,access::read> shells [[texture(3)]],
+                             texture2d<half> bloom [[texture(4)]],texture2d<half> glow [[texture(5)]],
                              constant Frame& f [[buffer(0)]],
                              constant uint& upscale [[buffer(1)]]) {
     constexpr sampler edge(coord::normalized,address::clamp_to_edge,filter::linear);
@@ -2491,24 +2581,13 @@ fragment float4 presentScene(Sky in [[stage_in]],texture2d<float> scene [[textur
     uint2 q=min(uint2(uv*size),uint2(size)-1);
     float4 center=scene.read(q);
     float3 sharp=upscale?upscaleScene(in,scene):center.rgb;
-    float reach=.5*f.focus.w*size.y;
-    if(reach<=.24) return float4(sharp,1.);
-    if(f.focus.y==0.) {
-        // The deep field of the tank only needs a small, local disk.
-        // Skip both intermediate textures and all taps on sharp surfaces.
-        float r=size.y*foregroundRadius(q,center.a,f,depth,shells);
-        if(r<.35) return float4(sharp,1.);
-        float3 sum=sharp*2.;
-        for(int i=0;i<8;i++) {
-            float angle=float(i)*.785398163;
-            float2 offset=float2(cos(angle),sin(angle))*(.62*r);
-            sum+=scene.sample(edge,uv+offset/size,level(0.)).rgb;
-        }
-        return float4(mix(sharp,sum*.1,smoothstep(.35,1.25,r)),1.);
-    }
-    uv*=size/(2.*float2(foreground.get_width(),foreground.get_height()));
-    float4 soft=float4(foreground.sample(edge,uv));
-    return float4(mix(sharp,soft.rgb,smoothstep(.24,1.12,soft.a*reach)),1.);
+    float3 c=focusedScene(uv,sharp,center,q,size,scene,foreground,depth,shells,f);
+    if(f.forward.w>0.) return float4(c,1.);
+    float2 coreUV=uv*size/(float(AquaBloomBlock)*float2(bloom.get_width(),bloom.get_height()));
+    float2 haloUV=uv*size/(float(AquaBloomBlock*AquaBloomScale)*float2(glow.get_width(),glow.get_height()));
+    float3 core=float3(bloom.sample(edge,coreUV,level(0.)).rgb);
+    float3 halo=float3(glow.sample(edge,haloUV,level(0.)).rgb);
+    return float4(develop(c,.205*core+.18*halo,whiteLight(f)),1.);
 }
 fragment float4 copyScene(Sky in [[stage_in]], texture2d<float> scene [[texture(2)]]) {
     return scene.read(uint2(in.position.xy));
