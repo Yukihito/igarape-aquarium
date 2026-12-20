@@ -160,7 +160,7 @@ float chips(float2 p,float footprint) {
     float body=1.-smoothstep(radius-footprint,radius+footprint,d);
     return body*((k.z-.58)*.49+0.066*sign(r.x+r.y));
 }
-float crack(float2 xz,float footprint) {
+float crack(float2 xz,float footprint,float hollow) {
     float2 p=xz+float2(.083,.044)*(fbm(xz*5.)-.5)+.006*(noise(xz*83.)-.5);
     p=float2(.77*p.x-.64*p.y,.64*p.x+.77*p.y)*.91;
     float2 c=floor(p);
@@ -173,46 +173,99 @@ float crack(float2 xz,float footprint) {
         first=min(first,d);
     }
     float d=(sqrt(second)-sqrt(first))*.55;
-    float w=.0004+.0027*noise(xz*13.);
+    float w=(.0004+.0027*noise(xz*13.))*(1.+.93*hollow);
     return (1.-smoothstep(w*.25,w+footprint,d))*smoothstep(.29,.58,fbm(xz*1.7))*min(1.,w/footprint);
 }
-float3 concrete(float3 p,float pixel) {
-    float2 uv=p.xz;
-    float dust=fbm(uv*1.37)*.17+fbm(uv*21.)*.14+noise(uv*220.)*.09;
-    float2 q=float2(uv.x*.866-uv.y*.5,uv.y*.866+uv.x*.5);
-    float grain=chips(q*76.,max(.016,pixel*52.))*(1.-smoothstep(.004,.014,pixel));
-    grain+=chips(uv*159.,max(.025,pixel*101.))*(1.-smoothstep(.002,.007,pixel))*.76;
-    grain+=(noise(q*630.)-.5)*.14*(1.-smoothstep(.001,.005,pixel));
-    float3 c=float3(.665,.625,.584)+dust+grain;
-    c+=.075*(noise(uv*94.)-.5)+.041*(noise(uv*405.)-.5);
-    c+=float3(.14,.07,-.054)*(fbm(q*9.)-.5);
-    float wet=1.-smoothstep(-.001,.012,p.y+.004*(noise(uv*190.)-.5));
-    c*=mix(float3(1.),float3(.728,.71,.668),wet);
-    c*=1.-.61*crack(uv+float2(4.37,1.4),pixel);
+// Blend overlapping patches of the same tile. Each lattice vertex
+// chooses a fixed translation for both colour and relief. Differentiate the
+// continuous coordinates before the jumps, including at grazing angles.
+struct Grain { float4 color, detail; };
+constexpr sampler stoneSampler(address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+constant float3 roadMean=float3(.678,.647,.608);
+constant float3 siltMean=float3(.55,.44,.286);
+Grain groundGrain(float2 uv,float3 mean,texture2d<float> color,texture2d<float> detail){
+    float2 dx=dfdx(uv),dy=dfdy(uv);
+    float2 grid=float2(uv.x-.57735*uv.y,1.1547*uv.y)*1.35;
+    float2 cell=floor(grid), q=fract(grid);
+    float side=q.x+q.y>1.?1.:0.;
+    float2 corner=cell+side;
+    float2 b=abs(q-side);
+    float3 w=float3(1.-b.x-b.y,b);
+    w=w*w*(3.-2.*w);
+    w/=w.x+w.y+w.z;
+    float2 points[]={corner,corner+float2(1.-2.*side,0),corner+float2(0,1.-2.*side)};
+    Grain g={float4(0.),float4(0.)};
+    for(int i=0;i<3;++i){
+        float2 at=uv+random3(points[i]).xy;
+        g.color+=w[i]*color.sample(stoneSampler,at,gradient2d(dx,dy));
+        g.detail+=w[i]*detail.sample(stoneSampler,at,gradient2d(dx,dy));
+    }
+    // Restore grain contrast where several unrelated patches overlap.
+    float contrast=rsqrt(dot(w,w));
+    float4 center=float4(mean,.5);
+    g.color=saturate(center+(g.color-center)*contrast);
+    g.detail.rg=saturate(.5+(g.detail.rg-.5)*contrast);
+    return g;
+}
+float3 grainNormal(float3 n,Grain g,float strength){
+    float2 slope=(g.detail.rg*2.-1.)*strength;
+    return normalize(n-float3(slope.x,0,slope.y));
+}
+
+// Capillary darkening extends above the waterline. High grains shed their
+// film first. The moving water surface still uses the true height in alpha.
+float3 pavement(float3 p,float3 n,float3 view,float3 light,float pixel,Grain g){
+    float dust=fbm(p.xz*1.37)-.5;
+    float wear=fbm(p.xz*14.9)-.5;
+    float hollow=.5-g.color.a;
+    float fissure=crack(p.xz+float2(4.37,1.4),pixel,hollow);
+    float dampHeight=p.y-.014*hollow-.023*wear-.009*fissure;
+    float wet=1.-smoothstep(.001,.014,dampHeight);
+    wet=max(wet,1.-smoothstep(-.001,.003,p.y));
+    float3 c=float3(.866,.829,.79)+(g.color.rgb-roadMean)*.91;
+    c+=float3(.23,.17,.09)*dust+.129*wear;
+    c*=mix(float3(1.),float3(.724,.71,.682),wet);
+    float shoulder=saturate(length(float2(dfdx(fissure),dfdy(fissure))));
+    c*=1.-.65*fissure+.12*shoulder*(1.-fissure);
     c*=1.-.28*exp(-max(0.,4.4-abs(p.x))*13.);
+    float3 face=grainNormal(n,g,.51-.24*wet);
+    c*=mix(1.,g.detail.a,.55)*(.79+.32*saturate(dot(face,light)));
+    float film=wet*smoothstep(-.002,.001,p.y)*(1.-fissure);
+    film*=.52+.48*smoothstep(-.12,.21,hollow);
+    float gloss=1.-g.detail.b;
+    float spec=saturate(dot(face,normalize(view+light)));
+    c+=float3(.70,.83,.98)*film*(.038+.27*pow(1.-saturate(dot(view,face)),4.));
+    c+=pow(spec,34.)*.014+pow(spec,144.)*film*(.12+.54*gloss);
+    float sparkle=smoothstep(.34,.49,gloss)*pow(spec,76.);
+    c+=float3(1.,.96,.85)*sparkle*(1.-smoothstep(.001,.004,pixel))*.54;
     return c;
 }
-// The road carries the interpolated distance inside the break and
-// the missing thickness. Chips belong to the exposed section, not to
-// a stain painted onto the original pavement.
-float3 fracture(float3 p,float2 cut,float pixel,float diffuse) {
-    float2 q=p.xz+float2(.37,-.62)*p.y;
-    float pockets=fbm(q*12.);
-    float2 grit=float2(.8*q.x+.6*q.y,.8*q.y-.6*q.x);
-    float face=chips(grit*58.,max(.02,pixel*38.))*(1.-smoothstep(.006,.016,pixel));
-    float fine=(noise(q*403.)-.5)*(1.-smoothstep(.001,.005,pixel));
-    float3 aggregate=float3(.285,.273,.247)+face*1.18+.15*fine+.19*(pockets-.5);
-    float3 sand=mix(float3(.421,.317,.218),float3(.673,.549,.387),
-                    smoothstep(.28,.72,fbm(p.xz*4.8)+.42*(pockets-.5)));
-    sand+=.17*(noise(grit*122.)-.5)+.16*fine+.22*face;
-    sand+=chips(q*202.,max(.025,pixel*113.))*.68*(1.-smoothstep(.003,.008,pixel));
-    float scatter=(pockets-.5)*.098+(noise(q*98.)-.5)*.023;
-    float apron=smoothstep(.035,.145,cut.x+scatter);
-    float3 bed=mix(aggregate,sand,apron);
-    bed*=.64+.56*diffuse;
-    // Fine sediment collects in shadow at the foot of the broken face.
-    bed*=.78+.22*smoothstep(.074,.225,cut.x+scatter);
-    return bed;
+
+// Project each exposed face in its own plane so the fine pebbles do not
+// stretch into streaks on the steep lip or the sides of loose fragments.
+float3 stoneFace(float3 p,float3 n,texture2d<float> color){
+    float3 w=n*n;
+    w*=w;
+    w/=w.x+w.y+w.z;
+    return color.sample(stoneSampler,p.zy).rgb*w.x+color.sample(stoneSampler,p.xz).rgb*w.y
+          +color.sample(stoneSampler,p.xy).rgb*w.z;
+}
+
+float3 fracture(float3 p,float3 n,float3 light,float inset,texture2d<float> asphalt,
+                texture2d<float> silt,texture2d<float> siltDetail){
+    float pockets=fbm(p.xz*12.)-.5;
+    Grain sand=groundGrain(p.xz/.74,siltMean,silt,siltDetail);
+    float scatter=.093*pockets+.054*(sand.color.a-.5);
+    float apron=smoothstep(.035,.145,inset+scatter);
+    float3 gravel=stoneFace(p/.84,n,asphalt)-roadMean;
+    float3 aggregate=float3(.285,.273,.247)+gravel*.89+.19*pockets;
+    float3 bed=mix(float3(.442,.341,.232),float3(.651,.532,.379),
+                   smoothstep(.28,.72,fbm(p.xz*4.8)+.42*pockets));
+    bed+=(sand.color.rgb-siltMean)*1.63;
+    bed*=mix(1.,sand.detail.a,.72);
+    float3 face=grainNormal(n,sand,.80*apron);
+    float3 c=mix(aggregate,bed,apron)*(.64+.56*saturate(dot(face,light)));
+    return c*(.78+.22*smoothstep(.074,.225,inset+scatter));
 }
 // Bright folds form where refracted rays converge. Superpose curvature
 // from independent wave directions, letting small ripples break up the folds.
@@ -230,7 +283,7 @@ float caustic(float2 p,float t,float pixel){
 }
 // Feather the outer 6% into the opposite border before differentiating.
 // The generated image is diffuse colour, not a measured displacement scan.
-float3 cementTile(texture2d<float> src,float2 uv,float lod){
+float3 reliefTile(texture2d<float> src,float2 uv,float lod){
     constexpr sampler tap(address::clamp_to_edge,filter::linear,mip_filter::linear);
     float2 q=fract(uv)*.94;
     float2 w=1.-smoothstep(0.,.06,q);
@@ -243,24 +296,24 @@ float3 cementTile(texture2d<float> src,float2 uv,float lod){
     }
     return a;
 }
-float cementLuma(float3 c){ return dot(c,float3(.23,.68,.09)); }
+float surfaceLuma(float3 c){ return dot(c,float3(.23,.68,.09)); }
 
-kernel void bakeConcrete(texture2d<float> src [[texture(0)]],
+kernel void bakeRelief(texture2d<float> src [[texture(0)]],
                          texture2d<float,access::write> color [[texture(1)]],
                          texture2d<float,access::write> detail [[texture(2)]],
                          uint2 id [[thread_position_in_grid]]){
     uint2 size=uint2(color.get_width(),color.get_height());
     if(any(id>=size))return;
     float2 texel=1./float2(size), uv=(float2(id)+.5)*texel;
-    float3 base=cementTile(src,uv,0.);
-    float l=cementLuma(base), local=cementLuma(cementTile(src,uv,3.));
+    float3 base=reliefTile(src,uv,0.);
+    float l=surfaceLuma(base), local=surfaceLuma(reliefTile(src,uv,3.));
     float relief=l-local;
     float pore=smoothstep(.035,.22,-relief);
     float2 slope;
     for(int i=0;i<2;i++){
         float2 d=i==0?float2(texel.x,0):float2(0,texel.y);
-        float fine=cementLuma(cementTile(src,uv+d,0.)-cementTile(src,uv-d,0.));
-        float broad=cementLuma(cementTile(src,uv+d*3.,1.5)-cementTile(src,uv-d*3.,1.5));
+        float fine=surfaceLuma(reliefTile(src,uv+d,0.)-reliefTile(src,uv-d,0.));
+        float broad=surfaceLuma(reliefTile(src,uv+d*3.,1.5)-reliefTile(src,uv-d*3.,1.5));
         slope[i]=fine*1.35+broad*1.7;
     }
     float rough=clamp(.77-.86*relief+.14*pore,.48,.99);
@@ -315,18 +368,6 @@ float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
     return c;
 }
 
-// Project in metres, so a spangle has the same size on the crossarm,
-// hoops and fasteners. Blend the projections around each curved edge.
-float3 zincSample(texture2d<float> zinc,float3 p,float3 n){
-    constexpr sampler tile(address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
-    float3 w=n*n;
-    w*=w;
-    w/=w.x+w.y+w.z;
-    float3 q=p/.365;
-    return zinc.sample(tile,q.zy).rgb*w.x+zinc.sample(tile,q.xz).rgb*w.y
-          +zinc.sample(tile,q.xy).rgb*w.z;
-}
-
 // Reuse the lettering in the two enamel textures for the last digit on
 // both plates. Glyph bounds are in pixels on the 1484 x 1060 sheet.
 // The original 174 / 064 pair needs no overprint.
@@ -379,8 +420,8 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     if(v.kind==14.){
         return v.tint*(.62+.18*n.y+.43*sun)+ambient*(.067+.23*rim)+.6*pow(shine,92.);
     }
-    float3 grain=zincSample(zinc,p,n);
-    float facet=cementLuma(grain)-.685;
+    float3 grain=stoneFace(p/.365,n,zinc);
+    float facet=surfaceLuma(grain)-.685;
     if(v.kind==15.){
         // The sign sheet contains both faces. Keep the heavily minified
         // edge samples inside each half to avoid feeding blue into ivory.
@@ -426,7 +467,9 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
                         texture2d<float> poleColor [[texture(4)]],
                         texture2d<float> poleDetail [[texture(5)]],
-                        texture2d<float> zinc [[texture(6)]],texture2d<float> plates [[texture(7)]]) {
+                        texture2d<float> zinc [[texture(6)]],texture2d<float> plates [[texture(7)]],
+                        texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
+                        texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -437,17 +480,22 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
     float shadeAmount=shade(p,shadow,f);
     if(v.kind==0.){
-        c=concrete(p,pixel)*(.82+.27*diffuse);
+        Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
+        c=pavement(p,n,view,light,pixel,road);
         if(v.uv.x>-.075){
-            float worn=v.uv.x+.014*(noise(p.xz*101.)-.5);
+            float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
             float edge=1.-smoothstep(0.,.057,abs(worn+.014));
             c*=1.-.24*edge;
             float broken=smoothstep(.002,.012,v.uv.y+.38*min(0.,worn));
-            c=mix(c,fracture(p,v.uv,pixel,diffuse),broken);
+            c=mix(c,fracture(p,n,light,v.uv.x,asphalt,silt,siltDetail),broken);
         }
-        c+=pow(spec,34.)*.021;
-        float sparkle=pow(noise(p.xz*421.),14.)*pow(spec,24.);
-        c+=float3(1.18,1.12,.94)*sparkle*(1.-smoothstep(.001,.004,pixel));
+    }else if(v.kind==17.){
+        // The kerb has a finer cast surface than the road and stays damp at its foot.
+        float3 flecks=stoneFace(p/.82,n,poleColor)-float3(.683,.655,.62);
+        float wet=1.-smoothstep(.006,.082,p.y+.022*(noise(p.xz*32.)-.5));
+        float joint=1.-smoothstep(0.,.014,abs(fract(p.z)-.5));
+        c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
+        c*=mix(float3(1.),float3(.59,.65,.56),wet);
     }else if(v.kind<=2.){
         float rough=fbm(p.xz*80.+p.y*47.);
         c*=.67+.5*diffuse+(rough-.5)*.16;
@@ -463,10 +511,15 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind>=12. && v.kind<=16.){
         c=hardware(v,n,view,f,dawn,nextSky,zinc,plates);
     }else if(v.kind==10.){
-        float2 q=p.xz+float2(.31,.85)*p.y;
-        c*=.68+.46*diffuse+.26*(fbm(q*216.)-.5);
-        c+=.096*(noise(q*430.)-.5);
+        float3 grit=stoneFace(p/.29,n,asphalt)-roadMean;
+        c=(c+.80*grit)*(.68+.46*diffuse)+.053*pow(spec,23.);
         c*=.74+.26*smoothstep(.44,.79,v.uv.y);
+    }else if(v.kind==18.){
+        // Loose grit beside the water takes on the local pavement colour.
+        float3 grain=stoneFace(p/.21,n,asphalt)-roadMean;
+        c=mix(c,float3(.69,.635,.56),.34)+.6*grain;
+        c*=.66+.41*diffuse+.11*n.y;
+        c*=.75+.25*smoothstep(0.,.016,p.y);
     }else if(v.kind==9.){
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
     }else{

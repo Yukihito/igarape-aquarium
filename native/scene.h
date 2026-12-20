@@ -39,6 +39,9 @@ typedef struct {
     char model[128], gpu[128], os[128];
     AquaMeasurement frames[35];
 } AquaBenchmark;
+typedef struct { const uint8_t *data; size_t len; } AquaPng;
+typedef struct { AquaPng concrete, zinc, plates, asphalt, silt; } AquaShoreImages;
+
 #include "layout.h"
 
 // Borrowed slices in out are valid until the next mutating call on state.

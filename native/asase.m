@@ -10,14 +10,15 @@ static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
 enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
+enum { Concrete, Asphalt, Silt, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
 @property(nonatomic,assign) void *state;
 @property(nonatomic,strong) id<MTLDevice> device;
 @property(nonatomic,strong) NSWindow *window;
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
-       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses concrete:(NSData *)concrete
-          zinc:(NSData *)zinc plates:(NSData *)plates;
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses
+        images:(const AquaShoreImages *)images;
 - (BOOL)save:(NSString *)path;
 @end
 
@@ -207,7 +208,7 @@ static const float SkyInterval=2.;
     id<MTLBuffer> _vertices,_indices;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read;
-    id<MTLTexture> _poleColor,_poleDetail,_zinc,_plates;
+    id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples;
     id<MTLComputePipelineState> _makeNoise,_makeDome;
     id<MTLTexture> _cloudNoise,_dome[3];
@@ -225,7 +226,8 @@ static const float SkyInterval=2.;
     t.storageMode=format==screen?MTLStorageModeShared:MTLStorageModePrivate;
     return [_device newTextureWithDescriptor:t];
 }
-- (id<MTLTexture>)surfaceImage:(NSData *)data {
+- (id<MTLTexture>)surfaceImage:(AquaPng)png {
+    NSData *data=[NSData dataWithBytesNoCopy:(void *)png.data length:png.len freeWhenDone:NO];
     NSError *error=nil;
     MTKTextureLoader *loader=[[MTKTextureLoader alloc] initWithDevice:_device];
     id<MTLTexture> src=[loader newTextureWithData:data options:@{
@@ -235,32 +237,28 @@ static const float SkyInterval=2.;
     return src;
 }
 // Bake once so filtering at grazing angles averages the micro-relief too.
-- (BOOL)prepareConcrete:(NSData *)data library:(id<MTLLibrary>)lib {
+- (BOOL)bakeSurface:(AquaPng)data index:(NSUInteger)i pipeline:(id<MTLComputePipelineState>)bake {
     id<MTLTexture> src=[self surfaceImage:data];
     if(!src)return NO;
-    NSError *error=nil;
-    id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
-        [lib newFunctionWithName:@"bakeConcrete"] error:&error];
-    if(!bake){NSLog(@"%@",error);return NO;}
     MTLTextureDescriptor *tile=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
         width:src.width height:src.height mipmapped:YES];
     tile.storageMode=MTLStorageModePrivate;
     tile.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
-    _poleColor=[_device newTextureWithDescriptor:tile];
-    _poleDetail=[_device newTextureWithDescriptor:tile];
-    if(!_poleColor || !_poleDetail)return NO;
+    _albedo[i]=[_device newTextureWithDescriptor:tile];
+    _detail[i]=[_device newTextureWithDescriptor:tile];
+    if(!_albedo[i] || !_detail[i])return NO;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     id<MTLComputeCommandEncoder> e=[cmd computeCommandEncoder];
     [e setComputePipelineState:bake];
     [e setTexture:src atIndex:0];
-    [e setTexture:_poleColor atIndex:1];
-    [e setTexture:_poleDetail atIndex:2];
+    [e setTexture:_albedo[i] atIndex:1];
+    [e setTexture:_detail[i] atIndex:2];
     [e dispatchThreadgroups:MTLSizeMake((tile.width+7)/8,(tile.height+7)/8,1)
        threadsPerThreadgroup:MTLSizeMake(8,8,1)];
     [e endEncoding];
     id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
-    [blit generateMipmapsForTexture:_poleColor];
-    [blit generateMipmapsForTexture:_poleDetail];
+    [blit generateMipmapsForTexture:_albedo[i]];
+    [blit generateMipmapsForTexture:_detail[i]];
     [blit endEncoding];
     [cmd commit];
     [cmd waitUntilCompleted];
@@ -268,8 +266,8 @@ static const float SkyInterval=2.;
     return YES;
 }
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
-       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses concrete:(NSData *)concrete
-          zinc:(NSData *)zinc plates:(NSData *)plates {
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses
+        images:(const AquaShoreImages *)images {
     _device=MTLCreateSystemDefaultDevice();
     _queue=[_device newCommandQueue];
     if(!_queue || !poses || poses>4096/sizeof(AquaPose))return NO;
@@ -282,9 +280,15 @@ static const float SkyInterval=2.;
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
     if(!lib){NSLog(@"%@",error);return NO;}
-    _zinc=[self surfaceImage:zinc];
-    _plates=[self surfaceImage:plates];
-    if(!_zinc || !_plates || ![self prepareConcrete:concrete library:lib])return NO;
+    _zinc=[self surfaceImage:images->zinc];
+    _plates=[self surfaceImage:images->plates];
+    id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
+        [lib newFunctionWithName:@"bakeRelief"] error:&error];
+    if(!bake){NSLog(@"%@",error);return NO;}
+    if(!_zinc || !_plates ||
+       ![self bakeSurface:images->concrete index:Concrete pipeline:bake] ||
+       ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
+       ![self bakeSurface:images->silt index:Silt pipeline:bake])return NO;
     _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
     if(!_makeNoise){NSLog(@"%@",error);return NO;}
     _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
@@ -420,10 +424,14 @@ static const float SkyInterval=2.;
         [e setVertexBytes:poses length:_poseBytes atIndex:2];
         if(k!=Sun){
             [e setFragmentTexture:_shadow atIndex:0];
-            [e setFragmentTexture:_poleColor atIndex:4];
-            [e setFragmentTexture:_poleDetail atIndex:5];
+            [e setFragmentTexture:_albedo[Concrete] atIndex:4];
+            [e setFragmentTexture:_detail[Concrete] atIndex:5];
             [e setFragmentTexture:_zinc atIndex:6];
             [e setFragmentTexture:_plates atIndex:7];
+            [e setFragmentTexture:_albedo[Asphalt] atIndex:8];
+            [e setFragmentTexture:_detail[Asphalt] atIndex:9];
+            [e setFragmentTexture:_albedo[Silt] atIndex:10];
+            [e setFragmentTexture:_detail[Silt] atIndex:11];
             [self bindSky:e];
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             if(k==World){
@@ -546,18 +554,13 @@ static const float SkyInterval=2.;
 
 int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
               size_t street,size_t ground,size_t solid,size_t end,size_t poses,
-              const uint8_t *image,size_t imageBytes,const uint8_t *zinc,size_t zincBytes,
-              const uint8_t *plates,size_t platesBytes,const char *png) {
+              const AquaShoreImages *images,const char *png) {
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
         shore.state=state;
         size_t bounds[]={street,ground,solid,end};
-        // The embedded PNGs have static lifetime in the Rust executable.
-        NSData *concrete=[NSData dataWithBytesNoCopy:(void *)image length:imageBytes freeWhenDone:NO];
-        NSData *metal=[NSData dataWithBytesNoCopy:(void *)zinc length:zincBytes freeWhenDone:NO];
-        NSData *tags=[NSData dataWithBytesNoCopy:(void *)plates length:platesBytes freeWhenDone:NO];
         if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses
-                  concrete:concrete zinc:metal plates:tags])return 1;
+                   images:images])return 1;
         if(png)return [shore save:@(png)]?0:1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

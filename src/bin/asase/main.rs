@@ -23,16 +23,23 @@ use std::{
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 // A checkout without LFS contains text pointers that include_bytes! would
 // otherwise embed successfully, leaving Metal to fail at launch.
-const fn texture_png(data: &'static [u8]) -> &'static [u8] {
+const fn texture_png(data: &'static [u8]) -> abi::Png {
     assert!(
         matches!(data, [0x89, b'P', b'N', b'G', 13, 10, 26, 10, ..]),
         "Missing Asase PNG texture. Install Git LFS and run `git lfs pull` before building."
     );
-    data
+    abi::Png {
+        data: data.as_ptr(),
+        len: data.len(),
+    }
 }
-const POLE_IMAGE: &[u8] = texture_png(include_bytes!("../../../assets/asase_concrete.png"));
-const ZINC: &[u8] = texture_png(include_bytes!("../../../assets/asase_zinc.png"));
-const PLATES: &[u8] = texture_png(include_bytes!("../../../assets/asase_plates.png"));
+const IMAGES: abi::ShoreImages = abi::ShoreImages {
+    concrete: texture_png(include_bytes!("../../../assets/asase_concrete.png")),
+    zinc: texture_png(include_bytes!("../../../assets/asase_zinc.png")),
+    plates: texture_png(include_bytes!("../../../assets/asase_plates.png")),
+    asphalt: texture_png(include_bytes!("../../../assets/asase_asphalt.png")),
+    silt: texture_png(include_bytes!("../../../assets/asase_silt.png")),
+};
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),
     "\n",
@@ -349,12 +356,7 @@ unsafe extern "C" {
         solid_end: usize,
         end: usize,
         pose_count: usize,
-        image: *const u8,
-        image_bytes: usize,
-        zinc: *const u8,
-        zinc_bytes: usize,
-        plates: *const u8,
-        plates_bytes: usize,
+        images: *const abi::ShoreImages,
         png: *const c_char,
     ) -> i32;
 }
@@ -416,12 +418,7 @@ fn run() -> Result<(), String> {
             solid_end,
             m.indices.len(),
             life::COUNT,
-            POLE_IMAGE.as_ptr(),
-            POLE_IMAGE.len(),
-            ZINC.as_ptr(),
-            ZINC.len(),
-            PLATES.as_ptr(),
-            PLATES.len(),
+            &IMAGES,
             png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
         )
     };

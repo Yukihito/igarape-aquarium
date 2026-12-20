@@ -2,6 +2,22 @@
 use crate::math::V;
 use std::ffi::{c_char, c_void};
 
+/// Borrowed embedded PNG, valid for the lifetime of the process.
+#[repr(C)]
+pub struct Png {
+    pub data: *const u8,
+    pub len: usize,
+}
+
+#[repr(C)]
+pub struct ShoreImages {
+    pub concrete: Png,
+    pub zinc: Png,
+    pub plates: Png,
+    pub asphalt: Png,
+    pub silt: Png,
+}
+
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Default)]
 pub struct Pose {

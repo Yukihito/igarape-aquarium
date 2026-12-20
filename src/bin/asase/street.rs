@@ -323,7 +323,7 @@ pub fn drift(m: &mut Mesh) {
         }
         let r = rng.range(0.0014, 0.007);
         let c = V(0.52, 0.46, 0.37) * rng.range(0.5, 1.58);
-        m.ellipsoid(V(x, h, z), V(r * 1.3, r * 0.52, r), Skin::new(1, c), 6);
+        m.ellipsoid(V(x, h, z), V(r * 1.3, r * 0.52, r), Skin::new(18, c), 6);
     }
     for (x, z) in [
         (-3.16, 0.92),
@@ -373,7 +373,7 @@ pub fn greenway(m: &mut Mesh) {
         );
         for k in -54i32..55 {
             let z = k as f32;
-            let kerb = Skin::new(1, V(0.65, 0.635, 0.59) * rng.range(0.84, 1.07));
+            let kerb = Skin::new(17, V(0.65, 0.635, 0.59) * rng.range(0.84, 1.07));
             block(
                 m,
                 V(x + s * 0.107, -0.032, z),
