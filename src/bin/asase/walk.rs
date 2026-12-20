@@ -58,6 +58,16 @@ impl Walk {
         }
     }
 
+    pub fn pole_view() -> Self {
+        Self {
+            position: V(-4.04, street::height(-4.04, 3.9), 3.9),
+            yaw: -1.306,
+            pitch: -0.442,
+            lens: 0.52,
+            ..Self::default()
+        }
+    }
+
     pub fn turn(&mut self, yaw: f32, pitch: f32) {
         self.yaw = (self.yaw + self.lens * yaw) % TAU;
         self.pitch = (self.pitch + self.lens * pitch).clamp(-1.35, 1.554);

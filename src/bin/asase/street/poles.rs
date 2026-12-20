@@ -2,7 +2,8 @@
 // side (+X) has stacked conductors on cantilever arms, leaving open sky.
 use super::{Mesh, Skin, TAU, V, block, rod};
 
-const STATIONS: [f32; 7] = [-56., -36., -16., 3.45, 23.5, 43., 63.];
+const TRIAL_Z: f32 = 3.45;
+const STATIONS: [f32; 7] = [-56., -36., -16., TRIAL_Z, 23.5, 43., 63.];
 const X: V = V(1., 0., 0.);
 const Y: V = V::UP;
 const Z: V = V(0., 0., 1.);
@@ -457,7 +458,7 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
     for (i, &p) in poles.iter().enumerate() {
         rod(
             m,
-            Skin::new(11, V(0.625, 0.621, 0.605)),
+            Skin::new(if p.2 == TRIAL_Z { 16 } else { 11 }, V(0.625, 0.621, 0.605)),
             p,
             p + Y * 9.46,
             radius(0.),

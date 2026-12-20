@@ -250,8 +250,96 @@ float3 poleTag(float2 uv,float3 enamel,int number){
     return mix(enamel,pale?float3(.052,.11,.135):float3(.975,.962,.914),saturate(mark));
 }
 
+// Feather the outer 6% into the opposite border before differentiating.
+// The generated image is diffuse colour, not a measured displacement scan.
+float3 cementTile(texture2d<float> src,float2 uv,float lod){
+    constexpr sampler tap(address::clamp_to_edge,filter::linear,mip_filter::linear);
+    float2 q=fract(uv)*.94;
+    float2 w=1.-smoothstep(0.,.06,q);
+    float3 a=src.sample(tap,q,level(lod)).rgb;
+    if(w.x>0.)a=mix(a,src.sample(tap,q+float2(.94,0),level(lod)).rgb,w.x);
+    if(w.y>0.){
+        float3 b=src.sample(tap,q+float2(0,.94),level(lod)).rgb;
+        if(w.x>0.)b=mix(b,src.sample(tap,q+.94,level(lod)).rgb,w.x);
+        a=mix(a,b,w.y);
+    }
+    return a;
+}
+float cementLuma(float3 c){ return dot(c,float3(.23,.68,.09)); }
+
+kernel void bakeConcrete(texture2d<float> src [[texture(0)]],
+                         texture2d<float,access::write> color [[texture(1)]],
+                         texture2d<float,access::write> detail [[texture(2)]],
+                         uint2 id [[thread_position_in_grid]]){
+    uint2 size=uint2(color.get_width(),color.get_height());
+    if(any(id>=size))return;
+    float2 texel=1./float2(size), uv=(float2(id)+.5)*texel;
+    float3 base=cementTile(src,uv,0.);
+    float l=cementLuma(base), local=cementLuma(cementTile(src,uv,3.));
+    float relief=l-local;
+    float pore=smoothstep(.035,.22,-relief);
+    float2 slope;
+    for(int i=0;i<2;i++){
+        float2 d=i==0?float2(texel.x,0):float2(0,texel.y);
+        float fine=cementLuma(cementTile(src,uv+d,0.)-cementTile(src,uv-d,0.));
+        float broad=cementLuma(cementTile(src,uv+d*3.,1.5)-cementTile(src,uv-d*3.,1.5));
+        slope[i]=fine*1.35+broad*1.7;
+    }
+    float rough=clamp(.77-.86*relief+.14*pore,.48,.99);
+    color.write(float4(base,.5+relief*2.),id);
+    detail.write(float4(.5+slope*.5,rough,1.-.48*pore),id);
+}
+
+float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
+                   texture2d<float> color,texture2d<float> detail){
+    constexpr sampler tile(address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+    float y=v.world.y;
+    // One wrap per turn. Integrate 1/circumference along the taper
+    // (radius = .188 - y/150) to preserve the aspect of individual pores.
+    float h=-150./(2.*M_PI_F)*log(1.-y/(.188*150.));
+    float2 uv=float2(v.uv.x+.163*h,-h);
+    float4 albedo=color.sample(tile,uv);
+    float4 grit=detail.sample(tile,uv);
+    float2 slope=grit.rg*2.-1.;
+    float3 up=float3(0,1,0), tangent=cross(up,n);
+    float3 normal=normalize(n-tangent*slope.x+up*(slope.y-.163*slope.x));
+    // Neutralise the warm cast of the source while retaining its mineral flecks.
+    float3 c=v.tint+(albedo.rgb-float3(.688,.656,.619))*1.18;
+    float diffuse=saturate(dot(light,normal));
+    float rim=pow(1.-saturate(dot(view,normal)),3.);
+    float shine=pow(saturate(dot(normal,normalize(light+view))),mix(65.,9.,grit.b));
+    float sky=.649+.245*normal.y-.095*normal.z+.048*normal.x;
+    c*=grit.a*(sky+.415*diffuse);
+    c+=float3(.78,.88,1.)*(rim*.16+shine*.24)*(1.-grit.b);
+    // Damp footing and narrow trails of runoff starting under the actual straps.
+    float2 q=n.xz*.175;
+    float wash=fbm(q*23.+float2(.34,-.8)*y);
+    float grain=noise(q*115.+y*.73);
+    c*=.72+.28*smoothstep(.25,1.15,y+.35*(wash-.5));
+    float d=10.;
+    constexpr float bands[]={.72,1.61,2.32,3.73,4.76};
+    for(float band : bands){
+        if(abs(y-band)<abs(d))d=y-band;
+    }
+    float runoff=step(d,0.)*exp(-abs(d)*mix(16.,4.,wash))*smoothstep(.34,.81,.56*wash+.44*grain);
+    c*=1.-.25*exp(-max(0.,abs(d)-.013)*68.);
+    c*=1.-float3(.12,.24,.33)*runoff*(1.35-.7*albedo.a);
+    // The plates sit a few centimetres off the shaft, blocking a
+    // soft patch of skylight even on the side facing away from the sun.
+    if(n.x>0. && y<2.55){
+        float z=abs(q.y);
+        float2 lower=float2(z,abs(y-1.59))-float2(.068,.093);
+        float2 upper=float2(z,abs(y-2.30))-float2(.081,.115);
+        float gap=min(length(max(lower,0.)),length(max(upper,0.)));
+        c*=.8+.2*smoothstep(0.,.071,gap);
+    }
+    return c;
+}
+
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
-                        depth2d<float> shadow [[texture(0)]]) {
+                        depth2d<float> shadow [[texture(0)]],
+                        texture2d<float> poleColor [[texture(4)]],
+                        texture2d<float> poleDetail [[texture(5)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -283,7 +371,9 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=.18*pow(spec,20.);
         c*=.79+.38*smoothstep(.1,.56,p.y);
         c+=float3(.052,.08,.012)*(1.-diffuse);
-    }else if(v.kind==11.){
+    }else if(v.kind==16. && f.focus.z<.5){
+        c=poleSurface(v,n,view,light,poleColor,poleDetail);
+    }else if(v.kind==11.||v.kind==16.){
         float2 q=float2(p.x+p.z*.57,p.y);
         float2 streak=float2(p.x-p.z*.79,p.y*.089);
         float patina=fbm(streak*21.)-.5;

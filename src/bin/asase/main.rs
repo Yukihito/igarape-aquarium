@@ -21,6 +21,7 @@ use std::{
 };
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+const POLE_IMAGE: &[u8] = include_bytes!("../../../assets/asase_concrete.png");
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),
     "\n",
@@ -129,6 +130,7 @@ struct State {
     keys: u32,
     pad: Pad,
     frozen: bool,
+    original_pole: bool,
     ring: [f32; 4],
 }
 
@@ -207,7 +209,8 @@ impl State {
             light: four(V(-0.74, 0.65, 0.06).unit(), 0.),
             light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
             light_up: self.ring,
-            focus: [0.; 4],
+            // The sky renderer fills focus.xy after this call.
+            focus: [0., 0., f32::from(self.original_pole), 0.],
         }
     }
     fn event(&mut self, action: u32, x: f32, y: f32) {
@@ -236,6 +239,11 @@ impl State {
             16 => self.pad.movement = stick(x, y, 0.15),
             17 => self.pad.look = stick(x, y, 0.14),
             18 => self.pad.zoom = stick(x - y, 0., 0.06).0,
+            19 => self.original_pole = !self.original_pole,
+            20 => {
+                self.walk = Some(walk::Walk::pole_view());
+                self.keys = 0;
+            }
             0 if self.walk.is_some() => {
                 self.walk = Some(walk::Walk::default());
                 self.keys = 0;
@@ -332,6 +340,8 @@ unsafe extern "C" {
         solid_end: usize,
         end: usize,
         pose_count: usize,
+        image: *const u8,
+        image_bytes: usize,
         png: *const c_char,
     ) -> i32;
 }
@@ -339,9 +349,10 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..6] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..7] [--original-pole] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
+            Some("--original-pole") => state.original_pole = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -352,11 +363,12 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 6)
+                    .filter(|&v| v <= 7)
                     .ok_or(usage)?;
                 state.walk = match index {
                     5 => Some(walk::Walk::default()),
                     6 => Some(walk::Walk::sky_view()),
+                    7 => Some(walk::Walk::pole_view()),
                     _ => None,
                 };
                 state.camera.preset(index);
@@ -392,6 +404,8 @@ fn run() -> Result<(), String> {
             solid_end,
             m.indices.len(),
             life::COUNT,
+            POLE_IMAGE.as_ptr(),
+            POLE_IMAGE.len(),
             png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
         )
     };
@@ -414,6 +428,19 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pole_comparison_keeps_the_same_view_and_time() {
+        let mut s = State::default();
+        s.event(20, 0., 0.);
+        let trial = s.advance(0., 1.5);
+        let mut original = s.advance(0., 1.5);
+        original.focus[2] = 1.;
+        s.event(19, 0., 0.);
+        assert_eq!(s.advance(0., 1.5), original);
+        s.event(19, 0., 0.);
+        assert_eq!(s.advance(0., 1.5), trial);
+    }
+
     #[test]
     fn pad_drift_does_not_release_tracking_or_change_the_lens() {
         let mut s = State::default();
