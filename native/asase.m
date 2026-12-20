@@ -16,7 +16,8 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
 @property(nonatomic,strong) id<MTLDevice> device;
 @property(nonatomic,strong) NSWindow *window;
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
-       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses concrete:(NSData *)concrete;
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses concrete:(NSData *)concrete
+          zinc:(NSData *)zinc plates:(NSData *)plates;
 - (BOOL)save:(NSString *)path;
 @end
 
@@ -139,7 +140,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
         {pad.buttonY.pressed,13}, {pad.buttonB.pressed,_walking?13:0},
         {pad.buttonA.pressed,_walking?14:-1}, {pad.buttonX.pressed,12},
         {pad.buttonMenu.pressed,5},
-        {pad.leftShoulder.pressed,_walking?-1:6}, {pad.rightShoulder.pressed,_walking?19:7},
+        {pad.leftShoulder.pressed,_walking?21:6}, {pad.rightShoulder.pressed,_walking?19:7},
         {pad.dpad.left.pressed,_walking?-1:1}, {pad.dpad.right.pressed,_walking?-1:2},
         {pad.dpad.up.pressed,_walking?-1:3}, {pad.dpad.down.pressed,_walking?0:4}
     };
@@ -206,7 +207,7 @@ static const float SkyInterval=2.;
     id<MTLBuffer> _vertices,_indices;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read;
-    id<MTLTexture> _poleColor,_poleDetail;
+    id<MTLTexture> _poleColor,_poleDetail,_zinc,_plates;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples;
     id<MTLComputePipelineState> _makeNoise,_makeDome;
     id<MTLTexture> _cloudNoise,_dome[3];
@@ -224,14 +225,20 @@ static const float SkyInterval=2.;
     t.storageMode=format==screen?MTLStorageModeShared:MTLStorageModePrivate;
     return [_device newTextureWithDescriptor:t];
 }
-// Bake once so filtering at grazing angles averages the micro-relief too.
-- (BOOL)prepareConcrete:(NSData *)data library:(id<MTLLibrary>)lib {
+- (id<MTLTexture>)surfaceImage:(NSData *)data {
     NSError *error=nil;
     MTKTextureLoader *loader=[[MTKTextureLoader alloc] initWithDevice:_device];
     id<MTLTexture> src=[loader newTextureWithData:data options:@{
         MTKTextureLoaderOptionSRGB:@NO, MTKTextureLoaderOptionGenerateMipmaps:@YES
     } error:&error];
-    if(!src){NSLog(@"%@",error);return NO;}
+    if(!src)NSLog(@"%@",error);
+    return src;
+}
+// Bake once so filtering at grazing angles averages the micro-relief too.
+- (BOOL)prepareConcrete:(NSData *)data library:(id<MTLLibrary>)lib {
+    id<MTLTexture> src=[self surfaceImage:data];
+    if(!src)return NO;
+    NSError *error=nil;
     id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
         [lib newFunctionWithName:@"bakeConcrete"] error:&error];
     if(!bake){NSLog(@"%@",error);return NO;}
@@ -261,7 +268,8 @@ static const float SkyInterval=2.;
     return YES;
 }
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
-       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses concrete:(NSData *)concrete {
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses concrete:(NSData *)concrete
+          zinc:(NSData *)zinc plates:(NSData *)plates {
     _device=MTLCreateSystemDefaultDevice();
     _queue=[_device newCommandQueue];
     if(!_queue || !poses || poses>4096/sizeof(AquaPose))return NO;
@@ -274,7 +282,9 @@ static const float SkyInterval=2.;
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
     if(!lib){NSLog(@"%@",error);return NO;}
-    if(![self prepareConcrete:concrete library:lib])return NO;
+    _zinc=[self surfaceImage:zinc];
+    _plates=[self surfaceImage:plates];
+    if(!_zinc || !_plates || ![self prepareConcrete:concrete library:lib])return NO;
     _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
     if(!_makeNoise){NSLog(@"%@",error);return NO;}
     _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
@@ -412,9 +422,11 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_shadow atIndex:0];
             [e setFragmentTexture:_poleColor atIndex:4];
             [e setFragmentTexture:_poleDetail atIndex:5];
+            [e setFragmentTexture:_zinc atIndex:6];
+            [e setFragmentTexture:_plates atIndex:7];
+            [self bindSky:e];
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             if(k==World){
-                [self bindSky:e];
                 [e setRenderPipelineState:_pipes[Sky]];
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             }
@@ -519,8 +531,10 @@ static const float SkyInterval=2.;
     }
     NSMenuItem *pole=[camera addItemWithTitle:@"手前の電柱に寄る" action:@selector(choose:) keyEquivalent:@"7"];
     pole.target=view;pole.tag=20;pole.keyEquivalentModifierMask=0;
-    NSMenuItem *material=[camera addItemWithTitle:@"電柱の質感を切り替える" action:@selector(choose:) keyEquivalent:@"t"];
+    NSMenuItem *material=[camera addItemWithTitle:@"電柱のコンクリートを切り替える" action:@selector(choose:) keyEquivalent:@"t"];
     material.target=view;material.tag=19;material.keyEquivalentModifierMask=0;
+    NSMenuItem *parts=[camera addItemWithTitle:@"電柱の金具と番号札を切り替える" action:@selector(choose:) keyEquivalent:@"g"];
+    parts.target=view;parts.tag=21;parts.keyEquivalentModifierMask=0;
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
@@ -536,14 +550,18 @@ static const float SkyInterval=2.;
 
 int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
               size_t street,size_t ground,size_t solid,size_t end,size_t poses,
-              const uint8_t *image,size_t imageBytes,const char *png) {
+              const uint8_t *image,size_t imageBytes,const uint8_t *zinc,size_t zincBytes,
+              const uint8_t *plates,size_t platesBytes,const char *png) {
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
         shore.state=state;
         size_t bounds[]={street,ground,solid,end};
-        // The embedded PNG has static lifetime in the Rust executable.
+        // The embedded PNGs have static lifetime in the Rust executable.
         NSData *concrete=[NSData dataWithBytesNoCopy:(void *)image length:imageBytes freeWhenDone:NO];
-        if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses concrete:concrete])return 1;
+        NSData *metal=[NSData dataWithBytesNoCopy:(void *)zinc length:zincBytes freeWhenDone:NO];
+        NSData *tags=[NSData dataWithBytesNoCopy:(void *)plates length:platesBytes freeWhenDone:NO];
+        if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses
+                  concrete:concrete zinc:metal plates:tags])return 1;
         if(png)return [shore save:@(png)]?0:1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

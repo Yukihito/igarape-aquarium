@@ -67,8 +67,16 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     } else if(a.material==3.){
         p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*p.y;
     }
-    if(a.material==15.)local.x=a.motion;
-    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
+    float kind=a.material;
+    if(kind>=17. && kind<=20.){
+        bool previous=f.focus.w>.5;
+        // Collapse the inactive fitting set to zero-area triangles here,
+        // so the shadow, water reflection and camera always agree.
+        if((previous?1.:-1.)*a.jawGill.x>0.)p=float3(0,0,0);
+        if(previous)kind-=5.;
+    }
+    if(kind==15. || kind==17. || kind==20.)local.x=a.motion;
+    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),kind};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -336,10 +344,83 @@ float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
     return c;
 }
 
+// Project in metres, so a spangle has the same size on the crossarm,
+// hoops and fasteners. Blend the projections around each curved edge.
+float3 zincSample(texture2d<float> zinc,float3 p,float3 n){
+    constexpr sampler tile(address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+    float3 w=n*n;
+    w*=w;
+    w/=w.x+w.y+w.z;
+    float3 q=p/.365;
+    return zinc.sample(tile,q.zy).rgb*w.x+zinc.sample(tile,q.xz).rgb*w.y
+          +zinc.sample(tile,q.xy).rgb*w.z;
+}
+
+float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
+                texture2d<half> dawn,texture2d<half> nextSky,
+                texture2d<float> zinc,texture2d<float> plates){
+    float3 p=v.world, light=f.light.xyz;
+    float3 r=reflect(-view,n);
+    float rim=pow(1.-saturate(dot(n,view)),4.);
+    float sun=saturate(dot(light,n));
+    float skyWeight=smoothstep(.02,.48,r.y);
+    float3 sky=min(float3(1.4),skyLight(r,f,dawn,nextSky));
+    float3 ambient=mix(float3(.26,.265,.22),sky,skyWeight);
+    float shine=saturate(dot(normalize(light+view),n));
+    if(v.kind==18.){
+        return v.tint*(.56+.42*sun+.13*n.y)+ambient*(.026+.084*rim)+.095*pow(shine,32.);
+    }
+    if(v.kind==19.){
+        return v.tint*(.62+.18*n.y+.43*sun)+ambient*(.067+.23*rim)+.6*pow(shine,92.);
+    }
+    float3 grain=zincSample(zinc,p,n);
+    float facet=cementLuma(grain)-.685;
+    if(v.kind==20.){
+        // The sign sheet contains both faces. Keep the heavily minified
+        // edge samples inside each half to avoid feeding blue into ivory.
+        constexpr sampler ink(address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
+        float2 uv=float2(v.uv.x,1.-v.uv.y);
+        float2 margin=min(.22,max(.002,fwidth(uv)*.65));
+        float2 print=clamp(uv,margin,1.-margin);
+        print.x=.5*(print.x+float(v.local.x<0.));
+        float3 paint=plates.sample(ink,print).rgb;
+        float2 screw=abs(uv-.5)-float2(.4135,.4325);
+        float occlusion=(uv.x-.5)*(uv.y-.5)<0.?1.-.46*exp(-dot(screw,screw)*680.):1.;
+        float edge=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
+        float roll=1.-smoothstep(0.,.014,edge);
+        float3 color=paint*(.704+.36*sun+.047*uv.x-.053*uv.y);
+        color+=ambient*(.066+.18*rim)+.19*pow(shine,66.);
+        return (color+roll*(.074+facet))*occlusion;
+    }
+    // Dull zinc facets scatter the sky in the shade. Painted transformer
+    // panels retain a smoother finish than the exposed fastening hardware.
+    float exposed=1.-v.local.x;
+    float dark=smoothstep(.27,.55,v.tint.g);
+    float rough=clamp(.51-facet*1.6,.3,.78);
+    float3 metal=v.tint+(grain-float3(.668,.686,.704))*mix(.19,1.12,exposed)*(.55+.45*dark);
+    float3 c=metal*(.56+.21*n.y+.48*sun-.076*n.z);
+    c+=ambient*(.11+.28*rim+.145*exposed*dark)*(1.12-rough);
+    c+=pow(shine,mix(94.,18.,rough))*.36;
+    if(exposed<.5){
+        float y=v.uv.y;
+        float recess=1.-smoothstep(.236,.306,v.uv.x);
+        float fins=smoothstep(.43,.55,abs(n.z))*smoothstep(.042,.086,y)*(1.-smoothstep(.68,.72,y));
+        float drip=noise(p.xz*112.);
+        float lip=exp(-abs(.728-y)*mix(23.,57.,drip));
+        c*=1.-.33*recess*fins-.24*lip;
+        c*=1.-float3(.04,.11,.18)*lip*drip;
+    }
+    float rust=smoothstep(.02,.23,grain.r-grain.b);
+    c=mix(c,float3(.39,.218,.118),rust*.64*exposed);
+    return c;
+}
+
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         depth2d<float> shadow [[texture(0)]],
+                        texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
                         texture2d<float> poleColor [[texture(4)]],
-                        texture2d<float> poleDetail [[texture(5)]]) {
+                        texture2d<float> poleDetail [[texture(5)]],
+                        texture2d<float> zinc [[texture(6)]],texture2d<float> plates [[texture(7)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -382,6 +463,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=(.15*pores-.19*smoothstep(.31,.47,pores))*(1.-smoothstep(.002,.012,pixel));
         c*=.68+.39*diffuse+.045*n.y;
         c*=.75+.25*smoothstep(.35,1.12,p.y+patina*.29);
+    }else if(v.kind>=17. && v.kind<=20.){
+        c=hardware(v,n,view,f,dawn,nextSky,zinc,plates);
     }else if(v.kind==12.||v.kind==14.){
         float glaze=float(v.kind==14.);
         float rim=pow(1.-saturate(dot(n,view)),3.);

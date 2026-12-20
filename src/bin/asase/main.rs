@@ -22,6 +22,8 @@ use std::{
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 const POLE_IMAGE: &[u8] = include_bytes!("../../../assets/asase_concrete.png");
+const ZINC: &[u8] = include_bytes!("../../../assets/asase_zinc.png");
+const PLATES: &[u8] = include_bytes!("../../../assets/asase_plates.png");
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),
     "\n",
@@ -131,6 +133,7 @@ struct State {
     pad: Pad,
     frozen: bool,
     original_pole: bool,
+    original_fittings: bool,
     ring: [f32; 4],
 }
 
@@ -210,7 +213,12 @@ impl State {
             light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
             light_up: self.ring,
             // The sky renderer fills focus.xy after this call.
-            focus: [0., 0., f32::from(self.original_pole), 0.],
+            focus: [
+                0.,
+                0.,
+                f32::from(self.original_pole),
+                f32::from(self.original_fittings),
+            ],
         }
     }
     fn event(&mut self, action: u32, x: f32, y: f32) {
@@ -240,6 +248,7 @@ impl State {
             17 => self.pad.look = stick(x, y, 0.14),
             18 => self.pad.zoom = stick(x - y, 0., 0.06).0,
             19 => self.original_pole = !self.original_pole,
+            21 => self.original_fittings = !self.original_fittings,
             20 => {
                 self.walk = Some(walk::Walk::pole_view());
                 self.keys = 0;
@@ -342,6 +351,10 @@ unsafe extern "C" {
         pose_count: usize,
         image: *const u8,
         image_bytes: usize,
+        zinc: *const u8,
+        zinc_bytes: usize,
+        plates: *const u8,
+        plates_bytes: usize,
         png: *const c_char,
     ) -> i32;
 }
@@ -349,10 +362,14 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..7] [--original-pole] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..7] [--original-pole | --original-fittings] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
-            Some("--original-pole") => state.original_pole = true,
+            Some("--original-pole") => {
+                state.original_pole = true;
+                state.original_fittings = true;
+            }
+            Some("--original-fittings") => state.original_fittings = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -406,6 +423,10 @@ fn run() -> Result<(), String> {
             life::COUNT,
             POLE_IMAGE.as_ptr(),
             POLE_IMAGE.len(),
+            ZINC.as_ptr(),
+            ZINC.len(),
+            PLATES.as_ptr(),
+            PLATES.len(),
             png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
         )
     };
@@ -439,6 +460,12 @@ mod tests {
         assert_eq!(s.advance(0., 1.5), original);
         s.event(19, 0., 0.);
         assert_eq!(s.advance(0., 1.5), trial);
+        s.event(21, 0., 0.);
+        original.focus = [0., 0., 0., 1.];
+        assert_eq!(s.advance(0., 1.5), original);
+        s.event(19, 0., 0.);
+        original.focus[2] = 1.;
+        assert_eq!(s.advance(0., 1.5), original);
     }
 
     #[test]

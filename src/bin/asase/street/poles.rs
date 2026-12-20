@@ -44,15 +44,16 @@ fn metal(m: &mut Mesh, a: V, b: V, r: f32) {
     rod(m, STEEL, a, b, r, r, 8);
 }
 
-// Turn a profile about Y or X. Duplicate rings between faces to keep
+// Turn a profile about a coordinate axis. Duplicate rings between faces to keep
 // sharp changes in the normals at the drip skirts and drum rims.
 fn turn(m: &mut Mesh, skin: Skin, base: V, axis: V, profile: &[(f32, f32)], sides: usize) {
-    let side = axis.cross(Z);
+    let radial = if axis.2.abs() > 0.9 { X } else { Z };
+    let side = axis.cross(radial);
     for pair in profile.windows(2) {
         let [(a, r), (b, s)] = [pair[0], pair[1]];
         m.patch(sides, 1, |u, v| {
             let (sn, cs) = (u * TAU).sin_cos();
-            let out = side * cs + Z * sn;
+            let out = side * cs + radial * sn;
             let normal = (out * (b - a) + axis * (r - s)).unit();
             skin.v(
                 base + axis * (a + (b - a) * v) + out * (r + (s - r) * v),
@@ -210,6 +211,7 @@ fn transformer(m: &mut Mesh, p: V, lengths: [f32; 2]) {
     band(m, p, 5.92, 0.05);
     block(m, c - V(0.17, 0.046, 0.), V(0.35, 0.046, 0.098), DARK);
     metal(m, p + V(0.13, 5.62, 0.), c - Y * 0.06, 0.029);
+    let tank = m.vertices.len();
     turn(
         m,
         paint,
@@ -256,6 +258,17 @@ fn transformer(m: &mut Mesh, p: V, lengths: [f32; 2]) {
             c + u * 0.306 + Y * 0.699,
             0.009,
         );
+    }
+    // The painted metal uses radius and height in metres for the shadow
+    // under the lid and between fins, independently of its world position.
+    if p.2 == TRIAL_Z {
+        for v in &mut m.vertices[tank..] {
+            if v.tint == paint.tint {
+                let d = v.p - c;
+                v.uv = [d.0.hypot(d.2), d.1];
+                v.motion = 1.;
+            }
+        }
     }
     for h in [0.125, 0.39, 0.65] {
         turn(
@@ -329,28 +342,180 @@ fn transformer(m: &mut Mesh, p: V, lengths: [f32; 2]) {
     }
 }
 
-fn fittings(m: &mut Mesh, p: V, number: usize, lengths: [f32; 2]) {
+// Rounded enamel face, rolled edge and diagonal screw fasteners. The
+// front and rim share the same contour so no gap opens at grazing angles.
+fn plate(m: &mut Mesh, c: V, w: f32, h: f32, color: V, number: usize) {
+    let id = if c.1 < 2. {
+        -(number as f32)
+    } else {
+        number as f32
+    };
+    let enamel = Skin::new(15, color);
+    let face = c + X * 0.007;
+    let point = |p: V| enamel.v(face + p, X, 0.5 - p.2 / (2. * w), 0.5 + p.1 / (2. * h), id);
+    let contour = |i: usize| {
+        let corner = (i % 24) / 6;
+        let angle = (corner as f32 + (i % 6) as f32 / 5.) * TAU / 4.;
+        let (s, k) = angle.sin_cos();
+        let outward = Y * k + Z * s;
+        let r = 0.009;
+        (
+            Y * ((h - r) * if corner == 0 || corner == 3 { 1. } else { -1. })
+                + Z * ((w - r) * if corner < 2 { 1. } else { -1. })
+                + outward * r,
+            outward,
+        )
+    };
+    m.grid(24, 1, |i, j| {
+        point(if j == 0 { V::default() } else { contour(i).0 })
+    });
+    let rim = [
+        (0., 0., X),
+        (0.0015, 0.0006, X),
+        (0.003, 0.0025, V::default()),
+        (0.003, 0.009, V::default()),
+    ];
+    m.grid(24, rim.len() - 1, |i, j| {
+        let (p, out) = contour(i);
+        let (lip, back, n) = rim[j];
+        STEEL.v(
+            face + p + out * lip - X * back,
+            (out + n * 2.).unit(),
+            0.,
+            0.,
+            0.,
+        )
+    });
+    m.grid(24, 1, |i, j| {
+        let (p, out) = contour(i);
+        DARK.v(
+            face - X * 0.009 + (p + out * 0.003) * j as f32,
+            -X,
+            0.,
+            0.,
+            0.,
+        )
+    });
+    for sign in [-1., 1.] {
+        let screw = face + V(0., h * sign * 0.865, -w * sign * 0.827);
+        turn(
+            m,
+            DARK,
+            screw,
+            X,
+            &[(0., 0.007), (0.001, 0.007), (0.0015, 0.006), (0.0015, 0.)],
+            16,
+        );
+        turn(
+            m,
+            STEEL,
+            screw,
+            X,
+            &[(0.0015, 0.005), (0.004, 0.005), (0.005, 0.004), (0.005, 0.)],
+            6,
+        );
+        block(m, screw + X * 0.005, V(0.0001, 0.0005, 0.003), DARK);
+    }
+}
+
+fn conduit(p: V, y: f32) -> V {
+    p + Y * y - X * (radius(y) + 0.021)
+}
+
+fn lower_hardware(m: &mut Mesh, p: V, number: usize, detailed: bool) {
     for i in 0..15 {
         let h = 2.03 + i as f32 * 0.415;
         let side = if i % 2 == 0 { Z } else { -Z };
         let start = p + Y * h + side * (radius(h) - 0.012);
         let end = start + side * 0.172;
+        if detailed {
+            // Shoulder, washer, exposed shank and a rolled lip on the foothold.
+            let axis = side;
+            let root = start + axis * 0.012;
+            turn(
+                m,
+                STEEL,
+                root,
+                axis,
+                &[
+                    (-0.008, 0.031),
+                    (0.003, 0.031),
+                    (0.005, 0.028),
+                    (0.005, 0.017),
+                    (0.023, 0.017),
+                    (0.025, 0.013),
+                    (0.158, 0.013),
+                    (0.160, 0.024),
+                    (0.174, 0.024),
+                    (0.177, 0.021),
+                    (0.177, 0.),
+                ],
+                16,
+            );
+            turn(
+                m,
+                DARK,
+                root,
+                axis,
+                &[(0.005, 0.022), (0.019, 0.022), (0.021, 0.019), (0.021, 0.)],
+                6,
+            );
+            turn(
+                m,
+                STEEL,
+                end + axis * 0.008,
+                Y,
+                &[(0., 0.01), (0.035, 0.01), (0.037, 0.008), (0.037, 0.)],
+                12,
+            );
+            continue;
+        }
         metal(m, start, end, 0.013);
         rod(m, DARK, end, end + side * 0.021, 0.025, 0.025, 8);
         metal(m, end, end + Y * 0.037, 0.012);
     }
     // Conduit running down the back of the shaft.
-    let back = |y: f32| p + Y * y - X * (radius(y) + 0.021);
-    rod(m, DARK, back(0.), back(4.82), 0.023, 0.023, 10);
+    rod(m, DARK, conduit(p, 0.), conduit(p, 4.82), 0.023, 0.023, 10);
     for y in [0.72, 1.61, 2.32, 3.73, 4.76] {
-        band(m, p, y, 0.013);
-        block(m, back(y), V(0.031, 0.013, 0.027), STEEL);
+        if detailed {
+            let r = radius(y);
+            let c = p + Y * y;
+            turn(
+                m,
+                STEEL,
+                c,
+                Y,
+                &[
+                    (-0.013, r - 0.002),
+                    (-0.013, r + 0.005),
+                    (-0.0115, r + 0.007),
+                    (0.0115, r + 0.007),
+                    (0.013, r + 0.005),
+                    (0.013, r - 0.002),
+                ],
+                48,
+            );
+            block(m, c + X * (r + 0.018), V(0.019, 0.014, 0.025), DARK);
+            metal(
+                m,
+                c + X * (r + 0.019) - Z * 0.04,
+                c + X * (r + 0.019) + Z * 0.04,
+                0.009,
+            );
+        } else {
+            band(m, p, y, 0.013);
+        }
+        block(m, conduit(p, y), V(0.031, 0.013, 0.027), STEEL);
     }
     for (y, w, h, color) in [
         (2.32, 0.081, 0.115, V(0.19, 0.34, 0.46)),
         (1.61, 0.068, 0.093, V(0.86, 0.831, 0.743)),
     ] {
         let c = p + V(radius(y) + 0.038, y, 0.);
+        if detailed {
+            plate(m, c, w, h, color, number);
+            continue;
+        }
         block(m, c, V(0.006, h + 0.007, w + 0.006), STEEL);
         for corner in [-1., 1.] {
             let stud = c + V(0.007, h * corner * 0.89, -w * corner * 0.84);
@@ -373,6 +538,23 @@ fn fittings(m: &mut Mesh, p: V, number: usize, lengths: [f32; 2]) {
             vert
         });
     }
+}
+
+fn fittings(m: &mut Mesh, p: V, number: usize, lengths: [f32; 2]) {
+    let start = m.vertices.len();
+    lower_hardware(m, p, number, false);
+    if p.2 == TRIAL_Z {
+        // Static vertices use the spare first animation channel for A/B
+        // visibility. Zero is shared by both views, including all upper gear.
+        let split = m.vertices.len();
+        lower_hardware(m, p, number, true);
+        for v in &mut m.vertices[start..split] {
+            v.jaw_gill[0] = -1.;
+        }
+        for v in &mut m.vertices[split..] {
+            v.jaw_gill[0] = 1.;
+        }
+    }
     // A splice case hung from the messenger, with a coil of spare cable.
     if number.is_multiple_of(2) {
         let c = p + V(-0.27, 5.27, 0.72);
@@ -394,7 +576,7 @@ fn fittings(m: &mut Mesh, p: V, number: usize, lengths: [f32; 2]) {
     // Leave a small service bow as the bundle turns into the conduit.
     for side in [-1., 1.] {
         let a = tap_line(m, p, lengths, 8, side * 0.38);
-        let b = back(4.82);
+        let b = conduit(p, 4.82);
         jumper(
             m,
             0.012,
@@ -452,6 +634,14 @@ fn lines(m: &mut Mesh, a: V, b: V) {
     }
 }
 
+// Materials 17..20 correspond to steel, insulation, porcelain and enamel.
+fn trial_materials(m: &mut Mesh, start: usize) {
+    for v in &mut m.vertices[start..] {
+        debug_assert!((12.0..=15.0).contains(&v.material));
+        v.material += 5.;
+    }
+}
+
 pub(super) fn build(m: &mut Mesh, homes: &[V]) {
     let poles = STATIONS.map(|z| V(-5.7, 0., z));
     let lengths = |i: usize| [poles[i].2 - poles[i - 1].2, poles[i + 1].2 - poles[i].2];
@@ -465,6 +655,7 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
             radius(9.46),
             24,
         );
+        let gear = m.vertices.len();
         turn(
             m,
             STEEL,
@@ -500,6 +691,9 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
         if p.2.abs() < 29. {
             fittings(m, p, i + 1, lengths(i));
         }
+        if p.2 == TRIAL_Z {
+            trial_materials(m, gear);
+        }
     }
     for pair in poles.windows(2) {
         lines(m, pair[0], pair[1]);
@@ -515,6 +709,7 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
             .min_by(|(_, a), (_, b)| (a.2 - end.2).abs().total_cmp(&(b.2 - end.2).abs()))
             .unwrap();
         let side = if end.2 > pole.2 { 1. } else { -1. };
+        let gear = m.vertices.len();
         if feeds[i] == [None; 2] {
             band(m, pole, 6.42, 0.039);
         }
@@ -534,6 +729,9 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
             );
             start
         });
+        if pole.2 == TRIAL_Z {
+            trial_materials(m, gear);
+        }
         let hook = end + X * 0.16;
         metal(m, end - X * 0.042, hook, 0.025);
         cable(m, 0.011, 20, |t| span(start, hook, 0.26, t));
@@ -565,6 +763,28 @@ mod tests {
                 span(p, p + Z * (length * dz.signum()), sag, dz.abs() / length) + V(x, y, 0.);
             assert!((point - expected).len() < 0.001);
         }
+    }
+
+    #[test]
+    fn only_trial_pole_has_alternative_hardware_and_faces_switch_as_a_unit() {
+        let mut m = Mesh::default();
+        build(&mut m, &[]);
+        let mut faces = [false; 2];
+        for tri in m.indices.chunks_exact(3) {
+            let a = m.vertices[tri[0] as usize];
+            for &i in tri {
+                let v = m.vertices[i as usize];
+                assert_eq!(v.jaw_gill[0], a.jaw_gill[0]);
+                if v.material >= 17. {
+                    assert!((v.p.2 - TRIAL_Z).abs() < 2.);
+                }
+                if v.material == 20. && v.jaw_gill[0] > 0. {
+                    assert!(v.uv.iter().all(|t| (-0.0001..=1.0001).contains(t)));
+                    faces[usize::from(v.motion < 0.)] = true;
+                }
+            }
+        }
+        assert_eq!(faces, [true; 2]);
     }
 
     #[test]
