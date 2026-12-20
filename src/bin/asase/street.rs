@@ -1,6 +1,8 @@
 use super::{Mesh, V, math::Rng, mesh::Skin};
 use std::f32::consts::{PI, TAU};
 
+mod poles;
+
 const EDGE: f32 = 4.4;
 const NX: usize = 320;
 const NZ: usize = 800;
@@ -359,6 +361,7 @@ pub fn drift(m: &mut Mesh) {
 pub fn greenway(m: &mut Mesh) {
     let mut rng = Rng::new(278);
     let metal = Skin::new(2, V(0.63, 0.79, 0.61));
+    let mut services = Vec::new();
     let charcoal = Skin::new(1, V(0.21, 0.225, 0.25));
     for s in [-1., 1.] {
         let x = s * EDGE;
@@ -405,10 +408,14 @@ pub fn greenway(m: &mut Mesh) {
                 12,
             );
         }
-        for k in -6..=6 {
+        for k in -6i32..=6 {
             let z = k as f32 * 7.2;
             let h = rng.range(3.3, 6.1);
             let home = V(s * rng.range(12., 18.), h * 0.5, z);
+            if s < 0. && k.abs() <= 3 {
+                services
+                    .push(home + V(2.72, h * 0.5 - 0.27, if k % 2 == 0 { 2.35 } else { -2.35 }));
+            }
             let wall = Skin::new(1, V(0.94, 0.91, 0.855) * rng.range(0.8, 1.06));
             block(m, home, V(2.7, h * 0.5, 3.), wall);
             block(m, home + V::UP * h * 0.5, V(2.98, 0.11, 3.25), charcoal);
@@ -454,29 +461,7 @@ pub fn greenway(m: &mut Mesh) {
             }
         }
     }
-    for pole in -2..=2 {
-        let z = pole as f32 * 17. + 4.;
-        rod(
-            m,
-            Skin::new(1, V(0.49, 0.49, 0.48)),
-            V(-5.7, 0., z),
-            V(-5.7, 8., z),
-            0.15,
-            0.092,
-            12,
-        );
-        block(m, V(-5.7, 7.6, z), V(1.1, 0.044, 0.051), charcoal);
-        for i in 0..5 {
-            let x = -6.6 + i as f32 * 0.46;
-            let wire = |j: usize| {
-                let u = j as f32 / 18.;
-                V(x, 7.62 - 2.35 * u * (1. - u), z + 17. * u)
-            };
-            for j in 0..18 {
-                rod(m, charcoal, wire(j), wire(j + 1), 0.018, 0.018, 6);
-            }
-        }
-    }
+    poles::build(m, &services);
 }
 
 fn garden_edges(m: &mut Mesh) {

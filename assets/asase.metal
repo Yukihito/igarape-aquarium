@@ -28,7 +28,7 @@ float4 project(float3 p,constant AquaFrame& f) {
 // the pavement. High posts cast into the same map as the tiny swimmer.
 float3 shadowPosition(float3 p,constant AquaFrame& f) {
     float2 xz=p.xz-p.y*f.light.xz/f.light.y;
-    return float3((xz-f.lightRight.xz)/f.lightRight.w,0.94-p.y*.098);
+    return float3((xz-f.lightRight.xz)/f.lightRight.w,0.94-p.y*.091);
 }
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
@@ -67,6 +67,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     } else if(a.material==3.){
         p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*p.y;
     }
+    if(a.material==15.)local.x=a.motion;
     return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
@@ -123,12 +124,27 @@ float shade(float3 p,depth2d<float> map,constant AquaFrame& f){
     float2 uv=q.xy*float2(.5,-.5)+.5;
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float texel=1./float(map.get_width());
+    // Keep contact shadows tight at the waterline. A cable several metres
+    // overhead only covers a fraction of the sun and leaves a soft shadow.
+    constexpr sampler nearest(coord::normalized,address::clamp_to_edge,filter::nearest);
+    float separation=max(0.,q.z-map.sample(nearest,uv))/.091;
+    float high=smoothstep(1.8,5.0,separation);
     float sum=0.;
     float r=1.1*texel;
     for(int j=-1;j<=1;++j)
         for(int i=-1;i<=1;++i)
             sum+=map.sample_compare(s,uv+float2(i,j)*r,q.z-.00022);
-    return (1.-sum/9.)*(1.-smoothstep(.90,.996,max(abs(q.x),abs(q.y))));
+    float shadow=1.-sum/9.;
+    if(shadow>0. && high>0.){
+        float spread=.0035*separation/f.lightRight.w;
+        float penumbra=0.;
+        for(int i=-3;i<=3;i++){
+            float2 offset=float2(float(i)*.35,sin(2.4*float(i))*.52);
+            penumbra+=map.sample_compare(s,uv+spread*offset,q.z-.00022);
+        }
+        shadow=mix(shadow,.74*(1.-penumbra/7.),high);
+    }
+    return shadow*(1.-smoothstep(mix(.90,.58,high),.996,max(abs(q.x),abs(q.y))));
 }
 
 // Independent stone sizes, pigmentation and edge wear. Fade out subpixel
@@ -211,6 +227,29 @@ float caustic(float2 p,float t,float pixel){
     float fold=1.-smoothstep(0.,.24+pixel*16.,area);
     return (fold*fold*.176-.019)*(.24+noise(p*3.+.14*t))*(1.-smoothstep(.002,.009,pixel));
 }
+// Enamel identification tags. Small bitmap numerals are procedural so
+// that the nearest post is readable without an atlas or a system font.
+float stencil(float2 uv,int digit){
+    constexpr ushort glyph[]={0x7b6f,0x749a,0x73e7,0x79e7,0x49ed,0x79cf,0x7bcf,0x4927,0x7bef,0x79ef};
+    int2 cell=int2(floor(uv*float2(4,6)));
+    if(any(cell<0)||cell.x>=3||cell.y>=5)return 0.;
+    return float((glyph[digit]>>(cell.x+cell.y*3))&1);
+}
+float3 poleTag(float2 uv,float3 enamel,int number){
+    bool pale=number<0;
+    number=abs(number)%10;
+    float2 edge=min(uv,1.-uv);
+    float mark=1.-step(.009,abs(min(edge.x,edge.y*1.4)-.039));
+    mark=max(mark,1.-step(.009,abs(uv.y-.684)));
+    mark=max(mark,1.-step(.009,abs(uv.y-.25)));
+    float2 q=float2((uv.x-.133)*3.8,(.6-uv.y)*2.9);
+    mark=max(mark,stencil(q,pale?0:1)+stencil(q-float2(1,0),pale?6:7)+stencil(q-float2(2,0),number));
+    float2 top=float2((uv.x-.236)*5.,(.91-uv.y)*4.8);
+    mark=max(mark,stencil(top,pale?2:0)+stencil(top-float2(1,0),pale?1:3)+stencil(top-float2(2,0),2));
+    if(abs(uv.y-.15)<.038 && abs(uv.x-.5)<.255)mark=step(.38,fract(uv.x*22.));
+    return mix(enamel,pale?float3(.052,.11,.135):float3(.975,.962,.914),saturate(mark));
+}
+
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         depth2d<float> shadow [[texture(0)]]) {
     float3 p=v.world;
@@ -244,6 +283,26 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=.18*pow(spec,20.);
         c*=.79+.38*smoothstep(.1,.56,p.y);
         c+=float3(.052,.08,.012)*(1.-diffuse);
+    }else if(v.kind==11.){
+        float2 q=float2(p.x+p.z*.57,p.y);
+        float2 streak=float2(p.x-p.z*.79,p.y*.089);
+        float patina=fbm(streak*21.)-.5;
+        float pores=noise(q*210.)-.5;
+        c+=.12*patina+.09*(fbm(q*9.)-.5);
+        c+=(.15*pores-.19*smoothstep(.31,.47,pores))*(1.-smoothstep(.002,.012,pixel));
+        c*=.68+.39*diffuse+.045*n.y;
+        c*=.75+.25*smoothstep(.35,1.12,p.y+patina*.29);
+    }else if(v.kind==12.||v.kind==14.){
+        float glaze=float(v.kind==14.);
+        float rim=pow(1.-saturate(dot(n,view)),3.);
+        c*=.58+.23*n.y+.51*diffuse;
+        c+=float3(.72,.835,1.)*(.15*rim+.09*saturate(n.y));
+        c+=mix(.265,.57,glaze)*pow(spec,mix(29.,88.,glaze));
+    }else if(v.kind==13.){
+        c*=.68+.55*diffuse;
+        c+=.084*pow(spec,39.)+.04*saturate(n.y);
+    }else if(v.kind==15.){
+        c=poleTag(v.uv,c,int(round(v.local.x)))*(.78+.29*diffuse);
     }else if(v.kind==10.){
         float2 q=p.xz+float2(.31,.85)*p.y;
         c*=.68+.46*diffuse+.26*(fbm(q*216.)-.5);
