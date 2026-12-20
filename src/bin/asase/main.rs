@@ -39,6 +39,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     plates: texture_png(include_bytes!("../../../assets/asase_plates.png")),
     asphalt: texture_png(include_bytes!("../../../assets/asase_asphalt.png")),
     silt: texture_png(include_bytes!("../../../assets/asase_silt.png")),
+    rail: texture_png(include_bytes!("../../../assets/asase_rail.png")),
 };
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),

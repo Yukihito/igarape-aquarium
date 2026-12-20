@@ -10,7 +10,7 @@ static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
 enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
-enum { Concrete, Asphalt, Silt, ReliefCount };
+enum { Concrete, Asphalt, Silt, Rail, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
 @property(nonatomic,assign) void *state;
@@ -288,7 +288,8 @@ static const float SkyInterval=2.;
     if(!_zinc || !_plates ||
        ![self bakeSurface:images->concrete index:Concrete pipeline:bake] ||
        ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
-       ![self bakeSurface:images->silt index:Silt pipeline:bake])return NO;
+       ![self bakeSurface:images->silt index:Silt pipeline:bake] ||
+       ![self bakeSurface:images->rail index:Rail pipeline:bake])return NO;
     _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
     if(!_makeNoise){NSLog(@"%@",error);return NO;}
     _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
@@ -432,6 +433,8 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_detail[Asphalt] atIndex:9];
             [e setFragmentTexture:_albedo[Silt] atIndex:10];
             [e setFragmentTexture:_detail[Silt] atIndex:11];
+            [e setFragmentTexture:_albedo[Rail] atIndex:12];
+            [e setFragmentTexture:_detail[Rail] atIndex:13];
             [self bindSky:e];
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             if(k==World){

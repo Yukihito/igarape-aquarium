@@ -243,10 +243,13 @@ float3 pavement(float3 p,float3 n,float3 view,float3 light,float pixel,Grain g){
 
 // Project each exposed face in its own plane so the fine pebbles do not
 // stretch into streaks on the steep lip or the sides of loose fragments.
-float3 stoneFace(float3 p,float3 n,texture2d<float> color){
+float3 projectionWeights(float3 n){
     float3 w=n*n;
     w*=w;
-    w/=w.x+w.y+w.z;
+    return w/(w.x+w.y+w.z);
+}
+float3 stoneFace(float3 p,float3 n,texture2d<float> color){
+    float3 w=projectionWeights(n);
     return color.sample(stoneSampler,p.zy).rgb*w.x+color.sample(stoneSampler,p.xz).rgb*w.y
           +color.sample(stoneSampler,p.xy).rgb*w.z;
 }
@@ -462,6 +465,45 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     return c;
 }
 
+float3 paintedRail(Surface v,float3 n,float3 view,float3 light,
+                   texture2d<float> color,texture2d<float> detail){
+    float3 p=v.world;
+    // Skew each projection slightly so long rails don't repeat a row of chips.
+    float3 t=(p+float3(.17*p.z,.23*p.z,.19*p.y))/.42;
+    float3 enamel=stoneFace(t,n,color);
+    float3 w=projectionWeights(n);
+    float4 x=detail.sample(stoneSampler,t.zy),y=detail.sample(stoneSampler,t.xz),z=detail.sample(stoneSampler,t.xy);
+    float3 slope=w.x*float3(0.,x.gr*2.-1.)+w.y*float3(y.r*2.-1.,0.,y.g*2.-1.)+w.z*float3(z.rg*2.-1.,0.);
+    float3 normal=normalize(n-.4*slope);
+    float2 finish=x.ba*w.x+y.ba*w.y+z.ba*w.z;
+    float3 c=v.tint+1.38*(enamel-.91);
+
+    // Distance to the seams where water collects. Posts are two metres apart.
+    float2 q=v.uv;
+    q.y-=2.*round(q.y*.5);
+    float post=abs(length(q)-.038);
+    float h=min(abs(p.y-.36),min(abs(p.y-.63),abs(p.y-.87)));
+    float weld=post+abs(length(float2(q.x,h))-.024);
+    float bolt=abs(length(abs(q)-.067)-.011);
+    float base=abs(p.y-.137)+min(post,bolt);
+    float gap=min(weld,base);
+    float2 at=p.xz+float2(.71,-.49)*p.y;
+    float dirt=fbm(at*89.);
+    float splash=1.-smoothstep(.12,.29,p.y+.065*(dirt-.5));
+    float seam=1.-smoothstep(0.,.009,gap);
+    float fleck=noise(at*515.);
+    float eroded=dirt+.34*(fleck-.5)+.08*splash;
+    float rust=smoothstep(.59,.78,eroded)*seam;
+    float stain=(1.-smoothstep(0.,.016,gap))*smoothstep(.39,.72,eroded);
+    c*=1.-.29*seam-splash*(.06+.22*dirt)-.22*(1.-smoothstep(.113,.12,p.y));
+    c*=1.-float3(.08,.28,.42)*stain;
+    c=mix(c,float3(.4,.225,.13),.88*rust);
+    float sun=saturate(dot(normal,light));
+    float shine=pow(saturate(dot(normal,normalize(view+light))),mix(128.,22.,finish.x));
+    c*=finish.y*(.72+.13*normal.y+.23*sun);
+    return c+float3(.93,.96,1.)*shine*(1.-finish.x)*.42*(1.-seam);
+}
+
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         depth2d<float> shadow [[texture(0)]],
                         texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
@@ -469,7 +511,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> poleDetail [[texture(5)]],
                         texture2d<float> zinc [[texture(6)]],texture2d<float> plates [[texture(7)]],
                         texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
-                        texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]]) {
+                        texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
+                        texture2d<float> railColor [[texture(12)]],texture2d<float> railDetail [[texture(13)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -496,11 +539,12 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         float joint=1.-smoothstep(0.,.014,abs(fract(p.z)-.5));
         c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
-    }else if(v.kind<=2.){
+    }else if(v.kind==1.){
         float rough=fbm(p.xz*80.+p.y*47.);
         c*=.67+.5*diffuse+(rough-.5)*.16;
-        if(v.kind==2.)c+=pow(spec,56.)*.38;
-        else c*=.78+.22*smoothstep(.0,.13,p.y);
+        c*=.78+.22*smoothstep(.0,.13,p.y);
+    }else if(v.kind==2.){
+        c=paintedRail(v,n,view,light,railColor,railDetail);
     }else if(v.kind==3.){
         c*=.86+.34*diffuse+.28*abs(dot(n,light));
         c+=.18*pow(spec,20.);

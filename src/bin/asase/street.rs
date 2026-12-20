@@ -358,9 +358,34 @@ pub fn drift(m: &mut Mesh) {
     }
 }
 
+fn railing(m: &mut Mesh, x: f32) {
+    let start = m.vertices.len();
+    let paint = Skin::new(2, V(0.91, 0.905, 0.885));
+    let origin = V(x, 0.113, 0.38);
+    for i in -11..=11 {
+        let post = origin + V(0., 0., 2. * i as f32);
+        block(m, post + V::UP * 0.012, V(0.09, 0.012, 0.09), paint);
+        for a in [-0.067, 0.067] {
+            for b in [-0.067, 0.067] {
+                let bolt = post + V(a, 0.024, b);
+                rod(m, paint, bolt, bolt + V::UP * 0.015, 0.011, 0.01, 6);
+                m.ellipsoid(bolt + V::UP * 0.014, V(0.011, 0.005, 0.011), paint, 8);
+            }
+        }
+        rod(m, paint, post, post + V::UP * 0.79, 0.038, 0.038, 16);
+        m.ellipsoid(post + V::UP * 0.79, V(0.038, 0.021, 0.038), paint, 12);
+    }
+    for h in [0.36, 0.63, 0.87] {
+        rod(m, paint, V(x, h, -22.), V(x, h, 22.38), 0.024, 0.024, 12);
+    }
+    // Keep the weld and bolt wear aligned with the posts on both verges.
+    for v in &mut m.vertices[start..] {
+        v.uv = [v.p.0 - origin.0, v.p.2 - origin.2];
+    }
+}
+
 pub fn greenway(m: &mut Mesh) {
     let mut rng = Rng::new(278);
-    let metal = Skin::new(2, V(0.63, 0.79, 0.61));
     let mut services = Vec::new();
     let charcoal = Skin::new(1, V(0.21, 0.225, 0.25));
     for s in [-1., 1.] {
@@ -380,34 +405,11 @@ pub fn greenway(m: &mut Mesh) {
                 V(0.106, 0.145, 0.4985),
                 kerb,
             );
-            if k % 2 == 0 && k.abs() < 24 {
-                let post = V(x + s * 0.104, 0.113, z + 0.38);
-                block(m, post + V::UP * 0.012, V(0.09, 0.012, 0.09), metal);
-                for a in [-0.067, 0.067] {
-                    for b in [-0.067, 0.067] {
-                        let bolt = post + V(a, 0.024, b);
-                        rod(m, charcoal, bolt, bolt + V::UP * 0.015, 0.011, 0.01, 6);
-                        m.ellipsoid(bolt + V::UP * 0.014, V(0.011, 0.005, 0.011), metal, 8);
-                    }
-                }
-                rod(m, metal, post, post + V::UP * 0.79, 0.038, 0.038, 16);
-                m.ellipsoid(post + V::UP * 0.79, V(0.038, 0.021, 0.038), metal, 12);
-            }
             if k.abs() < 32 {
                 hedge(m, &mut rng, s, z);
             }
         }
-        for h in [0.36, 0.63, 0.87] {
-            rod(
-                m,
-                metal,
-                V(x + s * 0.104, h, -22.),
-                V(x + s * 0.104, h, 22.38),
-                0.024,
-                0.024,
-                12,
-            );
-        }
+        railing(m, x + s * 0.104);
         for k in -6i32..=6 {
             let z = k as f32 * 7.2;
             let h = rng.range(3.3, 6.1);
