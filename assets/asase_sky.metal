@@ -4,7 +4,9 @@ float fbm(float2 p);
 // The street is only 21 m long. Cache sky radiance in world directions
 // instead of repeating the volume integration for every view and reflection.
 // Distances here are in km. The lower cloud deck starts at 1100 m.
-constant float2 breeze=float2(.0038,-.0012);
+// Scale drift in both layers without speeding up the billows in cloudMass.
+constant float driftScale=1.25;
+constant float2 breeze=driftScale*float2(.0038,-.0012);
 constexpr sampler volumeSampler(coord::normalized,address::repeat,filter::linear);
 
 float3 lattice(int3 cell,int n){
@@ -71,7 +73,7 @@ float3 clearMorning(float3 d,float mu,float time){
     float3 sky=mix(float3(.96,.965,.973),float3(.14,.46,.798),1.-exp(-2.93*y));
     sky+=float3(.22,.163,.10)*pow(saturate(mu),4.);
     // Thin wind-combed strands above the cumulus.
-    float2 p=d.xz/(y+.065)-time*float2(.0014,.0003);
+    float2 p=d.xz/(y+.065)-time*driftScale*float2(.0014,.0003);
     p=float2(.88*p.x+.47*p.y,.88*p.y-.47*p.x);
     float band=fbm(p*1.15+3.);
     p.y+=.23*noise(p*2.)+.023*noise(p*10.)+.007*noise(p*32.);
