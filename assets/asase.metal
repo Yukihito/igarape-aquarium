@@ -110,11 +110,14 @@ float3 random3(float2 cell) {
     n^=n>>16;
     return float3(n&1023u,(n>>10)&1023u,n>>20)*float3(1./1024.,1./1024.,1./4096.);
 }
-float noise(float2 p) {
+float3 noise3(float2 p) {
     float2 c=floor(p),a=fract(p);
     a=a*a*(3.-2.*a);
-    return mix(mix(random3(c).x,random3(c+float2(1,0)).x,a.x),
-               mix(random3(c+float2(0,1)).x,random3(c+1.).x,a.x),a.y);
+    return mix(mix(random3(c),random3(c+float2(1,0)),a.x),
+               mix(random3(c+float2(0,1)),random3(c+1.),a.x),a.y);
+}
+float noise(float2 p) {
+    return noise3(p).x;
 }
 float fbm(float2 p) {
     return .56*noise(p)+.27*noise(float2(p.y,-p.x)*2.13+7.1)+.17*noise(p*4.57);
@@ -291,20 +294,42 @@ float3 fracture(float3 p,float3 n,float3 light,float inset,texture2d<float> asph
     float3 c=mix(aggregate,bed,apron)*(.64+.56*saturate(dot(face,light)));
     return c*(.78+.22*smoothstep(.074,.225,inset+scatter));
 }
+struct WindSurface {
+    float2 energy;   // swell, ripple
+    float2 slope;
+    float3 curvature; // xx, xz, zz for the light on the bed
+};
+
+// Each packet keeps its heading and spacing until it dies. Use a
+// different projection of the same eddies to break up each long crest.
+void wavePacket(thread WindSurface& water,float2 q,float elapsed,float3 eddies,
+                float2 downwind,float angle,float k,float phase,float amplitude){
+    if(amplitude<=0.)return;
+    float2 dir=downwind*cos(angle)+float2(-downwind.y,downwind.x)*sin(angle);
+    float local=dot(eddies,float3(cos(phase),sin(phase),angle));
+    float a=amplitude*smoothstep(-.46,.37,local)*1.48;
+    float crest=k*dot(q,dir)-1.12*sqrt(k)*elapsed+phase;
+    water.slope+=dir*(a*sin(crest));
+    // Differentiate the same crests for the caustics, treating the
+    // much slower modulation of the amplitude as locally constant.
+    water.curvature+=float3(dir.x*dir.x,dir.x*dir.y,dir.y*dir.y)*(a*k*cos(crest));
+}
+
 // A gust sweeps across the street in world space, roughly with the clouds.
 // Sample the current and preceding time slots so tails can cross a boundary.
 // Within the flooded strip the front delay remains positive and even the
 // longest tail ends before the second boundary. No per-frame random state.
-float2 windWaves(float2 p,float t){
+WindSurface windWaves(float2 p,float t){
     constexpr float interval=7.2;
     float clock=t+3.-dot(p,float2(.41,-.13));
     float slot=floor(clock/interval);
-    float2 energy=0.;
+    WindSurface water={float2(0.),float2(0.),float3(0.)};
     for(int i=0;i<2;i++){
         float id=slot-float(i);
         float3 gust=random3(float2(id,79.));
         float2 drift=random3(float2(id,71.)).xy;
-        float age=clock-interval*id-(1.6+4.8*gust.x)-dot(p,(drift-.5)*.13);
+        float delay=interval*id+1.6+4.8*gust.x;
+        float age=clock-delay-dot(p,(drift-.5)*.13);
         if(age<-.5 || age>6.)continue;
         // The leading edge bows around sheltered patches. Short ripples
         // rise first and die away before the longer waves have settled.
@@ -313,30 +338,53 @@ float2 windWaves(float2 p,float t){
         float duration=1.25+2.15*gust.z;
         float ripple=smoothstep(0.,.48,age)*(1.-smoothstep(.56*duration,duration+.75,age));
         float swell=smoothstep(.06,.94,age)*(1.-smoothstep(.73*duration,duration+2.,age));
+        if(ripple+swell==0.)continue;
         float streak=noise(patch*2.1-float2(.63,-.25)*age);
         float strength=(.68+.64*gust.y)*(.45+.87*streak);
-        energy=max(energy,strength*float2(swell,ripple));
-    }
-    return energy;
-}
+        water.energy=max(water.energy,strength*float2(swell,ripple));
 
-// Both the reflected sky and light on the bottom follow these same crests.
-float4 wavePhase(float2 p,float t){
-    float2 q=p+.012*float2(noise(17.*p+.52*t),noise(p*23.-.61*t));
-    return float4(dot(q,float2(38.,9.)),dot(q,float2(14.,-44.)),
-                  dot(q,float2(79.,57.)),dot(q,float2(31.,134.)))
-           -t*float4(6.6,7.2,10.1,14.);
+        float elapsed=t+3.-delay;
+        float2 downwind=normalize(float2(.41,-.13)+(drift-.5)*.13);
+        float3 eddies=noise3((p-downwind*(.085*elapsed))*2.95+id)-.5;
+        float2 q=p+.021*eddies.xy+.012*(noise3(p*9.-.41*elapsed).yz-.5);
+        // Two oblique trains can cross at the leading edge. Replace them
+        // with a broader spread of short, overlapping crests behind it.
+        float front=1.-smoothstep(.42,1.18+.35*gust.y,age);
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            float3 r=random3(float2(id,120+j));
+            float angle=(j==0?1.:-1.)*mix(.38,.94,r.x);
+            wavePacket(water,q,elapsed,eddies,downwind,angle,mix(69.,112.,r.y),
+                       r.z*2.*M_PI_F,.007*strength*ripple*front);
+        }
+        #pragma unroll
+        for(int j=0;j<4;j++){
+            bool fine=j>=2;
+            float rise=fine?ripple*(1.-front):swell*(1.-.55*front);
+            float life=age/(duration+(fine?.75:2.));
+            float change=.42+.19*random3(float2(id,141+j)).x;
+            float blend=smoothstep(change-.21,change+.21,life);
+            #pragma unroll
+            for(int generation=0;generation<2;generation++){
+                float3 r=random3(float2(id,122+j+4*generation));
+                float fade=generation==0?1.-blend:blend;
+                float angle=(j%2==0?1.:-1.)*mix(.08,fine?1.03:.72,r.x);
+                float k=fine?mix(76.,143.,r.y):mix(32.,59.,r.y);
+                float a=strength*rise*(fine?.006:.010)*fade;
+                wavePacket(water,q,elapsed,eddies,downwind,angle,k,r.z*2.*M_PI_F,a);
+            }
+        }
+    }
+    return water;
 }
 
 float caustic(float2 p,float t,float pixel){
-    float2 wind=windWaves(p,t);
-    float strength=max(wind.x,wind.y)*(1.-smoothstep(.002,.009,pixel));
+    if(pixel>=.009)return 0.;
+    WindSurface wind=windWaves(p,t);
+    float strength=max(wind.energy.x,wind.energy.y)*(1.-smoothstep(.002,.009,pixel));
     if(strength==0.)return 0.;
-    float4 k=cos(wavePhase(p,t))*wind.xxyy;
-    float xx=dot(k,float4(.51,.07,.68,.06));
-    float xy=dot(k,float4(.11,-.21,.41,.21));
-    float yy=dot(k,float4(.04,.82,.31,.77));
-    float area=abs((1.+xx)*(1.+yy)-xy*xy);
+    float3 h=wind.curvature*1.42;
+    float area=abs((1.+h.x)*(1.+h.z)-h.y*h.y);
     float fold=1.-smoothstep(0.,.24+pixel*16.,area);
     return (fold*fold*.176-.019)*(.24+noise(p*3.+.14*t))*strength;
 }
@@ -653,12 +701,6 @@ float2 ring(float2 p,float age){
     float envelope=smoothstep(0.,.12,age)*(1.-smoothstep(.42,1.7,age));
     return (p/max(.001,d))*.069*envelope*exp(-144.*x*x)*sin(136.*x);
 }
-float2 windSlope(float2 p,float t,float2 wind){
-    if(all(wind==0.))return 0.;
-    float4 wave=sin(wavePhase(p,t))*wind.xxyy;
-    return float2(.007,.002)*wave.x+float2(.004,-.012)*wave.y
-          +float2(.006,.004)*wave.z+float2(.001,.005)*wave.w;
-}
 // xy is surface slope. Its changing curvature also concentrates or
 // disperses sunlight on the road, visible when looking straight down.
 float3 footWave(float2 r,float d,float radius,float peak,float k) {
@@ -694,9 +736,9 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
             wake.z*=.68+.46*jitter.x+.26*jitter.y;
         }
         float t=f.eyeTime.w;
-        float2 wind=windWaves(p,t);
+        WindSurface wind=windWaves(p,t);
         float2 touch=ring(p-f.lightUp.xy,t-f.lightUp.z)*f.lightUp.w;
-        float2 grad=windSlope(p,t,wind)+touch+wake.xy;
+        float2 grad=wind.slope+touch+wake.xy;
         float3 normal=normalize(float3(grad.x,1.,grad.y));
         float3 reflected=reflect(dir,normal);
         float2 scale=float2(1./f.rightAspect.w,-1.)*(.5/f.upTan.w);
@@ -719,7 +761,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         color+=max(env-.94,0.)*(.105+.35*fresnel);
         float d=length(reflected-f.light.xyz);
         float glitter=exp(-d*d*5800.)*1.12+.082*exp(-d*d*202.);
-        float rough=saturate(wind.y+12.*length(touch+wake.xy));
+        float rough=saturate(wind.energy.y+12.*length(touch+wake.xy));
         float2 facet=grad+mix(.009,.081,rough)*(float2(noise(p*181.),noise(p*213.+4.))-.5);
         float sparkle=length(reflect(dir,normalize(float3(facet.x,1.,facet.y)))-f.light.xyz);
         glitter+=1.15*exp(-sparkle*sparkle*1480.);
