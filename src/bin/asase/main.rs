@@ -21,9 +21,18 @@ use std::{
 };
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
-const POLE_IMAGE: &[u8] = include_bytes!("../../../assets/asase_concrete.png");
-const ZINC: &[u8] = include_bytes!("../../../assets/asase_zinc.png");
-const PLATES: &[u8] = include_bytes!("../../../assets/asase_plates.png");
+// A checkout without LFS contains text pointers that include_bytes! would
+// otherwise embed successfully, leaving Metal to fail at launch.
+const fn texture_png(data: &'static [u8]) -> &'static [u8] {
+    assert!(
+        matches!(data, [0x89, b'P', b'N', b'G', 13, 10, 26, 10, ..]),
+        "Missing Asase PNG texture. Install Git LFS and run `git lfs pull` before building."
+    );
+    data
+}
+const POLE_IMAGE: &[u8] = texture_png(include_bytes!("../../../assets/asase_concrete.png"));
+const ZINC: &[u8] = texture_png(include_bytes!("../../../assets/asase_zinc.png"));
+const PLATES: &[u8] = texture_png(include_bytes!("../../../assets/asase_plates.png"));
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),
     "\n",

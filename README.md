@@ -6,6 +6,16 @@
 
 同じリポジトリから別の macOS アプリ「浅瀬」を作れます。水槽は従来どおり `cargo run --release` や `./build-app.sh` で起動・ビルドできます。どちらも Rust と Apple のフレームワークだけを使います。
 
+**初回のテクスチャ取得**　`assets/` 配下の PNG は Git LFS で管理します。新しくクローンした場合は、リポジトリのルートで次の手順を実行してください。Homebrew のコマンドは Git LFS が未導入の場合だけ必要です。
+
+```sh
+brew install git-lfs
+git lfs install --local
+git lfs pull
+```
+
+画像はビルド時に埋め込まれるため、完成したアプリの起動に Git LFS やネット接続は不要です。
+
 ```sh
 ./build-app.sh --asase
 open target/release/浅瀬.app
