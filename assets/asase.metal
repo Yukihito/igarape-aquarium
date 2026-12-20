@@ -114,14 +114,9 @@ float noise(float2 p) {
 float fbm(float2 p) {
     return .56*noise(p)+.27*noise(float2(p.y,-p.x)*2.13+7.1)+.17*noise(p*4.57);
 }
-float3 skyLight(float3 d) {
-    float2 p=d.xz/(max(d.y,0.02)+.16);
-    float cloud=fbm(p*2.65+float2(4.,-1.))+0.14*fbm(p*14.);
-    float3 blue=mix(float3(.97,1.06,1.13),float3(.27,.6,1.04),smoothstep(-.04,.85,d.y));
-    return mix(blue,float3(1.25,1.26,1.27),smoothstep(.585,.72,cloud)*.94);
-}
-fragment float4 sky(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]) {
-    return float4(skyLight(ray(in.uv,f)),1.);
+fragment float4 sky(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                    texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]]) {
+    return float4(skyLight(ray(in.uv,f),f,a,b),1.);
 }
 float shade(float3 p,depth2d<float> map,constant AquaFrame& f){
     float3 q=shadowPosition(p,f);
@@ -309,7 +304,8 @@ float3 footWave(float2 r,float d,float radius,float peak,float k) {
 }
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
-                      texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]]) {
+                      texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
+                      texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]]) {
     constexpr sampler samp(filter::linear,address::clamp_to_edge);
     float4 scene=world.sample(samp,in.uv);
     float3 c=scene.rgb;
@@ -340,7 +336,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float2 offset=float2(dot(virtualRay,f.rightAspect.xyz),dot(virtualRay,f.upTan.xyz));
         float2 uv=.5+offset*scale/max(.1,dot(virtualRay,f.forward.xyz));
         float4 mirrored=mirror.sample(samp,uv);
-        float3 sky=skyLight(reflected);
+        float3 sky=skyLight(reflected,f,a,b);
         float3 env=mix(sky,mirrored.rgb,smoothstep(-8.7,-.1,mirrored.a));
         float2 bend=float2(dot(grad,f.rightAspect.xz),dot(grad,f.upTan.xz));
         float4 below=world.sample(samp,in.uv+bend*scale*scene.a/max(distance,.14)*.57);

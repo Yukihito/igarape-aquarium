@@ -51,6 +51,13 @@ impl Default for Walk {
 }
 
 impl Walk {
+    pub fn sky_view() -> Self {
+        Self {
+            pitch: -0.46,
+            ..Self::default()
+        }
+    }
+
     pub fn turn(&mut self, yaw: f32, pitch: f32) {
         self.yaw = (self.yaw + self.lens * yaw) % TAU;
         self.pitch = (self.pitch + self.lens * pitch).clamp(-1.35, 1.554);

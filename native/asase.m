@@ -198,12 +198,19 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
 }
 @end
 
+enum { NoiseSize=128, DomeSize=2048 };
+static const float SkyInterval=2.;
+
 @implementation Shore {
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices,_indices;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples;
+    id<MTLComputePipelineState> _makeNoise,_makeDome;
+    id<MTLTexture> _cloudNoise,_dome[3];
+    int _skyEpoch;
+    uint32_t _rowsReady;
     size_t _ends[4],_poseBytes;
     NSUInteger _aa;
     double _last;
@@ -230,6 +237,26 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
     if(!lib){NSLog(@"%@",error);return NO;}
+    _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
+    if(!_makeNoise){NSLog(@"%@",error);return NO;}
+    _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
+    if(!_makeDome){NSLog(@"%@",error);return NO;}
+    MTLTextureDescriptor *noise=[MTLTextureDescriptor new];
+    noise.textureType=MTLTextureType3D;
+    noise.width=noise.height=noise.depth=NoiseSize;
+    noise.pixelFormat=MTLPixelFormatRG8Unorm;
+    noise.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+    noise.storageMode=MTLStorageModePrivate;
+    _cloudNoise=[_device newTextureWithDescriptor:noise];
+    if(!_cloudNoise)return NO;
+    MTLTextureDescriptor *map=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:DomeSize height:DomeSize mipmapped:NO];
+    map.storageMode=MTLStorageModePrivate;
+    map.usage=noise.usage;
+    for(int i=0;i<3;i++){
+        _dome[i]=[_device newTextureWithDescriptor:map];
+        if(!_dome[i])return NO;
+    }
+    _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen"];
     NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water"];
     for(int k=0;k<Stages;k++){
@@ -274,12 +301,57 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:b-a indexType:MTLIndexTypeUInt32
                    indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*a];
 }
+// Two complete sky maps are shared by the sky and puddles. Build the
+// third one in strips during the interval before it will first be sampled.
+- (void)updateSky:(id<MTLCommandBuffer>)cmd frame:(AquaFrame *)frame {
+    float clock=frame->eyeTime[3]/SkyInterval;
+    int epoch=(int)clock;
+    float fraction=clock-epoch;
+    frame->focus[0]=fraction;
+    frame->focus[1]=SkyInterval;
+    BOOL fresh=_skyEpoch<0;
+    BOOL reset=fresh;
+    if(epoch!=_skyEpoch){
+        // At a normal transition the previous pair's second map and the
+        // completed strips already contain the two times we need.
+        reset=fresh || epoch!=_skyEpoch+1 || _rowsReady!=DomeSize;
+        _skyEpoch=epoch;
+        _rowsReady=0;
+    }
+    // Finish at least one maximum simulation step (0.1 s) before the swap.
+    float progress=fraction*SkyInterval/(SkyInterval-.11f);
+    uint32_t rows=MIN(DomeSize,((uint32_t)(progress*DomeSize)/8+1)*8);
+    if(!reset && rows<=_rowsReady)return;
+    id<MTLComputeCommandEncoder> e=[cmd computeCommandEncoder];
+    if(fresh){
+        [e setComputePipelineState:_makeNoise];
+        [e setTexture:_cloudNoise atIndex:0];
+        [e dispatchThreadgroups:MTLSizeMake(NoiseSize/8,NoiseSize/4,NoiseSize/4) threadsPerThreadgroup:MTLSizeMake(8,4,4)];
+    }
+    [e setComputePipelineState:_makeDome];
+    [e setTexture:_cloudNoise atIndex:0];
+    for(int i=reset?0:2;i<=2;i++){
+        uint32_t start=i==2?_rowsReady:0, end=i==2?rows:DomeSize;
+        float sun[4]={frame->light[0],frame->light[1],frame->light[2],(epoch+i)*SkyInterval};
+        [e setTexture:_dome[(epoch+i)%3] atIndex:1];
+        [e setBytes:sun length:sizeof(sun) atIndex:0];
+        [e setBytes:&start length:sizeof(start) atIndex:1];
+        [e dispatchThreadgroups:MTLSizeMake(DomeSize/8,(end-start)/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    }
+    [e endEncoding];
+    _rowsReady=rows;
+}
+- (void)bindSky:(id<MTLRenderCommandEncoder>)e {
+    [e setFragmentTexture:_dome[_skyEpoch%3] atIndex:2];
+    [e setFragmentTexture:_dome[(_skyEpoch+1)%3] atIndex:3];
+}
 - (id<MTLCommandBuffer>)render:(id<MTLTexture>)color delta:(float)dt {
     if(![self sizeFor:color])return nil;
     AquaFrame frame;
     AquaWaves waves;
     const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves);
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    [self updateSky:cmd frame:&frame];
     for(int k=Sun;k<=World;k++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=k==Sun?_shadow:k==Mirror?_mirrorZ:_worldZ;
@@ -302,6 +374,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
             [e setFragmentTexture:_shadow atIndex:0];
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             if(k==World){
+                [self bindSky:e];
                 [e setRenderPipelineState:_pipes[Sky]];
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             }
@@ -327,6 +400,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
     if(!e)return nil;
+    [self bindSky:e];
     [e setRenderPipelineState:_pipes[Water]];
     [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];

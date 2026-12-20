@@ -26,6 +26,7 @@ const SHADER: &str = concat!(
     "\n",
     include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
     "\n",
+    include_str!("../../../assets/asase_sky.metal"),
     include_str!("../../../assets/asase.metal")
 );
 
@@ -338,7 +339,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..5] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..6] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--snapshot") => {
@@ -351,9 +352,13 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 5)
+                    .filter(|&v| v <= 6)
                     .ok_or(usage)?;
-                state.walk = (index == 5).then(walk::Walk::default);
+                state.walk = match index {
+                    5 => Some(walk::Walk::default()),
+                    6 => Some(walk::Walk::sky_view()),
+                    _ => None,
+                };
                 state.camera.preset(index);
             }
             Some("--time") => {
