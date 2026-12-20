@@ -180,6 +180,28 @@ float3 concrete(float3 p,float pixel) {
     c*=1.-.28*exp(-max(0.,4.4-abs(p.x))*13.);
     return c;
 }
+// The road carries the interpolated distance inside the break and
+// the missing thickness. Chips belong to the exposed section, not to
+// a stain painted onto the original pavement.
+float3 fracture(float3 p,float2 cut,float pixel,float diffuse) {
+    float2 q=p.xz+float2(.37,-.62)*p.y;
+    float pockets=fbm(q*12.);
+    float2 grit=float2(.8*q.x+.6*q.y,.8*q.y-.6*q.x);
+    float face=chips(grit*58.,max(.02,pixel*38.))*(1.-smoothstep(.006,.016,pixel));
+    float fine=(noise(q*403.)-.5)*(1.-smoothstep(.001,.005,pixel));
+    float3 aggregate=float3(.285,.273,.247)+face*1.18+.15*fine+.19*(pockets-.5);
+    float3 sand=mix(float3(.421,.317,.218),float3(.673,.549,.387),
+                    smoothstep(.28,.72,fbm(p.xz*4.8)+.42*(pockets-.5)));
+    sand+=.17*(noise(grit*122.)-.5)+.16*fine+.22*face;
+    sand+=chips(q*202.,max(.025,pixel*113.))*.68*(1.-smoothstep(.003,.008,pixel));
+    float scatter=(pockets-.5)*.098+(noise(q*98.)-.5)*.023;
+    float apron=smoothstep(.035,.145,cut.x+scatter);
+    float3 bed=mix(aggregate,sand,apron);
+    bed*=.64+.56*diffuse;
+    // Fine sediment collects in shadow at the foot of the broken face.
+    bed*=.78+.22*smoothstep(.074,.225,cut.x+scatter);
+    return bed;
+}
 // Bright folds form where refracted rays converge. Superpose curvature
 // from independent wave directions, letting small ripples break up the folds.
 float caustic(float2 p,float t,float pixel){
@@ -207,6 +229,13 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float shadeAmount=shade(p,shadow,f);
     if(v.kind==0.){
         c=concrete(p,pixel)*(.82+.27*diffuse);
+        if(v.uv.x>-.075){
+            float worn=v.uv.x+.014*(noise(p.xz*101.)-.5);
+            float edge=1.-smoothstep(0.,.057,abs(worn+.014));
+            c*=1.-.24*edge;
+            float broken=smoothstep(.002,.012,v.uv.y+.38*min(0.,worn));
+            c=mix(c,fracture(p,v.uv,pixel,diffuse),broken);
+        }
         c+=pow(spec,34.)*.021;
         float sparkle=pow(noise(p.xz*421.),14.)*pow(spec,24.);
         c+=float3(1.18,1.12,.94)*sparkle*(1.-smoothstep(.001,.004,pixel));
@@ -220,6 +249,11 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=.18*pow(spec,20.);
         c*=.79+.38*smoothstep(.1,.56,p.y);
         c+=float3(.052,.08,.012)*(1.-diffuse);
+    }else if(v.kind==10.){
+        float2 q=p.xz+float2(.31,.85)*p.y;
+        c*=.68+.46*diffuse+.26*(fbm(q*216.)-.5);
+        c+=.096*(noise(q*430.)-.5);
+        c*=.74+.26*smoothstep(.44,.79,v.uv.y);
     }else if(v.kind==9.){
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
     }else{
@@ -289,7 +323,9 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float3 bottom=below.a<0.?below.rgb:c;
         float fresnel=pow(1.-saturate(-dot(dir,normal)),4.);
         float coverage=smoothstep(.0,.0015,-scene.a);
-        float3 submerged=mix(bottom,float3(.53,.62,.62),saturate(-scene.a*.88));
+        float depth=max(0.,-scene.a-.10);
+        float3 attenuated=bottom*exp(-float3(1.42,.53,.30)*depth);
+        float3 submerged=mix(attenuated,float3(.49,.625,.65),saturate(-scene.a*.88));
         float3 color=mix(submerged,env,.086+.73*fresnel);
         color+=max(env-.94,0.)*(.105+.35*fresnel);
         float d=length(reflected-f.light.xyz);

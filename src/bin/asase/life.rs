@@ -1,74 +1,56 @@
 use super::{
     Mesh, Pose, V, four,
     mesh::Skin,
-    street::{height, rod},
+    street::{HOLLOWS, Hollow, height, rod},
 };
 use std::f32::consts::{PI, TAU};
 
-#[derive(Clone, Copy)]
-pub struct Route {
-    x: f32,
-    z: f32,
-    w: f32,
-    l: f32,
-}
-impl Route {
-    pub fn radius(self, x: f32, z: f32) -> f32 {
-        (((x - self.x) / self.w).powi(2) + ((z - self.z) / self.l).powi(2)).sqrt()
-    }
-    fn position(self, t: f32, i: f32) -> V {
-        // An uneven cruise with short glides and slow lateral excursions.
-        let q = t * (0.122 + i * 0.009) + i * 4. + 0.14;
-        let a = q + 0.106 * (q * 2.2).sin() - 0.075 * (q * 4.35).sin();
-        let x = self.x + self.w * (0.69 + 0.086 * (q * 2.72).sin()) * a.cos();
-        let z = self.z + self.l * (0.66 + 0.08 * (q * 1.88).cos()) * a.sin();
-        V(x, -0.043 + 0.004 * (q * 3.1).sin(), z)
-    }
+// The phase is continuous across the lip. A longer beat occasionally
+// carries one turn out of the hollow and along the submerged pavement.
+fn swim(pool: Hollow, t: f32, i: f32) -> V {
+    let phase = t * (0.277 - 0.041 * i) + i * 4.53 + 0.25;
+    let a = phase + 0.092 * (phase * 2.19).sin() - 0.051 * (phase * 3.38).sin();
+    let excursion = (0.5 + 0.5 * ((a - PI * 0.5) / 2.).cos()).powi(6);
+    let u = (0.51 + 0.054 * (phase * 2.72).sin()) * a.cos();
+    let v = (0.51 + 0.047 * (phase * 1.88).cos()) * a.sin();
+    let x = pool.x + pool.width * u;
+    let z =
+        pool.z + pool.length * v + pool.shelf * excursion * (0.74 + 0.043 * (0.72 * phase).sin());
+    // Start climbing while still over sand. The broad smooth envelope
+    // ignores individual stones and allows room for the head and tail.
+    let r = (u * u + ((z - pool.z) / pool.length).powi(2)).sqrt();
+    let ascent = ((r - 0.43) / 0.41).clamp(0., 1.);
+    let dive = 1. - ascent * ascent * (3. - 2. * ascent);
+    let depth = 0.043
+        + 0.003 * (phase * 3.1).sin()
+        + dive * (0.091 + 0.018 * i + 0.016 * (phase * 1.62).sin());
+    V(x, -depth, z)
 }
 
-pub const ROUTES: [Route; 3] = [
-    Route {
-        x: -3.2,
-        z: 0.,
-        w: 0.55,
-        l: 1.81,
-    },
-    Route {
-        x: 0.4,
-        z: 2.25,
-        w: 1.14,
-        l: 2.36,
-    },
-    Route {
-        x: 1.63,
-        z: -4.1,
-        w: 1.49,
-        l: 2.8,
-    },
-];
-pub const SWIMMERS: usize = ROUTES.len();
+pub const SWIMMERS: usize = HOLLOWS.len();
+// Positions relative to the hollow centre, on level sand or on the shelf.
 const CRAWLERS: [(usize, f32, f32); 8] = [
-    (0, 0.13, 0.31),
-    (0, 0.33, 0.19),
-    (0, -0.53, -0.7),
-    (1, 0.32, -0.29),
-    (1, -0.47, 0.07),
-    (2, 0.55, 0.29),
+    (0, 0.04, 1.03),
+    (0, 0.20, 0.85),
+    (0, -0.1, -0.19),
+    (1, 0.27, -0.29),
+    (1, -0.25, 0.18),
+    (2, 0.38, 0.29),
     (2, -0.34, 0.16),
     (2, -0.12, -0.46),
 ];
 pub const COUNT: usize = SWIMMERS + CRAWLERS.len();
 pub fn sample(poses: &mut [Pose; COUNT], t: f32) {
-    for (index, route) in ROUTES.iter().enumerate() {
+    for (index, &pool) in HOLLOWS.iter().enumerate() {
         let i = index as f32;
-        let p = |s| route.position(s, i);
+        let p = |s| swim(pool, s, i);
         let delta = p(t + 0.15) - p(t - 0.15);
         let speed = delta.len() / 0.3;
         let curvature = delta.unit().cross((p(t + 0.5) - p(t)).unit()).1;
         poses[index] = Pose {
             center: four(p(t), 1. - i * 0.095),
             attitude: four(
-                V(delta.0, delta.1 * 0.32, delta.2).unit(),
+                V(delta.0, delta.1 * 0.41, delta.2).unit(),
                 curvature.clamp(-0.35, 0.35),
             ),
             breathing: [
@@ -81,12 +63,12 @@ pub fn sample(poses: &mut [Pose; COUNT], t: f32) {
         };
     }
     for (i, &(r, u, v)) in CRAWLERS.iter().enumerate() {
-        let route = ROUTES[r];
+        let pool = HOLLOWS[r];
         let a = t * 0.146 + i as f32 * 2.47;
         let theta = a + 0.34 * (2.9 * a).sin();
         let (s, c) = theta.sin_cos();
-        let x = route.x + u * route.w + 0.077 * c;
-        let z = route.z + v * route.l + 0.069 * s;
+        let x = pool.x + u + 0.077 * c;
+        let z = pool.z + v + 0.069 * s;
         let n = V(
             height(x - 0.01, z) - height(x + 0.01, z),
             0.02,
@@ -273,20 +255,66 @@ pub fn geometry(m: &mut Mesh) -> usize {
 mod tests {
     use super::*;
     #[test]
-    fn routes_keep_clear_of_exposed_concrete() {
+    fn cross_the_lip_safely_and_return_to_sand() {
         let mut poses = [Pose::default(); COUNT];
-        for i in 0..1800 {
-            sample(&mut poses, i as f32 * 0.2);
+        let mut deep = [0usize; SWIMMERS];
+        let mut shallow = [0usize; SWIMMERS];
+        let mut last = [V::default(); SWIMMERS];
+        let mut on_shelf = [false; SWIMMERS];
+        let mut returns = [0; SWIMMERS];
+        let mut peak = [0f32; SWIMMERS];
+        let mut clearance = [1f32; SWIMMERS];
+        let mut top = [1f32; SWIMMERS];
+        const STEPS: usize = 12000;
+        for step in 0..STEPS {
+            let t = step as f32 * 0.05;
+            sample(&mut poses, t);
             for (id, p) in poses.iter().enumerate() {
-                let [x, y, z, _] = p.center;
+                let [x, y, z, size] = p.center;
                 assert!(y < 0.);
-                if id < SWIMMERS {
-                    for d in [-0.18, 0., 0.18] {
-                        let floor = height(x + p.attitude[0] * d, z + p.attitude[2] * d);
-                        assert!(floor < y - 0.024, "{id} {i} {floor} {y}");
-                    }
+                if id >= SWIMMERS {
+                    continue;
+                }
+                let floor = height(x, z);
+                if floor < -0.18 && y < -0.08 {
+                    deep[id] += 1;
+                    returns[id] += usize::from(on_shelf[id]);
+                    on_shelf[id] = false;
+                } else if floor > -0.13 && y > -0.055 {
+                    shallow[id] += 1;
+                    on_shelf[id] = true;
+                }
+                let [a, b, c, _] = p.attitude;
+                let f = V(a, b, c);
+                if step > 0 {
+                    peak[id] = peak[id].max((f - last[id]).len() * 20.);
+                }
+                last[id] = f;
+                // Include the curved tips of the appendages, the tail fan
+                // and the stroke envelope on both sides of the trunk.
+                for (u, v, below, above) in [
+                    (0.19, 0., 0.032, 0.),
+                    (-0.22, 0., 0.007, 0.022),
+                    (0.10, 0., 0.026, 0.026),
+                    (0., 0.095, 0.028, 0.029),
+                    (0., -0.095, 0.028, 0.029),
+                ] {
+                    let q = V(x, y, z) + (f * u + f.cross(V::UP).unit() * v) * size;
+                    clearance[id] = clearance[id].min(q.1 - height(q.0, q.2) - below * size);
+                    top[id] = top[id].min(-q.1 - above * size);
                 }
             }
+        }
+
+        for id in 0..SWIMMERS {
+            assert!(
+                returns[id] >= 6,
+                "swimmer {id} stopped visiting the shallows"
+            );
+            assert!(deep[id] > STEPS / 2);
+            assert!((STEPS / 12..STEPS / 3).contains(&shallow[id]));
+            assert!(clearance[id] > 0. && top[id] > 0.);
+            assert!(peak[id] < 2.6);
         }
     }
 }

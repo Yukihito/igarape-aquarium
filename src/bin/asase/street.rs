@@ -2,6 +2,9 @@ use super::{Mesh, V, math::Rng, mesh::Skin};
 use std::f32::consts::{PI, TAU};
 
 const EDGE: f32 = 4.4;
+const NX: usize = 320;
+const NZ: usize = 800;
+const STEP: f32 = 2. * EDGE / NX as f32;
 pub const WHITE: V = V(1., 1., 1.);
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -20,9 +23,69 @@ fn noise(x: f32, z: f32) -> f32 {
     line(j) * (1. - t) + line(j + 1) * t
 }
 
-// Keep continuous submerged channels below the undulating surface.
-// Each channel contains a swimming route with clearance for the lobes.
-pub fn height(x: f32, z: f32) -> f32 {
+// Each flooded stretch has a worn hollow and an unbroken shallow shelf.
+// Lengths are in metres, with the shelf extending towards positive Z.
+#[derive(Clone, Copy)]
+pub struct Hollow {
+    pub x: f32,
+    pub z: f32,
+    pub width: f32,
+    pub length: f32,
+    pub shelf: f32,
+    depth: f32,
+}
+
+pub const HOLLOWS: [Hollow; 3] = [
+    Hollow {
+        x: -3.20,
+        z: -0.43,
+        width: 0.51,
+        length: 0.73,
+        shelf: 1.57,
+        depth: 0.25,
+    },
+    Hollow {
+        x: 0.40,
+        z: 1.94,
+        width: 0.87,
+        length: 1.08,
+        shelf: 2.08,
+        depth: 0.29,
+    },
+    Hollow {
+        x: 1.63,
+        z: -4.68,
+        width: 1.06,
+        length: 1.27,
+        shelf: 2.49,
+        depth: 0.32,
+    },
+];
+
+impl Hollow {
+    // Positive on the sand side. Break the outline up at three scales, but
+    // keep an unbroken core wide enough to turn in under the chipped edge.
+    fn inset(self, x: f32, z: f32) -> f32 {
+        let u = (x - self.x) / self.width;
+        let v = (z - self.z) / self.length;
+        let d = (u * u + v * v).sqrt();
+        if d > 1.6 {
+            return -1.;
+        }
+        let broken = 0.195 * noise(3.1 * x, 3.1 * z)
+            + 0.064 * noise(11. * x, 11. * z)
+            + 0.036 * noise(30. * x, 30. * z);
+        self.width * (1. - d + broken * ease((d - 0.53) * 3.1))
+    }
+}
+
+struct Ground {
+    y: f32,
+    inset: f32,
+    drop: f32,
+}
+
+fn ground(x: f32, z: f32) -> Ground {
     let rough = 0.015 * noise(x * 3. + 8., z * 3.)
         + 0.007 * noise(x * 8., z * 8.)
         + 0.003 * noise(x * 25., z * 25.);
@@ -37,38 +100,91 @@ pub fn height(x: f32, z: f32) -> f32 {
         let r = ((x - a) / w).powi(2) + ((z - b) / l).powi(2);
         h = h.max(0.032 - 0.045 * r + rough);
     }
-    for route in super::life::ROUTES {
-        let d = route.radius(x, z);
+    let mut inset: f32 = -1.;
+    let mut depth = 0.;
+    for pool in HOLLOWS {
+        let u = (x - pool.x) / (pool.width + 0.064);
+        let v = (z - pool.z - 0.32 * pool.shelf) / (pool.shelf + 0.25);
+        let d = (u * u + v * v).sqrt();
         h = h.min(
             -0.093
                 + 0.06 * ease((d - 0.94) * 2.)
                 + 0.13 * ease((d - 1.32) * 2.)
                 + rough * (0.44 + 1.46 * ease((d - 1.04) * 3.)),
         );
+        let inside = pool.inset(x, z);
+        if inside > inset {
+            inset = inside;
+            depth = pool.depth;
+        }
     }
     let end = ease((z.abs() - 8.) * 0.42);
-    h.clamp(-0.128, 0.045) * (1. - end) + (0.035) * end
+    h = h.clamp(-0.128, 0.045) * (1. - end) + 0.035 * end;
+    // A short, steep fracture exposes the road base, followed by a sloping
+    // apron of loose aggregate and a much gentler silt bed.
+    let mut y = h;
+    if inset > -0.025 {
+        let lip = 0.056 * ease((inset + 0.025) / 0.063);
+        let bed = -depth + rough * 0.42 + 0.009 * noise(4.8 * x, 4.8 * z);
+        y -= lip;
+        y += (bed - y) * ease((inset - 0.014) / 0.186);
+    }
+    Ground {
+        y,
+        inset,
+        drop: h - y,
+    }
 }
 
+pub fn height(x: f32, z: f32) -> f32 {
+    // Match Mesh::grid's diagonal exactly. A centimetre-sized stone
+    // sampled from the continuous field can otherwise float off a cliff.
+    let i = (x + EDGE) / STEP;
+    let j = (z + 11.) / STEP;
+    let (u, v) = (i - i.floor(), j - j.floor());
+    let (x0, z0) = (i.floor() * STEP - EDGE, j.floor() * STEP - 11.);
+    let b = ground(x0 + STEP, z0).y;
+    let c = ground(x0, z0 + STEP).y;
+    if u + v <= 1. {
+        ground(x0, z0).y * (1. - u - v) + b * u + c * v
+    } else {
+        ground(x0 + STEP, z0 + STEP).y * (u + v - 1.) + b * (1. - v) + c * (1. - u)
+    }
+}
 fn road(x: f32, z: f32) -> V {
     V(x, height(x, z), z)
 }
 pub fn pavement(m: &mut Mesh) {
-    drift(m);
     let skin = Skin::new(0, WHITE);
-    m.grid(320, 800, |i, j| {
-        let x = EDGE * (i as f32 / 160. - 1.);
-        let z = (j as f32 - 400.) * 0.0275;
-        let dx = road(x + 0.02, z) - road(x - 0.02, z);
-        let dz = road(x, z + 0.02) - road(x, z - 0.02);
-        skin.v(road(x, z), dz.cross(dx).unit(), 0., 0., 0.)
+    // Reuse the actual mesh heights for normals, including the broken rim.
+
+    let mut grid = Vec::with_capacity((NX + 1) * (NZ + 1));
+    for j in 0..=NZ {
+        for i in 0..=NX {
+            grid.push(ground(i as f32 * STEP - EDGE, j as f32 * STEP - 11.));
+        }
+    }
+    let at = |i: usize, j: usize| &grid[j * (NX + 1) + i];
+    m.grid(NX, NZ, |i, j| {
+        let g = at(i, j);
+        let x = i as f32 * STEP - EDGE;
+        let z = j as f32 * STEP - 11.;
+        let dx = at(i.saturating_sub(1), j).y - at((i + 1).min(NX), j).y;
+        let dz = at(i, j.saturating_sub(1)).y - at(i, (j + 1).min(NZ)).y;
+        skin.v(
+            V(x, g.y, z),
+            V(dx, 2. * STEP, dz).unit(),
+            g.inset,
+            g.drop,
+            0.,
+        )
     });
     for s in [-1., 1.] {
         m.patch(1, 1, |u, v| {
             skin.v(
                 road(EDGE * (2. * u - 1.), s * (11. + v * 55.)),
                 V::UP,
-                0.,
+                -1.,
                 0.,
                 0.,
             )
@@ -151,9 +267,50 @@ fn hedge(m: &mut Mesh, rng: &mut Rng, s: f32, z: f32) {
     }
 }
 
-// Waterlogged leaves and grit gathered at the margin give the clear
-// water a visible bottom and a size reference next to the trilobites.
-fn drift(m: &mut Mesh) {
+// Chunks of exposed aggregate accumulate beneath the fractured lip.
+fn rubble(m: &mut Mesh) {
+    let mut rng = Rng::new(1143);
+    for pool in HOLLOWS {
+        for _ in 0..(1850. * pool.width * pool.length) as usize {
+            let (s, c) = rng.range(0., TAU).sin_cos();
+            let radius = 0.99 - rng.f().powi(2) * 0.98;
+            let x = pool.x + pool.width * radius * c;
+            let z = pool.z + pool.length * radius * s;
+            let g = ground(x, z);
+            if g.inset < 0.032 {
+                continue;
+            }
+            let edge = 1. - ease((g.inset - 0.06) / 0.18);
+            if edge < 0.1 && rng.f() < 0.52 {
+                continue;
+            }
+            let r = rng.range(0.003, 0.010) + edge * rng.f().powi(3) * 0.023;
+            let color = V(0.495, 0.433, 0.34) * rng.range(0.58, 1.42);
+            let tilt = rng.range(-0.45, 0.45);
+            let skin = Skin::new(10, color);
+            let base = V(x, height(x, z) - r * 0.12, z);
+            let (sa, ca) = rng.range(0., TAU).sin_cos();
+            m.patch(6, 4, |u, v| {
+                let (a, b) = (TAU * u).sin_cos();
+                let (h, l) = ((v - 0.5) * PI).sin_cos();
+                let along = V(ca, 0., sa) * (b * l);
+                let side = V(-sa, 0., ca) * (a * l);
+                let p = base + (along * 1.38 + side * 0.82 + V::UP * (h * 0.67 + tilt * a * l)) * r;
+                skin.v(
+                    p,
+                    (along * 0.72 + side * 1.2 + V::UP * (h * 1.51)).unit(),
+                    u,
+                    v,
+                    0.,
+                )
+            });
+        }
+    }
+}
+
+// These details cast shadows, but are never drawn in the sky reflection.
+pub fn drift(m: &mut Mesh) {
+    rubble(m);
     let mut rng = Rng::new(6278);
     for _ in 0..5300 {
         let x = rng.range(-4.36, 4.36);
@@ -168,8 +325,8 @@ fn drift(m: &mut Mesh) {
     }
     for (x, z) in [
         (-3.16, 0.92),
-        (-3.01, -0.26),
-        (-3.79, 0.15),
+        (-3.12, -0.41),
+        (-3.86, 0.26),
         (0.71, 1.8),
         (2., -5.),
         (1.5, -4.62),

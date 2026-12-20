@@ -134,7 +134,15 @@ impl State {
         // The closest zoom and a very shallow viewing angle can otherwise
         // put the lens underwater, especially when tracking a bottom dweller.
         eye.1 = eye.1.max(0.083);
-        let forward = (cam.target - eye).unit();
+        // Match the apparent depth in worldVertex, especially as the animal
+        // descends while viewed at a grazing angle.
+        let mut aim = cam.target;
+        if let Some(i) = cam.follow {
+            aim.1 = self.poses[i].center[1];
+            let mu = (eye - aim).unit().1;
+            aim.1 *= mu / (0.7778 + mu * mu).sqrt();
+        }
+        let forward = (aim - eye).unit();
         let up = right.cross(forward);
         Frame {
             eye_time: four(eye, t),
@@ -260,6 +268,7 @@ fn run() -> Result<(), String> {
     let street_end = m.indices.len();
     street::pavement(&mut m);
     let ground_end = m.indices.len();
+    street::drift(&mut m);
     let solid_end = life::geometry(&mut m);
     let shader = CString::new(SHADER).unwrap();
     let status = unsafe {
