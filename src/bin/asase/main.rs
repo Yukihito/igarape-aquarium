@@ -101,6 +101,24 @@ impl Camera {
         }
     }
 }
+// Both sticks use a circular dead zone, so very small corrections are
+// possible in any direction without drift pulling us off a tracked animal.
+fn stick(x: f32, y: f32, dead: f32) -> V {
+    let raw = V(x, 0., y);
+    let r = raw.len();
+    if r <= dead {
+        return V::default();
+    }
+    raw * (((r.min(1.) - dead) / (1. - dead)) / r)
+}
+
+#[derive(Default)]
+struct Pad {
+    movement: V,
+    look: V,
+    zoom: f32,
+}
+
 #[derive(Default)]
 struct State {
     camera: Camera,
@@ -108,6 +126,7 @@ struct State {
     poses: [Pose; life::COUNT],
     time: f64,
     keys: u32,
+    pad: Pad,
     frozen: bool,
     ring: [f32; 4],
 }
@@ -120,8 +139,21 @@ impl State {
         let t = self.time as f32;
         life::sample(&mut self.poses, t);
         let key = |n: u32| ((self.keys >> n) & 1) as f32;
-        let input = V(key(1) - key(0), 0., key(3) - key(2));
+        let keys = V(key(1) - key(0), 0., key(3) - key(2));
+        let input = if self.keys != 0 {
+            keys
+        } else {
+            self.pad.movement
+        };
+        // Sticks give rates, unlike mouse deltas. Soften the centre for
+        // inspecting tiny animals, with a quicker turn near the rim.
+        let look = self.pad.look;
+        let turn = look * (dt * (0.28 + 0.72 * look.len()));
+        if self.pad.zoom != 0. {
+            self.event(9, dt * self.pad.zoom * 1.15, 0.);
+        }
         let (eye, right, forward, tan, center, d) = if let Some(walk) = &mut self.walk {
+            walk.turn(turn.0 * 2.45, -turn.2 * 1.72);
             let view = walk.advance(dt, input, t, self.frozen);
             // Keep a useful shadow footprint looking down, without sending
             // its centre to infinity when the walker looks at the skyline.
@@ -136,9 +168,11 @@ impl State {
             )
         } else {
             let cam = &mut self.camera;
+            cam.yaw += turn.0 * 1.85;
+            cam.pitch = (cam.pitch - turn.2 * 1.25).clamp(0.348, 1.55);
             cam.track(&self.poses);
             let speed = dt * (cam.distance * 0.64).min(2.2);
-            if self.keys != 0 {
+            if input != V::default() {
                 cam.move_by(speed * input.0, speed * input.2);
             }
             let (right, _, forward) = cam.axes();
@@ -193,10 +227,14 @@ impl State {
             }
             15 => {
                 self.keys = 0;
+                self.pad = Pad::default();
                 if let Some(walk) = &mut self.walk {
                     walk.stop();
                 }
             }
+            16 => self.pad.movement = stick(x, y, 0.15),
+            17 => self.pad.look = stick(x, y, 0.14),
+            18 => self.pad.zoom = stick(x - y, 0., 0.06).0,
             0 if self.walk.is_some() => {
                 self.walk = Some(walk::Walk::default());
                 self.keys = 0;
@@ -221,7 +259,7 @@ impl State {
             }
             8 => {
                 if let Some(walk) = &mut self.walk {
-                    walk.look(x, y);
+                    walk.turn(x * 0.0026, y * 0.0026);
                 } else {
                     cam.yaw += x * 0.005;
                     cam.pitch = (cam.pitch + y * 0.004).clamp(0.348, 1.55);
@@ -280,6 +318,7 @@ unsafe extern "C" fn shore_frame(
     }
     state.poses.as_ptr()
 }
+#[link(name = "GameController", kind = "framework")]
 unsafe extern "C" {
     fn shore_run(
         state: *mut std::ffi::c_void,
@@ -370,6 +409,61 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pad_drift_does_not_release_tracking_or_change_the_lens() {
+        let mut s = State::default();
+        s.event(1, 0., 0.);
+        s.event(5, 0., 0.);
+        let before = s.advance(0., 1.5);
+        s.event(16, 0.08, -0.1);
+        s.event(17, 0.09, 0.1);
+        s.event(18, 0.02, 0.);
+        assert_eq!(before, s.advance(0.1, 1.5));
+        assert_eq!(s.camera.follow, Some(0));
+        s.event(16, 0.4, 0.);
+        s.advance(0.1, 1.5);
+        assert!(s.camera.follow.is_none());
+    }
+
+    #[test]
+    fn pad_walking_scales_with_stick_and_never_exceeds_keyboard_pace() {
+        let travel = |x, y| {
+            let mut s = State::default();
+            s.event(13, 0., 0.);
+            s.event(16, x, y);
+            let origin = s.advance(0., 1.5).eye_time;
+            let mut end = origin;
+            for _ in 0..60 {
+                end = s.advance(1. / 60., 1.5).eye_time;
+            }
+            (end[0] - origin[0]).hypot(end[2] - origin[2])
+        };
+        let full = travel(0., 1.);
+        assert!((1.15..1.23).contains(&full));
+        assert!((travel(1., 1.) - full).abs() < 0.03);
+        assert!((0.38..0.44).contains(&(travel(0., 0.5) / full)));
+    }
+
+    #[test]
+    fn pad_look_and_zoom_follow_elapsed_time_and_clear_on_focus_loss() {
+        let mut s = State::default();
+        s.event(13, 0., 0.);
+        s.event(5, 0., 0.);
+        let start = s.advance(0., 1.5);
+        s.event(17, 0.7, 0.7);
+        s.event(18, 0., 1.);
+        assert_eq!(start, s.advance(0., 1.5));
+        let moved = s.advance(0.1, 1.5);
+        assert!(moved.forward[0] > start.forward[0]);
+        assert!(moved.forward[1] > start.forward[1]);
+        assert!(moved.up_tan[3] < start.up_tan[3]);
+        s.event(16, 0., 1.);
+        s.event(15, 0., 0.);
+        assert_eq!(moved, s.advance(0.1, 1.5));
+        s.event(18, 1., 0.);
+        assert!(s.advance(0.1, 1.5).up_tan[3] > moved.up_tan[3]);
+    }
+
     #[test]
     fn orbit_stays_inside_kerbs_and_above_water() {
         let mut s = State::default();

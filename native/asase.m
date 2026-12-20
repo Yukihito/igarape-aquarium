@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <GameController/GameController.h>
 #import <MetalKit/MetalKit.h>
 #import "scene.h"
 
@@ -23,14 +24,23 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
 @property(nonatomic,weak) Shore *shore;
 - (void)stopWalking:(NSNotification *)note;
 - (void)syncMode:(BOOL)walking;
+- (void)readController;
 @end
 
 @implementation PathView {
     uint32_t _keys;
     BOOL _dragged, _walking, _captured;
+    GCExtendedGamepad *_pad;
+    uint32_t _held;
 }
 - (BOOL)acceptsFirstResponder {return YES;}
 - (void)hint {
+    if(_pad && !_captured){
+        self.window.subtitle=_walking?
+            @"左  移動　右  見回す　A  しゃがむ／立つ　X  波紋　B  鑑賞に戻る":
+            @"Y / F  歩く　十字キー  視点　LB / RB  個体　RT / LT  ズーム";
+        return;
+    }
     self.window.subtitle=!_walking?@"F  歩く":_captured?
         @"WASD  移動　C  しゃがむ／立つ　R  道の入口　Esc  鑑賞に戻る":
         @"クリックで見回す　Esc  鑑賞に戻る";
@@ -63,6 +73,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     [self hint];
 }
 - (void)stopWalking:(NSNotification *)note {
+    _held=UINT32_MAX; // Ignore buttons held across a focus change.
     [self releasePointer];
     [self syncMode:_walking];
 }
@@ -101,12 +112,57 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
 - (void)command:(uint32_t)action {
     BOOL walking=shore_event(self.shore.state,action,0,0);
     if(walking!=_walking || action==0)[self syncMode:walking];
-    if(action==13 && walking)[self capturePointer];
+}
+// Poll on the drawing thread so input, view changes and the Rust state
+// always share the same Cocoa run loop. A pad can be attached mid-walk.
+- (void)readController {
+    if(!self.window.isKeyWindow || !NSApp.isActive)return;
+    GCExtendedGamepad *pad=GCController.current.extendedGamepad;
+    if(!pad){
+        for(GCController *device in GCController.controllers){
+            pad=device.extendedGamepad;
+            if(pad)break;
+        }
+    }
+    [self samplePad:pad];
+}
+- (void)samplePad:(GCExtendedGamepad *)pad {
+    if(pad!=_pad){
+        _pad=pad;
+        _held=0;
+        for(uint32_t axis=16;axis<=18;axis++)shore_event(self.shore.state,axis,0,0);
+        [self hint];
+    }
+    if(!pad)return;
+    // Keep a stable bit per physical button even if a press changes mode.
+    const struct { BOOL pressed; int action; } bindings[]={
+        {pad.buttonY.pressed,13}, {pad.buttonB.pressed,_walking?13:0},
+        {pad.buttonA.pressed,_walking?14:-1}, {pad.buttonX.pressed,12},
+        {pad.buttonMenu.pressed,5},
+        {pad.leftShoulder.pressed,_walking?-1:6}, {pad.rightShoulder.pressed,_walking?-1:7},
+        {pad.dpad.left.pressed,_walking?-1:1}, {pad.dpad.right.pressed,_walking?-1:2},
+        {pad.dpad.up.pressed,_walking?-1:3}, {pad.dpad.down.pressed,_walking?0:4}
+    };
+    uint32_t buttons=0;
+    int action=-1;
+    for(size_t i=0;i<sizeof(bindings)/sizeof(bindings[0]);i++){
+        if(!bindings[i].pressed)continue;
+        uint32_t bit=1u<<i;
+        buttons|=bit;
+        if(!(_held&bit) && action<0)action=bindings[i].action;
+    }
+    _held=buttons;
+    if(action>=0)[self command:(uint32_t)action];
+    void *state=self.shore.state;
+    shore_event(state,16,pad.leftThumbstick.xAxis.value,pad.leftThumbstick.yAxis.value);
+    shore_event(state,17,pad.rightThumbstick.xAxis.value,pad.rightThumbstick.yAxis.value);
+    shore_event(state,18,pad.leftTrigger.value,pad.rightTrigger.value);
 }
 - (void)choose:(NSMenuItem *)item {
     NSEvent *event=NSApp.currentEvent;
     if(event.type==NSEventTypeKeyDown && event.isARepeat)return;
     [self command:(uint32_t)item.tag];
+    if(item.tag==13 && _walking)[self capturePointer];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if(item.tag==13)item.title=_walking?@"鑑賞に戻る":@"一人称で歩く";
@@ -303,6 +359,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     @autoreleasepool {
         id<CAMetalDrawable> drawable=view.currentDrawable;
         if(!drawable)return;
+        [(PathView *)view readController];
         double now=CACurrentMediaTime();
         id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:_last?fmin(now-_last,0.1):0.];
         _last=now;
@@ -311,6 +368,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     }
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
+    GCController.shouldMonitorBackgroundEvents=NO;
     NSRect rect=NSMakeRect(0,0,1152,648);
     _window=[[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|
         NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];

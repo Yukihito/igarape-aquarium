@@ -51,10 +51,9 @@ impl Default for Walk {
 }
 
 impl Walk {
-    pub fn look(&mut self, dx: f32, dy: f32) {
-        let gain = 0.0026 * self.lens;
-        self.yaw = (self.yaw + gain * dx) % TAU;
-        self.pitch = (self.pitch + gain * dy).clamp(-1.35, 1.554);
+    pub fn turn(&mut self, yaw: f32, pitch: f32) {
+        self.yaw = (self.yaw + self.lens * yaw) % TAU;
+        self.pitch = (self.pitch + self.lens * pitch).clamp(-1.35, 1.554);
     }
 
     pub fn zoom(&mut self, amount: f32) {
@@ -102,7 +101,8 @@ impl Walk {
                 .min(1.554);
         }
         let pace = 1.32 - 0.90 * self.crouch;
-        let intent = (right * input.0 + ahead * input.2).unit();
+        let effort = input.len().min(1.);
+        let intent = (right * input.0 + ahead * input.2).unit() * effort;
         let response = if input == V::default() { 19. } else { 10. };
         // Integrate the acceleration curve over the frame. Fast and slow
         // machines should stop at the same spot after a short key press.
@@ -118,7 +118,9 @@ impl Walk {
         // Smooth out the broken lip and the individual stones underfoot.
         self.position.1 += (ground.max(-0.15) - prev.1) * (1. - (-6. * dt).exp());
         let before = self.stride;
-        let stride = 0.635 - 0.28 * self.crouch;
+        // Preserve the length of the last step while decelerating.
+        let reach = effort.max((self.velocity.len() / pace).min(1.));
+        let stride = (0.635 - 0.28 * self.crouch) * (0.4 + 0.6 * reach);
         self.stride = (before + PI * distance / stride) % TAU;
         if !frozen && (self.stride < before || (before < PI && self.stride >= PI)) {
             // Interpolate the contact within the frame, including when
@@ -231,7 +233,7 @@ mod tests {
         w.land(V(-3.2, 0., 0.6), v, 1.);
         let first = waves(Some(&w), 1.3);
         w.land(V(-3., 0., 0.), v, 1.5);
-        w.look(700., 150.);
+        w.turn(1.82, 0.39);
         w.stop();
         let both = waves(Some(&w), 1.7);
         assert_eq!(both.ring[0], 2.);
