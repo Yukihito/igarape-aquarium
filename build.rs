@@ -96,37 +96,42 @@ fn main() {
     assert_eq!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos"));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     write_layout_checks(&out);
-    let object = out.join("window.o");
+    let objects = [out.join("window.o"), out.join("asase.o")];
     let library = out.join("libaquaview.a");
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",
         _ => panic!("unsupported Mac architecture"),
     };
-    run(Command::new("xcrun")
-        .args([
-            "clang",
-            "-arch",
-            arch,
-            "-fobjc-arc",
-            "-O2",
-            "-mmacosx-version-min=12.0",
-            "-Wall",
-            "-Wextra",
-            "-Werror=return-type",
-            "-I",
-        ])
-        .arg(&out)
-        .args(["-c", "native/window.m", "-o"])
-        .arg(&object));
+    for (source, object) in ["native/window.m", "native/asase.m"]
+        .into_iter()
+        .zip(&objects)
+    {
+        println!("cargo:rerun-if-changed={source}");
+        run(Command::new("xcrun")
+            .args([
+                "clang",
+                "-arch",
+                arch,
+                "-fobjc-arc",
+                "-O2",
+                "-mmacosx-version-min=12.0",
+                "-Wall",
+                "-Wextra",
+                "-Werror=return-type",
+                "-I",
+            ])
+            .arg(&out)
+            .args(["-c", source, "-o"])
+            .arg(object));
+    }
     run(Command::new("xcrun")
         .args(["libtool", "-static", "-o"])
         .arg(&library)
-        .arg(&object));
+        .args(&objects));
     println!("cargo:rerun-if-changed=src/abi.rs");
     println!("cargo:rerun-if-changed=src/math.rs");
     println!("cargo:rerun-if-changed=native/gpu.h");
-    println!("cargo:rerun-if-changed=native/window.m");
     println!("cargo:rerun-if-changed=native/scene.h");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=aquaview");

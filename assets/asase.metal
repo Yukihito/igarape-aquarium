@@ -1,0 +1,307 @@
+// 朝の浅瀬. RGB is scene-referred daylight in display-like units. Alpha
+// carries physical height (metres) through the opaque multisample resolve.
+struct Surface {
+    float4 clip [[position]];
+    float3 world,normal,tint,local;
+    float2 uv;
+    float kind [[flat]];
+};
+struct Screen {
+    float4 clip [[position]];
+    float2 uv;
+};
+vertex Screen fullScreen(uint id [[vertex_id]]) {
+    float2 p=float2((id<<1)&2,id&2);
+    return {float4(p*float2(2,-2)+float2(-1,1),1,1),p};
+}
+float3 ray(float2 uv,constant AquaFrame& f) {
+    float2 p=(uv-.5)*float2(2,-2)*f.upTan.w;
+    return normalize(f.forward.xyz+f.rightAspect.xyz*p.x*f.rightAspect.w+f.upTan.xyz*p.y);
+}
+float4 project(float3 p,constant AquaFrame& f) {
+    float3 d=p-f.eyeTime.xyz;
+    float z=dot(d,f.forward.xyz);
+    return float4(dot(d,f.rightAspect.xyz)/(f.rightAspect.w*f.upTan.w),
+                  dot(d,f.upTan.xyz)/f.upTan.w,z*1.00008-.015,z);
+}
+// Shear sun space so the shadow map's horizontal axes stay aligned with
+// the pavement. High posts cast into the same map as the tiny swimmer.
+float3 shadowPosition(float3 p,constant AquaFrame& f) {
+    float2 xz=p.xz-p.y*f.light.xz/f.light.y;
+    return float3((xz-f.lightRight.xz)/f.lightRight.w,0.94-p.y*.098);
+}
+Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
+    float3 p=a.position,n=a.normal;
+    float3 local=p;
+    if(a.animal>=0.){
+        AquaPose pose=poses[uint(a.animal)];
+        float3 along=pose.attitude.xyz;
+        float3 up=float3(0,1,0);
+        float t=pose.breathing.x;
+        if(pose.breathing.w>0.5){
+            up=pose.pelvic.xyz;
+            if(a.material==8.) {
+                float phase=t+p.x*320.+sign(p.z)*1.5;
+                p.x+=.003*sin(phase);
+                p.y+=.0018*max(0.,cos(phase));
+            }
+        } else {
+            // A travelling wave beginning at the front lobes. The return
+            // stroke folds each trailing edge in towards the body.
+            float u=saturate((.125-p.x)*3.3);
+            float phase=t-7.8*u+0.36*sign(p.z);
+            float lift=sin(phase)+.22*sin(2.*phase);
+            float flap=a.motion*(.014+.029*pose.breathing.y);
+            p.y+=flap*lift;
+            p.z*=1.-a.motion*.12*max(0.,cos(phase));
+            n.z-=sign(p.z)*a.motion*.46*lift;
+            p.z+=u*u*(.014*sin(t*.68-3.*u)+.105*pose.attitude.w);
+            p.y+=.002*sin(t-4.*u);
+            if(p.x>.135)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.135,.175,p.x);
+        }
+        float3 side=normalize(cross(along,up));
+        up=cross(side,along);
+        float3x3 basis=float3x3(cross(up,side),up,side);
+        p=pose.center.xyz+basis*p*pose.center.w;
+        n=basis*n;
+    } else if(a.material==3.){
+        p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*p.y;
+    }
+    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
+}
+vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+                        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
+    AquaVertex a=mesh[id];
+    Surface v=deform(a,poses,f);
+    if(a.material==7.) {
+        AquaPose pose=poses[uint(a.animal)];
+        float3 lateral=normalize(cross(pose.attitude.xyz,float3(0,1,0)));
+        v.world-=lateral*float(a.position.z)*a.motion*.47*pose.center.w;
+    }
+    return float4(shadowPosition(v.world,f),1.);
+}
+vertex Surface mirrorVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+                           constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
+    Surface o=deform(mesh[id],poses,f);
+    o.clip=project(o.world*float3(1,-1,1),f);
+    return o;
+}
+vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+                           constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
+    Surface o=deform(mesh[id],poses,f);
+    float3 p=o.world;
+    // Apparent depth of the submerged geometry at a flat air-water interface.
+    float mu=abs(normalize(f.eyeTime.xyz-p).y);
+    p.y*=p.y<0.?mu*rsqrt(.7778+mu*mu):1.;
+    o.clip=project(p,f);
+    return o;
+}
+
+float3 random3(float2 cell) {
+    uint2 p=as_type<uint2>(int2(cell));
+    uint n=p.x*1597334677u+p.y*3812015801u;
+    n=(n^(n>>16))*0x7feb352du;
+    n=(n^(n>>15))*0x846ca68bu;
+    n^=n>>16;
+    return float3(n&1023u,(n>>10)&1023u,n>>20)*float3(1./1024.,1./1024.,1./4096.);
+}
+float noise(float2 p) {
+    float2 c=floor(p),a=fract(p);
+    a=a*a*(3.-2.*a);
+    return mix(mix(random3(c).x,random3(c+float2(1,0)).x,a.x),
+               mix(random3(c+float2(0,1)).x,random3(c+1.).x,a.x),a.y);
+}
+float fbm(float2 p) {
+    return .56*noise(p)+.27*noise(float2(p.y,-p.x)*2.13+7.1)+.17*noise(p*4.57);
+}
+float3 skyLight(float3 d) {
+    float2 p=d.xz/(max(d.y,0.02)+.16);
+    float cloud=fbm(p*2.65+float2(4.,-1.))+0.14*fbm(p*14.);
+    float3 blue=mix(float3(.97,1.06,1.13),float3(.27,.6,1.04),smoothstep(-.04,.85,d.y));
+    return mix(blue,float3(1.25,1.26,1.27),smoothstep(.585,.72,cloud)*.94);
+}
+fragment float4 sky(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]) {
+    return float4(skyLight(ray(in.uv,f)),1.);
+}
+float shade(float3 p,depth2d<float> map,constant AquaFrame& f){
+    float3 q=shadowPosition(p,f);
+    float2 uv=q.xy*float2(.5,-.5)+.5;
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float texel=1./float(map.get_width());
+    float sum=0.;
+    float r=1.1*texel;
+    for(int j=-1;j<=1;++j)
+        for(int i=-1;i<=1;++i)
+            sum+=map.sample_compare(s,uv+float2(i,j)*r,q.z-.00022);
+    return (1.-sum/9.)*(1.-smoothstep(.90,.996,max(abs(q.x),abs(q.y))));
+}
+
+// Independent stone sizes, pigmentation and edge wear. Fade out subpixel
+// detail in world space to keep the surface quiet when looking down the path.
+float chips(float2 p,float footprint) {
+    float2 c=floor(p);
+    float3 k=random3(c);
+    float2 r=fract(p)-.5-(k.xy-.5)*.37;
+    r.y+=r.x*(k.y-.5);
+    float d=length(r*float2(1.,1.34))+.07*(noise(4.*p)-.5);
+    float radius=.069+.226*k.y;
+    float body=1.-smoothstep(radius-footprint,radius+footprint,d);
+    return body*((k.z-.58)*.49+0.066*sign(r.x+r.y));
+}
+float crack(float2 xz,float footprint) {
+    float2 p=xz+float2(.083,.044)*(fbm(xz*5.)-.5)+.006*(noise(xz*83.)-.5);
+    p=float2(.77*p.x-.64*p.y,.64*p.x+.77*p.y)*.91;
+    float2 c=floor(p);
+    float first=9.,second=9.;
+    for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
+        float2 cell=c+float2(i,j);
+        float2 r=cell+.13+random3(cell).xy*.74-p;
+        float d=dot(r,r);
+        second=min(second,max(first,d));
+        first=min(first,d);
+    }
+    float d=(sqrt(second)-sqrt(first))*.55;
+    float w=.0004+.0027*noise(xz*13.);
+    return (1.-smoothstep(w*.25,w+footprint,d))*smoothstep(.29,.58,fbm(xz*1.7))*min(1.,w/footprint);
+}
+float3 concrete(float3 p,float pixel) {
+    float2 uv=p.xz;
+    float dust=fbm(uv*1.37)*.17+fbm(uv*21.)*.14+noise(uv*220.)*.09;
+    float2 q=float2(uv.x*.866-uv.y*.5,uv.y*.866+uv.x*.5);
+    float grain=chips(q*76.,max(.016,pixel*52.))*(1.-smoothstep(.004,.014,pixel));
+    grain+=chips(uv*159.,max(.025,pixel*101.))*(1.-smoothstep(.002,.007,pixel))*.76;
+    grain+=(noise(q*630.)-.5)*.14*(1.-smoothstep(.001,.005,pixel));
+    float3 c=float3(.665,.625,.584)+dust+grain;
+    c+=.075*(noise(uv*94.)-.5)+.041*(noise(uv*405.)-.5);
+    c+=float3(.14,.07,-.054)*(fbm(q*9.)-.5);
+    float wet=1.-smoothstep(-.001,.012,p.y+.004*(noise(uv*190.)-.5));
+    c*=mix(float3(1.),float3(.728,.71,.668),wet);
+    c*=1.-.61*crack(uv+float2(4.37,1.4),pixel);
+    c*=1.-.28*exp(-max(0.,4.4-abs(p.x))*13.);
+    return c;
+}
+// Bright folds form where refracted rays converge. Superpose curvature
+// from independent wave directions, letting small ripples break up the folds.
+float caustic(float2 p,float t,float pixel){
+    float2 q=p+.017*float2(noise(17.*p+.52*t),noise(p*23.-.61*t));
+    float4 phase=float4(dot(q,float2(38.,9.)),dot(q,float2(14.,-44.)),
+                        dot(q,float2(79.,57.)),dot(q,float2(31.,134.)));
+    float4 k=cos(phase-t*float4(6.6,7.2,10.1,14.));
+    float xx=dot(k,float4(.51,.07,.68,.06));
+    float xy=dot(k,float4(.11,-.21,.41,.21));
+    float yy=dot(k,float4(.04,.82,.31,.77));
+    float area=abs((1.+xx)*(1.+yy)-xy*xy);
+    float fold=1.-smoothstep(0.,.24+pixel*16.,area);
+    return (fold*fold*.176-.019)*(.24+noise(p*3.+.14*t))*(1.-smoothstep(.002,.009,pixel));
+}
+fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                        depth2d<float> shadow [[texture(0)]]) {
+    float3 p=v.world;
+    float3 n=normalize(v.normal);
+    float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
+    float3 halfway=normalize(light+view);
+    float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,halfway));
+    float3 c=v.tint;
+    float alpha=p.y;
+    float pixel=max(.00006,length(fwidth(p.xz))*.64);
+    float shadeAmount=shade(p,shadow,f);
+    if(v.kind==0.){
+        c=concrete(p,pixel)*(.82+.27*diffuse);
+        c+=pow(spec,34.)*.021;
+        float sparkle=pow(noise(p.xz*421.),14.)*pow(spec,24.);
+        c+=float3(1.18,1.12,.94)*sparkle*(1.-smoothstep(.001,.004,pixel));
+    }else if(v.kind<=2.){
+        float rough=fbm(p.xz*80.+p.y*47.);
+        c*=.67+.5*diffuse+(rough-.5)*.16;
+        if(v.kind==2.)c+=pow(spec,56.)*.38;
+        else c*=.78+.22*smoothstep(.0,.13,p.y);
+    }else if(v.kind==3.){
+        c*=.86+.34*diffuse+.28*abs(dot(n,light));
+        c+=.18*pow(spec,20.);
+        c*=.79+.38*smoothstep(.1,.56,p.y);
+        c+=float3(.052,.08,.012)*(1.-diffuse);
+    }else if(v.kind==9.){
+        c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
+    }else{
+        float2 uv=v.local.xz+float2(.31,.73)*v.local.y;
+        float fleck=chips(uv*117.,max(.018,pixel*60.));
+        float band=sin(uv.x*306.+fbm(uv*70.)*3.+abs(uv.y)*67.);
+        float mottling=fbm(uv*58.)-.5;
+        if(v.kind==5.){
+            c*=.72+.28*diffuse;
+            c+=.74*pow(spec,96.)+.085*pow(1.-saturate(dot(view,n)),3.);
+        }else if(v.kind==7.){
+            float rim=1.-smoothstep(.01,.082,min(min(v.uv.x,1.-v.uv.x),1.-v.uv.y));
+            float ribs=pow(abs(sin(37.*v.uv.x+v.uv.y*.85)),12.);
+            c=c*(.68+.42*diffuse)+.15*rim+.069*ribs+mottling*.25;
+            alpha=.38+.38*rim+.1*ribs+.22*(1.-v.uv.y);
+        }else{
+            c+=(v.kind==4.?1.:.45)*(fleck+.62*mottling+.071*band+.17*(noise(uv*510.)-.5));
+            c*=.69+.47*diffuse;
+            c+=.19*pow(spec,32.)+.083*pow(1.-abs(dot(view,n)),2.);
+        }
+    }
+    if(p.y<0.)c+=caustic(p.xz,f.eyeTime.w,pixel)*smoothstep(.004,.064,-p.y);
+    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==0.?0.72:v.kind==3.?.43:.65));
+    c=mix(c,float3(.81,.88,.955),smoothstep(6.,48.,length(f.eyeTime.xyz-p))*.91);
+    return float4(c,alpha);
+}
+
+float2 ring(float2 p,float age){
+    float d=length(p);
+    float x=d-age*.44;
+    float envelope=smoothstep(0.,.12,age)*(1.-smoothstep(.42,1.7,age));
+    return (p/max(.001,d))*.069*envelope*exp(-144.*x*x)*sin(136.*x);
+}
+float2 slope(float2 p,constant AquaFrame& f){
+    float t=f.eyeTime.w;
+    float2 d=float2(.007,.002)*sin(dot(p,float2(38.,9.))-t*6.6)
+            +float2(.004,-.012)*sin(dot(p,float2(14.,-44.))-t*7.2)
+            +float2(.006,.004)*sin(dot(p,float2(79.,57.))-t*10.1)
+            +float2(.001,.005)*sin(dot(p,float2(31.,134.))-t*14.);
+    d*=.22+.96*noise(p*1.6+t*.26);
+    d+=ring(p-f.lightUp.xy,t-f.lightUp.z)*f.lightUp.w;
+    d+=ring(p-float2(-3.47,.47),fmod(t+.49,7.72));
+    d+=ring(p-float2(1.2,2.3),fmod(t+3.,9.1));
+    return d;
+}
+fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                      texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]]) {
+    constexpr sampler samp(filter::linear,address::clamp_to_edge);
+    float4 scene=world.sample(samp,in.uv);
+    float3 c=scene.rgb;
+    float3 dir=ray(in.uv,f);
+    if(scene.a<0. && dir.y<-.001) {
+        float distance=-f.eyeTime.y/dir.y;
+        float2 p=f.eyeTime.xz+distance*dir.xz;
+        float2 grad=slope(p,f);
+        float3 normal=normalize(float3(grad.x,1.,grad.y));
+        float3 reflected=reflect(dir,normal);
+        float2 scale=float2(1./f.rightAspect.w,-1.)*(.5/f.upTan.w);
+        float3 virtualRay=reflected*float3(1,-1,1);
+        float2 offset=float2(dot(virtualRay,f.rightAspect.xyz),dot(virtualRay,f.upTan.xyz));
+        float2 uv=.5+offset*scale/max(.1,dot(virtualRay,f.forward.xyz));
+        float4 mirrored=mirror.sample(samp,uv);
+        float3 sky=skyLight(reflected);
+        float3 env=mix(sky,mirrored.rgb,smoothstep(-8.7,-.1,mirrored.a));
+        float2 bend=float2(dot(grad,f.rightAspect.xz),dot(grad,f.upTan.xz));
+        float4 below=world.sample(samp,in.uv+bend*scale*scene.a/max(distance,.14)*.57);
+        float3 bottom=below.a<0.?below.rgb:c;
+        float fresnel=pow(1.-saturate(-dot(dir,normal)),4.);
+        float coverage=smoothstep(.0,.0015,-scene.a);
+        float3 submerged=mix(bottom,float3(.53,.62,.62),saturate(-scene.a*.88));
+        float3 color=mix(submerged,env,.086+.73*fresnel);
+        color+=max(env-.94,0.)*(.105+.35*fresnel);
+        float d=length(reflected-f.light.xyz);
+        float glitter=exp(-d*d*5800.)*1.12+.082*exp(-d*d*202.);
+        float2 facet=grad+.081*(float2(noise(p*181.),noise(p*213.+4.))-.5);
+        float sparkle=length(reflect(dir,normalize(float3(facet.x,1.,facet.y)))-f.light.xyz);
+        glitter+=1.15*exp(-sparkle*sparkle*1480.);
+        color+=float3(1.,.96,.89)*glitter;
+        c=mix(c,color,coverage);
+    }
+    float2 uv=in.uv-.5;
+    c*=1.025-.15*dot(uv,uv);
+    c=mix(float3(dot(c,float3(.22,.7,.08))),c,1.09);
+    return float4(saturate(c),1.);
+}

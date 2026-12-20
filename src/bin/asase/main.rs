@@ -1,0 +1,352 @@
+//! 朝の浅瀬 — metres, Y up, water surface at zero.
+#[allow(dead_code)]
+#[path = "../../abi.rs"]
+mod abi;
+mod life;
+#[allow(dead_code)]
+#[path = "../../math.rs"]
+mod math;
+#[allow(dead_code, unused_imports)]
+#[path = "../../mesh.rs"]
+mod mesh;
+mod street;
+
+use abi::{Frame, Pose, Vertex};
+use math::V;
+use mesh::Mesh;
+use std::{
+    ffi::{CString, c_char},
+    process::ExitCode,
+};
+
+include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+const SHADER: &str = concat!(
+    include_str!("../../../native/gpu.h"),
+    "\n",
+    include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
+    "\n",
+    include_str!("../../../assets/asase.metal")
+);
+
+fn four(p: V, w: f32) -> [f32; 4] {
+    [p.0, p.1, p.2, w]
+}
+
+#[derive(Clone, Copy)]
+struct Camera {
+    target: V,
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    follow: Option<usize>,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            target: V(-2.94, -0.025, 0.29),
+            yaw: -1.13,
+            pitch: 0.486,
+            distance: 1.54,
+            follow: None,
+        }
+    }
+}
+
+impl Camera {
+    fn axes(&self) -> (V, V, V) {
+        let (s, c) = self.yaw.sin_cos();
+        let (h, v) = self.pitch.sin_cos();
+        let right = V(c, 0., s);
+        let forward = V(s * v, -h, -c * v);
+        (right, right.cross(forward), forward)
+    }
+    fn move_by(&mut self, x: f32, z: f32) {
+        self.follow = None;
+        let right = self.axes().0;
+        let shift = right * x + V::UP.cross(right) * z;
+        self.target.0 = (self.target.0 + shift.0).clamp(-3.98, 3.98);
+        self.target.2 = (self.target.2 + shift.2).clamp(-9., 9.);
+    }
+    fn preset(&mut self, key: u32) {
+        *self = match key {
+            1 | 2 => Self {
+                follow: Some(if key == 1 { 0 } else { life::SWIMMERS }),
+                distance: if key == 1 { 0.71 } else { 0.32 },
+                pitch: 0.78,
+                ..Self::default()
+            },
+            3 => Self {
+                target: V(-0.4, 0., 0.),
+                pitch: 1.18,
+                yaw: -0.28,
+                distance: 6.6,
+                follow: None,
+            },
+            4 => Self {
+                target: V(0., 0., -1.),
+                pitch: 0.435,
+                yaw: 0.07,
+                distance: 4.35,
+                follow: None,
+            },
+            _ => Self::default(),
+        };
+    }
+    fn track(&mut self, poses: &[Pose]) {
+        if let Some(i) = self.follow {
+            let p = poses[i].center;
+            self.target = V(p[0], p[1] * 0.72, p[2]);
+        }
+    }
+}
+#[derive(Default)]
+struct State {
+    camera: Camera,
+    poses: [Pose; life::COUNT],
+    time: f64,
+    keys: u32,
+    frozen: bool,
+    ring: [f32; 4],
+}
+
+impl State {
+    fn advance(&mut self, dt: f32, aspect: f32) -> Frame {
+        if !self.frozen {
+            self.time += dt as f64;
+        }
+        let t = self.time as f32;
+        life::sample(&mut self.poses, t);
+        let cam = &mut self.camera;
+        cam.track(&self.poses);
+        let key = |n: u32| ((self.keys >> n) & 1) as f32;
+        let speed = dt * (cam.distance * 0.64).min(2.2);
+        if self.keys != 0 {
+            cam.move_by(speed * (key(1) - key(0)), speed * (key(3) - key(2)));
+        }
+        let (right, _, forward) = cam.axes();
+        // Stop the orbit at the hedge, even when inspecting the opposite kerb.
+        let mut d = cam.distance;
+        if forward.0.abs() > 0.0001 {
+            d = d.min((4.26 + cam.target.0 * forward.0.signum()) / forward.0.abs());
+        }
+        let mut eye = cam.target - forward * d;
+        // The closest zoom and a very shallow viewing angle can otherwise
+        // put the lens underwater, especially when tracking a bottom dweller.
+        eye.1 = eye.1.max(0.083);
+        let forward = (cam.target - eye).unit();
+        let up = right.cross(forward);
+        Frame {
+            eye_time: four(eye, t),
+            right_aspect: four(right, aspect),
+            up_tan: four(up, 0.346),
+            forward: four(forward, d),
+            light: four(V(-0.74, 0.65, 0.06).unit(), 0.),
+            light_right: four(cam.target, (d * 1.28).clamp(1.05, 7.0)),
+            light_up: self.ring,
+            focus: [0.; 4],
+        }
+    }
+    fn event(&mut self, action: u32, x: f32, y: f32) {
+        let cam = &mut self.camera;
+        match action {
+            0..=4 => {
+                cam.preset(action);
+                cam.track(&self.poses);
+            }
+            5 => self.frozen = !self.frozen,
+            6 | 7 => {
+                if let Some(i) = cam.follow {
+                    let (lo, n) = if i < life::SWIMMERS {
+                        (0, life::SWIMMERS)
+                    } else {
+                        (life::SWIMMERS, life::COUNT - life::SWIMMERS)
+                    };
+                    cam.follow = Some(lo + (i - lo + if action == 6 { n - 1 } else { 1 }) % n);
+                    cam.track(&self.poses);
+                }
+            }
+            8 => {
+                cam.yaw += x * 0.005;
+                cam.pitch = (cam.pitch + y * 0.004).clamp(0.348, 1.55);
+            }
+            9 => cam.distance = (cam.distance * x.exp()).clamp(0.28, 8.0),
+            10 => cam.move_by(-x * cam.distance, y * cam.distance),
+            11 => self.keys = x as u32,
+            12 => {
+                let f = self.advance(0., 1.);
+                let vec = |v: [f32; 4]| V(v[0], v[1], v[2]);
+                let (r, u, d) = (vec(f.right_aspect), vec(f.up_tan), vec(f.forward));
+                let dir = d + (r * x + u * y) * f.up_tan[3];
+                if dir.1 < -0.01 {
+                    let [ex, ey, ez, t] = f.eye_time;
+                    let p = V(ex, ey, ez) - dir * (ey / dir.1);
+                    if p.0.abs() < 4.4 && street::height(p.0, p.2) < 0. {
+                        self.ring = [p.0, p.2, t, 1.];
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// The Cocoa run loop is synchronous on the main thread. The host copies
+// geometry once, and the frame/pose bytes before returning to the run loop.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32) {
+    if x.is_finite() && y.is_finite() {
+        unsafe { &mut *state }.event(action, x, y);
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_frame(
+    state: *mut State,
+    dt: f32,
+    aspect: f32,
+    out: *mut Frame,
+) -> *const Pose {
+    let state = unsafe { &mut *state };
+    unsafe { out.write(state.advance(dt, aspect)) };
+    state.poses.as_ptr()
+}
+unsafe extern "C" {
+    fn shore_run(
+        state: *mut std::ffi::c_void,
+        shader: *const c_char,
+        vertices: *const Vertex,
+        vertex_count: usize,
+        indices: *const u32,
+        street_end: usize,
+        ground_end: usize,
+        solid_end: usize,
+        end: usize,
+        pose_count: usize,
+        png: *const c_char,
+    ) -> i32;
+}
+fn run() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    let mut state = State::default();
+    let mut png = None;
+    let usage = "asase [--snapshot PATH] [--view 0..4] [--time SECONDS]";
+    while let Some(s) = args.next() {
+        match s.to_str() {
+            Some("--snapshot") => {
+                png = Some(
+                    CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
+                        .map_err(|_| usage)?,
+                )
+            }
+            Some("--view") => state.camera.preset(
+                args.next()
+                    .and_then(|v| v.to_str()?.parse().ok())
+                    .filter(|&v| v <= 4)
+                    .ok_or(usage)?,
+            ),
+            Some("--time") => {
+                state.time = args
+                    .next()
+                    .and_then(|v| v.to_str()?.parse().ok())
+                    .filter(|v| (0.0..=86400.0).contains(v))
+                    .ok_or(usage)?
+            }
+            Some(arg) if arg.starts_with("-psn_") => (),
+            _ => return Err(usage.into()),
+        }
+    }
+    let mut m = Mesh::default();
+    street::greenway(&mut m);
+    let street_end = m.indices.len();
+    street::pavement(&mut m);
+    let ground_end = m.indices.len();
+    let solid_end = life::geometry(&mut m);
+    let shader = CString::new(SHADER).unwrap();
+    let status = unsafe {
+        shore_run(
+            (&raw mut state).cast(),
+            shader.as_ptr(),
+            m.vertices.as_ptr(),
+            m.vertices.len(),
+            m.indices.as_ptr(),
+            street_end,
+            ground_end,
+            solid_end,
+            m.indices.len(),
+            life::COUNT,
+            png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err("浅瀬を描画できませんでした".into())
+    }
+}
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn orbit_stays_inside_kerbs_and_above_water() {
+        let mut s = State::default();
+        for i in 0..5 {
+            s.event(i, 0., 0.);
+            for _ in 0..40 {
+                s.event(8, 60., -30.);
+                let f = s.advance(0.1, 1.6);
+                assert!(f.eye_time[0].abs() < 4.3 && f.eye_time[1] > 0.01);
+            }
+        }
+    }
+    #[test]
+    fn freeze_keeps_camera_live() {
+        let mut s = State::default();
+        s.event(5, 0., 0.);
+        let first = s.advance(0., 1.5);
+        assert_eq!(first, s.advance(0.1, 1.5));
+        s.event(9, -0.5, 0.);
+        assert_ne!(first, s.advance(0.1, 1.5));
+    }
+
+    #[test]
+    fn tracking_wraps_within_species_and_walking_releases_it() {
+        let mut s = State::default();
+        for (key, start, end) in [(1, 0, life::SWIMMERS), (2, life::SWIMMERS, life::COUNT)] {
+            s.event(key, 0., 0.);
+            s.event(6, 0., 0.);
+            assert_eq!(s.camera.follow, Some(end - 1));
+            s.event(7, 0., 0.);
+            assert_eq!(s.camera.follow, Some(start));
+            let frame = s.advance(0.1, 1.6);
+            assert_eq!(frame.light_right[0], s.poses[start].center[0]);
+            s.event(11, 8., 0.);
+            s.advance(0.1, 1.6);
+            assert!(s.camera.follow.is_none());
+            s.event(11, 0., 0.);
+        }
+    }
+
+    #[test]
+    fn only_submerged_pavement_takes_a_ripple() {
+        let mut s = State::default();
+        s.advance(0.1, 1.6);
+        s.event(12, 0., 0.);
+        let [x, z, _, active] = s.ring;
+        assert_eq!(active, 1.);
+        assert!(street::height(x, z) < 0.);
+        s.camera.target = V(0., 0., 9.99);
+        s.advance(0.1, 1.6);
+        s.event(12, 0., 0.);
+        assert_eq!(s.ring[2], 0.1);
+    }
+}

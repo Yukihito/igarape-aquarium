@@ -1,0 +1,288 @@
+#import <AppKit/AppKit.h>
+#import <MetalKit/MetalKit.h>
+#import "scene.h"
+
+extern void shore_event(void *, uint32_t, float, float);
+extern const AquaPose *shore_frame(void *, float, float, AquaFrame *);
+
+static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
+static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
+static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
+enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
+
+@interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
+@property(nonatomic,assign) void *state;
+@property(nonatomic,strong) id<MTLDevice> device;
+@property(nonatomic,strong) NSWindow *window;
+- (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses;
+- (BOOL)save:(NSString *)path;
+@end
+
+@interface PathView : MTKView
+@property(nonatomic,weak) Shore *shore;
+@end
+
+@implementation PathView {
+    uint32_t _keys;
+    BOOL _dragged;
+}
+- (BOOL)acceptsFirstResponder {return YES;}
+- (void)mouseDown:(NSEvent *)e {
+    _dragged=NO;
+    [self.window makeFirstResponder:self];
+}
+- (void)mouseUp:(NSEvent *)e {
+    if(_dragged || self.bounds.size.height<=0)return;
+    NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];
+    NSSize s=self.bounds.size;
+    shore_event(self.shore.state,12,(2*p.x-s.width)/s.height,(2*p.y-s.height)/s.height);
+}
+- (void)rightMouseDragged:(NSEvent *)e {
+    float scale=0.69/MAX(self.bounds.size.height,1.);
+    shore_event(self.shore.state,10,e.deltaX*scale,e.deltaY*scale);
+}
+- (void)mouseDragged:(NSEvent *)e {
+    _dragged=YES;
+    if(e.modifierFlags & NSEventModifierFlagShift)[self rightMouseDragged:e];
+    else shore_event(self.shore.state,8,e.deltaX,e.deltaY);
+}
+- (void)scrollWheel:(NSEvent *)e {
+    shore_event(self.shore.state,9,-e.scrollingDeltaY*(e.hasPreciseScrollingDeltas?0.005:0.09),0);
+}
+- (void)magnifyWithEvent:(NSEvent *)e {shore_event(self.shore.state,9,-e.magnification,0);}
+- (void)choose:(NSMenuItem *)item {shore_event(self.shore.state,(uint32_t)item.tag,0,0);}
+- (void)keyDown:(NSEvent *)e {
+    if(e.keyCode>=123 && e.keyCode<=126){
+        _keys|=1u<<(e.keyCode-123);
+        shore_event(self.shore.state,11,_keys,0);
+    } else if(e.keyCode==53)shore_event(self.shore.state,0,0,0);
+    else [super keyDown:e];
+}
+- (void)keyUp:(NSEvent *)e {
+    if(e.keyCode>=123 && e.keyCode<=126){
+        _keys&=~(1u<<(e.keyCode-123));
+        shore_event(self.shore.state,11,_keys,0);
+    } else [super keyUp:e];
+}
+- (void)stopWalking:(NSNotification *)note {
+    _keys=0;shore_event(self.shore.state,11,0,0);
+}
+@end
+
+@implementation Shore {
+    id<MTLCommandQueue> _queue;
+    id<MTLBuffer> _vertices,_indices;
+    id<MTLRenderPipelineState> _pipes[Stages];
+    id<MTLDepthStencilState> _write,_read;
+    id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples;
+    size_t _ends[4],_poseBytes;
+    NSUInteger _aa;
+    double _last;
+}
+- (id<MTLTexture>)texture:(MTLPixelFormat)format w:(NSUInteger)w h:(NSUInteger)h samples:(NSUInteger)aa {
+    MTLTextureDescriptor *t=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
+    t.usage=MTLTextureUsageRenderTarget;
+    if(aa>1){ t.textureType=MTLTextureType2DMultisample;t.sampleCount=aa; }
+    else t.usage|=MTLTextureUsageShaderRead;
+    t.storageMode=format==screen?MTLStorageModeShared:MTLStorageModePrivate;
+    return [_device newTextureWithDescriptor:t];
+}
+- (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses {
+    _device=MTLCreateSystemDefaultDevice();
+    _queue=[_device newCommandQueue];
+    if(!_queue || !poses || poses>4096/sizeof(AquaPose))return NO;
+    _poseBytes=poses*sizeof(AquaPose);
+    memcpy(_ends,bounds,sizeof(_ends));
+    _vertices=[_device newBufferWithBytes:v length:n*sizeof(*v) options:MTLResourceStorageModeShared];
+    _indices=[_device newBufferWithBytes:indices length:_ends[3]*sizeof(*indices) options:MTLResourceStorageModeShared];
+    _shadow=[self texture:depth w:2048 h:2048 samples:1];
+    _aa=[_device supportsTextureSampleCount:2]?2:4;
+    NSError *error=nil;
+    id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
+    if(!lib){NSLog(@"%@",error);return NO;}
+    NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen"];
+    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water"];
+    for(int k=0;k<Stages;k++){
+        MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
+        p.vertexFunction=[lib newFunctionWithName:vs[k]];
+        if(k!=Water)p.depthAttachmentPixelFormat=depth;
+        if(k>=World && k<=Sky)p.rasterSampleCount=_aa;
+        if(k!=Sun){
+            p.fragmentFunction=[lib newFunctionWithName:fs[k]];
+            p.colorAttachments[0].pixelFormat=k==Water?screen:hdr;
+        }
+        if(k==Wings){
+            MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
+            a.blendingEnabled=YES;
+            a.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
+            a.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+            // Preserve the underlying height channel for water coverage.
+            a.writeMask=MTLColorWriteMaskRed|MTLColorWriteMaskGreen|MTLColorWriteMaskBlue;
+        }
+        _pipes[k]=[_device newRenderPipelineStateWithDescriptor:p error:&error];
+        if(!_pipes[k]){NSLog(@"%@",error);return NO;}
+    }
+    MTLDepthStencilDescriptor *d=[MTLDepthStencilDescriptor new];
+    d.depthCompareFunction=MTLCompareFunctionLessEqual;
+    _read=[_device newDepthStencilStateWithDescriptor:d];
+    d.depthWriteEnabled=YES;
+    _write=[_device newDepthStencilStateWithDescriptor:d];
+    return _read && _write && _vertices && _indices && _shadow;
+}
+- (BOOL)sizeFor:(id<MTLTexture>)color {
+    NSUInteger w=color.width,h=color.height;
+    if(_world.width!=w || _world.height!=h){
+        _mirror=[self texture:hdr w:(w+1)/2 h:(h+1)/2 samples:1];
+        _mirrorZ=[self texture:depth w:(w+1)/2 h:(h+1)/2 samples:1];
+        _worldZ=[self texture:depth w:w h:h samples:_aa];
+        _samples=[self texture:hdr w:w h:h samples:_aa];
+        _world=[self texture:hdr w:w h:h samples:1];
+    }
+    return _world && _worldZ && _samples && _mirror && _mirrorZ;
+}
+- (void)mesh:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)a to:(NSUInteger)b {
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:b-a indexType:MTLIndexTypeUInt32
+                   indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*a];
+}
+- (id<MTLCommandBuffer>)render:(id<MTLTexture>)color delta:(float)dt {
+    if(![self sizeFor:color])return nil;
+    AquaFrame frame;
+    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame);
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    for(int k=Sun;k<=World;k++){
+        MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
+        p.depthAttachment.texture=k==Sun?_shadow:k==Mirror?_mirrorZ:_worldZ;
+        p.depthAttachment.loadAction=MTLLoadActionClear;
+        p.depthAttachment.clearDepth=1.;
+        p.depthAttachment.storeAction=k==Sun?MTLStoreActionStore:MTLStoreActionDontCare;
+        if(k!=Sun){
+            p.colorAttachments[0].texture=k==Mirror?_mirror:_samples;
+            p.colorAttachments[0].loadAction=MTLLoadActionClear;
+            p.colorAttachments[0].clearColor=MTLClearColorMake(0.61,0.8,1.,-9.);
+            p.colorAttachments[0].storeAction=k==Mirror?MTLStoreActionStore:MTLStoreActionMultisampleResolve;
+            if(k==World)p.colorAttachments[0].resolveTexture=_world;
+        }
+        id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:p];
+        if(!e)return nil;
+        [e setVertexBuffer:_vertices offset:0 atIndex:0];
+        [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
+        [e setVertexBytes:poses length:_poseBytes atIndex:2];
+        if(k!=Sun){
+            [e setFragmentTexture:_shadow atIndex:0];
+            [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+            if(k==World){
+                [e setRenderPipelineState:_pipes[Sky]];
+                [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            }
+        }
+        [e setDepthStencilState:_write];
+        [e setRenderPipelineState:_pipes[k]];
+        // The substrate receives shadows. Only scenery above water reflects.
+        if(k==Sun){
+            [self mesh:e from:0 to:_ends[0]];
+            [self mesh:e from:_ends[1] to:_ends[3]];
+        }else if(k==Mirror){
+            [self mesh:e from:0 to:_ends[0]];
+        }else{
+            [self mesh:e from:0 to:_ends[2]];
+            [e setDepthStencilState:_read];
+            [e setRenderPipelineState:_pipes[Wings]];
+            [self mesh:e from:_ends[2] to:_ends[3]];
+        }
+        [e endEncoding];
+    }
+    MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=color;
+    pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
+    if(!e)return nil;
+    [e setRenderPipelineState:_pipes[Water]];
+    [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+    [e setFragmentTexture:_world atIndex:0];
+    [e setFragmentTexture:_mirror atIndex:1];
+    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [e endEncoding];
+    return cmd;
+}
+- (BOOL)save:(NSString *)path {
+    NSUInteger w=1600,h=900;
+    id<MTLTexture> target=[self texture:screen w:w h:h samples:1];
+    id<MTLCommandBuffer> cmd=[self render:target delta:0.];
+    if(!cmd)return NO;
+    [cmd commit];[cmd waitUntilCompleted];
+    if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return NO;}
+    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
+        bitmapFormat:0 bytesPerRow:w*4 bitsPerPixel:32];
+    uint8_t *data=rep.bitmapData;
+    if(!data)return NO;
+    [target getBytes:data bytesPerRow:w*4 fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
+    for(NSUInteger i=0;i<w*h;i++){
+        uint8_t *p=data+i*4;uint8_t b=p[0];p[0]=p[2];p[2]=b;
+    }
+    return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
+- (void)drawInMTKView:(MTKView *)view {
+    @autoreleasepool {
+        id<CAMetalDrawable> drawable=view.currentDrawable;
+        if(!drawable)return;
+        double now=CACurrentMediaTime();
+        id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:_last?fmin(now-_last,0.1):0.];
+        _last=now;
+        if(!cmd){NSLog(@"浅瀬の描画用バッファを作れませんでした");return;}
+        [cmd presentDrawable:drawable];[cmd commit];
+    }
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    NSRect rect=NSMakeRect(0,0,1152,648);
+    _window=[[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|
+        NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+    _window.title=@"浅瀬　通学路の水たまりにアノマロカリス";
+    _window.minSize=NSMakeSize(480,310);
+    _window.releasedWhenClosed=NO;
+    PathView *view=[[PathView alloc] initWithFrame:rect device:_device];
+    view.shore=self;view.delegate=self;view.colorPixelFormat=screen;
+    view.preferredFramesPerSecond=60;
+    _window.contentView=view;
+    [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(stopWalking:)
+        name:NSWindowDidResignKeyNotification object:_window];
+    NSMenu *bar=[NSMenu new],*app=[[NSMenu alloc]initWithTitle:@"浅瀬"],*camera=[[NSMenu alloc]initWithTitle:@"観察"];
+    for(NSMenu *menu in @[app,camera]){
+        NSMenuItem *item=[NSMenuItem new];[bar addItem:item];item.submenu=menu;
+    }
+    [app addItemWithTitle:@"浅瀬を終了" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSArray *titles=@[@"最初の水辺に戻る",@"アノマロカリスを追う",@"三葉虫を追う",@"浅瀬を俯瞰する",@"通学路を見渡す",
+                      @"一時停止・再開",@"前の個体",@"次の個体"];
+    NSArray *keys=@[@"r",@"1",@"2",@"3",@"4",@" ",@"[",@"]"];
+    for(NSUInteger i=0;i<keys.count;i++){
+        NSMenuItem *item=[camera addItemWithTitle:titles[i] action:@selector(choose:) keyEquivalent:keys[i]];
+        item.target=view;item.tag=i;item.keyEquivalentModifierMask=0;
+    }
+    [camera addItem:[NSMenuItem separatorItem]];
+    for(NSString *hint in @[@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
+        [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
+    NSApp.mainMenu=bar;
+    [_window center];[_window makeKeyAndOrderFront:nil];[_window makeFirstResponder:view];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {return YES;}
+@end
+
+int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
+              size_t street,size_t ground,size_t solid,size_t end,size_t poses,const char *png) {
+    @autoreleasepool {
+        __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
+        shore.state=state;
+        size_t bounds[]={street,ground,solid,end};
+        if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses])return 1;
+        if(png)return [shore save:@(png)]?0:1;
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        NSApp.delegate=shore;
+        [NSApp run];
+        return 0;
+    }
+}
