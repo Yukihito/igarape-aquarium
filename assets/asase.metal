@@ -291,19 +291,54 @@ float3 fracture(float3 p,float3 n,float3 light,float inset,texture2d<float> asph
     float3 c=mix(aggregate,bed,apron)*(.64+.56*saturate(dot(face,light)));
     return c*(.78+.22*smoothstep(.074,.225,inset+scatter));
 }
-// Bright folds form where refracted rays converge. Superpose curvature
-// from independent wave directions, letting small ripples break up the folds.
+// A gust sweeps across the street in world space, roughly with the clouds.
+// Sample the current and preceding time slots so tails can cross a boundary.
+// Within the flooded strip the front delay remains positive and even the
+// longest tail ends before the second boundary. No per-frame random state.
+float2 windWaves(float2 p,float t){
+    constexpr float interval=7.2;
+    float clock=t+3.-dot(p,float2(.41,-.13));
+    float slot=floor(clock/interval);
+    float2 energy=0.;
+    for(int i=0;i<2;i++){
+        float id=slot-float(i);
+        float3 gust=random3(float2(id,79.));
+        float2 drift=random3(float2(id,71.)).xy;
+        float age=clock-interval*id-(1.6+4.8*gust.x)-dot(p,(drift-.5)*.13);
+        if(age<-.5 || age>6.)continue;
+        // The leading edge bows around sheltered patches. Short ripples
+        // rise first and die away before the longer waves have settled.
+        float2 patch=p*float2(.56,.86)+float2(7.4,-3.1)*id;
+        age+=.86*(noise(patch)-.5);
+        float duration=1.25+2.15*gust.z;
+        float ripple=smoothstep(0.,.48,age)*(1.-smoothstep(.56*duration,duration+.75,age));
+        float swell=smoothstep(.06,.94,age)*(1.-smoothstep(.73*duration,duration+2.,age));
+        float streak=noise(patch*2.1-float2(.63,-.25)*age);
+        float strength=(.68+.64*gust.y)*(.45+.87*streak);
+        energy=max(energy,strength*float2(swell,ripple));
+    }
+    return energy;
+}
+
+// Both the reflected sky and light on the bottom follow these same crests.
+float4 wavePhase(float2 p,float t){
+    float2 q=p+.012*float2(noise(17.*p+.52*t),noise(p*23.-.61*t));
+    return float4(dot(q,float2(38.,9.)),dot(q,float2(14.,-44.)),
+                  dot(q,float2(79.,57.)),dot(q,float2(31.,134.)))
+           -t*float4(6.6,7.2,10.1,14.);
+}
+
 float caustic(float2 p,float t,float pixel){
-    float2 q=p+.017*float2(noise(17.*p+.52*t),noise(p*23.-.61*t));
-    float4 phase=float4(dot(q,float2(38.,9.)),dot(q,float2(14.,-44.)),
-                        dot(q,float2(79.,57.)),dot(q,float2(31.,134.)));
-    float4 k=cos(phase-t*float4(6.6,7.2,10.1,14.));
+    float2 wind=windWaves(p,t);
+    float strength=max(wind.x,wind.y)*(1.-smoothstep(.002,.009,pixel));
+    if(strength==0.)return 0.;
+    float4 k=cos(wavePhase(p,t))*wind.xxyy;
     float xx=dot(k,float4(.51,.07,.68,.06));
     float xy=dot(k,float4(.11,-.21,.41,.21));
     float yy=dot(k,float4(.04,.82,.31,.77));
     float area=abs((1.+xx)*(1.+yy)-xy*xy);
     float fold=1.-smoothstep(0.,.24+pixel*16.,area);
-    return (fold*fold*.176-.019)*(.24+noise(p*3.+.14*t))*(1.-smoothstep(.002,.009,pixel));
+    return (fold*fold*.176-.019)*(.24+noise(p*3.+.14*t))*strength;
 }
 // Feather the outer 6% into the opposite border before differentiating.
 // The generated image is diffuse colour, not a measured displacement scan.
@@ -618,17 +653,11 @@ float2 ring(float2 p,float age){
     float envelope=smoothstep(0.,.12,age)*(1.-smoothstep(.42,1.7,age));
     return (p/max(.001,d))*.069*envelope*exp(-144.*x*x)*sin(136.*x);
 }
-float2 slope(float2 p,constant AquaFrame& f){
-    float t=f.eyeTime.w;
-    float2 d=float2(.007,.002)*sin(dot(p,float2(38.,9.))-t*6.6)
-            +float2(.004,-.012)*sin(dot(p,float2(14.,-44.))-t*7.2)
-            +float2(.006,.004)*sin(dot(p,float2(79.,57.))-t*10.1)
-            +float2(.001,.005)*sin(dot(p,float2(31.,134.))-t*14.);
-    d*=.22+.96*noise(p*1.6+t*.26);
-    d+=ring(p-f.lightUp.xy,t-f.lightUp.z)*f.lightUp.w;
-    d+=ring(p-float2(-3.47,.47),fmod(t+.49,7.72));
-    d+=ring(p-float2(1.2,2.3),fmod(t+3.,9.1));
-    return d;
+float2 windSlope(float2 p,float t,float2 wind){
+    if(all(wind==0.))return 0.;
+    float4 wave=sin(wavePhase(p,t))*wind.xxyy;
+    return float2(.007,.002)*wave.x+float2(.004,-.012)*wave.y
+          +float2(.006,.004)*wave.z+float2(.001,.005)*wave.w;
 }
 // xy is surface slope. Its changing curvature also concentrates or
 // disperses sunlight on the road, visible when looking straight down.
@@ -664,7 +693,10 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
             }
             wake.z*=.68+.46*jitter.x+.26*jitter.y;
         }
-        float2 grad=slope(p,f)+wake.xy;
+        float t=f.eyeTime.w;
+        float2 wind=windWaves(p,t);
+        float2 touch=ring(p-f.lightUp.xy,t-f.lightUp.z)*f.lightUp.w;
+        float2 grad=windSlope(p,t,wind)+touch+wake.xy;
         float3 normal=normalize(float3(grad.x,1.,grad.y));
         float3 reflected=reflect(dir,normal);
         float2 scale=float2(1./f.rightAspect.w,-1.)*(.5/f.upTan.w);
@@ -687,7 +719,8 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         color+=max(env-.94,0.)*(.105+.35*fresnel);
         float d=length(reflected-f.light.xyz);
         float glitter=exp(-d*d*5800.)*1.12+.082*exp(-d*d*202.);
-        float2 facet=grad+.081*(float2(noise(p*181.),noise(p*213.+4.))-.5);
+        float rough=saturate(wind.y+12.*length(touch+wake.xy));
+        float2 facet=grad+mix(.009,.081,rough)*(float2(noise(p*181.),noise(p*213.+4.))-.5);
         float sparkle=length(reflect(dir,normalize(float3(facet.x,1.,facet.y)))-f.light.xyz);
         glitter+=1.15*exp(-sparkle*sparkle*1480.);
         color+=float3(1.,.96,.89)*glitter;
