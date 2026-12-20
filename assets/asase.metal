@@ -295,6 +295,7 @@ float2 slope(float2 p,constant AquaFrame& f){
             +float2(.001,.005)*sin(dot(p,float2(31.,134.))-t*14.);
     d*=.22+.96*noise(p*1.6+t*.26);
     d+=ring(p-f.lightUp.xy,t-f.lightUp.z)*f.lightUp.w;
+    d+=ring(p-f.focus.xy,t-f.focus.z)*f.focus.w;
     d+=ring(p-float2(-3.47,.47),fmod(t+.49,7.72));
     d+=ring(p-float2(1.2,2.3),fmod(t+3.,9.1));
     return d;

@@ -10,6 +10,7 @@ mod math;
 #[path = "../../mesh.rs"]
 mod mesh;
 mod street;
+mod walk;
 
 use abi::{Frame, Pose, Vertex};
 use math::V;
@@ -103,6 +104,7 @@ impl Camera {
 #[derive(Default)]
 struct State {
     camera: Camera,
+    walk: Option<walk::Walk>,
     poses: [Pose; life::COUNT],
     time: f64,
     keys: u32,
@@ -117,53 +119,97 @@ impl State {
         }
         let t = self.time as f32;
         life::sample(&mut self.poses, t);
-        let cam = &mut self.camera;
-        cam.track(&self.poses);
         let key = |n: u32| ((self.keys >> n) & 1) as f32;
-        let speed = dt * (cam.distance * 0.64).min(2.2);
-        if self.keys != 0 {
-            cam.move_by(speed * (key(1) - key(0)), speed * (key(3) - key(2)));
-        }
-        let (right, _, forward) = cam.axes();
-        // Stop the orbit at the hedge, even when inspecting the opposite kerb.
-        let mut d = cam.distance;
-        if forward.0.abs() > 0.0001 {
-            d = d.min((4.26 + cam.target.0 * forward.0.signum()) / forward.0.abs());
-        }
-        let mut eye = cam.target - forward * d;
-        // The closest zoom and a very shallow viewing angle can otherwise
-        // put the lens underwater, especially when tracking a bottom dweller.
-        eye.1 = eye.1.max(0.083);
-        // Match the apparent depth in worldVertex, especially as the animal
-        // descends while viewed at a grazing angle.
-        let mut aim = cam.target;
-        if let Some(i) = cam.follow {
-            aim.1 = self.poses[i].center[1];
-            let mu = (eye - aim).unit().1;
-            aim.1 *= mu / (0.7778 + mu * mu).sqrt();
-        }
-        let forward = (aim - eye).unit();
+        let input = V(key(1) - key(0), 0., key(3) - key(2));
+        let (eye, right, forward, tan, center, d, ripple) = if let Some(walk) = &mut self.walk {
+            let view = walk.advance(dt, input, t, self.frozen);
+            // Keep a useful shadow footprint looking down, without sending
+            // its centre to infinity when the walker looks at the skyline.
+            let d = (view.eye.1 / (-view.forward.1).max(0.23)).clamp(0.62, 4.1);
+            (
+                view.eye,
+                view.right,
+                view.forward,
+                view.tan,
+                view.eye + view.forward * d,
+                d,
+                view.ripple,
+            )
+        } else {
+            let cam = &mut self.camera;
+            cam.track(&self.poses);
+            let speed = dt * (cam.distance * 0.64).min(2.2);
+            if self.keys != 0 {
+                cam.move_by(speed * input.0, speed * input.2);
+            }
+            let (right, _, forward) = cam.axes();
+            // Stop the orbit at the hedge, even when inspecting the opposite kerb.
+            let mut d = cam.distance;
+            if forward.0.abs() > 0.0001 {
+                d = d.min((4.26 + cam.target.0 * forward.0.signum()) / forward.0.abs());
+            }
+            let mut eye = cam.target - forward * d;
+            // The closest zoom and a very shallow viewing angle can otherwise
+            // put the lens underwater, especially when tracking a bottom dweller.
+            eye.1 = eye.1.max(0.083);
+            // Match the apparent depth in worldVertex, especially as the animal
+            // descends while viewed at a grazing angle.
+            let mut aim = cam.target;
+            if let Some(i) = cam.follow {
+                aim.1 = self.poses[i].center[1];
+                let mu = (eye - aim).unit().1;
+                aim.1 *= mu / (0.7778 + mu * mu).sqrt();
+            }
+            let forward = (aim - eye).unit();
+
+            (eye, right, forward, 0.346, cam.target, d, [0.; 4])
+        };
         let up = right.cross(forward);
         Frame {
             eye_time: four(eye, t),
             right_aspect: four(right, aspect),
-            up_tan: four(up, 0.346),
+            up_tan: four(up, tan),
             forward: four(forward, d),
             light: four(V(-0.74, 0.65, 0.06).unit(), 0.),
-            light_right: four(cam.target, (d * 1.28).clamp(1.05, 7.0)),
+            light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
             light_up: self.ring,
-            focus: [0.; 4],
+            focus: ripple,
         }
     }
     fn event(&mut self, action: u32, x: f32, y: f32) {
         let cam = &mut self.camera;
         match action {
+            13 => {
+                self.walk = if self.walk.is_some() {
+                    None
+                } else {
+                    Some(walk::Walk::default())
+                };
+                self.keys = 0;
+            }
+            14 => {
+                if let Some(walk) = &mut self.walk {
+                    walk.crouch();
+                }
+            }
+            15 => {
+                self.keys = 0;
+                if let Some(walk) = &mut self.walk {
+                    walk.stop();
+                }
+            }
+            0 if self.walk.is_some() => {
+                self.walk = Some(walk::Walk::default());
+                self.keys = 0;
+            }
             0..=4 => {
+                self.walk = None;
+                self.keys = 0;
                 cam.preset(action);
                 cam.track(&self.poses);
             }
             5 => self.frozen = !self.frozen,
-            6 | 7 => {
+            6 | 7 if self.walk.is_none() => {
                 if let Some(i) = cam.follow {
                     let (lo, n) = if i < life::SWIMMERS {
                         (0, life::SWIMMERS)
@@ -175,11 +221,21 @@ impl State {
                 }
             }
             8 => {
-                cam.yaw += x * 0.005;
-                cam.pitch = (cam.pitch + y * 0.004).clamp(0.348, 1.55);
+                if let Some(walk) = &mut self.walk {
+                    walk.look(x, y);
+                } else {
+                    cam.yaw += x * 0.005;
+                    cam.pitch = (cam.pitch + y * 0.004).clamp(0.348, 1.55);
+                }
             }
-            9 => cam.distance = (cam.distance * x.exp()).clamp(0.28, 8.0),
-            10 => cam.move_by(-x * cam.distance, y * cam.distance),
+            9 => {
+                if let Some(walk) = &mut self.walk {
+                    walk.zoom(x);
+                } else {
+                    cam.distance = (cam.distance * x.exp()).clamp(0.28, 8.0);
+                }
+            }
+            10 if self.walk.is_none() => cam.move_by(-x * cam.distance, y * cam.distance),
             11 => self.keys = x as u32,
             12 => {
                 let f = self.advance(0., 1.);
@@ -202,10 +258,12 @@ impl State {
 // The Cocoa run loop is synchronous on the main thread. The host copies
 // geometry once, and the frame/pose bytes before returning to the run loop.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32) {
+unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32) -> bool {
+    let state = unsafe { &mut *state };
     if x.is_finite() && y.is_finite() {
-        unsafe { &mut *state }.event(action, x, y);
+        state.event(action, x, y);
     }
+    state.walk.is_some()
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_frame(
@@ -237,7 +295,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..4] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..5] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--snapshot") => {
@@ -246,12 +304,15 @@ fn run() -> Result<(), String> {
                         .map_err(|_| usage)?,
                 )
             }
-            Some("--view") => state.camera.preset(
-                args.next()
+            Some("--view") => {
+                let index = args
+                    .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 4)
-                    .ok_or(usage)?,
-            ),
+                    .filter(|&v| v <= 5)
+                    .ok_or(usage)?;
+                state.walk = (index == 5).then(walk::Walk::default);
+                state.camera.preset(index);
+            }
             Some("--time") => {
                 state.time = args
                     .next()
@@ -357,5 +418,26 @@ mod tests {
         s.advance(0.1, 1.6);
         s.event(12, 0., 0.);
         assert_eq!(s.ring[2], 0.1);
+    }
+
+    #[test]
+    fn leaving_walk_restores_view_and_releases_input() {
+        let mut s = State::default();
+        s.event(1, 0., 0.);
+        s.event(5, 0., 0.);
+        let before = s.advance(0., 1.6);
+        s.event(13, 0., 0.);
+        s.event(8, 100., 50.);
+        s.event(11, 8., 0.);
+        assert_ne!(before, s.advance(0.1, 1.6));
+        s.event(15, 0., 0.);
+        let stopped = s.advance(0., 1.6);
+        assert_eq!(s.keys, 0);
+        assert_eq!(stopped.eye_time[2], s.advance(0.1, 1.6).eye_time[2]);
+        s.event(13, 0., 0.);
+        assert_eq!(before, s.advance(0., 1.6));
+        s.event(13, 0., 0.);
+        s.event(3, 0., 0.);
+        assert!(s.walk.is_none() && s.camera.follow.is_none());
     }
 }

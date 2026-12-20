@@ -425,6 +425,9 @@ pub fn greenway(m: &mut Mesh) {
             }
         }
     }
+    // The standing eye can see through the gap between the low azaleas
+    // and the houses. Layer the garden boundaries behind the railings.
+    garden_edges(m);
     // Gardens and low buildings beyond the pedestrian section close
     // the vanishing point without putting facades next to the path.
     for s in [-1., 1.] {
@@ -471,6 +474,33 @@ pub fn greenway(m: &mut Mesh) {
             };
             for j in 0..18 {
                 rod(m, charcoal, wire(j), wire(j + 1), 0.018, 0.018, 6);
+            }
+        }
+    }
+}
+
+fn garden_edges(m: &mut Mesh) {
+    let mut rng = Rng::new(7951);
+    for s in [-1., 1.] {
+        for k in -13..=13 {
+            let z = k as f32 * 2.35;
+            let x = s * rng.range(6.15, 7.54);
+            let y = rng.range(1.04, 1.67);
+            let leaf = V(0.31, 0.48, 0.15) * rng.range(0.75, 1.12);
+            let base = V(x, y * 0.46, z);
+            m.ellipsoid(base, V(0.98, 0.56 * y, 1.71), Skin::new(3, leaf * 0.68), 12);
+            for _ in 0..96 {
+                let az = rng.range(-1.53, 1.53);
+                let el = rng.range(-0.56, 1.47);
+                let n = V(-s * az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
+                let c = base + V(n.0 * 0.91, n.1 * y * 0.52, n.2 * 1.61);
+                let tint = leaf * (rng.range(0.75, 1.18) + 0.22 * n.1);
+                m.ellipsoid(
+                    c,
+                    V(0.21, 0.22, 0.26) * rng.range(0.67, 1.29),
+                    Skin::new(3, tint),
+                    6,
+                );
             }
         }
     }

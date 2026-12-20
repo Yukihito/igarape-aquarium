@@ -2,7 +2,7 @@
 #import <MetalKit/MetalKit.h>
 #import "scene.h"
 
-extern void shore_event(void *, uint32_t, float, float);
+extern bool shore_event(void *, uint32_t, float, float);
 extern const AquaPose *shore_frame(void *, float, float, AquaFrame *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
@@ -21,24 +21,71 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
 
 @interface PathView : MTKView
 @property(nonatomic,weak) Shore *shore;
+- (void)stopWalking:(NSNotification *)note;
+- (void)syncMode:(BOOL)walking;
 @end
 
 @implementation PathView {
     uint32_t _keys;
-    BOOL _dragged;
+    BOOL _dragged, _walking, _captured;
 }
 - (BOOL)acceptsFirstResponder {return YES;}
+- (void)hint {
+    self.window.subtitle=!_walking?@"F  歩く":_captured?
+        @"WASD  移動　C  しゃがむ／立つ　R  道の入口　Esc  鑑賞に戻る":
+        @"クリックで見回す　Esc  鑑賞に戻る";
+}
+- (void)releasePointer {
+    if(!_captured)return;
+    _captured=NO;
+    CGAssociateMouseAndMouseCursorPosition(true);
+    self.window.acceptsMouseMovedEvents=NO;
+    [NSCursor unhide];
+}
+- (void)capturePointer {
+    if(!_walking || _captured || !self.window.isKeyWindow || !NSApp.isActive)return;
+    // Keep the physical pointer over this view. Use relative motion so
+    // repeated turns do not hit the edges of the display or the menu bar.
+    NSPoint middle=NSMakePoint(NSMidX(self.bounds),NSMidY(self.bounds));
+    NSPoint p=[self.window convertPointToScreen:[self convertPoint:middle toView:nil]];
+    if(CGWarpMouseCursorPosition(CGPointMake(p.x,NSMaxY(NSScreen.screens.firstObject.frame)-p.y))!=kCGErrorSuccess ||
+       CGAssociateMouseAndMouseCursorPosition(false)!=kCGErrorSuccess)return;
+    _captured=YES;
+    [NSCursor hide];
+    self.window.acceptsMouseMovedEvents=YES;
+    [self hint];
+}
+- (void)syncMode:(BOOL)walking {
+    _walking=walking;
+    _keys=0;
+    shore_event(self.shore.state,15,0,0);
+    if(!_walking)[self releasePointer];
+    [self hint];
+}
+- (void)stopWalking:(NSNotification *)note {
+    [self releasePointer];
+    [self syncMode:_walking];
+}
+- (void)mouseMoved:(NSEvent *)e {
+    if(_captured)shore_event(self.shore.state,8,e.deltaX,e.deltaY);
+}
 - (void)mouseDown:(NSEvent *)e {
     _dragged=NO;
     [self.window makeFirstResponder:self];
+    if(_walking && !_captured){
+        [self capturePointer];
+        _dragged=_captured;
+    }
 }
 - (void)mouseUp:(NSEvent *)e {
     if(_dragged || self.bounds.size.height<=0)return;
+    if(_captured){shore_event(self.shore.state,12,0,0);return;}
     NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];
     NSSize s=self.bounds.size;
     shore_event(self.shore.state,12,(2*p.x-s.width)/s.height,(2*p.y-s.height)/s.height);
 }
 - (void)rightMouseDragged:(NSEvent *)e {
+    if(_walking){shore_event(self.shore.state,8,e.deltaX,e.deltaY);return;}
     float scale=0.69/MAX(self.bounds.size.height,1.);
     shore_event(self.shore.state,10,e.deltaX*scale,e.deltaY*scale);
 }
@@ -51,22 +98,47 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     shore_event(self.shore.state,9,-e.scrollingDeltaY*(e.hasPreciseScrollingDeltas?0.005:0.09),0);
 }
 - (void)magnifyWithEvent:(NSEvent *)e {shore_event(self.shore.state,9,-e.magnification,0);}
-- (void)choose:(NSMenuItem *)item {shore_event(self.shore.state,(uint32_t)item.tag,0,0);}
+- (void)command:(uint32_t)action {
+    BOOL walking=shore_event(self.shore.state,action,0,0);
+    if(walking!=_walking || action==0)[self syncMode:walking];
+    if(action==13 && walking)[self capturePointer];
+}
+- (void)choose:(NSMenuItem *)item {
+    NSEvent *event=NSApp.currentEvent;
+    if(event.type==NSEventTypeKeyDown && event.isARepeat)return;
+    [self command:(uint32_t)item.tag];
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if(item.tag==13)item.title=_walking?@"鑑賞に戻る":@"一人称で歩く";
+    if(item.tag==0)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
+    if(item.tag==14)return _walking;
+    return !_walking || (item.tag!=6 && item.tag!=7);
+}
+- (BOOL)direction:(NSEvent *)e pressed:(BOOL)pressed {
+    // Keep the two sets of keys independent when e.g. W and ↑ overlap.
+    uint32_t bit;
+    if(e.keyCode>=123 && e.keyCode<=126)bit=e.keyCode-123;
+    else if(_walking) {
+        switch(e.keyCode){
+            case 0: bit=4;break;  // A
+            case 2: bit=5;break;  // D
+            case 1: bit=6;break;  // S
+            case 13:bit=7;break;  // W
+            default:return NO;
+        }
+    }else return NO;
+    if(pressed)_keys|=1u<<bit;
+    else _keys&=~(1u<<bit);
+    shore_event(self.shore.state,11,(_keys|(_keys>>4))&15,0);
+    return YES;
+}
 - (void)keyDown:(NSEvent *)e {
-    if(e.keyCode>=123 && e.keyCode<=126){
-        _keys|=1u<<(e.keyCode-123);
-        shore_event(self.shore.state,11,_keys,0);
-    } else if(e.keyCode==53)shore_event(self.shore.state,0,0,0);
-    else [super keyDown:e];
+    if(e.keyCode==53){
+        if(!e.isARepeat)[self command:_walking?13:0];
+    }else if(![self direction:e pressed:YES])[super keyDown:e];
 }
 - (void)keyUp:(NSEvent *)e {
-    if(e.keyCode>=123 && e.keyCode<=126){
-        _keys&=~(1u<<(e.keyCode-123));
-        shore_event(self.shore.state,11,_keys,0);
-    } else [super keyUp:e];
-}
-- (void)stopWalking:(NSNotification *)note {
-    _keys=0;shore_event(self.shore.state,11,0,0);
+    if(![self direction:e pressed:NO])[super keyUp:e];
 }
 @end
 
@@ -249,6 +321,11 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     _window.contentView=view;
     [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(stopWalking:)
         name:NSWindowDidResignKeyNotification object:_window];
+    [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(stopWalking:)
+        name:NSApplicationWillResignActiveNotification object:NSApp];
+    [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(stopWalking:)
+        name:NSWindowWillCloseNotification object:_window];
+    [view syncMode:shore_event(_state,15,0,0)];
     NSMenu *bar=[NSMenu new],*app=[[NSMenu alloc]initWithTitle:@"浅瀬"],*camera=[[NSMenu alloc]initWithTitle:@"観察"];
     for(NSMenu *menu in @[app,camera]){
         NSMenuItem *item=[NSMenuItem new];[bar addItem:item];item.submenu=menu;
@@ -261,12 +338,20 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
         NSMenuItem *item=[camera addItemWithTitle:titles[i] action:@selector(choose:) keyEquivalent:keys[i]];
         item.target=view;item.tag=i;item.keyEquivalentModifierMask=0;
     }
+    for(NSString *key in @[@"f",@"c"]){
+        BOOL walk=[key isEqual:@"f"];
+        NSMenuItem *item=[camera addItemWithTitle:walk?@"一人称で歩く":@"しゃがむ／立つ" action:@selector(choose:) keyEquivalent:key];
+        item.target=view;item.tag=walk?13:14;item.keyEquivalentModifierMask=0;
+    }
     [camera addItem:[NSMenuItem separatorItem]];
-    for(NSString *hint in @[@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
+    for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
     NSApp.mainMenu=bar;
     [_window center];[_window makeKeyAndOrderFront:nil];[_window makeFirstResponder:view];
     [NSApp activateIgnoringOtherApps:YES];
+}
+- (void)applicationWillTerminate:(NSNotification *)note {
+    [(PathView *)_window.contentView stopWalking:note];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {return YES;}
 @end
