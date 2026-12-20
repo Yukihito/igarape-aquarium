@@ -295,12 +295,20 @@ float2 slope(float2 p,constant AquaFrame& f){
             +float2(.001,.005)*sin(dot(p,float2(31.,134.))-t*14.);
     d*=.22+.96*noise(p*1.6+t*.26);
     d+=ring(p-f.lightUp.xy,t-f.lightUp.z)*f.lightUp.w;
-    d+=ring(p-f.focus.xy,t-f.focus.z)*f.focus.w;
     d+=ring(p-float2(-3.47,.47),fmod(t+.49,7.72));
     d+=ring(p-float2(1.2,2.3),fmod(t+3.,9.1));
     return d;
 }
+// xy is surface slope. Its changing curvature also concentrates or
+// disperses sunlight on the road, visible when looking straight down.
+float3 footWave(float2 r,float d,float radius,float peak,float k) {
+    float x=(d-radius)*k;
+    if(abs(x)>11.)return float3(0.);
+    float a=peak*exp(-.042*x*x)*smoothstep(0.,.075,d);
+    return a*float3(r/max(d,.001)*sin(x),cos(x));
+}
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                      constant AquaWaves& steps [[buffer(2)]],
                       texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]]) {
     constexpr sampler samp(filter::linear,address::clamp_to_edge);
     float4 scene=world.sample(samp,in.uv);
@@ -309,7 +317,22 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     if(scene.a<0. && dir.y<-.001) {
         float distance=-f.eyeTime.y/dir.y;
         float2 p=f.eyeTime.xz+distance*dir.xz;
-        float2 grad=slope(p,f);
+        float3 wake=0.;
+        if(steps.ring.x>0.) {
+            float2 jitter=float2(noise(p*4.),noise(p*6.+2.))-.5;
+            float2 q=p+.026*jitter+.005*(noise(p*19.)-.5);
+            for(uint i=0;i<uint(steps.ring.x);i++) {
+                float4 contact=steps.splashes[i], bow=steps.trains[i];
+                float2 r=q-contact.xy, b=q-bow.xy;
+                float d=length(r);
+                wake+=footWave(r,d,contact.z,contact.w,84.);
+                // Only the water carried ahead by the toe forms a fast crest.
+                float front=smoothstep(.03,.56,d-contact.z);
+                wake+=footWave(b,length(b),bow.z,bow.w*front,57.);
+            }
+            wake.z*=.68+.46*jitter.x+.26*jitter.y;
+        }
+        float2 grad=slope(p,f)+wake.xy;
         float3 normal=normalize(float3(grad.x,1.,grad.y));
         float3 reflected=reflect(dir,normal);
         float2 scale=float2(1./f.rightAspect.w,-1.)*(.5/f.upTan.w);
@@ -322,6 +345,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float2 bend=float2(dot(grad,f.rightAspect.xz),dot(grad,f.upTan.xz));
         float4 below=world.sample(samp,in.uv+bend*scale*scene.a/max(distance,.14)*.57);
         float3 bottom=below.a<0.?below.rgb:c;
+        bottom*=1.+clamp(wake.z,-.22,.30)*smoothstep(0.,.045,-scene.a);
         float fresnel=pow(1.-saturate(-dot(dir,normal)),4.);
         float coverage=smoothstep(.0,.0015,-scene.a);
         float depth=max(0.,-scene.a-.10);

@@ -3,7 +3,7 @@
 #import "scene.h"
 
 extern bool shore_event(void *, uint32_t, float, float);
-extern const AquaPose *shore_frame(void *, float, float, AquaFrame *);
+extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
@@ -221,7 +221,8 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
 - (id<MTLCommandBuffer>)render:(id<MTLTexture>)color delta:(float)dt {
     if(![self sizeFor:color])return nil;
     AquaFrame frame;
-    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame);
+    AquaWaves waves;
+    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves);
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     for(int k=Sun;k<=World;k++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -271,6 +272,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
     id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
     if(!e)return nil;
     [e setRenderPipelineState:_pipes[Water]];
+    [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [e setFragmentTexture:_world atIndex:0];
     [e setFragmentTexture:_mirror atIndex:1];

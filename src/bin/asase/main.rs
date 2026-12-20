@@ -121,7 +121,7 @@ impl State {
         life::sample(&mut self.poses, t);
         let key = |n: u32| ((self.keys >> n) & 1) as f32;
         let input = V(key(1) - key(0), 0., key(3) - key(2));
-        let (eye, right, forward, tan, center, d, ripple) = if let Some(walk) = &mut self.walk {
+        let (eye, right, forward, tan, center, d) = if let Some(walk) = &mut self.walk {
             let view = walk.advance(dt, input, t, self.frozen);
             // Keep a useful shadow footprint looking down, without sending
             // its centre to infinity when the walker looks at the skyline.
@@ -133,7 +133,6 @@ impl State {
                 view.tan,
                 view.eye + view.forward * d,
                 d,
-                view.ripple,
             )
         } else {
             let cam = &mut self.camera;
@@ -162,7 +161,7 @@ impl State {
             }
             let forward = (aim - eye).unit();
 
-            (eye, right, forward, 0.346, cam.target, d, [0.; 4])
+            (eye, right, forward, 0.346, cam.target, d)
         };
         let up = right.cross(forward);
         Frame {
@@ -173,7 +172,7 @@ impl State {
             light: four(V(-0.74, 0.65, 0.06).unit(), 0.),
             light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
             light_up: self.ring,
-            focus: ripple,
+            focus: [0.; 4],
         }
     }
     fn event(&mut self, action: u32, x: f32, y: f32) {
@@ -271,9 +270,14 @@ unsafe extern "C" fn shore_frame(
     dt: f32,
     aspect: f32,
     out: *mut Frame,
+    waves: *mut abi::Waves,
 ) -> *const Pose {
     let state = unsafe { &mut *state };
-    unsafe { out.write(state.advance(dt, aspect)) };
+    let frame = state.advance(dt, aspect);
+    unsafe {
+        waves.write(walk::waves(state.walk.as_ref(), frame.eye_time[3]));
+        out.write(frame);
+    }
     state.poses.as_ptr()
 }
 unsafe extern "C" {

@@ -1,7 +1,17 @@
 //! First-person exploration. The eye is attached to the walker, not a fish
 //! or a point on the road. All distances are in metres.
-use super::{V, street};
+use super::{V, abi, street};
 use std::f32::consts::{PI, TAU};
+
+// Each landing sends out a local ripple and a broader bow wave pushed
+// ahead by the shoe. Keep both in world space when the walker turns.
+#[derive(Clone, Copy, Default)]
+struct Footfall {
+    point: V,
+    push: V,
+    time: f32,
+    strength: f32,
+}
 
 pub struct Walk {
     position: V,
@@ -12,7 +22,7 @@ pub struct Walk {
     crouching: bool,
     crouch: f32,
     lens: f32,
-    ripple: [f32; 4],
+    steps: [Footfall; abi::SPLASHES],
     sway: f32,
 }
 
@@ -21,7 +31,6 @@ pub struct View {
     pub right: V,
     pub forward: V,
     pub tan: f32,
-    pub ripple: [f32; 4],
 }
 
 impl Default for Walk {
@@ -35,7 +44,7 @@ impl Default for Walk {
             crouching: false,
             crouch: 0.,
             lens: 1.,
-            ripple: [0.; 4],
+            steps: [Footfall::default(); abi::SPLASHES],
             sway: 0.,
         }
     }
@@ -63,6 +72,21 @@ impl Walk {
 
     fn stance(&self) -> f32 {
         1.24 - 0.79 * self.crouch
+    }
+
+    fn land(&mut self, foot: V, velocity: V, time: f32) {
+        let depth = -street::height(foot.0, foot.2);
+        if depth <= 0. {
+            return;
+        }
+        let wet = (depth / 0.055).min(1.).sqrt();
+        self.steps.rotate_right(1);
+        self.steps[0] = Footfall {
+            point: foot,
+            push: velocity * (0.26 + 0.13 * wet),
+            time,
+            strength: wet * (0.32 + 0.68 * (velocity.len() / 1.32).min(1.)),
+        };
     }
 
     pub fn advance(&mut self, dt: f32, input: V, time: f32, frozen: bool) -> View {
@@ -94,14 +118,18 @@ impl Walk {
         // Smooth out the broken lip and the individual stones underfoot.
         self.position.1 += (ground.max(-0.15) - prev.1) * (1. - (-6. * dt).exp());
         let before = self.stride;
-        self.stride = (before + PI * distance / (0.635 - 0.28 * self.crouch)) % TAU;
+        let stride = 0.635 - 0.28 * self.crouch;
+        self.stride = (before + PI * distance / stride) % TAU;
         if !frozen && (self.stride < before || (before < PI && self.stride >= PI)) {
+            // Interpolate the contact within the frame, including when
+            // sliding along a kerb or letting go of the movement key.
+            let over = (self.stride % PI) * stride / PI;
+            let direction = (self.position - prev).unit();
             let foot = self.position
                 + right * (if self.stride < PI { 0.093 } else { -0.093 })
-                + intent * 0.15;
-            if street::height(foot.0, foot.2) < -0.003 {
-                self.ripple = [foot.0, foot.2, time, 0.52];
-            }
+                + direction * (stride * 0.54 - over);
+            let speed = distance / dt;
+            self.land(foot, direction * speed, time - over / speed);
         }
         if dt > 0. {
             self.sway = distance / dt;
@@ -116,9 +144,41 @@ impl Walk {
             right,
             forward: ahead * v - V::UP * h,
             tan: 0.574 * self.lens,
-            ripple: self.ripple,
         }
     }
+}
+
+// Use the existing checked Metal layout. Both arrays contain radial
+// wave parameters (world x/z, radius, peak slope), computed once per frame.
+pub fn waves(walk: Option<&Walk>, time: f32) -> abi::Waves {
+    let mut out = abi::Waves {
+        splashes: [[0.; 4]; abi::SPLASHES],
+        trains: [[0.; 4]; abi::WAVE_COUNT],
+        ring: [0.; 4],
+    };
+    if let Some(walk) = walk {
+        for ((step, local), bow) in walk
+            .steps
+            .iter()
+            .zip(&mut out.splashes)
+            .zip(&mut out.trains)
+        {
+            let age = time - step.time;
+            if step.strength == 0. || age >= 2.1 {
+                break;
+            }
+            let p = step.point;
+            let amp = step.strength * (age / 0.06).min(1.) * (1. - age / 2.1).powi(2);
+            *local = [p.0, p.2, 0.075 + 0.74 * age, 0.19 * amp];
+            // The initial surge loses its forward momentum, leaving a
+            // widening arc. At a crouch the displacement is much smaller.
+            let push = step.push * (1. - (-4. * age).exp());
+            let q = p + push;
+            *bow = [q.0, q.2, 0.10 + 0.88 * age + push.len(), 0.22 * amp];
+            out.ring[0] += 1.;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -163,12 +223,55 @@ mod tests {
     }
 
     #[test]
+    fn wet_footprints_overlap_then_fade_without_following_the_camera() {
+        let mut w = Walk::default();
+        let v = V(0., 0., -1.32);
+        w.land(w.position, v, 0.);
+        assert_eq!(waves(Some(&w), 0.1).ring[0], 0.);
+        w.land(V(-3.2, 0., 0.6), v, 1.);
+        let first = waves(Some(&w), 1.3);
+        w.land(V(-3., 0., 0.), v, 1.5);
+        w.look(700., 150.);
+        w.stop();
+        let both = waves(Some(&w), 1.7);
+        assert_eq!(both.ring[0], 2.);
+        assert_eq!(first.splashes[0][..2], both.splashes[1][..2]);
+        assert!(first.splashes[0][2] < both.splashes[1][2]);
+        assert!(first.splashes[0][3] > both.splashes[1][3]);
+        assert_eq!(waves(Some(&w), 3.2).ring[0], 1.);
+        assert_eq!(waves(Some(&w), 3.7).ring[0], 0.);
+    }
+
+    #[test]
+    fn bow_wave_reaches_the_default_view_while_walking() {
+        let mut w = Walk::default();
+        let mut visible = false;
+        for i in 1..=600 {
+            let t = i as f32 / 60.;
+            let view = w.advance(1. / 60., V(0., 0., 1.), t, false);
+            let bottom = view.forward - view.right.cross(view.forward) * view.tan;
+            let point = view.eye - bottom * (view.eye.1 / bottom.1);
+            let ahead = V::UP.cross(view.right);
+            for [x, z, radius, peak] in waves(Some(&w), t).trains {
+                let crest = V(x, 0., z) + ahead * radius;
+                if peak > 0.06
+                    && (crest - point).dot(ahead) > 0.15
+                    && street::height(crest.0, crest.2) < -0.01
+                {
+                    visible = true;
+                }
+            }
+        }
+        assert!(visible);
+    }
+
+    #[test]
     fn footsteps_reach_water_and_stop_at_the_path_boundary() {
         let mut w = Walk::default();
         let mut wet = false;
         for i in 0..700 {
             let view = w.advance(0.05, V(0., 0., 1.), i as f32 * 0.05, false);
-            wet |= view.ripple[3] > 0.;
+            wet |= w.steps[0].strength > 0.;
             assert!(view.eye.1 > 1. && view.eye.0.abs() < 4.4 && view.eye.2.abs() < 11.);
         }
         assert!(wet);
