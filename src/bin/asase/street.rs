@@ -2,6 +2,8 @@ use super::{Mesh, V, math::Rng, mesh::Skin};
 use std::f32::consts::{PI, TAU};
 
 mod poles;
+mod route;
+use route::Section;
 
 const EDGE: f32 = 4.4;
 const NX: usize = 320;
@@ -178,17 +180,20 @@ pub fn pavement(m: &mut Mesh) {
             V(dx, 2. * STEP, dz).unit(),
             g.inset,
             g.drop,
-            0.,
+            x,
         )
     });
-    for s in [-1., 1.] {
-        m.patch(1, 1, |u, v| {
+    for side in [-1., 1.] {
+        m.grid(1, 110, |i, j| {
+            let x = EDGE * (2. * i as f32 - 1.);
+            let z = side * (11. + j as f32 * 0.5);
+            let section = Section::at(z);
             skin.v(
-                road(EDGE * (2. * u - 1.), s * (11. + v * 55.)),
-                V::UP,
+                section.point(V(x, 0.035, z)),
+                section.normal(V::UP),
                 -1.,
                 0.,
-                0.,
+                x,
             )
         });
     }
@@ -362,9 +367,14 @@ fn railing(m: &mut Mesh, x: f32) {
     let start = m.vertices.len();
     let paint = Skin::new(2, V(0.91, 0.905, 0.885));
     let origin = V(x, 0.113, 0.38);
-    for i in -11..=11 {
+    for i in -27i32..=27 {
         let post = origin + V(0., 0., 2. * i as f32);
         block(m, post + V::UP * 0.012, V(0.09, 0.012, 0.09), paint);
+        if i.abs() > 11 {
+            rod(m, paint, post, post + V::UP * 0.79, 0.038, 0.038, 8);
+            m.ellipsoid(post + V::UP * 0.79, V(0.038, 0.021, 0.038), paint, 8);
+            continue;
+        }
         for a in [-0.067, 0.067] {
             for b in [-0.067, 0.067] {
                 let bolt = post + V(a, 0.024, b);
@@ -384,12 +394,18 @@ fn railing(m: &mut Mesh, x: f32) {
         });
     }
     for h in [0.36, 0.63, 0.87] {
-        rod(m, paint, V(x, h, -22.), V(x, h, 22.38), 0.024, 0.024, 24);
+        m.patch(24, 216, |u, v| {
+            let (sn, cs) = (u * TAU).sin_cos();
+            let n = V(cs, sn, 0.);
+            paint.v(V(x, h, 108. * v - 53.62) + n * 0.024, n, u, v, 0.)
+        });
     }
     // Keep the weld and bolt wear aligned with the posts on both verges.
     for v in &mut m.vertices[start..] {
         v.uv = [v.p.0 - origin.0, v.p.2 - origin.2];
+        v.motion = v.p.1;
     }
+    route::follow(m, start);
 }
 
 pub fn greenway(m: &mut Mesh) {
@@ -398,14 +414,14 @@ pub fn greenway(m: &mut Mesh) {
     let charcoal = Skin::new(1, V(0.21, 0.225, 0.25));
     for s in [-1., 1.] {
         let x = s * EDGE;
-        block(
-            m,
-            V(x * 3., -0.18, 0.),
-            V(8.8, 0.19, 55.),
-            Skin::new(1, V(0.26, 0.32, 0.12)),
-        );
+        let verge = m.vertices.len();
+        m.patch(1, 220, |u, v| {
+            let p = V(x + s * 16. * u, 0.01, v * 110. - 55.);
+            Skin::new(1, V(0.26, 0.32, 0.12)).v(p, V::UP, u, v, 0.)
+        });
         for k in -54i32..55 {
             let z = k as f32;
+            let start = m.vertices.len();
             let kerb = Skin::new(17, V(0.65, 0.635, 0.59) * rng.range(0.84, 1.07));
             block(
                 m,
@@ -413,21 +429,36 @@ pub fn greenway(m: &mut Mesh) {
                 V(0.106, 0.145, 0.4985),
                 kerb,
             );
+            for vertex in &mut m.vertices[start..] {
+                vertex.uv = [vertex.p.1, vertex.p.2];
+            }
             if k.abs() < 32 {
                 hedge(m, &mut rng, s, z);
             }
         }
+        route::follow(m, verge);
         railing(m, x + s * 0.104);
         for k in -6i32..=6 {
             let z = k as f32 * 7.2;
             let h = rng.range(3.3, 6.1);
+            let h = if k <= -3 { h * 0.78 } else { h };
             let home = V(s * rng.range(12., 18.), h * 0.5, z);
-            if s < 0. && k.abs() <= 3 {
-                services
-                    .push(home + V(2.72, h * 0.5 - 0.27, if k % 2 == 0 { 2.35 } else { -2.35 }));
-            }
             let wall = Skin::new(1, V(0.94, 0.91, 0.855) * rng.range(0.8, 1.06));
-            block(m, home, V(2.7, h * 0.5, 3.), wall);
+            // Leave a garden on the inside of the turn, where the
+            // offset between successive plots would otherwise collapse.
+            if (s > 0. && k <= -2) || k == -6 {
+                continue;
+            }
+            let site = Section::at(z);
+            let start = m.vertices.len();
+            if s < 0. && k.abs() <= 3 {
+                services.push(
+                    site.point(
+                        home + V(2.72, h * 0.5 - 0.27, if k % 2 == 0 { 2.35 } else { -2.35 }),
+                    ),
+                );
+            }
+            block(m, home - V::UP * 0.24, V(2.7, h * 0.5 + 0.24, 3.), wall);
             block(m, home + V::UP * h * 0.5, V(2.98, 0.11, 3.25), charcoal);
             for w in [-1.8, 0., 1.8] {
                 let center = home + V(-s * 2.72, h * 0.5 - 1.2, w);
@@ -440,41 +471,19 @@ pub fn greenway(m: &mut Mesh) {
                 block(m, center + V::UP * 0.63, V(0.19, 0.043, 0.84), charcoal);
                 block(m, center - V(0.09 * s, 0., 0.), V(0.02, 0.62, 0.025), wall);
             }
+            site.place(m, start);
         }
     }
     // The standing eye can see through the gap between the low azaleas
     // and the houses. Layer the garden boundaries behind the railings.
     garden_edges(m);
-    // Gardens and low buildings beyond the pedestrian section close
-    // the vanishing point without putting facades next to the path.
-    for s in [-1., 1.] {
-        for k in -6..=6 {
-            let x = k as f32 * 2.2;
-            let y = rng.range(0.85, 1.44);
-            let c = V(x, y * 0.56, s * rng.range(22.0, 25.));
-            let color = V(0.32, 0.48, 0.13) * rng.range(0.7, 1.05);
-            m.ellipsoid(c, V(1.65, y, 1.3), Skin::new(3, color), 10);
-            for _ in 0..80 {
-                let a = rng.range(0., TAU);
-                let h = rng.range(0., 1.2);
-                let p = c + V(
-                    a.sin() * h.cos() * 1.58,
-                    h.sin() * y,
-                    a.cos() * h.cos() * 1.26,
-                );
-                m.ellipsoid(
-                    p,
-                    V(0.28, 0.28, 0.28) * rng.range(0.62, 1.13),
-                    Skin::new(3, color * rng.range(0.72, 1.2)),
-                    6,
-                );
-            }
-        }
-    }
+    distant_gardens(m);
+    garden_trees(m);
     poles::build(m, &services);
 }
 
 fn garden_edges(m: &mut Mesh) {
+    let start = m.vertices.len();
     let mut rng = Rng::new(7951);
     for s in [-1., 1.] {
         for k in -13..=13 {
@@ -496,6 +505,113 @@ fn garden_edges(m: &mut Mesh) {
                     Skin::new(3, tint),
                     6,
                 );
+            }
+        }
+    }
+    route::follow(m, start);
+}
+
+fn distant_gardens(m: &mut Mesh) {
+    let mut rng = Rng::new(3431);
+    for side in [-1., 1.] {
+        for k in -29i32..=22 {
+            if k.abs() < 6 {
+                continue;
+            }
+            let z = k as f32 * 2.28;
+            let x = side * rng.range(6.8, 8.6);
+            let h = if z < -15. && side < 0. {
+                rng.range(1.8, 2.7)
+            } else {
+                rng.range(1.18, 1.83)
+            };
+            let site = Section::at(z);
+            let start = m.vertices.len();
+            let c = V(x, h * 0.44, z);
+            let leaf = V(0.26, 0.415, 0.12) * rng.range(0.72, 1.07);
+            let r = V(1.53, h * 0.59, 1.86);
+            m.ellipsoid(c, r, Skin::new(3, leaf * 0.7), 12);
+            for _ in 0..if k.abs() > 17 { 24 } else { 67 } {
+                let (s, a) = rng.range(-1.7, 1.7).sin_cos();
+                let (b, d) = rng.range(-0.45, 1.3).sin_cos();
+                let p = c + V(-side * a * d * r.0, b * r.1, s * d * r.2);
+                let color = leaf * (rng.range(0.72, 1.15) + 0.22 * b);
+                m.ellipsoid(
+                    p,
+                    V(0.31, 0.26, 0.33) * rng.range(0.68, 1.19),
+                    Skin::new(3, color),
+                    6,
+                );
+            }
+            site.place(m, start);
+        }
+    }
+}
+
+// Let a few loose crowns break up the repeated rooflines, keeping the
+// bright sky open above the puddles and the brow of the hill.
+fn garden_trees(m: &mut Mesh) {
+    let mut rng = Rng::new(7502);
+    let bark = Skin::new(1, V(0.29, 0.25, 0.18));
+    for (x, z, h) in [
+        (-8.9, -18.4, 3.9),
+        (-9.0, -21.5, 4.6),
+        (-8.5, -25.9, 3.35),
+        (-9.2, -30.5, 4.25),
+        (-8.4, -32.6, 3.6),
+        (-9.1, -39.8, 3.4),
+        (8.7, -19.4, 2.8),
+        (8.4, -29.5, 3.5),
+        (-8.1, 17.6, 3.65),
+        (-9.3, 23.7, 2.9),
+        (9.2, 20.1, 3.1),
+        (8.7, 25.3, 3.8),
+        (-8.3, -35.1, 3.9),
+        (-7.8, -45.4, 3.1),
+    ] {
+        let p = Section::at(z).point(V(x, 0., z));
+        let fork = p + V::UP * (h * 0.44);
+        rod(m, bark, p, fork, 0.085, 0.053, 7);
+        let green = V(
+            rng.range(0.21, 0.34),
+            rng.range(0.385, 0.47),
+            rng.range(0.11, 0.17),
+        );
+        for i in 0..10 {
+            let angle = i as f32 * 2.4 + rng.range(-0.3, 0.3);
+            let reach = rng.range(0.19, 0.38) * h * (1. - i as f32 * 0.075);
+            let tip = p + V(
+                reach * angle.cos(),
+                h * (0.54 + i as f32 * 0.046),
+                reach * angle.sin(),
+            );
+            rod(m, bark, fork, tip, 0.036, 0.009, 5);
+            for _ in 0..7 {
+                let a = rng.range(0., TAU);
+                let c = tip + V(a.cos(), rng.range(-0.55, 0.76), a.sin()) * rng.range(0.1, 0.52);
+                let r = rng.range(0.28, 0.53);
+                let color = green * rng.range(0.76, 1.08);
+                m.ellipsoid(c, V(r, 0.69 * r, r), Skin::new(3, color * 0.64), 6);
+                // Leaf sprays interrupt the silhouettes of the shaded cores.
+                for _ in 0..42 {
+                    let (s, t) = rng.range(0., TAU).sin_cos();
+                    let (rise, w) = rng.range(-0.65, 1.41).sin_cos();
+                    let dir = V(s * w, rise, t * w);
+                    let start = c + V(dir.0, dir.1 * 0.69, dir.2) * r;
+                    let length = rng.range(0.072, 0.165);
+                    let side = V(t, 0., -s) * length * 0.48;
+                    let n = (dir + V::UP * rng.range(0.23, 1.35)).unit();
+                    let skin = Skin::new(3, color * (rng.range(0.72, 1.26) + 0.17 * rise));
+                    m.patch(1, 1, |u, v| {
+                        skin.v(
+                            start + side * (u - v) + dir * (u + v - 0.55) * length,
+                            n,
+                            u,
+                            v,
+                            0.,
+                        )
+                    });
+                }
             }
         }
     }

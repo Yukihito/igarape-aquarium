@@ -1,6 +1,6 @@
 // The house side of the greenway carries the service drops. The street
 // side (+X) has stacked conductors on cantilever arms, leaving open sky.
-use super::{Mesh, Skin, TAU, V, block, rod};
+use super::{Mesh, Section, Skin, TAU, V, block, rod};
 
 const STATIONS: [f32; 7] = [-56., -36., -16., 3.45, 23.5, 43., 63.];
 const X: V = V(1., 0., 0.);
@@ -548,8 +548,11 @@ const SEGMENTS: usize = 32;
 fn tap_line(m: &mut Mesh, p: V, lengths: [f32; 2], i: usize, dz: f32) -> V {
     let (x, y, r, sag) = LINES[i];
     let length = lengths[usize::from(dz > 0.)];
-    let at =
-        |j: f32| span(p, p + Z * (length * dz.signum()), sag, j / SEGMENTS as f32) + V(x, y, 0.);
+    // Fit the branch in this pole's local frame to the straight span
+    // between the actual arm tips, even around the corner and uphill.
+    let other = p + Z * (length * dz.signum());
+    let end = Section::at(p.2).local(Section::at(other.2).point(other + V(x, y, 0.)));
+    let at = |j: f32| span(p + V(x, y, 0.), end, sag, j / SEGMENTS as f32);
     let u = dz.abs() * SEGMENTS as f32 / length;
     let a = at(u.floor());
     let b = at(u.floor() + 1.);
@@ -571,7 +574,9 @@ fn tap_line(m: &mut Mesh, p: V, lengths: [f32; 2], i: usize, dz: f32) -> V {
 fn lines(m: &mut Mesh, a: V, b: V) {
     for (i, &(x, y, r, sag)) in LINES.iter().enumerate() {
         let offset = V(x, y, 0.);
-        let at = |t| span(a, b, sag, t) + offset;
+        let start = Section::at(a.2).point(a + offset);
+        let end = Section::at(b.2).point(b + offset);
+        let at = |t| span(start, end, sag, t);
         cable(m, r, SEGMENTS, at);
         if i == 7 {
             // The thick telecom bundle hangs below a thin tensioned wire.
@@ -603,6 +608,7 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
         let phase = (i as f32 - 3.) * 0.381966;
         for v in &mut m.vertices[shaft..] {
             v.uv[1] = phase;
+            v.motion = v.p.1;
         }
         lower_hardware(m, p, i + 1);
         turn(
@@ -631,15 +637,15 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
         bracket(m, p, 1, 0.24);
         bracket(m, p, 4, 0.165);
         // Only interior poles have spans on both sides for branch taps.
-        if i == 0 || i + 1 == poles.len() {
-            continue;
+        if i > 0 && i + 1 < poles.len() {
+            if i % 2 == 1 {
+                transformer(m, p, lengths(i));
+            }
+            if p.2.abs() < 29. {
+                fittings(m, p, i + 1, lengths(i));
+            }
         }
-        if i % 2 == 1 {
-            transformer(m, p, lengths(i));
-        }
-        if p.2.abs() < 29. {
-            fittings(m, p, i + 1, lengths(i));
-        }
+        Section::at(p.2).place(m, shaft);
     }
     for pair in poles.windows(2) {
         lines(m, pair[0], pair[1]);
@@ -647,14 +653,17 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
     // Only one lead and bracket per side, even when two houses share it.
     let mut feeds = [[None; 2]; STATIONS.len()];
     for &end in homes {
+        let distance = |p: V| (Section::at(p.2).point(p) - end).len();
         let (i, &pole) = poles
             .iter()
             .enumerate()
             .skip(1)
             .take(poles.len() - 2)
-            .min_by(|(_, a), (_, b)| (a.2 - end.2).abs().total_cmp(&(b.2 - end.2).abs()))
+            .min_by(|(_, a), (_, b)| distance(**a).total_cmp(&distance(**b)))
             .unwrap();
-        let side = if end.2 > pole.2 { 1. } else { -1. };
+        let site = Section::at(pole.2);
+        let first = m.vertices.len();
+        let side = if site.local(end).2 > pole.2 { 1. } else { -1. };
         if feeds[i] == [None; 2] {
             band(m, pole, 6.42, 0.039);
         }
@@ -672,8 +681,9 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
                 start + V(0.13, 0.31, 0.37 * side),
                 start,
             );
-            start
+            site.point(start)
         });
+        site.place(m, first);
         let hook = end + X * 0.16;
         metal(m, end - X * 0.042, hook, 0.025);
         cable(m, 0.011, 20, |t| span(start, hook, 0.26, t));
@@ -694,16 +704,19 @@ mod tests {
 
     #[test]
     fn taps_meet_the_sagging_span_on_either_side_of_a_pole() {
-        let p = V(-5.7, 0., 3.45);
-        let lengths = [19.45, 20.05];
-        let mut m = Mesh::default();
-        for dz in [-0.52, 0.62] {
-            let point = tap_line(&mut m, p, lengths, 6, dz);
-            let (x, y, _, sag) = LINES[6];
-            let length = lengths[usize::from(dz > 0.)];
-            let expected =
-                span(p, p + Z * (length * dz.signum()), sag, dz.abs() / length) + V(x, y, 0.);
-            assert!((point - expected).len() < 0.001);
+        let poles = STATIONS.map(|z| V(-5.7, 0., z));
+        for group in poles.windows(3) {
+            let p = group[1];
+            let lengths = [p.2 - group[0].2, group[2].2 - p.2];
+            let mut m = Mesh::default();
+            for dz in [-0.52, 0.62] {
+                let point = Section::at(p.2).point(tap_line(&mut m, p, lengths, 6, dz));
+                let (x, y, _, sag) = LINES[6];
+                let i = usize::from(dz > 0.);
+                let tip = |p: V| Section::at(p.2).point(p + V(x, y, 0.));
+                let expected = span(tip(p), tip(group[i * 2]), sag, dz.abs() / lengths[i]);
+                assert!((point - expected).len() < 0.001);
+            }
         }
     }
 
@@ -713,9 +726,14 @@ mod tests {
         build(&mut m, &[]);
         let mut phases = Vec::new();
         for (i, z) in STATIONS.into_iter().enumerate() {
+            let foot = Section::at(z).point(V(-5.7, 0., z));
             let mut phase = None;
             let mut faces = [false; 2];
-            for v in m.vertices.iter().filter(|v| (v.p.2 - z).abs() < 0.25) {
+            for v in m
+                .vertices
+                .iter()
+                .filter(|v| (v.p.2 - foot.2).abs() < 0.25 && (v.p.0 - foot.0).abs() < 0.25)
+            {
                 if v.material == 11. {
                     assert_eq!(*phase.get_or_insert(v.uv[1]), v.uv[1]);
                 }

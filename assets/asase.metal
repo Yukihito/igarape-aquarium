@@ -68,7 +68,10 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*p.y;
     }
     // Static enamel faces carry the signed station number.
-    if(a.material==15.)local.x=a.motion;
+    // Static vertices also keep the lateral road coordinate and heights
+    // above the verge for edge wear, welds and the pole's texture wrap.
+    if(a.material==15. || a.material==0.)local.x=a.motion;
+    if(a.material==2. || a.material==11.)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
@@ -228,7 +231,7 @@ float3 grainNormal(float3 n,Grain g,float strength){
 
 // Capillary darkening extends above the waterline. High grains shed their
 // film first. The moving water surface still uses the true height in alpha.
-float3 pavement(float3 p,float3 n,float3 view,float3 light,float pixel,Grain g){
+float3 pavement(float3 p,float lateral,float3 n,float3 view,float3 light,float pixel,Grain g){
     float dust=fbm(p.xz*1.37)-.5;
     float wear=fbm(p.xz*14.9)-.5;
     float hollow=.5-g.color.a;
@@ -241,7 +244,11 @@ float3 pavement(float3 p,float3 n,float3 view,float3 light,float pixel,Grain g){
     c*=mix(float3(1.),float3(.724,.71,.682),wet);
     float shoulder=saturate(length(float2(dfdx(fissure),dfdy(fissure))));
     c*=1.-.65*fissure+.12*shoulder*(1.-fissure);
-    c*=1.-.28*exp(-max(0.,4.4-abs(p.x))*13.);
+    // Beyond the puddles soften the dry shoulders under the overhanging
+    // hedge, even where the small moving shadow map no longer reaches.
+    float border=max(0.,4.4-abs(lateral));
+    float verge=smoothstep(9.,16.,abs(p.z))*exp(-border*1.65);
+    c*=1.-.28*exp(-border*13.)-verge*(.092+.07*dust);
     float3 face=grainNormal(n,g,.51-.24*wet);
     c*=mix(1.,g.detail.a,.55)*(.79+.32*saturate(dot(face,light)));
     float film=wet*smoothstep(-.002,.001,p.y)*(1.-fissure);
@@ -341,7 +348,7 @@ kernel void bakeRelief(texture2d<float> src [[texture(0)]],
 float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
                    texture2d<float> color,texture2d<float> detail){
     constexpr sampler tile(address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
-    float y=v.world.y;
+    float y=v.local.y;
     // One wrap per turn. Integrate 1/circumference along the taper
     // (radius = .188 - y/150) to preserve the aspect of individual pores.
     float h=-150./(2.*M_PI_F)*log(1.-y/(.188*150.));
@@ -496,20 +503,20 @@ float3 paintedRail(Surface v,float3 n,float3 view,float3 light,
     float2 q=v.uv;
     q.y-=2.*round(q.y*.5);
     float post=abs(length(q)-.038);
-    float h=min(abs(p.y-.36),min(abs(p.y-.63),abs(p.y-.87)));
+    float h=min(abs(v.local.y-.36),min(abs(v.local.y-.63),abs(v.local.y-.87)));
     float weld=post+abs(length(float2(q.x,h))-.024);
     float bolt=abs(length(abs(q)-.067)-.011);
-    float base=abs(p.y-.137)+min(post,bolt);
+    float base=abs(v.local.y-.137)+min(post,bolt);
     float gap=min(weld,base);
-    float2 at=p.xz+float2(.71,-.49)*p.y;
+    float2 at=p.xz+float2(.71,-.49)*v.local.y;
     float dirt=fbm(at*89.);
-    float splash=1.-smoothstep(.12,.29,p.y+.065*(dirt-.5));
+    float splash=1.-smoothstep(.12,.29,v.local.y+.065*(dirt-.5));
     float seam=1.-smoothstep(0.,.009,gap);
     float fleck=noise(at*515.);
     float eroded=dirt+.34*(fleck-.5)+.08*splash;
     float rust=smoothstep(.59,.78,eroded)*seam;
     float stain=(1.-smoothstep(0.,.016,gap))*smoothstep(.39,.72,eroded);
-    c*=1.-.29*seam-splash*(.06+.22*dirt)-.22*(1.-smoothstep(.113,.12,p.y));
+    c*=1.-.29*seam-splash*(.06+.22*dirt)-.22*(1.-smoothstep(.113,.12,v.local.y));
     c*=1.-float3(.08,.28,.42)*stain;
     c=mix(c,float3(.4,.225,.13),.88*rust);
     float sun=saturate(dot(normal,light));
@@ -538,7 +545,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float shadeAmount=shade(p,n,v.kind==2. || v.kind==11.,shadow,f);
     if(v.kind==0.){
         Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
-        c=pavement(p,n,view,light,pixel,road);
+        c=pavement(p,v.local.x,n,view,light,pixel,road);
         if(v.uv.x>-.075){
             float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
             float edge=1.-smoothstep(0.,.057,abs(worn+.014));
@@ -549,8 +556,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==17.){
         // The kerb has a finer cast surface than the road and stays damp at its foot.
         float3 flecks=stoneFace(p/.82,n,poleColor)-float3(.683,.655,.62);
-        float wet=1.-smoothstep(.006,.082,p.y+.022*(noise(p.xz*32.)-.5));
-        float joint=1.-smoothstep(0.,.014,abs(fract(p.z)-.5));
+        float wet=1.-smoothstep(.006,.082,v.uv.x+.022*(noise(p.xz*32.)-.5));
+        float joint=1.-smoothstep(0.,.014,abs(fract(v.uv.y)-.5));
         c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
     }else if(v.kind==1.){
