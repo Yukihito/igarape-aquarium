@@ -178,7 +178,9 @@ impl State {
             let view = walk.advance(dt, input, t, self.frozen);
             // Keep a useful shadow footprint looking down, without sending
             // its centre to infinity when the walker looks at the skyline.
-            let d = (view.eye.1 / (-view.forward.1).max(0.23)).clamp(0.62, 4.1);
+            // Keep the shadow texel size independent of head bob and uneven
+            // terrain. Crouching to inspect the water still tightens the map.
+            let d = (walk.stance() / (-view.forward.1).max(0.23)).clamp(0.62, 4.1);
             (
                 view.eye,
                 view.right,
@@ -442,6 +444,21 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn walking_keeps_shadow_scale_stable_while_the_eye_bobs() {
+        let mut s = State::default();
+        s.event(13, 0., 0.);
+        let start = s.advance(0., 1.5);
+        s.event(11, 4., 0.);
+        let mut height_change = 0.0_f32;
+        for _ in 0..90 {
+            let frame = s.advance(1. / 60., 1.5);
+            height_change = height_change.max((frame.eye_time[1] - start.eye_time[1]).abs());
+            assert_eq!(frame.light_right[3], start.light_right[3]);
+        }
+        assert!(height_change > 0.005);
+    }
+
     #[test]
     fn pole_shortcut_returns_to_the_closeup_after_walking() {
         let mut s = State::default();

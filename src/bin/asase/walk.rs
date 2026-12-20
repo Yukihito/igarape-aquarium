@@ -86,7 +86,7 @@ impl Walk {
         self.sway = 0.;
     }
 
-    fn stance(&self) -> f32 {
+    pub(super) fn stance(&self) -> f32 {
         1.24 - 0.79 * self.crouch
     }
 

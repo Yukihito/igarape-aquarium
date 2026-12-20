@@ -403,6 +403,11 @@ static const float SkyInterval=2.;
     AquaFrame frame;
     AquaWaves waves;
     const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves);
+    // Move the sun's projection by whole texels. Otherwise a stationary
+    // railing is rasterized at a different subpixel phase with every step.
+    float pitch=2.f*frame.lightRight[3]/_shadow.width;
+    frame.lightRight[0]=roundf(frame.lightRight[0]/pitch)*pitch;
+    frame.lightRight[2]=roundf(frame.lightRight[2]/pitch)*pitch;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     [self updateSky:cmd frame:&frame];
     for(int k=Sun;k<=World;k++){

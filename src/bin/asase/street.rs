@@ -372,11 +372,19 @@ fn railing(m: &mut Mesh, x: f32) {
                 m.ellipsoid(bolt + V::UP * 0.014, V(0.011, 0.005, 0.011), paint, 8);
             }
         }
-        rod(m, paint, post, post + V::UP * 0.79, 0.038, 0.038, 16);
-        m.ellipsoid(post + V::UP * 0.79, V(0.038, 0.021, 0.038), paint, 12);
+        // Share the rim vertices and normals with the dome. An overlapping
+        // ellipsoid with fewer sides used to leave little ledges at the rim.
+        m.grid(24, 7, |i, j| {
+            let (s, c) = (i as f32 * TAU / 24.).sin_cos();
+            let (rise, radius) = (j.saturating_sub(1) as f32 * PI / 12.).sin_cos();
+            let radial = V(c, 0., s) * radius;
+            let height = if j == 0 { 0. } else { 0.79 + 0.021 * rise };
+            let normal = (radial * 0.021 + V::UP * (0.038 * rise)).unit();
+            paint.v(post + radial * 0.038 + V::UP * height, normal, 0., 0., 0.)
+        });
     }
     for h in [0.36, 0.63, 0.87] {
-        rod(m, paint, V(x, h, -22.), V(x, h, 22.38), 0.024, 0.024, 12);
+        rod(m, paint, V(x, h, -22.), V(x, h, 22.38), 0.024, 0.024, 24);
     }
     // Keep the weld and bolt wear aligned with the posts on both verges.
     for v in &mut m.vertices[start..] {
