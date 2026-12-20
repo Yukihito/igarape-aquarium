@@ -140,7 +140,7 @@ enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
         {pad.buttonY.pressed,13}, {pad.buttonB.pressed,_walking?13:0},
         {pad.buttonA.pressed,_walking?14:-1}, {pad.buttonX.pressed,12},
         {pad.buttonMenu.pressed,5},
-        {pad.leftShoulder.pressed,_walking?21:6}, {pad.rightShoulder.pressed,_walking?19:7},
+        {pad.leftShoulder.pressed,_walking?-1:6}, {pad.rightShoulder.pressed,_walking?-1:7},
         {pad.dpad.left.pressed,_walking?-1:1}, {pad.dpad.right.pressed,_walking?-1:2},
         {pad.dpad.up.pressed,_walking?-1:3}, {pad.dpad.down.pressed,_walking?0:4}
     };
@@ -531,10 +531,6 @@ static const float SkyInterval=2.;
     }
     NSMenuItem *pole=[camera addItemWithTitle:@"手前の電柱に寄る" action:@selector(choose:) keyEquivalent:@"7"];
     pole.target=view;pole.tag=20;pole.keyEquivalentModifierMask=0;
-    NSMenuItem *material=[camera addItemWithTitle:@"電柱のコンクリートを切り替える" action:@selector(choose:) keyEquivalent:@"t"];
-    material.target=view;material.tag=19;material.keyEquivalentModifierMask=0;
-    NSMenuItem *parts=[camera addItemWithTitle:@"電柱の金具と番号札を切り替える" action:@selector(choose:) keyEquivalent:@"g"];
-    parts.target=view;parts.tag=21;parts.keyEquivalentModifierMask=0;
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];

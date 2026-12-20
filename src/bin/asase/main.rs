@@ -141,8 +141,6 @@ struct State {
     keys: u32,
     pad: Pad,
     frozen: bool,
-    original_pole: bool,
-    original_fittings: bool,
     ring: [f32; 4],
 }
 
@@ -222,12 +220,7 @@ impl State {
             light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
             light_up: self.ring,
             // The sky renderer fills focus.xy after this call.
-            focus: [
-                0.,
-                0.,
-                f32::from(self.original_pole),
-                f32::from(self.original_fittings),
-            ],
+            focus: [0.; 4],
         }
     }
     fn event(&mut self, action: u32, x: f32, y: f32) {
@@ -256,8 +249,6 @@ impl State {
             16 => self.pad.movement = stick(x, y, 0.15),
             17 => self.pad.look = stick(x, y, 0.14),
             18 => self.pad.zoom = stick(x - y, 0., 0.06).0,
-            19 => self.original_pole = !self.original_pole,
-            21 => self.original_fittings = !self.original_fittings,
             20 => {
                 self.walk = Some(walk::Walk::pole_view());
                 self.keys = 0;
@@ -371,14 +362,9 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..7] [--original-pole | --original-fittings] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..7] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
-            Some("--original-pole") => {
-                state.original_pole = true;
-                state.original_fittings = true;
-            }
-            Some("--original-fittings") => state.original_fittings = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -459,22 +445,18 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     #[test]
-    fn pole_comparison_keeps_the_same_view_and_time() {
+    fn pole_shortcut_returns_to_the_closeup_after_walking() {
         let mut s = State::default();
         s.event(20, 0., 0.);
-        let trial = s.advance(0., 1.5);
-        let mut original = s.advance(0., 1.5);
-        original.focus[2] = 1.;
-        s.event(19, 0., 0.);
-        assert_eq!(s.advance(0., 1.5), original);
-        s.event(19, 0., 0.);
-        assert_eq!(s.advance(0., 1.5), trial);
-        s.event(21, 0., 0.);
-        original.focus = [0., 0., 0., 1.];
-        assert_eq!(s.advance(0., 1.5), original);
-        s.event(19, 0., 0.);
-        original.focus[2] = 1.;
-        assert_eq!(s.advance(0., 1.5), original);
+        let start = s.advance(0., 1.5);
+        s.event(11, 8., 0.);
+        s.event(8, 90., 10.);
+        s.advance(0.1, 1.5);
+        s.event(20, 0., 0.);
+        let end = s.advance(0., 1.5);
+        assert_eq!(start.forward, end.forward);
+        assert_eq!(start.eye_time[..3], end.eye_time[..3]);
+        assert_eq!(s.keys, 0);
     }
 
     #[test]

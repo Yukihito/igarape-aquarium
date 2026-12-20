@@ -67,16 +67,9 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     } else if(a.material==3.){
         p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*p.y;
     }
-    float kind=a.material;
-    if(kind>=17. && kind<=20.){
-        bool previous=f.focus.w>.5;
-        // Collapse the inactive fitting set to zero-area triangles here,
-        // so the shadow, water reflection and camera always agree.
-        if((previous?1.:-1.)*a.jawGill.x>0.)p=float3(0,0,0);
-        if(previous)kind-=5.;
-    }
-    if(kind==15. || kind==17. || kind==20.)local.x=a.motion;
-    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),kind};
+    // Static enamel faces carry the signed station number.
+    if(a.material==15.)local.x=a.motion;
+    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -235,29 +228,6 @@ float caustic(float2 p,float t,float pixel){
     float fold=1.-smoothstep(0.,.24+pixel*16.,area);
     return (fold*fold*.176-.019)*(.24+noise(p*3.+.14*t))*(1.-smoothstep(.002,.009,pixel));
 }
-// Enamel identification tags. Small bitmap numerals are procedural so
-// that the nearest post is readable without an atlas or a system font.
-float stencil(float2 uv,int digit){
-    constexpr ushort glyph[]={0x7b6f,0x749a,0x73e7,0x79e7,0x49ed,0x79cf,0x7bcf,0x4927,0x7bef,0x79ef};
-    int2 cell=int2(floor(uv*float2(4,6)));
-    if(any(cell<0)||cell.x>=3||cell.y>=5)return 0.;
-    return float((glyph[digit]>>(cell.x+cell.y*3))&1);
-}
-float3 poleTag(float2 uv,float3 enamel,int number){
-    bool pale=number<0;
-    number=abs(number)%10;
-    float2 edge=min(uv,1.-uv);
-    float mark=1.-step(.009,abs(min(edge.x,edge.y*1.4)-.039));
-    mark=max(mark,1.-step(.009,abs(uv.y-.684)));
-    mark=max(mark,1.-step(.009,abs(uv.y-.25)));
-    float2 q=float2((uv.x-.133)*3.8,(.6-uv.y)*2.9);
-    mark=max(mark,stencil(q,pale?0:1)+stencil(q-float2(1,0),pale?6:7)+stencil(q-float2(2,0),number));
-    float2 top=float2((uv.x-.236)*5.,(.91-uv.y)*4.8);
-    mark=max(mark,stencil(top,pale?2:0)+stencil(top-float2(1,0),pale?1:3)+stencil(top-float2(2,0),2));
-    if(abs(uv.y-.15)<.038 && abs(uv.x-.5)<.255)mark=step(.38,fract(uv.x*22.));
-    return mix(enamel,pale?float3(.052,.11,.135):float3(.975,.962,.914),saturate(mark));
-}
-
 // Feather the outer 6% into the opposite border before differentiating.
 // The generated image is diffuse colour, not a measured displacement scan.
 float3 cementTile(texture2d<float> src,float2 uv,float lod){
@@ -305,7 +275,8 @@ float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
     // One wrap per turn. Integrate 1/circumference along the taper
     // (radius = .188 - y/150) to preserve the aspect of individual pores.
     float h=-150./(2.*M_PI_F)*log(1.-y/(.188*150.));
-    float2 uv=float2(v.uv.x+.163*h,-h);
+    float2 offset=v.uv.y*float2(1.,.73);
+    float2 uv=float2(v.uv.x+.163*h,-h)+offset;
     float4 albedo=color.sample(tile,uv);
     float4 grit=detail.sample(tile,uv);
     float2 slope=grit.rg*2.-1.;
@@ -321,8 +292,8 @@ float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
     c+=float3(.78,.88,1.)*(rim*.16+shine*.24)*(1.-grit.b);
     // Damp footing and narrow trails of runoff starting under the actual straps.
     float2 q=n.xz*.175;
-    float wash=fbm(q*23.+float2(.34,-.8)*y);
-    float grain=noise(q*115.+y*.73);
+    float wash=fbm(q*23.+float2(.34,-.8)*y+offset*11.);
+    float grain=noise(q*115.+y*.73+offset*37.);
     c*=.72+.28*smoothstep(.25,1.15,y+.35*(wash-.5));
     float d=10.;
     constexpr float bands[]={.72,1.61,2.32,3.73,4.76};
@@ -356,6 +327,41 @@ float3 zincSample(texture2d<float> zinc,float3 p,float3 n){
           +zinc.sample(tile,q.xy).rgb*w.z;
 }
 
+// Reuse the lettering in the two enamel textures for the last digit on
+// both plates. Glyph bounds are in pixels on the 1484 x 1060 sheet.
+// The original 174 / 064 pair needs no overprint.
+float3 numberPlate(float3 base,float2 uv,float id,texture2d<float> plates){
+    int digit=clamp(int(round(abs(id))),1,7);
+    if(digit==4)return base;
+    constexpr float4 glyphs[]={
+        {122,418,111,453}, {431,220,82,126}, {334,220,81,127},
+        {461,418,184,453}, {1039,416,166,462}, {1039,416,166,462}, {283,418,172,453}
+    };
+    float4 box=glyphs[digit-1];
+    float2 q=(uv-float2(id<0.?.773:.745,.609))/float2(.222,.43)+.5;
+    float2 footprint=fwidth(q);
+    // Keep the top and bottom rules clear of the replacement.
+    float2 delta=abs(q-.5);
+    float mask=(1.-smoothstep(.51,.56,delta.x))*(1.-smoothstep(.50,.54,delta.y));
+    constexpr sampler ink(address::clamp_to_edge,filter::linear,mip_filter::linear);
+    float2 at=(box.xy+q*box.zw)/float2(1484,1060);
+    float value=plates.sample(ink,at).g;
+    float mark=saturate(((digit==5||digit==6?1.-value:value)-.15)*1.32);
+    // Form the missing five from the lower bowl of six. Open the bowl
+    // on the left and replace the upper loop with a stem and cap.
+    if(digit==5){
+        float2 d=max(footprint*.5,.001);
+        float2 bar=1.-smoothstep(float2(.5,.075)-d,float2(.5,.075)+d,abs(q-float2(.5,.075)));
+        float stem=1.-smoothstep(.18-d.x,.18+d.x,abs(q.x-.18));
+        mark=mix(max(bar.x*bar.y,stem*smoothstep(-d.y,d.y,q.y)),mark,smoothstep(.29,.35,q.y));
+        float opening=1.-smoothstep(.105-d.y,.105+d.y,abs(q.y-.61));
+        mark*=1.-opening*(1.-smoothstep(.44-d.x,.44+d.x,q.x));
+    }
+    float3 dark=float3(.065,.13,.19), pale=float3(.927,.895,.817);
+    float3 paint=mix(dark,pale,id<0.?1.-mark:mark);
+    return mix(base,paint,mask);
+}
+
 float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
                 texture2d<half> dawn,texture2d<half> nextSky,
                 texture2d<float> zinc,texture2d<float> plates){
@@ -367,15 +373,15 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     float3 sky=min(float3(1.4),skyLight(r,f,dawn,nextSky));
     float3 ambient=mix(float3(.26,.265,.22),sky,skyWeight);
     float shine=saturate(dot(normalize(light+view),n));
-    if(v.kind==18.){
+    if(v.kind==13.){
         return v.tint*(.56+.42*sun+.13*n.y)+ambient*(.026+.084*rim)+.095*pow(shine,32.);
     }
-    if(v.kind==19.){
+    if(v.kind==14.){
         return v.tint*(.62+.18*n.y+.43*sun)+ambient*(.067+.23*rim)+.6*pow(shine,92.);
     }
     float3 grain=zincSample(zinc,p,n);
     float facet=cementLuma(grain)-.685;
-    if(v.kind==20.){
+    if(v.kind==15.){
         // The sign sheet contains both faces. Keep the heavily minified
         // edge samples inside each half to avoid feeding blue into ivory.
         constexpr sampler ink(address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
@@ -383,7 +389,7 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
         float2 margin=min(.22,max(.002,fwidth(uv)*.65));
         float2 print=clamp(uv,margin,1.-margin);
         print.x=.5*(print.x+float(v.local.x<0.));
-        float3 paint=plates.sample(ink,print).rgb;
+        float3 paint=numberPlate(plates.sample(ink,print).rgb,uv,v.local.x,plates);
         float2 screw=abs(uv-.5)-float2(.4135,.4325);
         float occlusion=(uv.x-.5)*(uv.y-.5)<0.?1.-.46*exp(-dot(screw,screw)*680.):1.;
         float edge=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
@@ -394,7 +400,7 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     }
     // Dull zinc facets scatter the sky in the shade. Painted transformer
     // panels retain a smoother finish than the exposed fastening hardware.
-    float exposed=1.-v.local.x;
+    float exposed=float(v.kind==12.);
     float dark=smoothstep(.27,.55,v.tint.g);
     float rough=clamp(.51-facet*1.6,.3,.78);
     float3 metal=v.tint+(grain-float3(.668,.686,.704))*mix(.19,1.12,exposed)*(.55+.45*dark);
@@ -452,30 +458,10 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=.18*pow(spec,20.);
         c*=.79+.38*smoothstep(.1,.56,p.y);
         c+=float3(.052,.08,.012)*(1.-diffuse);
-    }else if(v.kind==16. && f.focus.z<.5){
+    }else if(v.kind==11.){
         c=poleSurface(v,n,view,light,poleColor,poleDetail);
-    }else if(v.kind==11.||v.kind==16.){
-        float2 q=float2(p.x+p.z*.57,p.y);
-        float2 streak=float2(p.x-p.z*.79,p.y*.089);
-        float patina=fbm(streak*21.)-.5;
-        float pores=noise(q*210.)-.5;
-        c+=.12*patina+.09*(fbm(q*9.)-.5);
-        c+=(.15*pores-.19*smoothstep(.31,.47,pores))*(1.-smoothstep(.002,.012,pixel));
-        c*=.68+.39*diffuse+.045*n.y;
-        c*=.75+.25*smoothstep(.35,1.12,p.y+patina*.29);
-    }else if(v.kind>=17. && v.kind<=20.){
+    }else if(v.kind>=12. && v.kind<=16.){
         c=hardware(v,n,view,f,dawn,nextSky,zinc,plates);
-    }else if(v.kind==12.||v.kind==14.){
-        float glaze=float(v.kind==14.);
-        float rim=pow(1.-saturate(dot(n,view)),3.);
-        c*=.58+.23*n.y+.51*diffuse;
-        c+=float3(.72,.835,1.)*(.15*rim+.09*saturate(n.y));
-        c+=mix(.265,.57,glaze)*pow(spec,mix(29.,88.,glaze));
-    }else if(v.kind==13.){
-        c*=.68+.55*diffuse;
-        c+=.084*pow(spec,39.)+.04*saturate(n.y);
-    }else if(v.kind==15.){
-        c=poleTag(v.uv,c,int(round(v.local.x)))*(.78+.29*diffuse);
     }else if(v.kind==10.){
         float2 q=p.xz+float2(.31,.85)*p.y;
         c*=.68+.46*diffuse+.26*(fbm(q*216.)-.5);
