@@ -9,7 +9,7 @@ extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Stages };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, Stages };
 enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -209,7 +209,7 @@ static const float SkyInterval=2.;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs;
-    id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples;
+    id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
     id<MTLComputePipelineState> _makeNoise,_makeDome;
     id<MTLTexture> _cloudNoise,_dome[3];
     int _skyEpoch;
@@ -313,16 +313,16 @@ static const float SkyInterval=2.;
     }
     _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex"];
-    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld"];
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen"];
+    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",@"shafts"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
-        if(k!=Water)p.depthAttachmentPixelFormat=depth;
+        if(k!=Water && k!=Shafts)p.depthAttachmentPixelFormat=depth;
         if((k>=World && k<=Sky) || k==LeafWorld)p.rasterSampleCount=_aa;
         if(k!=Sun)p.fragmentFunction=[lib newFunctionWithName:fs[k]];
         if(k!=Sun && k!=LeafSun){
-            p.colorAttachments[0].pixelFormat=k==Water?screen:hdr;
+            p.colorAttachments[0].pixelFormat=k==Water?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
         }
         if(k==Wings){
             MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
@@ -348,10 +348,12 @@ static const float SkyInterval=2.;
         _mirror=[self texture:hdr w:(w+1)/2 h:(h+1)/2 samples:1];
         _mirrorZ=[self texture:depth w:(w+1)/2 h:(h+1)/2 samples:1];
         _worldZ=[self texture:depth w:w h:h samples:_aa];
+        _sceneZ=[self texture:depth w:w h:h samples:1];
+        _shafts=[self texture:MTLPixelFormatRG16Float w:(w+2)/3 h:(h+2)/3 samples:1];
         _samples=[self texture:hdr w:w h:h samples:_aa];
         _world=[self texture:hdr w:w h:h samples:1];
     }
-    return _world && _worldZ && _samples && _mirror && _mirrorZ;
+    return _world && _worldZ && _samples && _mirror && _mirrorZ && _sceneZ && _shafts;
 }
 - (void)mesh:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)a to:(NSUInteger)b {
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:b-a indexType:MTLIndexTypeUInt32
@@ -424,7 +426,12 @@ static const float SkyInterval=2.;
             p.colorAttachments[0].loadAction=MTLLoadActionClear;
             p.colorAttachments[0].clearColor=MTLClearColorMake(0.61,0.8,1.,-9.);
             p.colorAttachments[0].storeAction=k==Mirror?MTLStoreActionStore:MTLStoreActionMultisampleResolve;
-            if(k==World)p.colorAttachments[0].resolveTexture=_world;
+            if(k==World){
+                p.colorAttachments[0].resolveTexture=_world;
+                p.depthAttachment.resolveTexture=_sceneZ;
+                p.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMin;
+                p.depthAttachment.storeAction=MTLStoreActionMultisampleResolve;
+            }
         }
         id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:p];
         if(!e)return nil;
@@ -467,6 +474,18 @@ static const float SkyInterval=2.;
         }
         [e endEncoding];
     }
+    MTLRenderPassDescriptor *air=[MTLRenderPassDescriptor renderPassDescriptor];
+    air.colorAttachments[0].texture=_shafts;
+    air.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> scatter=[cmd renderCommandEncoderWithDescriptor:air];
+    if(!scatter)return nil;
+    [scatter setRenderPipelineState:_pipes[Shafts]];
+    [scatter setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+    [scatter setFragmentTexture:_shadow atIndex:0];
+    [scatter setFragmentTexture:_sceneZ atIndex:1];
+    [self bindSky:scatter];
+    [scatter drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [scatter endEncoding];
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=color;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
@@ -478,6 +497,8 @@ static const float SkyInterval=2.;
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [e setFragmentTexture:_world atIndex:0];
     [e setFragmentTexture:_mirror atIndex:1];
+    [e setFragmentTexture:_shafts atIndex:4];
+    [e setFragmentTexture:_sceneZ atIndex:5];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [e endEncoding];
     return cmd;
@@ -549,8 +570,8 @@ static const float SkyInterval=2.;
         NSMenuItem *item=[camera addItemWithTitle:walk?@"一人称で歩く":@"しゃがむ／立つ" action:@selector(choose:) keyEquivalent:key];
         item.target=view;item.tag=walk?13:14;item.keyEquivalentModifierMask=0;
     }
-    NSArray *places=@[@"手前の電柱に寄る",@"木立とカーブを見渡す",@"草むらの水際に寄る",@"切り通しを見上げる"];
-    NSArray *shortcuts=@[@"7",@"8",@"9",@"0"];
+    NSArray *places=@[@"手前の電柱に寄る",@"木立とカーブを見渡す",@"草むらの水際に寄る",@"切り通しを見上げる",@"木漏れ日を見上げる"];
+    NSArray *shortcuts=@[@"7",@"8",@"9",@"0",@"6"];
     for(NSUInteger i=0;i<places.count;i++){
         NSMenuItem *item=[camera addItemWithTitle:places[i] action:@selector(choose:) keyEquivalent:shortcuts[i]];
         item.target=view;item.tag=20+i;item.keyEquivalentModifierMask=0;

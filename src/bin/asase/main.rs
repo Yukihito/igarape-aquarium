@@ -264,7 +264,7 @@ impl State {
                 self.walk = Some(walk::Walk::pole_view());
                 self.keys = 0;
             }
-            21..=23 => {
+            21..=24 => {
                 self.walk = Some(walk::Walk::verge_view(action - 13));
                 self.keys = 0;
             }
@@ -373,7 +373,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..10] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..11] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--snapshot") => {
@@ -386,13 +386,13 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 10)
+                    .filter(|&v| v <= 11)
                     .ok_or(usage)?;
                 state.walk = match index {
                     5 => Some(walk::Walk::default()),
                     6 => Some(walk::Walk::sky_view()),
                     7 => Some(walk::Walk::pole_view()),
-                    8..=10 => Some(walk::Walk::verge_view(index)),
+                    8..=11 => Some(walk::Walk::verge_view(index)),
                     _ => None,
                 };
                 state.camera.preset(index);

@@ -146,13 +146,16 @@ float4 domeSample(texture2d<half> dome,float3 d,float2 shift){
     d=normalize(d);
     return float4(dome.sample(s,.5+.5*d.xz*rsqrt(1.+d.y)));
 }
-float3 skyLight(float3 d,constant AquaFrame& f,texture2d<half> a,texture2d<half> b){
+float4 daylightDome(float3 d,constant AquaFrame& f,texture2d<half> a,texture2d<half> b){
     // Advect both samples to the current time at mid-cloud height to
     // prevent dissolving edges as we interpolate between two completed maps.
     float t=f.focus.x;
     float2 flow=breeze*(f.focus.y/1.24);
+    return mix(domeSample(a,d,-flow*t),domeSample(b,d,flow*(1.-t)),t);
+}
+float3 skyLight(float3 d,constant AquaFrame& f,texture2d<half> a,texture2d<half> b){
     d.y=max(.001,d.y);
-    float4 c=mix(domeSample(a,d,-flow*t),domeSample(b,d,flow*(1.-t)),t);
+    float4 c=daylightDome(d,f,a,b);
     float delta=max(0.,1.-dot(d,f.light.xyz));
     float glare=.018/(.018+delta*14.)+2.3*exp(-delta*42000.);
     return c.rgb/.72+float3(1.1,.81,.49)*glare*c.a;
