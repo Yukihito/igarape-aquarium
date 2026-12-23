@@ -222,16 +222,25 @@ impl State {
             (eye, right, forward, 0.346, cam.target, d)
         };
         let up = right.cross(forward);
+        let sun = V(-0.74, 0.65, 0.06).unit();
+        // Keep the bloom pass while any part of its angular footprint can
+        // reach the frame. Test against the four normalized frustum planes.
+        let bloom_cos = 0.962_f32;
+        let margin = (1. - bloom_cos * bloom_cos).sqrt();
+        let in_band = |axis: V, slope: f32| {
+            sun.dot(axis).abs() <= sun.dot(forward) * slope + margin * (1. + slope * slope).sqrt()
+        };
+        let bloom = in_band(right, tan * aspect) && in_band(up, tan);
         Frame {
             eye_time: four(eye, t),
             right_aspect: four(right, aspect),
             up_tan: four(up, tan),
             forward: four(forward, d),
-            light: four(V(-0.74, 0.65, 0.06).unit(), 0.),
+            light: four(sun, 0.),
             light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
             light_up: self.ring,
             // The sky renderer fills focus.xy after this call.
-            focus: [0.; 4],
+            focus: [0., 0., if bloom { bloom_cos } else { 0. }, 0.],
         }
     }
     fn event(&mut self, action: u32, x: f32, y: f32) {
@@ -264,7 +273,7 @@ impl State {
                 self.walk = Some(walk::Walk::pole_view());
                 self.keys = 0;
             }
-            21..=24 => {
+            21..=25 => {
                 self.walk = Some(walk::Walk::verge_view(action - 13));
                 self.keys = 0;
             }
@@ -373,7 +382,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..11] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--snapshot") => {
@@ -386,13 +395,13 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 11)
+                    .filter(|&v| v <= 12)
                     .ok_or(usage)?;
                 state.walk = match index {
                     5 => Some(walk::Walk::default()),
                     6 => Some(walk::Walk::sky_view()),
                     7 => Some(walk::Walk::pole_view()),
-                    8..=11 => Some(walk::Walk::verge_view(index)),
+                    8..=12 => Some(walk::Walk::verge_view(index)),
                     _ => None,
                 };
                 state.camera.preset(index);
@@ -452,6 +461,24 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bloom_follows_the_sun_across_the_view_edge() {
+        let mut s = State::default();
+        s.event(1, 0., 0.);
+        assert_eq!(s.advance(0., 1.5).focus[2], 0.);
+        s.event(25, 0., 0.);
+        assert!(s.advance(0., 1.5).focus[2] > 0.);
+        // Tilt down until the sun itself is just above the top edge.
+        s.event(8, 0., 215.);
+        let edge = s.advance(0., 1.5);
+        let vec = |v: [f32; 4]| V(v[0], v[1], v[2]);
+        let sun = vec(edge.light);
+        assert!(sun.dot(vec(edge.up_tan)) > edge.up_tan[3] * sun.dot(vec(edge.forward)));
+        assert!(edge.focus[2] > 0.);
+        s.event(8, 0., 260.);
+        assert_eq!(s.advance(0., 1.5).focus[2], 0.);
+    }
+
     #[test]
     fn walking_keeps_shadow_scale_stable_while_the_eye_bobs() {
         let mut s = State::default();

@@ -838,11 +838,49 @@ float shaftLight(float2 uv,float end,texture2d<half> air) {
     }
     return sum/max(.005,weight);
 }
+// Small tangent plane centred on the sun. A fixed angular footprint keeps
+// the bloom round even near a corner of a wide-angle view.
+constant float sunWidth=.64;
+float3x3 sunBasis(float3 sun) {
+    float3 x=normalize(float3(-sun.z,0.,sun.x));
+    return float3x3(x,cross(sun,x),sun);
+}
+kernel void extractSun(uint2 id [[thread_position_in_grid]],constant AquaFrame& f [[buffer(0)]],
+                       texture2d<float> world [[texture(0)]],texture2d<half,access::write> out [[texture(1)]]) {
+    constexpr sampler s(filter::linear,address::clamp_to_zero);
+    float2 xy=((float2(id)+.5)/float(out.get_width())-.5)*sunWidth;
+    float3 d=sunBasis(f.light.xyz)*float3(xy,1.);
+    float z=dot(d,f.forward.xyz);
+    float source=0.;
+    if(z>0. && dot(xy,xy)<.15*.15){
+        float2 uv=.5+float2(dot(d,f.rightAspect.xyz)/f.rightAspect.w,-dot(d,f.upTan.xyz))*(.5/(z*f.upTan.w));
+        float2 texel=.55/float2(world.get_width(),world.get_height());
+        // Threshold before filtering so a slit in the canopy can still shine.
+        for(int i=0;i<4;i++){
+            float2 offset=float2(i&1,i>>1)*2.-1.;
+            float3 c=world.sample(s,uv+offset*texel,level(0)).rgb;
+            source+=max(0.,dot(c,float3(.43,.49,.08))-.78);
+        }
+        source*=.25*(1.-smoothstep(.065,.15,length(xy)));
+    }
+    out.write(half4(source),id);
+}
+float sunLobe(texture2d<half> glow,float2 uv,int mip){
+    constexpr sampler s(filter::linear,mip_filter::nearest,address::clamp_to_zero);
+    float radius=.5/float(glow.get_width(mip));
+    half sum=0.;
+    for(int i=0;i<4;i++){
+        float2 offset=float2(i&1,i>>1)*2.-1.;
+        sum+=glow.sample(s,uv+offset*radius,level(mip)).r;
+    }
+    return float(sum)*.25;
+}
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
                       texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]],
-                      texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]]) {
+                      texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
+                      texture2d<half> glow [[texture(6)]]) {
     constexpr sampler samp(filter::linear,address::clamp_to_edge);
     float4 scene=world.sample(samp,in.uv);
     float3 c=scene.rgb;
@@ -898,9 +936,32 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         color+=float3(1.,.96,.89)*glitter;
         c=mix(c,color,coverage);
     }
-    if(dot(dir,f.light.xyz)>.12){
+    float mu=dot(dir,f.light.xyz);
+    float bloom=0.;
+    if(f.focus.z>0. && mu>f.focus.z){
+        float2 pos=.5+(dir*sunBasis(f.light.xyz)).xy/(mu*sunWidth);
+        bloom=1.6*sunLobe(glow,pos,2)+2.1*sunLobe(glow,pos,4)+1.6*sunLobe(glow,pos,5);
+        bloom*=smoothstep(f.focus.z,.989,mu);
+        // The narrow core of the lens response also softens silhouettes.
+        // Keep it local to the light leaking through real gaps.
+        if(bloom>.01){
+            float2 pixel=1./float2(world.get_width(),world.get_height());
+            float2 radius=pixel*clamp(.00135*world.get_height()/f.upTan.w,1.2,5.);
+            float3 soft=0.;
+            for(int i=0;i<8;i++){
+                float theta=float(i)*2.4;
+                float2 delta=radius*sqrt((float(i)+.5)/8.)*float2(cos(theta),sin(theta));
+                soft+=min(world.sample(samp,in.uv+delta).rgb,1.);
+            }
+            c=mix(c,soft*.125,.88*(1.-exp(-2.6*(bloom-.01))));
+        }
+    }
+    if(mu>.12){
         float light=shaftLight(in.uv,airLength(sceneZ.read(uint2(in.clip.xy)),dir,f),air);
         c+=saturate(1.-c)*float3(1.,.955,.815)*(1.-exp(-light));
+    }
+    if(bloom>0.){
+        c+=saturate(1.09-c)*(1.-exp(-bloom*float3(1.08,1.,.86)));
     }
     float2 uv=in.uv-.5;
     c*=1.025-.15*dot(uv,uv);

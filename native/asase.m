@@ -200,7 +200,7 @@ enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
 }
 @end
 
-enum { NoiseSize=128, DomeSize=2048 };
+enum { NoiseSize=128, DomeSize=2048, BloomSize=256 };
 static const float SkyInterval=2.;
 
 @implementation Shore {
@@ -210,8 +210,8 @@ static const float SkyInterval=2.;
     id<MTLDepthStencilState> _write,_read;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
-    id<MTLComputePipelineState> _makeNoise,_makeDome;
-    id<MTLTexture> _cloudNoise,_dome[3];
+    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun;
+    id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     int _skyEpoch;
     uint32_t _rowsReady;
     size_t _ends[4],_poseBytes,_foliage;
@@ -296,6 +296,14 @@ static const float SkyInterval=2.;
     if(!_makeNoise){NSLog(@"%@",error);return NO;}
     _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
     if(!_makeDome){NSLog(@"%@",error);return NO;}
+    _extractSun=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"extractSun"] error:&error];
+    if(!_extractSun){NSLog(@"%@",error);return NO;}
+    MTLTextureDescriptor *bloom=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
+        width:BloomSize height:BloomSize mipmapped:YES];
+    bloom.storageMode=MTLStorageModePrivate;
+    bloom.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+    _bloom=[_device newTextureWithDescriptor:bloom];
+    if(!_bloom)return NO;
     MTLTextureDescriptor *noise=[MTLTextureDescriptor new];
     noise.textureType=MTLTextureType3D;
     noise.width=noise.height=noise.depth=NoiseSize;
@@ -486,6 +494,21 @@ static const float SkyInterval=2.;
     [self bindSky:scatter];
     [scatter drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [scatter endEncoding];
+    if(frame.focus[2]>0.){
+        // The resolved HDR image includes partial visibility along wire and leaf edges.
+        id<MTLComputeCommandEncoder> highlights=[cmd computeCommandEncoder];
+        if(!highlights)return nil;
+        [highlights setComputePipelineState:_extractSun];
+        [highlights setBytes:&frame length:sizeof(frame) atIndex:0];
+        [highlights setTexture:_world atIndex:0];
+        [highlights setTexture:_bloom atIndex:1];
+        [highlights dispatchThreadgroups:MTLSizeMake(BloomSize/8,BloomSize/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+        [highlights endEncoding];
+        id<MTLBlitCommandEncoder> blur=[cmd blitCommandEncoder];
+        if(!blur)return nil;
+        [blur generateMipmapsForTexture:_bloom];
+        [blur endEncoding];
+    }
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=color;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
@@ -499,6 +522,7 @@ static const float SkyInterval=2.;
     [e setFragmentTexture:_mirror atIndex:1];
     [e setFragmentTexture:_shafts atIndex:4];
     [e setFragmentTexture:_sceneZ atIndex:5];
+    [e setFragmentTexture:_bloom atIndex:6];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [e endEncoding];
     return cmd;
@@ -570,8 +594,8 @@ static const float SkyInterval=2.;
         NSMenuItem *item=[camera addItemWithTitle:walk?@"一人称で歩く":@"しゃがむ／立つ" action:@selector(choose:) keyEquivalent:key];
         item.target=view;item.tag=walk?13:14;item.keyEquivalentModifierMask=0;
     }
-    NSArray *places=@[@"手前の電柱に寄る",@"木立とカーブを見渡す",@"草むらの水際に寄る",@"切り通しを見上げる",@"木漏れ日を見上げる"];
-    NSArray *shortcuts=@[@"7",@"8",@"9",@"0",@"6"];
+    NSArray *places=@[@"手前の電柱に寄る",@"木立とカーブを見渡す",@"草むらの水際に寄る",@"切り通しを見上げる",@"木漏れ日を見上げる",@"電線越しに朝日を眺める"];
+    NSArray *shortcuts=@[@"7",@"8",@"9",@"0",@"6",@"5"];
     for(NSUInteger i=0;i<places.count;i++){
         NSMenuItem *item=[camera addItemWithTitle:places[i] action:@selector(choose:) keyEquivalent:shortcuts[i]];
         item.target=view;item.tag=20+i;item.keyEquivalentModifierMask=0;
