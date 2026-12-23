@@ -39,7 +39,8 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     plates: texture_png(include_bytes!("../../../assets/asase_plates.png")),
     asphalt: texture_png(include_bytes!("../../../assets/asase_asphalt.png")),
     silt: texture_png(include_bytes!("../../../assets/asase_silt.png")),
-    rail: texture_png(include_bytes!("../../../assets/asase_rail.png")),
+    humus: texture_png(include_bytes!("../../../assets/asase_humus.png")),
+    sprigs: texture_png(include_bytes!("../../../assets/asase_sprigs.png")),
 };
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),
@@ -199,7 +200,7 @@ impl State {
                 cam.move_by(speed * input.0, speed * input.2);
             }
             let (right, _, forward) = cam.axes();
-            // Stop the orbit at the hedge, even when inspecting the opposite kerb.
+            // Stop the orbit at the verge, even when inspecting the opposite kerb.
             let mut d = cam.distance;
             if forward.0.abs() > 0.0001 {
                 d = d.min((4.26 + cam.target.0 * forward.0.signum()) / forward.0.abs());
@@ -263,6 +264,10 @@ impl State {
                 self.walk = Some(walk::Walk::pole_view());
                 self.keys = 0;
             }
+            21..=23 => {
+                self.walk = Some(walk::Walk::verge_view(action - 13));
+                self.keys = 0;
+            }
             0 if self.walk.is_some() => {
                 self.walk = Some(walk::Walk::default());
                 self.keys = 0;
@@ -310,7 +315,7 @@ impl State {
                 if dir.1 < -0.01 {
                     let [ex, ey, ez, t] = f.eye_time;
                     let p = V(ex, ey, ez) - dir * (ey / dir.1);
-                    if p.0.abs() < 4.4 && street::height(p.0, p.2) < 0. {
+                    if street::flooded(p.0, p.2) {
                         self.ring = [p.0, p.2, t, 1.];
                     }
                 }
@@ -354,6 +359,7 @@ unsafe extern "C" {
         vertices: *const Vertex,
         vertex_count: usize,
         indices: *const u32,
+        foliage_start: usize,
         street_end: usize,
         ground_end: usize,
         solid_end: usize,
@@ -367,7 +373,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..7] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..10] [--time SECONDS]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--snapshot") => {
@@ -380,12 +386,13 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 7)
+                    .filter(|&v| v <= 10)
                     .ok_or(usage)?;
                 state.walk = match index {
                     5 => Some(walk::Walk::default()),
                     6 => Some(walk::Walk::sky_view()),
                     7 => Some(walk::Walk::pole_view()),
+                    8..=10 => Some(walk::Walk::verge_view(index)),
                     _ => None,
                 };
                 state.camera.preset(index);
@@ -402,7 +409,7 @@ fn run() -> Result<(), String> {
         }
     }
     let mut m = Mesh::default();
-    street::greenway(&mut m);
+    let foliage_start = street::greenway(&mut m);
     let street_end = m.indices.len();
     street::pavement(&mut m);
     let ground_end = m.indices.len();
@@ -416,6 +423,7 @@ fn run() -> Result<(), String> {
             m.vertices.as_ptr(),
             m.vertices.len(),
             m.indices.as_ptr(),
+            foliage_start,
             street_end,
             ground_end,
             solid_end,

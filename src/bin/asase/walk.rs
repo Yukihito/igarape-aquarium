@@ -58,6 +58,21 @@ impl Walk {
         }
     }
 
+    pub fn verge_view(index: u32) -> Self {
+        let (x, z, yaw, pitch, lens) = match index {
+            8 => (0.6, 0.2, 0., 0.11, 0.85),
+            9 => (2.35, -1.65, 0.59, 0.38, 0.84),
+            _ => (-2.12, -2.3, -0.75, 0.03, 0.94),
+        };
+        Self {
+            position: V(x, street::height(x, z), z),
+            yaw,
+            pitch,
+            lens,
+            ..Self::default()
+        }
+    }
+
     pub fn pole_view() -> Self {
         Self {
             position: V(-4.04, street::height(-4.04, 3.9), 3.9),

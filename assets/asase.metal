@@ -6,6 +6,15 @@ struct Surface {
     float2 uv;
     float kind [[flat]];
 };
+// Clip only the reflection pass at the waterline. Metal consumes this
+// distance during rasterization, before the Surface fragment inputs.
+struct MirrorSurface {
+    float4 clip [[position]];
+    float3 world,normal,tint,local;
+    float2 uv;
+    float kind [[flat]];
+    float cut [[clip_distance]] [1];
+};
 struct Screen {
     float4 clip [[position]];
     float2 uv;
@@ -64,14 +73,18 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         float3x3 basis=float3x3(cross(up,side),up,side);
         p=pose.center.xyz+basis*p*pose.center.w;
         n=basis*n;
+    } else if(a.material==20.){
+        float t=f.eyeTime.w;
+        float gust=.48+.39*sin(t*.93+dot(p.xz,float2(.53,.81)));
+        p.xz+=float2(.033,.012)*a.motion*gust*sin(t*2.7+dot(p.xz,float2(1.4,2.3)));
     } else if(a.material==3.){
-        p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*p.y;
+        p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*a.motion*.22;
     }
     // Static enamel faces carry the signed station number.
     // Static vertices also keep the lateral road coordinate and heights
-    // above the verge for edge wear, welds and the pole's texture wrap.
+    // above the verge for edge wear, soil and the pole's texture wrap.
     if(a.material==15. || a.material==0.)local.x=a.motion;
-    if(a.material==2. || a.material==11.)local.y=a.motion;
+    if(a.material==19. || a.material==11.)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
@@ -85,11 +98,11 @@ vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[bu
     }
     return float4(shadowPosition(v.world,f),1.);
 }
-vertex Surface mirrorVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+vertex MirrorSurface mirrorVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
     Surface o=deform(mesh[id],poses,f);
     o.clip=project(o.world*float3(1,-1,1),f);
-    return o;
+    return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,{o.world.y}};
 }
 vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -248,7 +261,7 @@ float3 pavement(float3 p,float lateral,float3 n,float3 view,float3 light,float p
     float shoulder=saturate(length(float2(dfdx(fissure),dfdy(fissure))));
     c*=1.-.65*fissure+.12*shoulder*(1.-fissure);
     // Beyond the puddles soften the dry shoulders under the overhanging
-    // hedge, even where the small moving shadow map no longer reaches.
+    // grasses, even where the small moving shadow map no longer reaches.
     float border=max(0.,4.4-abs(lateral));
     float verge=smoothstep(9.,16.,abs(p.z))*exp(-border*1.65);
     c*=1.-.28*exp(-border*13.)-verge*(.092+.07*dust);
@@ -569,43 +582,55 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     return c;
 }
 
-float3 paintedRail(Surface v,float3 n,float3 view,float3 light,
-                   texture2d<float> color,texture2d<float> detail){
+// The cutouts write depth like the rest of the street. Coverage lives in
+// the sample mask, leaving alpha available for the signed water depth.
+constexpr sampler leafSampler(address::clamp_to_edge,filter::linear,mip_filter::linear,
+                              lod_clamp(0.,5.));
+struct LeafDepth { float4 clip [[position]]; float2 uv; };
+vertex LeafDepth leafSunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
+    Surface v=deform(mesh[id],poses,f);
+    return {float4(shadowPosition(v.world,f),1.),v.uv};
+}
+fragment void leafShadow(LeafDepth v [[stage_in]],texture2d<float> atlas [[texture(1)]]) {
+    if(atlas.sample(leafSampler,v.uv).a<.51)discard_fragment();
+}
+float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow){
     float3 p=v.world;
-    // Skew each projection slightly so long rails don't repeat a row of chips.
-    float3 t=(p+float3(.17*p.z,.23*p.z,.19*p.y))/.42;
-    float3 enamel=stoneFace(t,n,color);
-    float3 w=projectionWeights(n);
-    float4 x=detail.sample(stoneSampler,t.zy),y=detail.sample(stoneSampler,t.xz),z=detail.sample(stoneSampler,t.xy);
-    float3 slope=w.x*float3(0.,x.gr*2.-1.)+w.y*float3(y.r*2.-1.,0.,y.g*2.-1.)+w.z*float3(z.rg*2.-1.,0.);
-    float3 normal=normalize(n-.4*slope);
-    float2 finish=x.ba*w.x+y.ba*w.y+z.ba*w.z;
-    float3 c=v.tint+1.38*(enamel-.91);
+    float direct=saturate(dot(normalize(v.normal),f.light.xyz));
+    float occlusion=shade(p,float3(0,1,0),false,shadow,f);
+    float rise=1.-fract(v.uv.y*2.);
+    float3 c=leaf.rgb*v.tint;
+    c=mix(c,float3(surfaceLuma(c)),.21);
+    c*=float3(.93,.92,1.03)*(.62+.22*direct+.27*rise);
+    c+=float3(.045,.059,.083);
+    c*=mix(float3(1.),float3(.53,.61,.74),occlusion*.83);
+    return mix(c,float3(.81,.88,.955),smoothstep(8.,57.,length(f.eyeTime.xyz-p))*.94);
+}
+struct LeafSamples { float4 color [[color(0)]]; uint mask [[sample_mask]]; };
+fragment LeafSamples leafWorld(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                   depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
+    float4 leaf=atlas.sample(leafSampler,v.uv);
+    if(leaf.a<.32)discard_fragment();
+    return {float4(foliage(v,leaf,f,shadow),v.world.y),leaf.a<.67?0x5u:0xfu};
+}
+fragment float4 leafMirror(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                   depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
+    float4 leaf=atlas.sample(leafSampler,v.uv);
+    if(leaf.a<.49)discard_fragment();
+    return float4(foliage(v,leaf,f,shadow),v.world.y);
+}
 
-    // Distance to the seams where water collects. Posts are two metres apart.
-    float2 q=v.uv;
-    q.y-=2.*round(q.y*.5);
-    float post=abs(length(q)-.038);
-    float h=min(abs(v.local.y-.36),min(abs(v.local.y-.63),abs(v.local.y-.87)));
-    float weld=post+abs(length(float2(q.x,h))-.024);
-    float bolt=abs(length(abs(q)-.067)-.011);
-    float base=abs(v.local.y-.137)+min(post,bolt);
-    float gap=min(weld,base);
-    float2 at=p.xz+float2(.71,-.49)*v.local.y;
-    float dirt=fbm(at*89.);
-    float splash=1.-smoothstep(.12,.29,v.local.y+.065*(dirt-.5));
-    float seam=1.-smoothstep(0.,.009,gap);
-    float fleck=noise(at*515.);
-    float eroded=dirt+.34*(fleck-.5)+.08*splash;
-    float rust=smoothstep(.59,.78,eroded)*seam;
-    float stain=(1.-smoothstep(0.,.016,gap))*smoothstep(.39,.72,eroded);
-    c*=1.-.29*seam-splash*(.06+.22*dirt)-.22*(1.-smoothstep(.113,.12,v.local.y));
-    c*=1.-float3(.08,.28,.42)*stain;
-    c=mix(c,float3(.4,.225,.13),.88*rust);
-    float sun=saturate(dot(normal,light));
-    float shine=pow(saturate(dot(normal,normalize(view+light))),mix(128.,22.,finish.x));
-    c*=finish.y*(.72+.13*normal.y+.23*sun);
-    return c+float3(.93,.96,1.)*shine*(1.-finish.x)*.42*(1.-seam);
+float3 forestFloor(float3 p,float3 n,float3 light,float2 st,float slope,
+                   texture2d<float> humus,texture2d<float> soilDetail){
+    Grain earth=groundGrain(st/1.05,float3(.39,.32,.255),humus,soilDetail);
+    float3 face=grainNormal(n,earth,.52);
+    float wet=1.-smoothstep(.0,.083,p.y+.026*(earth.color.a-.5));
+    float moss=smoothstep(.48,.78,fbm(st*1.66)+.18*(earth.color.a-.5));
+    float3 c=earth.color.rgb*mix(float3(1.),float3(.74,.98,.55),moss);
+    c*=earth.detail.a*(.74+.33*saturate(dot(face,light))-.12*slope);
+    c*=mix(float3(1.),float3(.64,.65,.66),wet);
+    return c;
 }
 
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
@@ -616,7 +641,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> zinc [[texture(6)]],texture2d<float> plates [[texture(7)]],
                         texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
                         texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
-                        texture2d<float> railColor [[texture(12)]],texture2d<float> railDetail [[texture(13)]]) {
+                        texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -629,6 +654,15 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     if(v.kind==0.){
         Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
         c=pavement(p,v.local.x,n,view,light,pixel,road);
+        // Run the same soil over the road edge, with fingers of dark,
+        // wet silt between the stones. The two meshes share the seam UV.
+        if(p.x>3.48 && abs(p.z+5.5)<2.36){
+            float2 st=float2(p.x-4.4+.45*p.y,p.z);
+            float fingers=.38*fbm(p.xz*4.)+.14*(noise(p.xz*38.)-.5);
+            float reach=1.-smoothstep(1.53,2.33,abs(p.z+5.5)+.19*(noise(p.xz*5.)-.5));
+            float edge=smoothstep(-.24,.02,st.x+reach*(.16+fingers));
+            c=mix(c,forestFloor(p,n,light,st,0.,humus,soilDetail),edge*reach);
+        }
         if(v.uv.x>-.075){
             float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
             float edge=1.-smoothstep(0.,.057,abs(worn+.014));
@@ -648,12 +682,18 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c*=.67+.5*diffuse+(rough-.5)*.16;
         c*=.78+.22*smoothstep(.0,.13,p.y);
     }else if(v.kind==2.){
-        c=paintedRail(v,n,view,light,railColor,railDetail);
+        float3 q=p*float3(3.7,.81,3.7);
+        float knots=fbm(p.xz*6.+p.y*2.5);
+        float3 bark=stoneFace(q+.06*knots,n,humus);
+        float lichen=smoothstep(.59,.77,knots+.24*(noise(p.xz*51.+p.y*43.)-.5));
+        c=(c+.81*(bark-float3(.39,.32,.25)))*(.71+.39*diffuse+.08*knots);
+        c=mix(c,float3(.57,.59,.44),.56*lichen);
+    }else if(v.kind==19.){
+        c=forestFloor(p,n,light,v.uv,v.local.y,humus,soilDetail);
     }else if(v.kind==3.){
-        c*=.86+.34*diffuse+.28*abs(dot(n,light));
-        c+=.18*pow(spec,20.);
-        c*=.79+.38*smoothstep(.1,.56,p.y);
-        c+=float3(.052,.08,.012)*(1.-diffuse);
+        float ribs=pow(saturate(1.-abs(sin(5.5*v.uv.x))),5.);
+        c*=.66+.36*abs(dot(n,light))+.20*v.uv.y;
+        c+=.08*ribs+.04*pow(spec,24.)+.08*(noise(p.xz*140.)-.5);
     }else if(v.kind==11.){
         c=poleSurface(v,n,view,light,poleColor,poleDetail);
     }else if(v.kind>=12. && v.kind<=16.){
@@ -691,7 +731,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }
     if(p.y<0.)c+=caustic(p.xz,f.eyeTime.w,pixel)*smoothstep(.004,.064,-p.y);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==0.?0.72:v.kind==3.?.43:.65));
-    c=mix(c,float3(.81,.88,.955),smoothstep(6.,48.,length(f.eyeTime.xyz-p))*.91);
+    c=mix(c,float3(.81,.88,.955),smoothstep(8.,57.,length(f.eyeTime.xyz-p))*.94);
     return float4(c,alpha);
 }
 

@@ -9,8 +9,8 @@ extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, Stages };
-enum { Concrete, Asphalt, Silt, Rail, ReliefCount };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Stages };
+enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
 @property(nonatomic,assign) void *state;
@@ -208,13 +208,13 @@ static const float SkyInterval=2.;
     id<MTLBuffer> _vertices,_indices;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read;
-    id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates;
+    id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples;
     id<MTLComputePipelineState> _makeNoise,_makeDome;
     id<MTLTexture> _cloudNoise,_dome[3];
     int _skyEpoch;
     uint32_t _rowsReady;
-    size_t _ends[4],_poseBytes;
+    size_t _ends[4],_poseBytes,_foliage;
     NSUInteger _aa;
     double _last;
 }
@@ -273,6 +273,7 @@ static const float SkyInterval=2.;
     if(!_queue || !poses || poses>4096/sizeof(AquaPose))return NO;
     _poseBytes=poses*sizeof(AquaPose);
     memcpy(_ends,bounds,sizeof(_ends));
+    _foliage=bounds[4];
     _vertices=[_device newBufferWithBytes:v length:n*sizeof(*v) options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:indices length:_ends[3]*sizeof(*indices) options:MTLResourceStorageModeShared];
     _shadow=[self texture:depth w:2048 h:2048 samples:1];
@@ -282,14 +283,15 @@ static const float SkyInterval=2.;
     if(!lib){NSLog(@"%@",error);return NO;}
     _zinc=[self surfaceImage:images->zinc];
     _plates=[self surfaceImage:images->plates];
+    _sprigs=[self surfaceImage:images->sprigs];
     id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
         [lib newFunctionWithName:@"bakeRelief"] error:&error];
     if(!bake){NSLog(@"%@",error);return NO;}
-    if(!_zinc || !_plates ||
+    if(!_zinc || !_plates || !_sprigs ||
        ![self bakeSurface:images->concrete index:Concrete pipeline:bake] ||
        ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
        ![self bakeSurface:images->silt index:Silt pipeline:bake] ||
-       ![self bakeSurface:images->rail index:Rail pipeline:bake])return NO;
+       ![self bakeSurface:images->humus index:Humus pipeline:bake])return NO;
     _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
     if(!_makeNoise){NSLog(@"%@",error);return NO;}
     _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
@@ -310,15 +312,16 @@ static const float SkyInterval=2.;
         if(!_dome[i])return NO;
     }
     _skyEpoch=-1;
-    NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen"];
-    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water"];
+    NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex"];
+    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
         if(k!=Water)p.depthAttachmentPixelFormat=depth;
-        if(k>=World && k<=Sky)p.rasterSampleCount=_aa;
-        if(k!=Sun){
-            p.fragmentFunction=[lib newFunctionWithName:fs[k]];
+        if((k>=World && k<=Sky) || k==LeafWorld)p.rasterSampleCount=_aa;
+        if(k!=Sun)p.fragmentFunction=[lib newFunctionWithName:fs[k]];
+        if(k!=Sun && k!=LeafSun){
             p.colorAttachments[0].pixelFormat=k==Water?screen:hdr;
         }
         if(k==Wings){
@@ -404,7 +407,7 @@ static const float SkyInterval=2.;
     AquaWaves waves;
     const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves);
     // Move the sun's projection by whole texels. Otherwise a stationary
-    // railing is rasterized at a different subpixel phase with every step.
+    // branch is rasterized at a different subpixel phase with every step.
     float pitch=2.f*frame.lightRight[3]/_shadow.width;
     frame.lightRight[0]=roundf(frame.lightRight[0]/pitch)*pitch;
     frame.lightRight[2]=roundf(frame.lightRight[2]/pitch)*pitch;
@@ -438,8 +441,8 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_detail[Asphalt] atIndex:9];
             [e setFragmentTexture:_albedo[Silt] atIndex:10];
             [e setFragmentTexture:_detail[Silt] atIndex:11];
-            [e setFragmentTexture:_albedo[Rail] atIndex:12];
-            [e setFragmentTexture:_detail[Rail] atIndex:13];
+            [e setFragmentTexture:_albedo[Humus] atIndex:12];
+            [e setFragmentTexture:_detail[Humus] atIndex:13];
             [self bindSky:e];
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             if(k==World){
@@ -450,13 +453,14 @@ static const float SkyInterval=2.;
         [e setDepthStencilState:_write];
         [e setRenderPipelineState:_pipes[k]];
         // The substrate receives shadows. Only scenery above water reflects.
-        if(k==Sun){
-            [self mesh:e from:0 to:_ends[0]];
-            [self mesh:e from:_ends[1] to:_ends[3]];
-        }else if(k==Mirror){
-            [self mesh:e from:0 to:_ends[0]];
-        }else{
-            [self mesh:e from:0 to:_ends[2]];
+        [self mesh:e from:0 to:_foliage];
+        if(k==Sun)[self mesh:e from:_ends[1] to:_ends[3]];
+        if(k==World)[self mesh:e from:_ends[0] to:_ends[2]];
+        // Keep alpha testing out of the opaque scene, including the depth-only pass.
+        [e setRenderPipelineState:_pipes[LeafSun+k]];
+        [e setFragmentTexture:_sprigs atIndex:1];
+        [self mesh:e from:_foliage to:_ends[0]];
+        if(k==World){
             [e setDepthStencilState:_read];
             [e setRenderPipelineState:_pipes[Wings]];
             [self mesh:e from:_ends[2] to:_ends[3]];
@@ -545,8 +549,12 @@ static const float SkyInterval=2.;
         NSMenuItem *item=[camera addItemWithTitle:walk?@"一人称で歩く":@"しゃがむ／立つ" action:@selector(choose:) keyEquivalent:key];
         item.target=view;item.tag=walk?13:14;item.keyEquivalentModifierMask=0;
     }
-    NSMenuItem *pole=[camera addItemWithTitle:@"手前の電柱に寄る" action:@selector(choose:) keyEquivalent:@"7"];
-    pole.target=view;pole.tag=20;pole.keyEquivalentModifierMask=0;
+    NSArray *places=@[@"手前の電柱に寄る",@"木立とカーブを見渡す",@"草むらの水際に寄る",@"切り通しを見上げる"];
+    NSArray *shortcuts=@[@"7",@"8",@"9",@"0"];
+    for(NSUInteger i=0;i<places.count;i++){
+        NSMenuItem *item=[camera addItemWithTitle:places[i] action:@selector(choose:) keyEquivalent:shortcuts[i]];
+        item.target=view;item.tag=20+i;item.keyEquivalentModifierMask=0;
+    }
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
@@ -561,12 +569,12 @@ static const float SkyInterval=2.;
 @end
 
 int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
-              size_t street,size_t ground,size_t solid,size_t end,size_t poses,
+              size_t foliage,size_t street,size_t ground,size_t solid,size_t end,size_t poses,
               const AquaShoreImages *images,const char *png) {
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
         shore.state=state;
-        size_t bounds[]={street,ground,solid,end};
+        size_t bounds[]={street,ground,solid,end,foliage};
         if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses
                    images:images])return 1;
         if(png)return [shore save:@(png)]?0:1;

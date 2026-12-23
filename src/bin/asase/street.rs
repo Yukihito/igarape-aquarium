@@ -3,6 +3,7 @@ use std::f32::consts::{PI, TAU};
 
 mod poles;
 mod route;
+mod verge;
 use route::Section;
 
 const EDGE: f32 = 4.4;
@@ -122,6 +123,13 @@ fn ground(x: f32, z: f32) -> Ground {
             depth = pool.depth;
         }
     }
+    // A washout below the missing kerb drains into a pocket of wet soil.
+    // Keep the deeper hollow and its swimming shelf untouched.
+    if x > 2.45 {
+        let d = (z + 5.28 + 0.17 * noise(x * 2., z)).abs();
+        let wash = ease((x - 2.45) / 0.75) * ease((1.74 - d) / 0.73);
+        h += wash * ((-0.042 + rough * 0.83) - h).min(0.);
+    }
     let end = ease((z.abs() - 8.) * 0.42);
     h = h.clamp(-0.128, 0.045) * (1. - end) + 0.035 * end;
     // A short, steep fracture exposes the road base, followed by a sloping
@@ -155,6 +163,14 @@ pub fn height(x: f32, z: f32) -> f32 {
         ground(x0 + STEP, z0 + STEP).y * (u + v - 1.) + b * (1. - v) + c * (1. - u)
     }
 }
+pub fn flooded(x: f32, z: f32) -> bool {
+    if x.abs() <= EDGE {
+        z.abs() < 11. && height(x, z) < 0.
+    } else {
+        x > EDGE && verge::soil(1., x - EDGE, z) < 0.
+    }
+}
+
 fn road(x: f32, z: f32) -> V {
     V(x, height(x, z), z)
 }
@@ -231,47 +247,6 @@ pub fn rod(m: &mut Mesh, skin: Skin, a: V, b: V, r: f32, end: f32, n: usize) {
         let norm = x * c + y * s;
         skin.v(a.lerp(b, v) + norm * (r + (end - r) * v), norm, u, v, 0.)
     });
-}
-
-fn hedge(m: &mut Mesh, rng: &mut Rng, s: f32, z: f32) {
-    let y = rng.range(0.36, 0.56);
-    let c = V(s * rng.range(5.16, 5.24), y * 0.51, z);
-    let size = V(0.65, y * 0.65, 0.73);
-    let leaf = V(0.51, 0.67, 0.12) * rng.range(0.76, 1.13);
-    m.ellipsoid(c, size * 0.92, Skin::new(3, leaf * 0.53), 12);
-    let bloom = rng.f() < 0.18 || (s < 0. && z.abs() < 0.5);
-    let count = if z.abs() < 12. { 1250 } else { 205 };
-    for i in 0..count {
-        let a = rng.range(-1.6, 1.6);
-        let b = rng.range(-0.36, 1.54);
-        let n = V(-s * a.cos() * b.cos(), b.sin(), a.sin() * b.cos());
-        let p = c + V(n.0 * size.0, n.1 * size.1, n.2 * size.2) * rng.range(0.91, 1.16);
-        let dir = (n + V(
-            rng.range(-0.5, 0.5),
-            rng.range(-0.3, 0.9),
-            rng.range(-0.8, 0.8),
-        ))
-        .unit();
-        let t = dir.cross(V(0.12, 1., rng.range(-0.5, 0.5))).unit();
-        let length = rng.range(0.035, 0.098);
-        let color = leaf * rng.range(0.61, 1.23) + V(0.17, 0.15, 0.) * b.sin();
-        let skin = Skin::new(3, color);
-        m.patch(2, 2, |u, v| {
-            let taper = 1. - (2. * v - 1.).abs() * 0.94;
-            let q = p + dir * (v * length) + t * ((u - 0.5) * length * 0.55 * taper)
-                - V::UP * (u - 0.5).abs() * 0.012;
-            skin.v(q, (dir + t * (u - 0.5) + V::UP * 0.6).unit(), u, v, 0.)
-        });
-        if bloom && i % 29 == 0 {
-            let pink = Skin::new(3, V(1., 0.27, 0.49) * rng.range(0.85, 1.3));
-            let tip = p + dir * length;
-            for k in 0..5 {
-                let (sn, cs) = (k as f32 * TAU / 5.).sin_cos();
-                let v = t * sn + dir.cross(t) * cs;
-                m.ellipsoid(tip + v * 0.017, V(0.015, 0.014, 0.015), pink, 6);
-            }
-        }
-    }
 }
 
 // Chunks of exposed aggregate accumulate beneath the fractured lip.
@@ -363,90 +338,21 @@ pub fn drift(m: &mut Mesh) {
     }
 }
 
-fn railing(m: &mut Mesh, x: f32) {
-    let start = m.vertices.len();
-    let paint = Skin::new(2, V(0.91, 0.905, 0.885));
-    let origin = V(x, 0.113, 0.38);
-    for i in -27i32..=27 {
-        let post = origin + V(0., 0., 2. * i as f32);
-        block(m, post + V::UP * 0.012, V(0.09, 0.012, 0.09), paint);
-        if i.abs() > 11 {
-            rod(m, paint, post, post + V::UP * 0.79, 0.038, 0.038, 8);
-            m.ellipsoid(post + V::UP * 0.79, V(0.038, 0.021, 0.038), paint, 8);
-            continue;
-        }
-        for a in [-0.067, 0.067] {
-            for b in [-0.067, 0.067] {
-                let bolt = post + V(a, 0.024, b);
-                rod(m, paint, bolt, bolt + V::UP * 0.015, 0.011, 0.01, 6);
-                m.ellipsoid(bolt + V::UP * 0.014, V(0.011, 0.005, 0.011), paint, 8);
-            }
-        }
-        // Share the rim vertices and normals with the dome. An overlapping
-        // ellipsoid with fewer sides used to leave little ledges at the rim.
-        m.grid(24, 7, |i, j| {
-            let (s, c) = (i as f32 * TAU / 24.).sin_cos();
-            let (rise, radius) = (j.saturating_sub(1) as f32 * PI / 12.).sin_cos();
-            let radial = V(c, 0., s) * radius;
-            let height = if j == 0 { 0. } else { 0.79 + 0.021 * rise };
-            let normal = (radial * 0.021 + V::UP * (0.038 * rise)).unit();
-            paint.v(post + radial * 0.038 + V::UP * height, normal, 0., 0., 0.)
-        });
-    }
-    for h in [0.36, 0.63, 0.87] {
-        m.patch(24, 216, |u, v| {
-            let (sn, cs) = (u * TAU).sin_cos();
-            let n = V(cs, sn, 0.);
-            paint.v(V(x, h, 108. * v - 53.62) + n * 0.024, n, u, v, 0.)
-        });
-    }
-    // Keep the weld and bolt wear aligned with the posts on both verges.
-    for v in &mut m.vertices[start..] {
-        v.uv = [v.p.0 - origin.0, v.p.2 - origin.2];
-        v.motion = v.p.1;
-    }
-    route::follow(m, start);
-}
-
-pub fn greenway(m: &mut Mesh) {
+pub fn greenway(m: &mut Mesh) -> usize {
     let mut rng = Rng::new(278);
     let mut services = Vec::new();
     let charcoal = Skin::new(1, V(0.21, 0.225, 0.25));
     for s in [-1., 1.] {
-        let x = s * EDGE;
-        let verge = m.vertices.len();
-        m.patch(1, 220, |u, v| {
-            let p = V(x + s * 16. * u, 0.01, v * 110. - 55.);
-            Skin::new(1, V(0.26, 0.32, 0.12)).v(p, V::UP, u, v, 0.)
-        });
-        for k in -54i32..55 {
-            let z = k as f32;
-            let start = m.vertices.len();
-            let kerb = Skin::new(17, V(0.65, 0.635, 0.59) * rng.range(0.84, 1.07));
-            block(
-                m,
-                V(x + s * 0.107, -0.032, z),
-                V(0.106, 0.145, 0.4985),
-                kerb,
-            );
-            for vertex in &mut m.vertices[start..] {
-                vertex.uv = [vertex.p.1, vertex.p.2];
-            }
-            if k.abs() < 32 {
-                hedge(m, &mut rng, s, z);
-            }
-        }
-        route::follow(m, verge);
-        railing(m, x + s * 0.104);
+        verge::shoulder(m, s);
         for k in -6i32..=6 {
             let z = k as f32 * 7.2;
-            let h = rng.range(3.3, 6.1);
+            let h = rng.range(2.2, 3.7);
             let h = if k <= -3 { h * 0.78 } else { h };
-            let home = V(s * rng.range(12., 18.), h * 0.5, z);
+            let home = V(s * rng.range(16., 20.), h * 0.5, z);
             let wall = Skin::new(1, V(0.94, 0.91, 0.855) * rng.range(0.8, 1.06));
             // Leave a garden on the inside of the turn, where the
             // offset between successive plots would otherwise collapse.
-            if (s > 0. && k <= -2) || k == -6 {
+            if (s > 0. && k <= -2) || k == -6 || (s < 0. && (-1..=0).contains(&k)) {
                 continue;
             }
             let site = Section::at(z);
@@ -459,7 +365,35 @@ pub fn greenway(m: &mut Mesh) {
                 );
             }
             block(m, home - V::UP * 0.24, V(2.7, h * 0.5 + 0.24, 3.), wall);
-            block(m, home + V::UP * h * 0.5, V(2.98, 0.11, 3.25), charcoal);
+            let eaves = home + V::UP * h * 0.5;
+            let pitch = 0.87 + 0.21 * (k as f32 * 2.1).cos();
+            block(m, eaves, V(2.98, 0.072, 3.25), charcoal);
+            for face in [
+                V(2.98, 0., 0.),
+                V(-2.98, 0., 0.),
+                V(0., 0., 3.25),
+                V(0., 0., -3.25),
+            ] {
+                let along = V::UP.cross(face.unit());
+                let width = if face.0 == 0. { 2.98 } else { 3.25 };
+                m.patch(1, 1, |u, v| {
+                    let q = face + along * ((2. * u - 1.) * width);
+                    let ridge = V(0., pitch, q.2 * (0.27 / 3.25));
+                    charcoal.v(
+                        eaves + V::UP * 0.072 + q.lerp(ridge, v),
+                        (V::UP + face.unit() * 0.38).unit(),
+                        u,
+                        v,
+                        0.,
+                    )
+                });
+            }
+            block(
+                m,
+                eaves + V::UP * (pitch + 0.085),
+                V(0.085, 0.055, 0.34),
+                charcoal,
+            );
             for w in [-1.8, 0., 1.8] {
                 let center = home + V(-s * 2.72, h * 0.5 - 1.2, w);
                 block(
@@ -474,145 +408,6 @@ pub fn greenway(m: &mut Mesh) {
             site.place(m, start);
         }
     }
-    // The standing eye can see through the gap between the low azaleas
-    // and the houses. Layer the garden boundaries behind the railings.
-    garden_edges(m);
-    distant_gardens(m);
-    garden_trees(m);
     poles::build(m, &services);
-}
-
-fn garden_edges(m: &mut Mesh) {
-    let start = m.vertices.len();
-    let mut rng = Rng::new(7951);
-    for s in [-1., 1.] {
-        for k in -13..=13 {
-            let z = k as f32 * 2.35;
-            let x = s * rng.range(6.15, 7.54);
-            let y = rng.range(1.04, 1.67);
-            let leaf = V(0.31, 0.48, 0.15) * rng.range(0.75, 1.12);
-            let base = V(x, y * 0.46, z);
-            m.ellipsoid(base, V(0.98, 0.56 * y, 1.71), Skin::new(3, leaf * 0.68), 12);
-            for _ in 0..96 {
-                let az = rng.range(-1.53, 1.53);
-                let el = rng.range(-0.56, 1.47);
-                let n = V(-s * az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
-                let c = base + V(n.0 * 0.91, n.1 * y * 0.52, n.2 * 1.61);
-                let tint = leaf * (rng.range(0.75, 1.18) + 0.22 * n.1);
-                m.ellipsoid(
-                    c,
-                    V(0.21, 0.22, 0.26) * rng.range(0.67, 1.29),
-                    Skin::new(3, tint),
-                    6,
-                );
-            }
-        }
-    }
-    route::follow(m, start);
-}
-
-fn distant_gardens(m: &mut Mesh) {
-    let mut rng = Rng::new(3431);
-    for side in [-1., 1.] {
-        for k in -29i32..=22 {
-            if k.abs() < 6 {
-                continue;
-            }
-            let z = k as f32 * 2.28;
-            let x = side * rng.range(6.8, 8.6);
-            let h = if z < -15. && side < 0. {
-                rng.range(1.8, 2.7)
-            } else {
-                rng.range(1.18, 1.83)
-            };
-            let site = Section::at(z);
-            let start = m.vertices.len();
-            let c = V(x, h * 0.44, z);
-            let leaf = V(0.26, 0.415, 0.12) * rng.range(0.72, 1.07);
-            let r = V(1.53, h * 0.59, 1.86);
-            m.ellipsoid(c, r, Skin::new(3, leaf * 0.7), 12);
-            for _ in 0..if k.abs() > 17 { 24 } else { 67 } {
-                let (s, a) = rng.range(-1.7, 1.7).sin_cos();
-                let (b, d) = rng.range(-0.45, 1.3).sin_cos();
-                let p = c + V(-side * a * d * r.0, b * r.1, s * d * r.2);
-                let color = leaf * (rng.range(0.72, 1.15) + 0.22 * b);
-                m.ellipsoid(
-                    p,
-                    V(0.31, 0.26, 0.33) * rng.range(0.68, 1.19),
-                    Skin::new(3, color),
-                    6,
-                );
-            }
-            site.place(m, start);
-        }
-    }
-}
-
-// Let a few loose crowns break up the repeated rooflines, keeping the
-// bright sky open above the puddles and the brow of the hill.
-fn garden_trees(m: &mut Mesh) {
-    let mut rng = Rng::new(7502);
-    let bark = Skin::new(1, V(0.29, 0.25, 0.18));
-    for (x, z, h) in [
-        (-8.9, -18.4, 3.9),
-        (-9.0, -21.5, 4.6),
-        (-8.5, -25.9, 3.35),
-        (-9.2, -30.5, 4.25),
-        (-8.4, -32.6, 3.6),
-        (-9.1, -39.8, 3.4),
-        (8.7, -19.4, 2.8),
-        (8.4, -29.5, 3.5),
-        (-8.1, 17.6, 3.65),
-        (-9.3, 23.7, 2.9),
-        (9.2, 20.1, 3.1),
-        (8.7, 25.3, 3.8),
-        (-8.3, -35.1, 3.9),
-        (-7.8, -45.4, 3.1),
-    ] {
-        let p = Section::at(z).point(V(x, 0., z));
-        let fork = p + V::UP * (h * 0.44);
-        rod(m, bark, p, fork, 0.085, 0.053, 7);
-        let green = V(
-            rng.range(0.21, 0.34),
-            rng.range(0.385, 0.47),
-            rng.range(0.11, 0.17),
-        );
-        for i in 0..10 {
-            let angle = i as f32 * 2.4 + rng.range(-0.3, 0.3);
-            let reach = rng.range(0.19, 0.38) * h * (1. - i as f32 * 0.075);
-            let tip = p + V(
-                reach * angle.cos(),
-                h * (0.54 + i as f32 * 0.046),
-                reach * angle.sin(),
-            );
-            rod(m, bark, fork, tip, 0.036, 0.009, 5);
-            for _ in 0..7 {
-                let a = rng.range(0., TAU);
-                let c = tip + V(a.cos(), rng.range(-0.55, 0.76), a.sin()) * rng.range(0.1, 0.52);
-                let r = rng.range(0.28, 0.53);
-                let color = green * rng.range(0.76, 1.08);
-                m.ellipsoid(c, V(r, 0.69 * r, r), Skin::new(3, color * 0.64), 6);
-                // Leaf sprays interrupt the silhouettes of the shaded cores.
-                for _ in 0..42 {
-                    let (s, t) = rng.range(0., TAU).sin_cos();
-                    let (rise, w) = rng.range(-0.65, 1.41).sin_cos();
-                    let dir = V(s * w, rise, t * w);
-                    let start = c + V(dir.0, dir.1 * 0.69, dir.2) * r;
-                    let length = rng.range(0.072, 0.165);
-                    let side = V(t, 0., -s) * length * 0.48;
-                    let n = (dir + V::UP * rng.range(0.23, 1.35)).unit();
-                    let skin = Skin::new(3, color * (rng.range(0.72, 1.26) + 0.17 * rise));
-                    m.patch(1, 1, |u, v| {
-                        skin.v(
-                            start + side * (u - v) + dir * (u + v - 0.55) * length,
-                            n,
-                            u,
-                            v,
-                            0.,
-                        )
-                    });
-                }
-            }
-        }
-    }
+    verge::woodland(m)
 }

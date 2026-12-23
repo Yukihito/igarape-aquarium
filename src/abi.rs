@@ -16,7 +16,8 @@ pub struct ShoreImages {
     pub plates: Png,
     pub asphalt: Png,
     pub silt: Png,
-    pub rail: Png,
+    pub humus: Png,
+    pub sprigs: Png,
 }
 
 #[repr(C, align(16))]

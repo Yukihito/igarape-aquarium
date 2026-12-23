@@ -40,7 +40,7 @@ typedef struct {
     AquaMeasurement frames[35];
 } AquaBenchmark;
 typedef struct { const uint8_t *data; size_t len; } AquaPng;
-typedef struct { AquaPng concrete, zinc, plates, asphalt, silt, rail; } AquaShoreImages;
+typedef struct { AquaPng concrete, zinc, plates, asphalt, silt, humus, sprigs; } AquaShoreImages;
 
 #include "layout.h"
 

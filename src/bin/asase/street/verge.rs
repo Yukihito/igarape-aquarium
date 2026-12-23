@@ -1,0 +1,391 @@
+// A short cut into the hill on the west, an eroded grass shoulder on the east.
+// Construct in road coordinates first so that the far fields follow the bend.
+use super::{
+    EDGE, Mesh, NZ, Rng, STEP, Skin, TAU, V, WHITE, block, ease, height, noise, rod, route,
+};
+
+fn hill(s: f32, z: f32) -> f32 {
+    if s > 0. {
+        return 0.;
+    }
+    ease((z + 15.8) / 5.1) * ease((2.45 - z) / 5.9)
+}
+
+pub(super) fn soil(s: f32, d: f32, z: f32) -> f32 {
+    let foot = (d - 0.2).max(0.);
+    let slope = hill(s, z);
+    let bank = (1. - (-0.46 * foot).exp()) * (2.48 + 0.43 * noise(d * 0.59, z * 0.53));
+    let rough = 0.019 * noise(d * 9., z * 9.)
+        + 0.06 * noise(d * 2., z * 2.)
+        + 0.14 * noise(d * 0.49, z * 0.55);
+    let land =
+        0.076 + (slope * bank + rough * ease(foot * 2.4) + 0.17 * ease(foot * 0.72)).max(-0.049);
+    if s > 0. && (-7.58..=-3.42).contains(&z) && d < 1.35 {
+        let reach = 0.84 + 0.39 * noise(z * 2.1, d) + 0.1 * noise(z * 8., d * 4.);
+        let rise = ease(
+            d / reach
+                + ease(((z + 5.5).abs() - 1.6) / 0.47) * ease(d * 8.)
+                + 0.09 * noise(d * 7., z * 7.) * ease(d * 6.),
+        );
+        let y = height(EDGE, z);
+        return y + (land - y) * rise;
+    }
+    land
+}
+
+pub(super) fn shoulder(m: &mut Mesh, s: f32) {
+    let start = m.vertices.len();
+    let skin = Skin::new(19, WHITE);
+    // Meet the actual edge vertices at the washout, including their Z spacing.
+    let mut stations: Vec<_> = (-132..-22).map(|k| k as f32 * 0.5).collect();
+    stations.extend((0..=NZ).map(|k| k as f32 * STEP - 11.));
+    stations.extend((23..=132).map(|k| k as f32 * 0.5));
+    m.grid(56, stations.len() - 1, |i, j| {
+        let d = if i <= 32 {
+            i as f32 * 0.05
+        } else {
+            1.6 + 0.12 * (i - 32) as f32 + 0.022 * ((i - 32) * (i - 32)) as f32
+        };
+        let z = stations[j];
+        let y = soil(s, d, z);
+        let dx = s * (soil(s, d - 0.03, z) - soil(s, d + 0.03, z));
+        let dz = soil(s, d, z - 0.03) - soil(s, d, z + 0.03);
+        let p = V(s * (EDGE + d), y, z);
+        skin.v(p, V(dx, 0.06, dz).unit(), d + 0.45 * y, z, hill(s, z))
+    });
+    let mut rng = Rng::new(321);
+    for k in -65i32..=65 {
+        if s > 0. && (-7..=-4).contains(&k) {
+            continue;
+        }
+        let first = m.vertices.len();
+        let kerb = Skin::new(17, V(0.65, 0.635, 0.59) * rng.range(0.87, 1.02));
+        let top = 0.086 + rng.range(-0.003, 0.003);
+        block(
+            m,
+            V(s * (EDGE + 0.107), top - 0.145, k as f32),
+            V(0.108, 0.145, 0.499),
+            kerb,
+        );
+        for v in &mut m.vertices[first..] {
+            v.uv = [v.p.1, v.p.2];
+        }
+    }
+    route::follow(m, start);
+}
+
+fn foot(s: f32, d: f32, z: f32) -> V {
+    V(s * (EDGE + d), soil(s, d, z), z)
+}
+
+// Start all branchlets on real twigs, then draw the alpha-tested leaves in
+// one contiguous range so only these faces have to sample alpha in the sun pass.
+struct Spray {
+    base: V,
+    stem: V,
+    width: f32,
+    tile: u8,
+    tint: V,
+}
+
+fn tree(m: &mut Mesh, rng: &mut Rng, sprays: &mut Vec<Spray>, p: V, h: f32, lean: V) {
+    let bark = Skin::new(2, V(0.39, 0.35, 0.28) * rng.range(0.77, 1.04));
+    let r = h * 0.028;
+    // Keep a continuous leader. Secondary limbs leave it at different
+    // heights and turn back up towards the light after reaching sideways.
+    let sway = V(rng.range(-0.33, 0.34), 0., rng.range(-0.28, 0.28));
+    let leader = |t: f32| p + V::UP * (t * h) + lean * (t * 1.24) + sway * (t * 5.7).sin();
+    for j in 0..11 {
+        let t = j as f32 * 0.08;
+        let radius = |u: f32| r * (1.04 - 0.99 * u + 0.43 * ease(1. - u * 9.));
+        rod(
+            m,
+            bark,
+            leader(t) - V::UP * (if j == 0 { 0.2 } else { 0.029 }),
+            leader(t + 0.08),
+            radius(t),
+            radius(t + 0.08),
+            12,
+        );
+    }
+    for i in 0..8 {
+        let (x, z) = (i as f32 * 2.4 + rng.range(-0.35, 0.35)).sin_cos();
+        let mut a = leader(0.037);
+        let run = rng.range(0.84, 2.02);
+        for j in 1..=9 {
+            let t = j as f32 / 9.;
+            let d = (-p.0 - EDGE - run * x * t).max(0.23);
+            let b = foot(-1., d, p.2 + run * z * t + rng.range(-0.055, 0.055))
+                + V::UP * (0.058 - 0.068 * t + rng.range(-0.021, 0.015));
+            rod(m, bark, a, b, r * (1.1 - t) * 0.68, r * (1. - t) * 0.68, 7);
+            a = b;
+        }
+    }
+    for i in 0..9 {
+        let (x, z) = (i as f32 * 2.4 + rng.range(-0.4, 0.4)).sin_cos();
+        let t = i as f32 / 9.;
+        let dir = V(x, 0., z);
+        let fork = leader(0.17 + 0.61 * t + rng.range(-0.04, 0.04));
+        let crown = fork
+            + V::UP * (h * rng.range(0.16, 0.35))
+            + dir * (h * (0.48 - 0.31 * t) * rng.range(0.62, 1.08));
+        let knot = fork.lerp(crown, 0.51)
+            + V::UP * rng.range(-0.22, 0.2)
+            + dir.cross(V::UP) * rng.range(-0.24, 0.24);
+        let width = r * (0.54 - 0.35 * t);
+        rod(m, bark, fork, knot, width, width * 0.62, 8);
+        rod(
+            m,
+            bark,
+            knot - (crown - knot).unit() * 0.024,
+            crown,
+            width * 0.64,
+            0.009,
+            7,
+        );
+        for j in 0..6 {
+            let a = knot.lerp(crown, rng.f());
+            let angle = TAU * j as f32 / 6. + rng.range(-0.2, 0.2);
+            let branch =
+                V(angle.cos(), rng.range(-0.52, 0.98), angle.sin()) * rng.range(0.27, 0.67);
+            let b = a + branch;
+            rod(m, bark, a, b, 0.018, 0.004, 5);
+            for base in [b, a.lerp(b, 0.59)] {
+                let stem =
+                    (branch.unit() + V::UP * rng.range(0.25, 1.35)).unit() * rng.range(0.46, 0.96);
+                sprays.push(Spray {
+                    base,
+                    stem,
+                    width: rng.range(0.47, 0.94),
+                    tile: 2,
+                    tint: V(0.87, 0.85, 0.95) * rng.range(0.64, 1.08),
+                });
+            }
+        }
+    }
+}
+
+// Radially pleated, heart-shaped leaves at the damp mouth of the washout.
+fn butterbur(m: &mut Mesh, rng: &mut Rng, base: V) {
+    for i in 0..7 {
+        let (x, z) = (i as f32 * 2.4 + rng.range(-0.4, 0.4)).sin_cos();
+        let dir = V(x, 0., z);
+        let across = dir.cross(V::UP);
+        let size = rng.range(0.062, 0.148);
+        let hub = base + dir * rng.range(0.04, 0.26) + V::UP * rng.range(0.09, 0.32);
+        let skin = Skin::new(3, V(0.44, 0.58, 0.193) * rng.range(0.75, 1.12));
+        rod(m, skin, base - V::UP * 0.038, hub, 0.004, 0.0026, 5);
+        let tilt = rng.range(-0.41, 0.63);
+        m.patch(44, 5, |u, v| {
+            let a = (u - 0.5) * 5.94;
+            let (sn, cs) = a.sin_cos();
+            let edge = 1. + 0.17 * cs + 0.044 * (11. * a).cos() + 0.02 * (23. * a).cos();
+            let t = v * edge;
+            let radial = dir * cs + across * sn;
+            let fold = (11. * a).cos();
+            let rise = t * (0.38 - 0.26 * t + tilt * cs + 0.042 * fold);
+            let n = (V::UP - dir * tilt
+                + radial * (0.52 * t - 0.38)
+                + radial.cross(V::UP) * (0.29 * (11. * a).sin()))
+            .unit();
+            skin.v(hub + (radial * t + V::UP * rise) * size, n, a, v, 0.)
+        });
+    }
+}
+
+fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
+    let mut rng = Rng::new(if s < 0. { 3217 } else { 9231 });
+    for k in -60i32..60 {
+        let close = k.abs() < 17;
+        for _ in 0..if close { 92 } else { 18 } {
+            let z = k as f32 + rng.f();
+            let d = 0.225 + rng.f().powi(2) * if close { 5.6 } else { 4.4 };
+            let p = foot(s, d, z);
+            if p.1 < 0.003 {
+                continue;
+            }
+            let cut = hill(s, z);
+            let patch = noise(0.85 * d, z * 0.75);
+            // A few scoured patches expose the buttress roots.
+            if cut > 0.5 && d < 1.42 && noise(2.1 * d, z * 1.2) + rng.f() * 0.55 < 0.16 {
+                continue;
+            }
+            if d < 0.61 && patch < rng.range(-0.95, 0.29) + 0.34 * cut {
+                continue;
+            }
+            let tile = if d < 1.1 && cut < 0.26 && rng.f() < 0.69 {
+                0
+            } else if rng.f() < 0.41 + 0.38 * cut {
+                3
+            } else {
+                1
+            };
+            let a = rng.range(0., TAU);
+            let size = rng.range(0.17, 0.52)
+                * (0.95 + 0.41 * patch)
+                * (0.44 + 0.78 * ease((d - 0.18) * 1.26))
+                * (if close { 1. } else { 1.38 });
+            let stem = V(0.23 * a.cos(), 1., 0.23 * a.sin()) * size;
+            let tint = V(1.02, 0.90, 1.04) * rng.range(0.72, 1.13) * (1. - cut * 0.23);
+            sprays.push(Spray {
+                base: p - V::UP * (size * 0.115),
+                stem,
+                width: size * rng.range(0.86, 1.44),
+                tile,
+                tint,
+            });
+        }
+        // Irregular low scrub beyond the grasses. Leave gaps between copses
+        // through which the ridge lines of the houses remain visible.
+        for _ in 0..6 {
+            let z = k as f32 + rng.f();
+            let d = rng.range(3.8, 10.4);
+            let h = (0.98 + 0.78 * noise(z * 0.26, d * 0.32)) * rng.range(0.61, 1.32);
+            sprays.push(Spray {
+                base: foot(s, d, z) - V::UP * 0.12,
+                stem: V(rng.range(-0.37, 0.37), h, 0.),
+                width: h * 1.26,
+                tile: 2,
+                tint: V(0.68, 0.83, 1.05) * rng.range(0.73, 1.07),
+            });
+        }
+    }
+}
+
+fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
+    let Spray {
+        base,
+        stem,
+        width,
+        tile,
+        tint,
+    } = spray;
+    let axis = stem.unit();
+    let right = axis
+        .cross(if axis.1.abs() > 0.92 {
+            V(0., 0., 1.)
+        } else {
+            V::UP
+        })
+        .unit();
+    let front = axis.cross(right);
+    let start = rng.range(0., TAU);
+    let near = base.2.abs() < 16. && base.0.abs() < 9.;
+    for i in 0..2 {
+        let (a, b) = (start + i as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+        let across = right * a + front * b;
+        let face = axis.cross(across);
+        let skin = Skin::new(20, tint * rng.range(0.93, 1.05));
+        let curve = rng.range(-0.23, 0.23);
+        let flip = rng.f() < 0.5;
+        m.patch(if near { 2 } else { 1 }, 1, |u, v| {
+            let bend = curve * (u - 0.5).abs() * v;
+            let p = base + stem * v + (across * (u - 0.5) + face * bend) * width;
+            let n = (axis + across * (u - 0.5) + V::UP * 0.38).unit();
+            let x = if flip { 1. - u } else { u };
+            skin.v(
+                p,
+                n,
+                ((tile % 2) as f32 + 0.008 + 0.984 * x) * 0.5,
+                ((tile / 2) as f32 + 0.992 - 0.984 * v) * 0.5,
+                v * stem.len().min(1.),
+            )
+        });
+    }
+}
+
+pub(super) fn woodland(m: &mut Mesh) -> usize {
+    let start = m.vertices.len();
+    let mut sprays = Vec::new();
+    let mut rng = Rng::new(7523);
+    for (d, z, h, lean) in [
+        (1.42, -5.32, 4.68, 0.27),
+        (2.11, -6.2, 5.36, -0.72),
+        (0.93, -7.97, 4.02, 1.04),
+        (3.04, -8.87, 4.59, -0.56),
+        (1.16, -9.44, 4.1, 0.72),
+        (3.62, -11.2, 3.82, 0.15),
+        (4.75, -3.13, 4.33, -0.65),
+    ] {
+        tree(
+            m,
+            &mut rng,
+            &mut sprays,
+            foot(-1., d, z),
+            h,
+            V(lean, 0., 0.28),
+        );
+    }
+    let mut rng = Rng::new(8663);
+    for (d, z) in [
+        (0.06, -4.1),
+        (0.31, -4.58),
+        (0.25, -5.84),
+        (0.43, -3.79),
+        (0.53, -5.19),
+        (0.57, -6.45),
+        (0.18, -6.81),
+        (0.38, -7.09),
+    ] {
+        butterbur(m, &mut rng, foot(1., d, z));
+    }
+    for _ in 0..840 {
+        let d = rng.range(-0.46, 0.62);
+        let z = rng.range(-7.42, -3.56);
+        let p = if d < 0. {
+            super::road(EDGE + d, z)
+        } else {
+            foot(1., d, z)
+        };
+        let r = rng.range(0.003, 0.023);
+        m.ellipsoid(
+            p,
+            V(1.17, 0.72, 1.) * r,
+            Skin::new(10, V(0.48, 0.41, 0.35) * rng.range(0.61, 1.29)),
+            6,
+        );
+    }
+    let foliage_start = m.indices.len();
+    undergrowth(&mut sprays, -1.);
+    undergrowth(&mut sprays, 1.);
+    for spray in sprays {
+        leaves(m, &mut rng, spray);
+    }
+    route::follow(m, start);
+    foliage_start
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn water_continues_past_the_broken_kerb_and_stops_on_the_bank() {
+        for j in 0..=NZ {
+            let z = j as f32 * STEP - 11.;
+            if (-7.5..=-3.5).contains(&z) {
+                assert!((soil(1., 0., z) - height(EDGE, z)).abs() < 1e-5);
+                assert!(!super::super::flooded(EDGE + 1.35, z));
+            }
+        }
+        for i in 0..=12 {
+            assert!(super::super::flooded(EDGE - 0.45 + 0.05 * i as f32, -5.28));
+        }
+        assert!(!super::super::flooded(EDGE + 0.1, -2.));
+        assert!(!super::super::flooded(-EDGE - 0.1, -5.28));
+    }
+
+    #[test]
+    fn only_cutouts_use_the_foliage_pass() {
+        let mut m = Mesh::default();
+        let first = woodland(&mut m);
+        assert!(first > 0 && first < m.indices.len());
+        for (i, &index) in m.indices.iter().enumerate() {
+            let v = &m.vertices[index as usize];
+            assert_eq!(i >= first, v.material == 20.);
+            assert!(v.p.len().is_finite() && v.n.len() > 0.95);
+            if i >= first {
+                assert!(v.uv.iter().all(|u| (0.0..1.0).contains(u)));
+            }
+        }
+    }
+}
