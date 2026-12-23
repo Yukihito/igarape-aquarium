@@ -350,9 +350,12 @@ pub fn greenway(m: &mut Mesh) -> usize {
             let h = if k <= -3 { h * 0.78 } else { h };
             let home = V(s * rng.range(16., 20.), h * 0.5, z);
             let wall = Skin::new(1, V(0.94, 0.91, 0.855) * rng.range(0.8, 1.06));
-            // Leave a garden on the inside of the turn, where the
-            // offset between successive plots would otherwise collapse.
-            if (s > 0. && k <= -2) || k == -6 || (s < 0. && (-1..=0).contains(&k)) {
+            // Sample every plot above, including vacant ones, so the distant
+            // roofs keep their positions and colours. Leave both shoulders
+            // open until the bend and stagger the houses beyond the rise.
+            let outside_bend = s < 0. && (-5..=-3).contains(&k);
+            let uphill = k == 6 || (s < 0. && k == 5);
+            if !outside_bend && !uphill {
                 continue;
             }
             let site = Section::at(z);
