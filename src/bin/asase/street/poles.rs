@@ -3,6 +3,8 @@
 use super::{Mesh, Section, Skin, TAU, V, block, rod};
 
 const STATIONS: [f32; 7] = [-56., -36., -16., 3.45, 23.5, 43., 63.];
+const POLE_X: f32 = -5.7;
+const MESSENGER: f32 = 0.078;
 const X: V = V(1., 0., 0.);
 const Y: V = V::UP;
 const Z: V = V(0., 0., 1.);
@@ -571,16 +573,40 @@ fn tap_line(m: &mut Mesh, p: V, lengths: [f32; 2], i: usize, dz: f32) -> V {
     joint
 }
 
+fn conductor(a: V, b: V, i: usize) -> impl Fn(f32) -> V {
+    let (x, y, _, sag) = LINES[i];
+    let tip = |p: V| Section::at(p.2).point(p + V(x, y, 0.));
+    let (start, end) = (tip(a), tip(b));
+    move |t| span(start, end, sag, t)
+}
+
+// Centreline pieces beside the cutbank, in world space. Enclose the
+// suspension wire and its little binders in the telecom bundle's envelope.
+pub(super) fn woodland_span() -> impl Iterator<Item = (V, V, f32)> {
+    let pole = |i: usize| V(POLE_X, 0., STATIONS[i]);
+    LINES
+        .iter()
+        .enumerate()
+        .flat_map(move |(i, &(_, _, r, _))| {
+            let at = conductor(pole(2), pole(3), i);
+            let radius = if i == 7 { MESSENGER + 0.01 } else { r };
+            (0..SEGMENTS).map(move |j| {
+                (
+                    at(j as f32 / SEGMENTS as f32),
+                    at((j + 1) as f32 / SEGMENTS as f32),
+                    radius,
+                )
+            })
+        })
+}
+
 fn lines(m: &mut Mesh, a: V, b: V) {
-    for (i, &(x, y, r, sag)) in LINES.iter().enumerate() {
-        let offset = V(x, y, 0.);
-        let start = Section::at(a.2).point(a + offset);
-        let end = Section::at(b.2).point(b + offset);
-        let at = |t| span(start, end, sag, t);
-        cable(m, r, SEGMENTS, at);
+    for (i, &(_, _, r, _)) in LINES.iter().enumerate() {
+        let at = conductor(a, b, i);
+        cable(m, r, SEGMENTS, &at);
         if i == 7 {
             // The thick telecom bundle hangs below a thin tensioned wire.
-            cable(m, 0.006, SEGMENTS, |t| at(t) + Y * 0.078);
+            cable(m, 0.006, SEGMENTS, |t| at(t) + Y * MESSENGER);
             for j in 0..30 {
                 let c = at((j as f32 + 0.5) / 30.);
                 rod(m, JACKET, c - Y * 0.025, c + Y * 0.084, 0.009, 0.009, 5);
@@ -590,7 +616,7 @@ fn lines(m: &mut Mesh, a: V, b: V) {
 }
 
 pub(super) fn build(m: &mut Mesh, homes: &[V]) {
-    let poles = STATIONS.map(|z| V(-5.7, 0., z));
+    let poles = STATIONS.map(|z| V(POLE_X, 0., z));
     let lengths = |i: usize| [poles[i].2 - poles[i - 1].2, poles[i + 1].2 - poles[i].2];
     for (i, &p) in poles.iter().enumerate() {
         let shaft = m.vertices.len();

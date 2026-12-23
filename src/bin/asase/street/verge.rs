@@ -4,6 +4,9 @@ use super::{
     EDGE, Mesh, NZ, Rng, STEP, Skin, TAU, V, WHITE, block, ease, height, noise, rod, route,
 };
 
+mod pruning;
+use pruning::Pruner;
+
 fn hill(s: f32, z: f32) -> f32 {
     if s > 0. {
         return 0.;
@@ -88,25 +91,40 @@ struct Spray {
     tint: V,
 }
 
-fn tree(m: &mut Mesh, rng: &mut Rng, sprays: &mut Vec<Spray>, p: V, h: f32, lean: V) {
+fn tree(
+    m: &mut Mesh,
+    rng: &mut Rng,
+    sprays: &mut Vec<Spray>,
+    pruning: &mut Pruner,
+    p: V,
+    h: f32,
+    lean: V,
+) {
     let bark = Skin::new(2, V(0.39, 0.35, 0.28) * rng.range(0.77, 1.04));
     let r = h * 0.028;
     // Keep a continuous leader. Secondary limbs leave it at different
     // heights and turn back up towards the light after reaching sideways.
     let sway = V(rng.range(-0.33, 0.34), 0., rng.range(-0.28, 0.28));
     let leader = |t: f32| p + V::UP * (t * h) + lean * (t * 1.24) + sway * (t * 5.7).sin();
+    let mut top = 0.88;
     for j in 0..11 {
         let t = j as f32 * 0.08;
         let radius = |u: f32| r * (1.04 - 0.99 * u + 0.43 * ease(1. - u * 9.));
-        rod(
+        let base = leader(t) - V::UP * if j == 0 { 0.2 } else { 0.029 };
+        if !pruning.limb(
             m,
             bark,
-            leader(t) - V::UP * (if j == 0 { 0.2 } else { 0.029 }),
-            leader(t + 0.08),
-            radius(t),
-            radius(t + 0.08),
+            [base, leader(t + 0.08)],
+            [radius(t), radius(t + 0.08)],
             12,
-        );
+        ) {
+            top = t;
+            // An older cut at the collar of a road-facing limb, below
+            // the more recent reduction of the leader.
+            let joint = (t - 0.13).max(0.1);
+            pruning.old_fork(m, bark, leader(joint), radius(joint));
+            break;
+        }
     }
     for i in 0..8 {
         let (x, z) = (i as f32 * 2.4 + rng.range(-0.35, 0.35)).sin_cos();
@@ -125,7 +143,8 @@ fn tree(m: &mut Mesh, rng: &mut Rng, sprays: &mut Vec<Spray>, p: V, h: f32, lean
         let (x, z) = (i as f32 * 2.4 + rng.range(-0.4, 0.4)).sin_cos();
         let t = i as f32 / 9.;
         let dir = V(x, 0., z);
-        let fork = leader(0.17 + 0.61 * t + rng.range(-0.04, 0.04));
+        let attachment = 0.17 + 0.61 * t + rng.range(-0.04, 0.04);
+        let fork = leader(attachment);
         let crown = fork
             + V::UP * (h * rng.range(0.16, 0.35))
             + dir * (h * (0.48 - 0.31 * t) * rng.range(0.62, 1.08));
@@ -133,30 +152,31 @@ fn tree(m: &mut Mesh, rng: &mut Rng, sprays: &mut Vec<Spray>, p: V, h: f32, lean
             + V::UP * rng.range(-0.22, 0.2)
             + dir.cross(V::UP) * rng.range(-0.24, 0.24);
         let width = r * (0.54 - 0.35 * t);
-        rod(m, bark, fork, knot, width, width * 0.62, 8);
-        rod(
-            m,
-            bark,
-            knot - (crown - knot).unit() * 0.024,
-            crown,
-            width * 0.64,
-            0.009,
-            7,
-        );
+        let intact = attachment <= top
+            && pruning.limb(m, bark, [fork, knot], [width, width * 0.62], 8)
+            && pruning.limb(
+                m,
+                bark,
+                [knot - (crown - knot).unit() * 0.024, crown],
+                [width * 0.64, 0.009],
+                7,
+            );
+        // Still sample removed twigs so the surrounding trees, verge and
+        // grass keep their original random sequence.
         for j in 0..6 {
             let a = knot.lerp(crown, rng.f());
             let angle = TAU * j as f32 / 6. + rng.range(-0.2, 0.2);
             let branch =
                 V(angle.cos(), rng.range(-0.52, 0.98), angle.sin()) * rng.range(0.27, 0.67);
             let b = a + branch;
-            rod(m, bark, a, b, 0.018, 0.004, 5);
+            let keep = intact && pruning.limb(m, bark, [a, b], [0.018, 0.004], 5);
             for base in [b, a.lerp(b, 0.59)] {
                 let stem =
                     (branch.unit() + V::UP * rng.range(0.25, 1.35)).unit() * rng.range(0.46, 0.96);
                 sprays.push(Spray {
                     base,
                     stem,
-                    width: rng.range(0.47, 0.94),
+                    width: rng.range(0.47, 0.94) * f32::from(keep),
                     tile: 2,
                     tint: V(0.87, 0.85, 0.95) * rng.range(0.64, 1.08),
                 });
@@ -278,6 +298,9 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
         let skin = Skin::new(20, tint * rng.range(0.93, 1.05));
         let curve = rng.range(-0.23, 0.23);
         let flip = rng.f() < 0.5;
+        if width == 0. {
+            continue;
+        }
         m.patch(if near { 2 } else { 1 }, 1, |u, v| {
             let bend = curve * (u - 0.5).abs() * v;
             let p = base + stem * v + (across * (u - 0.5) + face * bend) * width;
@@ -298,6 +321,7 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     let start = m.vertices.len();
     let mut sprays = Vec::new();
     let mut rng = Rng::new(7523);
+    let mut pruning = Pruner::new();
     for (d, z, h, lean) in [
         (1.42, -5.32, 4.68, 0.27),
         (2.11, -6.2, 5.36, -0.72),
@@ -311,6 +335,7 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
             m,
             &mut rng,
             &mut sprays,
+            &mut pruning,
             foot(-1., d, z),
             h,
             V(lean, 0., 0.28),
@@ -346,6 +371,11 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
         );
     }
     let foliage_start = m.indices.len();
+    for spray in &mut sprays {
+        if spray.width > 0. {
+            pruning.fit(spray);
+        }
+    }
     undergrowth(&mut sprays, -1.);
     undergrowth(&mut sprays, 1.);
     for spray in sprays {

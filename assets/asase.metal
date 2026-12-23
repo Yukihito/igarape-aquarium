@@ -77,6 +77,8 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         float t=f.eyeTime.w;
         float gust=.48+.39*sin(t*.93+dot(p.xz,float2(.53,.81)));
         p.xz+=float2(.033,.012)*a.motion*gust*sin(t*2.7+dot(p.xz,float2(1.4,2.3)));
+    } else if(a.material==22.){
+        p.xz+=float2(.004,.002)*a.motion*sin(f.eyeTime.w*3.2+p.y*7.+p.z*3.);
     } else if(a.material==3.){
         p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*a.motion*.22;
     }
@@ -688,6 +690,23 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         float lichen=smoothstep(.59,.77,knots+.24*(noise(p.xz*51.+p.y*43.)-.5));
         c=(c+.81*(bark-float3(.39,.32,.25)))*(.71+.39*diffuse+.08*knots);
         c=mix(c,float3(.57,.59,.44),.56*lichen);
+    }else if(v.kind==22.){
+        float rib=1.-smoothstep(.0,.055+fwidth(v.uv.x),abs(v.uv.x-.5));
+        c*=.71+.31*abs(dot(n,light))+.11*v.uv.y;
+        c+=.083*rib+.047*(noise(p.xz*173.)-.5)+.038*pow(spec,21.);
+    }else if(v.kind==21.){
+        // Weathered end grain, radial checks and a raised dark bark collar.
+        float2 q=v.uv;
+        float r=length(q);
+        float grain=noise(q*17.+p.xz);
+        float ring=length(q+float2(.11,-.06))+.032*grain;
+        float detail=1.-smoothstep(.012,.065,fwidth(ring));
+        float checks=abs(q.x+.46*q.y+.038*(grain-.5));
+        float split=(1.-smoothstep(.007,.024,checks))*smoothstep(.18,.54,r);
+        float wood=1.+detail*(.047*sin(63.*ring)-.39*split)+.14*(grain-.5);
+        float rim=smoothstep(.62,.80,r+.09*(grain-.5));
+        c=mix(c*wood,float3(.315,.275,.208)*(.81+.32*grain),rim);
+        c*=(.73+.37*diffuse)*(1.-.29*exp(-18.*abs(r-.69)));
     }else if(v.kind==19.){
         c=forestFloor(p,n,light,v.uv,v.local.y,humus,soilDetail);
     }else if(v.kind==3.){
