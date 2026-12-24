@@ -200,7 +200,7 @@ enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
 }
 @end
 
-enum { NoiseSize=128, DomeSize=2048, BloomSize=256 };
+enum { NoiseSize=128, DomeSize=2048, BloomSize=256, WaveSize=1024 };
 static const float SkyInterval=2.;
 
 @implementation Shore {
@@ -210,7 +210,8 @@ static const float SkyInterval=2.;
     id<MTLDepthStencilState> _write,_read;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
-    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun;
+    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves;
+    id<MTLTexture> _slope,_curvature;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     int _skyEpoch;
     uint32_t _rowsReady;
@@ -292,6 +293,14 @@ static const float SkyInterval=2.;
        ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
        ![self bakeSurface:images->silt index:Silt pipeline:bake] ||
        ![self bakeSurface:images->humus index:Humus pipeline:bake])return NO;
+    _makeWaves=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"waveField"] error:&error];
+    if(!_makeWaves){NSLog(@"%@",error);return NO;}
+    MTLTextureDescriptor *field=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:hdr width:WaveSize height:WaveSize mipmapped:NO];
+    field.storageMode=MTLStorageModePrivate;
+    field.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+    _slope=[_device newTextureWithDescriptor:field];
+    _curvature=[_device newTextureWithDescriptor:field];
+    if(!_slope || !_curvature)return NO;
     _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
     if(!_makeNoise){NSLog(@"%@",error);return NO;}
     _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
@@ -423,6 +432,20 @@ static const float SkyInterval=2.;
     frame.lightRight[2]=roundf(frame.lightRight[2]/pitch)*pitch;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     [self updateSky:cmd frame:&frame];
+    // Near the horizon very little of the field would be visible. Keep
+    // using direct evaluation there, including when looking up at the sky.
+    float coverage=fminf(1.f,fmaxf(0.f,(-frame.forward[1]-.18f)/.11f));
+    frame.focus[3]=coverage*coverage*(3.f-2.f*coverage);
+    if(frame.focus[3]>0.f){
+        id<MTLComputeCommandEncoder> wind=[cmd computeCommandEncoder];
+        if(!wind)return nil;
+        [wind setComputePipelineState:_makeWaves];
+        [wind setBytes:&frame length:sizeof(frame) atIndex:0];
+        [wind setTexture:_slope atIndex:0];
+        [wind setTexture:_curvature atIndex:1];
+        [wind dispatchThreadgroups:MTLSizeMake(_slope.width/8,_slope.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+        [wind endEncoding];
+    }
     for(int k=Sun;k<=World;k++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=k==Sun?_shadow:k==Mirror?_mirrorZ:_worldZ;
@@ -447,6 +470,7 @@ static const float SkyInterval=2.;
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:poses length:_poseBytes atIndex:2];
         if(k!=Sun){
+            [e setFragmentTexture:_curvature atIndex:14];
             [e setFragmentTexture:_shadow atIndex:0];
             [e setFragmentTexture:_albedo[Concrete] atIndex:4];
             [e setFragmentTexture:_detail[Concrete] atIndex:5];
@@ -518,6 +542,7 @@ static const float SkyInterval=2.;
     [e setRenderPipelineState:_pipes[Water]];
     [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+    [e setFragmentTexture:_slope atIndex:7];
     [e setFragmentTexture:_world atIndex:0];
     [e setFragmentTexture:_mirror atIndex:1];
     [e setFragmentTexture:_shafts atIndex:4];
