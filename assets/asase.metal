@@ -635,6 +635,24 @@ float3 forestFloor(float3 p,float3 n,float3 light,float2 st,float slope,
     return c;
 }
 
+// A thin mat on long-submerged concrete. Measure from the still water
+// plane, before refraction, so waves and the camera cannot move the growth.
+float3 kerbMoss(float3 c,float3 p,float3 n,float joint,float pore,texture2d<float> humus){
+    float2 st=p.zy+p.x*float2(.63,.82);
+    float footprint=length(fwidth(st));
+    float colonies=mix(fbm(11.*st),.5,smoothstep(.012,.055,footprint));
+    float3 grain=stoneFace(p/.31,n,humus)-float3(.39,.32,.255);
+    float detail=dot(grain,float3(.3,.6,.1));
+    float flecks=noise(st*235.)-.5;
+    float fine=1.-smoothstep(.001,.004,footprint);
+    float patch=colonies+.64*detail+.18*fine*flecks+.14*joint-.5*pore;
+    float submerged=1.-smoothstep(-.032,.0,p.y+.022*(.5-saturate(patch)));
+    float cover=submerged*smoothstep(.37,.65,patch);
+    float tips=saturate(.35+2.8*detail+.6*fine*flecks+.34*(colonies-.5));
+    float3 moss=mix(float3(.40,.56,.23),float3(.85,1.01,.42),tips);
+    return mix(c,c*moss,.78*cover);
+}
+
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         depth2d<float> shadow [[texture(0)]],
                         texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
@@ -679,6 +697,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         float joint=1.-smoothstep(0.,.014,abs(fract(v.uv.y)-.5));
         c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
+        c=kerbMoss(c,p,n,joint,flecks.g,humus);
     }else if(v.kind==1.){
         float rough=fbm(p.xz*80.+p.y*47.);
         c*=.67+.5*diffuse+(rough-.5)*.16;
