@@ -5,6 +5,7 @@ use super::{
 };
 
 mod pruning;
+mod washout;
 use pruning::Pruner;
 
 fn hill(s: f32, z: f32) -> f32 {
@@ -73,6 +74,9 @@ pub(super) fn shoulder(m: &mut Mesh, s: f32) {
         for v in &mut m.vertices[first..] {
             v.uv = [v.p.1, v.p.2];
         }
+    }
+    if s > 0. {
+        washout::remnants(m);
     }
     route::follow(m, start);
 }
@@ -182,34 +186,6 @@ fn tree(
                 });
             }
         }
-    }
-}
-
-// Radially pleated, heart-shaped leaves at the damp mouth of the washout.
-fn butterbur(m: &mut Mesh, rng: &mut Rng, base: V) {
-    for i in 0..7 {
-        let (x, z) = (i as f32 * 2.4 + rng.range(-0.4, 0.4)).sin_cos();
-        let dir = V(x, 0., z);
-        let across = dir.cross(V::UP);
-        let size = rng.range(0.062, 0.148);
-        let hub = base + dir * rng.range(0.04, 0.26) + V::UP * rng.range(0.09, 0.32);
-        let skin = Skin::new(3, V(0.44, 0.58, 0.193) * rng.range(0.75, 1.12));
-        rod(m, skin, base - V::UP * 0.038, hub, 0.004, 0.0026, 5);
-        let tilt = rng.range(-0.41, 0.63);
-        m.patch(44, 5, |u, v| {
-            let a = (u - 0.5) * 5.94;
-            let (sn, cs) = a.sin_cos();
-            let edge = 1. + 0.17 * cs + 0.044 * (11. * a).cos() + 0.02 * (23. * a).cos();
-            let t = v * edge;
-            let radial = dir * cs + across * sn;
-            let fold = (11. * a).cos();
-            let rise = t * (0.38 - 0.26 * t + tilt * cs + 0.042 * fold);
-            let n = (V::UP - dir * tilt
-                + radial * (0.52 * t - 0.38)
-                + radial.cross(V::UP) * (0.29 * (11. * a).sin()))
-            .unit();
-            skin.v(hub + (radial * t + V::UP * rise) * size, n, a, v, 0.)
-        });
     }
 }
 
@@ -341,19 +317,9 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
             V(lean, 0., 0.28),
         );
     }
-    let mut rng = Rng::new(8663);
-    for (d, z) in [
-        (0.06, -4.1),
-        (0.31, -4.58),
-        (0.25, -5.84),
-        (0.43, -3.79),
-        (0.53, -5.19),
-        (0.57, -6.45),
-        (0.18, -6.81),
-        (0.38, -7.09),
-    ] {
-        butterbur(m, &mut rng, foot(1., d, z));
-    }
+    washout::plants(m);
+    // Resume the original gravel and foliage sequence independently of leaf counts.
+    let mut rng = Rng::new(0xa2b4_fe46_8dc9_c527);
     for _ in 0..840 {
         let d = rng.range(-0.46, 0.62);
         let z = rng.range(-7.42, -3.56);
