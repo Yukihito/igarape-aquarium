@@ -1151,11 +1151,16 @@ float3 skySpill(float3 c,float2 uv,float3 dir,float bloom,constant AquaFrame& f,
     float contrast=light-dot(c,float3(.2126,.7152,.0722));
     float gain=.065+.36*smoothstep(.57,.97,light);
     gain*=smoothstep(.06,.48,contrast)*(1.-smoothstep(0.,.15,bloom));
-    // A weak, slowly varying response shared by adjacent edges. The
-    // moving clouds account for most of the change in transmitted light.
+    // Bias the extra response toward dark silhouettes surrounded by sky.
+    // A smaller patch drifts downwind across the sky dome, so adjacent
+    // stretches of a wire soften in succession without moving the edge.
+    float edge=smoothstep(.27,.51,contrast)*smoothstep(.085,.38,visible);
     float t=f.eyeTime.w;
-    float variation=noise((dir.xy+.4*dir.z)*3.6+float2(.48,-.31)*t);
-    return mix(c,source,visible*gain*(.92+.16*variation));
+    float slow=noise((dir.xy+.4*dir.z)*3.6+float2(.48,-.31)*t);
+    float2 dome=dir.xz*rsqrt(1.+dir.y);
+    float drift=noise(dome*11.-float2(.86,-.27)*t);
+    float response=mix(.92+.16*slow,.80+.39*slow+.55*drift,edge);
+    return mix(c,source,visible*gain*response);
 }
 // Independent, unit-variance samples for three successive grain patterns.
 // Pixel coordinates keep them off the world geometry and out of reflections.
