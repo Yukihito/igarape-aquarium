@@ -151,6 +151,7 @@ struct State {
     pad: Pad,
     frozen: bool,
     grain_off: bool,
+    spill_off: bool,
     ring: [f32; 4],
 }
 
@@ -239,7 +240,14 @@ impl State {
             forward: four(forward, d),
             // Asase uses light.w for peak film grain RMS in display values.
             light: four(sun, if self.grain_off { 0. } else { 1.65 / 255. }),
-            light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
+            // The shadow map uses just the XZ centre and extent. Reserve Y
+            // for sky spill so the existing solar bloom stays independent.
+            light_right: [
+                center.0,
+                f32::from(!self.spill_off),
+                center.2,
+                (d * 1.28).clamp(1.05, 7.0),
+            ],
             light_up: self.ring,
             // The sky renderer fills focus.xy after this call.
             focus: [0., 0., if bloom { bloom_cos } else { 0. }, 0.],
@@ -291,6 +299,7 @@ impl State {
             }
             5 => self.frozen = !self.frozen,
             26 => self.grain_off = !self.grain_off,
+            27 => self.spill_off = !self.spill_off,
             6 | 7 if self.walk.is_none() => {
                 if let Some(i) = cam.follow {
                     let (lo, n) = if i < life::SWIMMERS {
@@ -348,9 +357,13 @@ unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32)
     state.walk.is_some()
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shore_grain_enabled(state: *const State) -> bool {
+unsafe extern "C" fn shore_effect_enabled(state: *const State, action: u32) -> bool {
     let state = unsafe { &*state };
-    !state.grain_off
+    match action {
+        26 => !state.grain_off,
+        27 => !state.spill_off,
+        _ => false,
+    }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_frame(
@@ -395,10 +408,11 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] [--no-grain]";
+    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] [--no-grain] [--no-spill]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--no-grain") => state.grain_off = true,
+            Some("--no-spill") => state.spill_off = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -495,6 +509,27 @@ mod tests {
         assert_eq!(s.advance(0., 1.5).light[3], 0.);
         s.event(26, 0., 0.);
         assert_eq!(s.advance(0., 1.5).light[3], initial.light[3]);
+    }
+
+    #[test]
+    fn sky_spill_is_independent_of_grain_and_solar_bloom() {
+        let mut s = State::default();
+        s.event(25, 0., 0.);
+        s.event(5, 0., 0.);
+        let original = s.advance(0., 1.5);
+        assert!(original.focus[2] > 0. && original.light_right[1] > 0.);
+        s.event(27, 0., 0.);
+        let mut off = s.advance(0.05, 1.5);
+        assert_eq!(off.light_right[1], 0.);
+        off.light_right[1] = original.light_right[1];
+        assert_eq!(off, original);
+        s.event(26, 0., 0.);
+        s.event(1, 0., 0.);
+        assert_eq!(s.advance(0., 1.5).light_right[1], 0.);
+        s.event(27, 0., 0.);
+        let on = s.advance(0., 1.5);
+        assert!(on.light_right[1] > 0.);
+        assert_eq!(on.light[3], 0.);
     }
 
     #[test]

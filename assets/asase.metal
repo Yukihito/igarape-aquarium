@@ -137,9 +137,12 @@ float noise(float2 p) {
 float fbm(float2 p) {
     return .56*noise(p)+.27*noise(float2(p.y,-p.x)*2.13+7.1)+.17*noise(p*4.57);
 }
+// Alpha stores height in metres. Put the sky at the cloud base so the
+// MSAA resolve also carries fractional sky coverage on wires and leaves.
+constant float skyHeight=1100.;
 fragment float4 sky(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                     texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]]) {
-    return float4(skyLight(ray(in.uv,f),f,a,b),1.);
+    return float4(skyLight(ray(in.uv,f),f,a,b),skyHeight);
 }
 float shade(float3 p,float3 n,bool rounded,depth2d<float> map,constant AquaFrame& f){
     float3 q=shadowPosition(p,f);
@@ -1112,6 +1115,48 @@ float sunLobe(texture2d<half> glow,float2 uv,int mip){
     }
     return float(sum)*.25;
 }
+// A small optical scattering kernel. The world alpha separates open sky
+// from the street (all below 32 m), even in an antialiased silhouette.
+// Keep the pattern fixed and symmetric to avoid crawling on thin wires.
+float skyAperture(texture2d<float> world,float2 uv,float tanHalfFov){
+    constexpr sampler s(filter::linear,address::clamp_to_edge);
+    float2 size=float2(world.get_width(),world.get_height());
+    // Fold neighbouring Gaussian weights into bilinear pairs. This covers
+    // all 9x9 pixels at every zoom, without holes at large drawable sizes.
+    float sigma=clamp(.0012*size.y/tanHalfFov,1.15,2.7);
+    float4 g=exp(-.5*float4(1.,4.,9.,16.)/(sigma*sigma));
+    float nearSum=g.x+g.y,farSum=g.z+g.w;
+    float inner=1.+g.y/nearSum,outer=3.+g.w/farSum;
+    float offset[5]={-outer,-inner,0.,inner,outer};
+    float weight[5]={farSum,nearSum,1.,nearSum,farSum};
+    float total=1.+2.*(nearSum+farSum);
+    float visible=0.;
+    for(int j=0;j<5;j++){
+        for(int i=0;i<5;i++){
+            float2 q=uv+float2(offset[i],offset[j])/size;
+            float height=world.sample(s,q,level(0.)).a;
+            visible+=weight[i]*weight[j]*saturate((height-32.)/(skyHeight-32.));
+        }
+    }
+    return visible/(total*total);
+}
+float3 skySpill(float3 c,float2 uv,float3 dir,float bloom,constant AquaFrame& f,
+                texture2d<float> world,texture2d<half> a,texture2d<half> b){
+    float visible=skyAperture(world,uv,f.upTan.w);
+    if(visible<=0.)return c;
+    // The cloud directly behind a fine edge supplies its colour. The
+    // separate solar bloom already spreads light close to the sun.
+    float3 source=saturate(skyLight(dir,f,a,b));
+    float light=dot(source,float3(.2126,.7152,.0722));
+    float contrast=light-dot(c,float3(.2126,.7152,.0722));
+    float gain=.065+.36*smoothstep(.57,.97,light);
+    gain*=smoothstep(.06,.48,contrast)*(1.-smoothstep(0.,.15,bloom));
+    // A weak, slowly varying response shared by adjacent edges. The
+    // moving clouds account for most of the change in transmitted light.
+    float t=f.eyeTime.w;
+    float variation=noise((dir.xy+.4*dir.z)*3.6+float2(.48,-.31)*t);
+    return mix(c,source,visible*gain*(.92+.16*variation));
+}
 // Independent, unit-variance samples for three successive grain patterns.
 // Pixel coordinates keep them off the world geometry and out of reflections.
 float grainSample(uint2 pixel,uint3 seeds,float3 weights){
@@ -1202,6 +1247,9 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
             }
             c=mix(c,soft*.125,.88*(1.-exp(-2.6*(bloom-.01))));
         }
+    }
+    if(f.lightRight.y>0. && dir.y>0. && scene.a<skyHeight-1. && bloom<.15){
+        c=skySpill(c,in.uv,dir,bloom,f,world,a,b);
     }
     if(mu>.12){
         float light=shaftLight(in.uv,airLength(sceneZ.read(uint2(in.clip.xy)),dir,f),air);
