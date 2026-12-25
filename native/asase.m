@@ -4,7 +4,7 @@
 #import "scene.h"
 
 extern bool shore_event(void *, uint32_t, float, float);
-extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *);
+extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
@@ -433,7 +433,8 @@ static const float SkyInterval=2.;
     if(![self sizeFor:color])return nil;
     AquaFrame frame;
     AquaWaves waves;
-    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves);
+    AquaWake wakes[AquaSwimWakes];
+    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves,wakes);
     // Move the sun's projection by whole texels. Otherwise a stationary
     // branch is rasterized at a different subpixel phase with every step.
     float pitch=2.f*frame.lightRight[3]/_shadow.width;
@@ -551,6 +552,7 @@ static const float SkyInterval=2.;
     if(!e)return nil;
     [self bindSky:e];
     [e setRenderPipelineState:_pipes[Water]];
+    [e setFragmentBytes:wakes length:sizeof(wakes) atIndex:3];
     [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [e setFragmentTexture:_slope atIndex:7];

@@ -80,6 +80,18 @@ pub struct ShrimpRig {
     pub feelers: [[[f32; 4]; FEELER_NODES]; FEELERS],
 }
 
+// Asase only. Two groups of lobes on each side, two beats of history.
+pub const SWIM_WAKES: usize = 3;
+pub const WAKE_ARCS: usize = 8;
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wake {
+    pub body: [f32; 4],              // centre XZ, bow slope, squared extent
+    pub axis: [f32; 4],              // heading XZ, size, active arc count
+    pub arcs: [[f32; 4]; WAKE_ARCS], // origin XZ, radius, peak slope
+    pub rays: [[f32; 4]; WAKE_ARCS], // direction XZ, wavenumber, age
+}
+
 pub const SPLASHES: usize = 8;
 pub const WAVE_COUNT: usize = 8;
 

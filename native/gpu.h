@@ -40,6 +40,12 @@ enum { AquaBehindShell, AquaForeground, AquaDistantDetail };
 
 enum { AquaNoPlant, AquaSuperRed, AquaRepens, AquaBacopa, AquaSword, AquaTenellus, AquaRibbon };
 
+enum { AquaSwimWakes = 3, AquaWakeArcs = 8 };
+typedef struct {
+    AquaFloat4 body, axis;
+    AquaFloat4 arcs[AquaWakeArcs], rays[AquaWakeArcs];
+} AquaWake;
+
 enum { AquaSplashes = 8, AquaWaveCount = 8 };
 typedef struct {
     AquaFloat4 trains[AquaWaveCount]; // k.xz, phase at origin, peak slope

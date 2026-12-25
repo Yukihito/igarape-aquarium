@@ -5,6 +5,9 @@ use super::{
 };
 use std::f32::consts::{PI, TAU};
 
+mod wake;
+pub use wake::wakes;
+
 // The phase is continuous across the lip. A longer beat occasionally
 // carries one turn out of the hollow and along the submerged pavement.
 fn swim(pool: Hollow, t: f32, i: f32) -> V {
@@ -40,27 +43,34 @@ const CRAWLERS: [(usize, f32, f32); 8] = [
     (2, -0.12, -0.46),
 ];
 pub const COUNT: usize = SWIMMERS + CRAWLERS.len();
+fn beat_rate(i: f32) -> f32 {
+    6.7 + i * 0.34
+}
+
+fn beat(t: f32, i: f32) -> f32 {
+    t * beat_rate(i) + 0.74 * (1.4 * t + i).sin()
+}
+
+fn swimmer(index: usize, t: f32) -> Pose {
+    let i = index as f32;
+    let p = |s| swim(HOLLOWS[index], s, i);
+    let delta = p(t + 0.15) - p(t - 0.15);
+    let speed = delta.len() / 0.3;
+    let curvature = delta.unit().cross((p(t + 0.5) - p(t)).unit()).1;
+    Pose {
+        center: four(p(t), 1. - i * 0.095),
+        attitude: four(
+            V(delta.0, delta.1 * 0.41, delta.2).unit(),
+            curvature.clamp(-0.35, 0.35),
+        ),
+        breathing: [beat(t, i), speed, i, 0.],
+        ..Pose::default()
+    }
+}
+
 pub fn sample(poses: &mut [Pose; COUNT], t: f32) {
-    for (index, &pool) in HOLLOWS.iter().enumerate() {
-        let i = index as f32;
-        let p = |s| swim(pool, s, i);
-        let delta = p(t + 0.15) - p(t - 0.15);
-        let speed = delta.len() / 0.3;
-        let curvature = delta.unit().cross((p(t + 0.5) - p(t)).unit()).1;
-        poses[index] = Pose {
-            center: four(p(t), 1. - i * 0.095),
-            attitude: four(
-                V(delta.0, delta.1 * 0.41, delta.2).unit(),
-                curvature.clamp(-0.35, 0.35),
-            ),
-            breathing: [
-                t * (6.7 + i * 0.34) + 0.74 * (1.4 * t + i).sin(),
-                speed,
-                i,
-                0.,
-            ],
-            ..Pose::default()
-        };
+    for (index, pose) in poses[..SWIMMERS].iter_mut().enumerate() {
+        *pose = swimmer(index, t);
     }
     for (i, &(r, u, v)) in CRAWLERS.iter().enumerate() {
         let pool = HOLLOWS[r];

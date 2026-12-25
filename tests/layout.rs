@@ -24,6 +24,7 @@ fn native_compiler_rejects_layout_drift() {
             "feelers[AquaFeelerNodes][AquaFeelers]",
             "AquaShrimpRig",
         ),
+        ("arcs[AquaWakeArcs]", "arcs[AquaWakeArcs+1]", "AquaWake"),
         ("feeding[2]", "feeding[3]", "AquaShrimpRig"),
         (
             "trains[AquaWaveCount]",

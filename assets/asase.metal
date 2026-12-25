@@ -904,12 +904,66 @@ float3 stepWave(float2 p,float4 contact,float4 bow){
     float front=smoothstep(.03,.56,d-contact.z);
     return footWave(r,d,contact.z,contact.w,84.)+footWave(b,length(b),bow.z,bow.w*front,57.);
 }
-float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,texture2d<float> line){
+// Test each arc against the waterline from its own point of emission.
+// A turn or dive by the animal must not move a wave's shadow.
+float wakePath(float2 p,float2 source,Bank bank,texture2d<float> line,bool echo){
+    if(echo){
+        float side=bank.distance+dot(source-p,bank.normal);
+        return bank.gain*smoothstep(0.,.035,side);
+    }
+    return transmission(line,p,source,bank.distance);
+}
+// The head raises a low pressure ridge. Each group of lobes sends
+// a separate short arc outwards from where it rose, not where it is now.
+float3 swimWave(float2 p,constant AquaWake& w,Bank bank,texture2d<float> line,bool echo){
+    float2 samplePoint=echo?p-2.*bank.distance*bank.normal:p;
+    float3 wave=0.;
+    if(w.body.z>0.){
+        float2 forward=w.axis.xy;
+        float2 side=float2(-forward.y,forward.x);
+        float2 q=(samplePoint-w.body.xy)/w.axis.z;
+        float y=dot(q,side);
+        float x=dot(q,forward)-.132+4.2*y*y;
+        float a=w.body.z*exp(-485.*x*x-73.*y*y);
+        if(a>.00001)a*=wakePath(p,w.body.xy,bank,line,echo);
+        float2 n=normalize(forward+8.4*y*side);
+        wave+=a*float3(n*sin(58.*x),1.08*cos(58.*x));
+    }
+    for(uint i=0;i<uint(w.axis.w);i++){
+        float4 arc=w.arcs[i], ray=w.rays[i];
+        float2 r=samplePoint-arc.xy;
+        float d=length(r);
+        float offset=d-arc.z;
+        if(abs(offset)>.18)continue;
+        float2 n=r/max(d,.001);
+        float lobe=smoothstep(-.08,.91,dot(n,ray.xy));
+        float a=arc.w*lobe*smoothstep(0.,.053,d);
+        // Shorter crests lag the first crest and fade fastest.
+        float kx=offset*ray.z;
+        float phase=kx-(.012+.013*ray.w)*kx*kx;
+        float packet=exp(-.031*kx*kx)*(1.-smoothstep(.13,.18,abs(offset)));
+        if(a*packet>.00001){
+            float path=wakePath(p,arc.xy,bank,line,echo);
+            wave+=a*packet*path*float3(n*sin(phase),1.42*cos(phase));
+        }
+    }
+    if(echo)wave.xy=reflect(wave.xy,bank.normal);
+    return wave;
+}
+float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,
+                    constant AquaWake *wakes,texture2d<float> line){
     float age=f.eyeTime.w-f.lightUp.z;
     bool tapped=f.lightUp.w>0. && age>=0. && age<1.7;
     float3 touch=0.;
     float3 wake=0.;
-    if(steps.ring.x==0. && !tapped)return 0.;
+    // The three hollows are disjoint. Reject open water and deep swims
+    // before looking up the shoreline or evaluating individual strokes.
+    int animal=-1;
+    for(int i=0;i<AquaSwimWakes;i++){
+        float2 delta=p-wakes[i].body.xy;
+        if(dot(delta,delta)<wakes[i].body.w)animal=i;
+    }
+    if(steps.ring.x==0. && !tapped && animal<0)return 0.;
     Bank bank=bankAt(line,p);
     float2 n=bank.normal;
     // Evaluate the original expanding wave at the mirror point.
@@ -943,6 +997,11 @@ float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,tex
             }
         }
         wake.z*=.68+.46*jitter.x+.26*jitter.y;
+    }
+    if(animal>=0){
+        constant AquaWake& w=wakes[animal];
+        wake+=swimWave(p,w,bank,line,false);
+        if(bank.gain>0.)wake+=swimWave(p,w,bank,line,true);
     }
     return touch+wake;
 }
@@ -1055,6 +1114,7 @@ float sunLobe(texture2d<half> glow,float2 uv,int mip){
 }
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
+                      constant AquaWake *wakes [[buffer(3)]],
                       texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]],
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
@@ -1067,7 +1127,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     if(scene.a<0. && dir.y<-.001) {
         float distance=-f.eyeTime.y/dir.y;
         float2 p=f.eyeTime.xz+distance*dir.xz;
-        float3 wake=contactWaves(p,f,steps,line);
+        float3 wake=contactWaves(p,f,steps,wakes,line);
         float4 wind=windSample(p,f,slope,line,false);
         float2 grad=wind.xy+wake.xy;
         float3 normal=normalize(float3(grad.x,1.,grad.y));
