@@ -1186,9 +1186,50 @@ float filmGrain(uint2 pixel,float time,float luminance){
     float response=smoothstep(.01,.19,luminance)*(1.-smoothstep(.45,.99,luminance));
     return grain*response;
 }
+// One workgroup meters a centre-weighted 64 x 32 grid. Use the flat
+// reflection for water so tiny moving glints never drive the whole image.
+kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float2& history [[buffer(1)]],
+                     texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
+                     uint id [[thread_index_in_threadgroup]]){
+    constexpr sampler s(filter::linear,address::clamp_to_edge);
+    threadgroup float2 sums[256];
+    float2 sum=0.;
+    for(uint i=id;i<2048;i+=256){
+        float2 uv=(float2(i%64,i/64)+.5)/float2(64.,32.);
+        float4 scene=world.sample(s,uv,level(0.));
+        float3 c=scene.rgb;
+        if(scene.a<0.){
+            float grazing=saturate(1.+ray(uv,f).y);
+            float reflection=.086+.73*grazing*grazing*grazing*grazing;
+            c=mix(c,mirror.sample(s,uv,level(0.)).rgb,reflection*smoothstep(0.,.0015,-scene.a));
+        }
+        float2 p=uv*2.-1.;
+        float weight=1./(1.+2.*dot(p,p));
+        float luma=clamp(dot(c,float3(.2126,.7152,.0722)),.10,1.);
+        sum+=weight*float2(luma,1.);
+    }
+    sums[id]=sum;
+    for(uint stride=128;stride>0;stride>>=1){
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(id<stride)sums[id]+=sums[id+stride];
+    }
+    if(id==0){
+        float light=sums[0].x/sums[0].y;
+        // Display-like units. Preserve normal daylight and limit both
+        // extremes so a deep shadow stays dark and the sky stays bright.
+        float target=1.+.090*(1.-smoothstep(.23,.49,light))-.108*smoothstep(.49,.78,light);
+        float now=f.eyeTime.w;
+        float tau=target<history.y?.36:.86;
+        // Start already adapted (also for single-frame captures). Scene
+        // time stops on pause, including when the camera is still active.
+        float amount=history.x<0.?1.:1.-exp(-max(now-history.x,0.)/tau);
+        history=float2(now,mix(history.y,target,amount));
+    }
+}
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
                       constant AquaWake *wakes [[buffer(3)]],
+                      constant float2& exposure [[buffer(4)]],
                       texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]],
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
@@ -1266,6 +1307,12 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     float2 uv=in.uv-.5;
     c*=1.025-.15*dot(uv,uv);
     c=mix(float3(dot(c,float3(.22,.7,.08))),c,1.09);
+    // Ease off positive gain near white. Preserve the brilliant sun core
+    // while allowing detail just above display white to reappear in clouds.
+    float lift=exposure.y-1.;
+    float peak=max(c.r,max(c.g,c.b));
+    float protect=lift>0.?smoothstep(.72,1.,peak):smoothstep(1.02,1.20,peak);
+    c*=1.+lift*(1.-protect);
     if(f.light.w>0.){
         float luminance=dot(saturate(c),float3(.2126,.7152,.0722));
         c+=f.light.w*filmGrain(uint2(in.clip.xy),f.eyeTime.w,luminance);

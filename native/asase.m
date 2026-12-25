@@ -169,7 +169,7 @@ enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
     if(item.tag==13 && _walking)[self capturePointer];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if(item.tag==26 || item.tag==27)
+    if(item.tag>=26 && item.tag<=28)
         item.state=shore_effect_enabled(self.shore.state,(uint32_t)item.tag)?NSControlStateValueOn:NSControlStateValueOff;
     if(item.tag==13)item.title=_walking?@"鑑賞に戻る":@"一人称で歩く";
     if(item.tag==0)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
@@ -209,12 +209,12 @@ static const float SkyInterval=2.;
 
 @implementation Shore {
     id<MTLCommandQueue> _queue;
-    id<MTLBuffer> _vertices,_indices;
+    id<MTLBuffer> _vertices,_indices,_exposure;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
-    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves;
+    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_adapt;
     id<MTLTexture> _slope,_curvature,_waterline;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     int _skyEpoch;
@@ -319,6 +319,11 @@ static const float SkyInterval=2.;
     if(!_makeDome){NSLog(@"%@",error);return NO;}
     _extractSun=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"extractSun"] error:&error];
     if(!_extractSun){NSLog(@"%@",error);return NO;}
+    _adapt=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"adaptEye"] error:&error];
+    if(!_adapt){NSLog(@"%@",error);return NO;}
+    const float initial[]={-1.f,1.f};
+    _exposure=[_device newBufferWithBytes:initial length:sizeof(initial) options:MTLResourceStorageModeShared];
+    if(!_exposure)return NO;
     MTLTextureDescriptor *bloom=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
         width:BloomSize height:BloomSize mipmapped:YES];
     bloom.storageMode=MTLStorageModePrivate;
@@ -533,6 +538,17 @@ static const float SkyInterval=2.;
     [self bindSky:scatter];
     [scatter drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [scatter endEncoding];
+    // Meter the unexposed scene even during A/B comparisons. The queue
+    // orders updates to the same small history buffer across frames.
+    id<MTLComputeCommandEncoder> meter=[cmd computeCommandEncoder];
+    if(!meter)return nil;
+    [meter setComputePipelineState:_adapt];
+    [meter setBytes:&frame length:sizeof(frame) atIndex:0];
+    [meter setBuffer:_exposure offset:0 atIndex:1];
+    [meter setTexture:_world atIndex:0];
+    [meter setTexture:_mirror atIndex:1];
+    [meter dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+    [meter endEncoding];
     if(frame.focus[2]>0.){
         // The resolved HDR image includes partial visibility along wire and leaf edges.
         id<MTLComputeCommandEncoder> highlights=[cmd computeCommandEncoder];
@@ -555,6 +571,12 @@ static const float SkyInterval=2.;
     if(!e)return nil;
     [self bindSky:e];
     [e setRenderPipelineState:_pipes[Water]];
+    if(shore_effect_enabled(_state,28)){
+        [e setFragmentBuffer:_exposure offset:0 atIndex:4];
+    }else{
+        const float neutral[]={0.f,1.f};
+        [e setFragmentBytes:neutral length:sizeof(neutral) atIndex:4];
+    }
     [e setFragmentBytes:wakes length:sizeof(wakes) atIndex:3];
     [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
@@ -647,6 +669,8 @@ static const float SkyInterval=2.;
     grain.target=view;grain.tag=26;grain.keyEquivalentModifierMask=0;
     NSMenuItem *spill=[camera addItemWithTitle:@"空の光のにじみ" action:@selector(choose:) keyEquivalent:@"b"];
     spill.target=view;spill.tag=27;spill.keyEquivalentModifierMask=0;
+    NSMenuItem *adapt=[camera addItemWithTitle:@"明暗順応" action:@selector(choose:) keyEquivalent:@"e"];
+    adapt.target=view;adapt.tag=28;adapt.keyEquivalentModifierMask=0;
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];

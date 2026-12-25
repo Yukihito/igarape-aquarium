@@ -152,6 +152,7 @@ struct State {
     frozen: bool,
     grain_off: bool,
     spill_off: bool,
+    adaptation_off: bool,
     ring: [f32; 4],
 }
 
@@ -300,6 +301,7 @@ impl State {
             5 => self.frozen = !self.frozen,
             26 => self.grain_off = !self.grain_off,
             27 => self.spill_off = !self.spill_off,
+            28 => self.adaptation_off = !self.adaptation_off,
             6 | 7 if self.walk.is_none() => {
                 if let Some(i) = cam.follow {
                     let (lo, n) = if i < life::SWIMMERS {
@@ -362,6 +364,7 @@ unsafe extern "C" fn shore_effect_enabled(state: *const State, action: u32) -> b
     match action {
         26 => !state.grain_off,
         27 => !state.spill_off,
+        28 => !state.adaptation_off,
         _ => false,
     }
 }
@@ -408,11 +411,12 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] [--no-grain] [--no-spill]";
+    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] [--no-grain] [--no-spill] [--no-adaptation]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--no-grain") => state.grain_off = true,
             Some("--no-spill") => state.spill_off = true,
+            Some("--no-adaptation") => state.adaptation_off = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -530,6 +534,23 @@ mod tests {
         let on = s.advance(0., 1.5);
         assert!(on.light_right[1] > 0.);
         assert_eq!(on.light[3], 0.);
+    }
+
+    #[test]
+    fn adaptation_toggle_leaves_the_scene_clock_and_other_effects_alone() {
+        let mut s = State::default();
+        let enabled = |s: &State, id| unsafe { shore_effect_enabled(s, id) };
+        assert!(enabled(&s, 28));
+        s.event(5, 0., 0.);
+        let original = s.advance(0., 1.5);
+        s.event(28, 0., 0.);
+        assert_eq!(original, s.advance(0.05, 1.5));
+        s.event(25, 0., 0.);
+        assert!(!enabled(&s, 28));
+        assert!(enabled(&s, 26) && enabled(&s, 27));
+        s.event(27, 0., 0.);
+        s.event(28, 0., 0.);
+        assert!(enabled(&s, 28) && !enabled(&s, 27));
     }
 
     #[test]
