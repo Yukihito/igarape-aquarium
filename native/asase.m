@@ -4,6 +4,7 @@
 #import "scene.h"
 
 extern bool shore_event(void *, uint32_t, float, float);
+extern bool shore_grain_enabled(const void *);
 extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
@@ -168,6 +169,7 @@ enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
     if(item.tag==13 && _walking)[self capturePointer];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if(item.tag==26)item.state=shore_grain_enabled(self.shore.state)?NSControlStateValueOn:NSControlStateValueOff;
     if(item.tag==13)item.title=_walking?@"鑑賞に戻る":@"一人称で歩く";
     if(item.tag==0)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
     if(item.tag==14)return _walking;
@@ -639,6 +641,9 @@ static const float SkyInterval=2.;
         NSMenuItem *item=[camera addItemWithTitle:places[i] action:@selector(choose:) keyEquivalent:shortcuts[i]];
         item.target=view;item.tag=20+i;item.keyEquivalentModifierMask=0;
     }
+    [camera addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *grain=[camera addItemWithTitle:@"フィルムグレイン" action:@selector(choose:) keyEquivalent:@"g"];
+    grain.target=view;grain.tag=26;grain.keyEquivalentModifierMask=0;
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];

@@ -150,6 +150,7 @@ struct State {
     keys: u32,
     pad: Pad,
     frozen: bool,
+    grain_off: bool,
     ring: [f32; 4],
 }
 
@@ -236,7 +237,8 @@ impl State {
             right_aspect: four(right, aspect),
             up_tan: four(up, tan),
             forward: four(forward, d),
-            light: four(sun, 0.),
+            // Asase uses light.w for peak film grain RMS in display values.
+            light: four(sun, if self.grain_off { 0. } else { 1.65 / 255. }),
             light_right: four(center, (d * 1.28).clamp(1.05, 7.0)),
             light_up: self.ring,
             // The sky renderer fills focus.xy after this call.
@@ -288,6 +290,7 @@ impl State {
                 cam.track(&self.poses);
             }
             5 => self.frozen = !self.frozen,
+            26 => self.grain_off = !self.grain_off,
             6 | 7 if self.walk.is_none() => {
                 if let Some(i) = cam.follow {
                     let (lo, n) = if i < life::SWIMMERS {
@@ -345,6 +348,11 @@ unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32)
     state.walk.is_some()
 }
 #[unsafe(no_mangle)]
+unsafe extern "C" fn shore_grain_enabled(state: *const State) -> bool {
+    let state = unsafe { &*state };
+    !state.grain_off
+}
+#[unsafe(no_mangle)]
 unsafe extern "C" fn shore_frame(
     state: *mut State,
     dt: f32,
@@ -387,9 +395,10 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS]";
+    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] [--no-grain]";
     while let Some(s) = args.next() {
         match s.to_str() {
+            Some("--no-grain") => state.grain_off = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -470,6 +479,24 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grain_toggle_preserves_the_frozen_frame_and_survives_camera_changes() {
+        let mut s = State::default();
+        s.advance(1. / 30., 1.5);
+        s.event(5, 0., 0.);
+        let initial = s.advance(0., 1.5);
+        assert!(initial.light[3] > 0.);
+        s.event(26, 0., 0.);
+        let mut off = s.advance(0.05, 1.5);
+        assert_eq!(off.light[3], 0.);
+        off.light[3] = initial.light[3];
+        assert_eq!(off, initial);
+        s.event(25, 0., 0.);
+        assert_eq!(s.advance(0., 1.5).light[3], 0.);
+        s.event(26, 0., 0.);
+        assert_eq!(s.advance(0., 1.5).light[3], initial.light[3]);
+    }
+
     #[test]
     fn bloom_follows_the_sun_across_the_view_edge() {
         let mut s = State::default();
