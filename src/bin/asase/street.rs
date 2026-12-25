@@ -3,6 +3,7 @@ use std::f32::consts::{PI, TAU};
 
 mod poles;
 mod route;
+pub mod shoreline;
 mod verge;
 use route::Section;
 

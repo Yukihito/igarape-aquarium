@@ -309,6 +309,33 @@ float3 fracture(float3 p,float3 n,float3 light,float inset,texture2d<float> asph
     float3 c=mix(aggregate,bed,apron)*(.64+.56*saturate(dot(face,light)));
     return c*(.78+.22*smoothstep(.074,.225,inset+scatter));
 }
+// street::shoreline stores distance to exposed ground in RG8 at 1 cm
+// spacing. Differentiate across a few cells to soften chipped edges.
+// A weak gradient means two competing banks: fade the ambiguous image.
+struct Bank {
+    float2 normal;  // points into the water
+    float distance;
+    float gain;
+};
+float2 waterline(texture2d<float> line,float2 p){
+    constexpr sampler s(coord::pixel,filter::linear,address::clamp_to_edge);
+    float2 center=.5*float2(line.get_width(),line.get_height());
+    return line.sample(s,center+p*100.,level(0.)).rg*float2(.510,1.);
+}
+Bank bankAt(texture2d<float> line,float2 p){
+    float2 shore=waterline(line,p);
+    Bank bank={float2(0.),shore.x,0.};
+    if(shore.y>0. && shore.x<.46){
+        float2 dx=float2(.025,0.);
+        float2 g=float2(waterline(line,p+dx).x-waterline(line,p-dx).x,
+                        waterline(line,p+dx.yx).x-waterline(line,p-dx.yx).x);
+        float len=length(g);
+        bank.normal=g/max(len,.0001);
+        bank.gain=.68*shore.y*smoothstep(.012,.025,len)*(1.-smoothstep(.026,.46,shore.x));
+    }
+    return bank;
+}
+
 struct WindSurface {
     float2 energy;   // swell, ripple
     float2 slope;
@@ -317,7 +344,7 @@ struct WindSurface {
 
 // Each packet keeps its heading and spacing until it dies. Use a
 // different projection of the same eddies to break up each long crest.
-void wavePacket(thread WindSurface& water,float2 q,float elapsed,float3 eddies,
+void wavePacket(thread WindSurface& water,Bank bank,float2 q,float elapsed,float3 eddies,
                 float2 downwind,float angle,float k,float phase,float amplitude){
     if(amplitude<=0.)return;
     float2 dir=downwind*cos(angle)+float2(-downwind.y,downwind.x)*sin(angle);
@@ -328,13 +355,24 @@ void wavePacket(thread WindSurface& water,float2 q,float elapsed,float3 eddies,
     // Differentiate the same crests for the caustics, treating the
     // much slower modulation of the amplitude as locally constant.
     water.curvature+=float3(dir.x*dir.x,dir.x*dir.y,dir.y*dir.y)*(a*k*cos(crest));
+
+    // Mirror each incoming crest across the local tangent. At contact the
+    // phases coincide, but the normal component of the slope reverses.
+    float incidence=-dot(dir,bank.normal);
+    if(bank.gain>0. && incidence>0.){
+        float2 back=reflect(dir,bank.normal);
+        float echo=crest+2.*k*bank.distance*incidence;
+        float b=a*bank.gain*smoothstep(0.,.35,incidence)*exp(-.055*k*bank.distance);
+        water.slope+=back*(b*sin(echo));
+        water.curvature+=float3(back.x*back.x,back.x*back.y,back.y*back.y)*(b*k*cos(echo));
+    }
 }
 
 // A gust sweeps across the street in world space, roughly with the clouds.
 // Sample the current and preceding time slots so tails can cross a boundary.
 // Within the flooded strip the front delay remains positive and even the
 // longest tail ends before the second boundary. No per-frame random state.
-WindSurface windWaves(float2 p,float t){
+WindSurface windWaves(float2 p,float t,texture2d<float> line){
     constexpr float interval=7.2;
     float clock=t+3.-dot(p,float2(.41,-.13));
     float slot=floor(clock/interval);
@@ -354,6 +392,7 @@ WindSurface windWaves(float2 p,float t){
         float ripple=smoothstep(0.,.48,age)*(1.-smoothstep(.56*duration,duration+.75,age));
         float swell=smoothstep(.06,.94,age)*(1.-smoothstep(.73*duration,duration+2.,age));
         if(ripple+swell==0.)continue;
+        Bank bank=bankAt(line,p);
         float streak=noise(patch*2.1-float2(.63,-.25)*age);
         float strength=(.68+.64*gust.y)*(.45+.87*streak);
         water.energy=max(water.energy,strength*float2(swell,ripple));
@@ -369,7 +408,7 @@ WindSurface windWaves(float2 p,float t){
         for(int j=0;j<2;j++){
             float3 r=random3(float2(id,120+j));
             float angle=(j==0?1.:-1.)*mix(.38,.94,r.x);
-            wavePacket(water,q,elapsed,eddies,downwind,angle,mix(69.,112.,r.y),
+            wavePacket(water,bank,q,elapsed,eddies,downwind,angle,mix(69.,112.,r.y),
                        r.z*2.*M_PI_F,.007*strength*ripple*front);
         }
         #pragma unroll
@@ -386,7 +425,7 @@ WindSurface windWaves(float2 p,float t){
                 float angle=(j%2==0?1.:-1.)*mix(.08,fine?1.03:.72,r.x);
                 float k=fine?mix(76.,143.,r.y):mix(32.,59.,r.y);
                 float a=strength*rise*(fine?.006:.010)*fade;
-                wavePacket(water,q,elapsed,eddies,downwind,angle,k,r.z*2.*M_PI_F,a);
+                wavePacket(water,bank,q,elapsed,eddies,downwind,angle,k,r.z*2.*M_PI_F,a);
             }
         }
     }
@@ -406,9 +445,10 @@ float2 gridCenter(constant AquaFrame& f){
 }
 kernel void waveField(uint2 id [[thread_position_in_grid]],constant AquaFrame& f [[buffer(0)]],
                       texture2d<half,access::write> slope [[texture(0)]],
-                      texture2d<half,access::write> curvature [[texture(1)]]){
+                      texture2d<half,access::write> curvature [[texture(1)]],
+                      texture2d<float> line [[texture(2)]]){
     float2 p=gridCenter(f)+(float2(id)-.5*float(slope.get_width()))*gridStep(f);
-    WindSurface w=windWaves(p,f.eyeTime.w);
+    WindSurface w=windWaves(p,f.eyeTime.w,line);
     slope.write(half4(float4(w.slope,w.energy)),id);
     curvature.write(half4(float4(w.curvature,max(w.energy.x,w.energy.y))),id);
 }
@@ -430,7 +470,7 @@ float4 interpolateWind(float2 texel,texture2d<half> field){
 }
 // The surface reads xy (slope) and w (ripples). The bed reads xyz
 // (curvature) and w (stronger of ripples and swell).
-float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,bool bed){
+float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,texture2d<float> line,bool bed){
     float2 offset=(p-gridCenter(f))/gridStep(f);
     float radius=.5*float(field.get_width());
     float inside=radius-max(abs(offset.x),abs(offset.y));
@@ -440,14 +480,14 @@ float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,bool bed)
     float4 cached=0.;
     if(blend>0.)cached=interpolateWind(offset+radius,field);
     if(blend>=1.)return cached;
-    WindSurface w=windWaves(p,f.eyeTime.w);
+    WindSurface w=windWaves(p,f.eyeTime.w,line);
     float4 exact=bed?float4(w.curvature,max(w.energy.x,w.energy.y)):float4(w.slope,w.energy);
     return mix(exact,cached,blend);
 }
-float caustic(float2 p,constant AquaFrame& f,float pixel,texture2d<half> field){
+float caustic(float2 p,constant AquaFrame& f,float pixel,texture2d<half> field,texture2d<float> line){
     float t=f.eyeTime.w;
     if(pixel>=.009)return 0.;
-    float4 wind=windSample(p,f,field,true);
+    float4 wind=windSample(p,f,field,line,true);
     float strength=wind.w*(1.-smoothstep(.002,.009,pixel));
     if(strength<=0.)return 0.;
     float3 h=wind.xyz*1.42;
@@ -714,7 +754,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
                         texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]],
-                        texture2d<half> curvature [[texture(14)]]) {
+                        texture2d<half> curvature [[texture(14)]],
+                        texture2d<float> line [[texture(15)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -820,17 +861,18 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
             c+=.19*pow(spec,32.)+.083*pow(1.-abs(dot(view,n)),2.);
         }
     }
-    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature)*smoothstep(.004,.064,-p.y);
+    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==0.?0.72:v.kind==3.?.43:.65));
     c=mix(c,float3(.81,.88,.955),smoothstep(8.,57.,length(f.eyeTime.xyz-p))*.94);
     return float4(c,alpha);
 }
 
-float2 ring(float2 p,float age){
+float3 ring(float2 p,float age){
     float d=length(p);
     float x=d-age*.44;
     float envelope=smoothstep(0.,.12,age)*(1.-smoothstep(.42,1.7,age));
-    return (p/max(.001,d))*.069*envelope*exp(-144.*x*x)*sin(136.*x);
+    float phase=136.*x;
+    return .069*envelope*exp(-144.*x*x)*float3(p/max(.001,d)*sin(phase),.78*cos(phase));
 }
 // xy is surface slope. Its changing curvature also concentrates or
 // disperses sunlight on the road, visible when looking straight down.
@@ -839,6 +881,70 @@ float3 footWave(float2 r,float d,float radius,float peak,float k) {
     if(abs(x)>11.)return float3(0.);
     float a=peak*exp(-.042*x*x)*smoothstep(0.,.075,d);
     return a*float3(r/max(d,.001)*sin(x),cos(x));
+}
+// Only trace an active arc. Skip open water in distance-sized strides
+// so a circular ripple cannot reappear on the far side of an island.
+float transmission(texture2d<float> line,float2 p,float2 source,float clearance){
+    float d=distance(p,source);
+    float2 dir=(source-p)/max(.001,d);
+    float pass=1.;
+    for(int i=0;i<10 && clearance<d-.005;i++){
+        clearance+=.009;
+        float gap=waterline(line,p+dir*clearance).x;
+        pass=min(pass,smoothstep(0.,.008,gap));
+        if(pass==0.)break;
+        clearance+=gap;
+    }
+    return pass;
+}
+float3 stepWave(float2 p,float4 contact,float4 bow){
+    float2 r=p-contact.xy, b=p-bow.xy;
+    float d=length(r);
+    // Only the water carried ahead by the toe forms a fast crest.
+    float front=smoothstep(.03,.56,d-contact.z);
+    return footWave(r,d,contact.z,contact.w,84.)+footWave(b,length(b),bow.z,bow.w*front,57.);
+}
+float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,texture2d<float> line){
+    float age=f.eyeTime.w-f.lightUp.z;
+    bool tapped=f.lightUp.w>0. && age>=0. && age<1.7;
+    float3 touch=0.;
+    float3 wake=0.;
+    if(steps.ring.x==0. && !tapped)return 0.;
+    Bank bank=bankAt(line,p);
+    float2 n=bank.normal;
+    // Evaluate the original expanding wave at the mirror point.
+    // Its longer path supplies the delay, even when time is paused.
+    float2 image=p-2.*bank.distance*n;
+    if(tapped && waterline(line,f.lightUp.xy).x>.002){
+        float2 source=f.lightUp.xy;
+        if(abs(length(p-source)-.44*age)<.25){
+            touch=ring(p-source,age)*transmission(line,p,source,bank.distance);
+        }
+        float side=bank.distance+dot(source-p,n);
+        if(bank.gain>0. && side>0.){
+            float3 echo=ring(image-source,age);
+            echo.xy=reflect(echo.xy,n);
+            touch+=echo*bank.gain*smoothstep(0.,.035,side);
+        }
+    }
+    if(steps.ring.x>0.){
+        float2 jitter=float2(noise(p*4.),noise(p*6.+2.))-.5;
+        float2 q=p+.026*jitter+.005*(noise(p*19.)-.5);
+        float2 mirrorQ=image+reflect(q-p,n);
+        for(uint i=0;i<uint(steps.ring.x);i++){
+            float4 contact=steps.splashes[i], bow=steps.trains[i];
+            float3 direct=stepWave(q,contact,bow);
+            if(any(direct!=0.))wake+=direct*transmission(line,p,contact.xy,bank.distance);
+            float side=bank.distance+dot(contact.xy-p,n);
+            if(bank.gain>0. && side>0.){
+                float3 echo=stepWave(mirrorQ,contact,bow);
+                echo.xy=reflect(echo.xy,n);
+                wake+=echo*bank.gain*smoothstep(0.,.035,side);
+            }
+        }
+        wake.z*=.68+.46*jitter.x+.26*jitter.y;
+    }
+    return touch+wake;
 }
 // Invert project() in metres along the camera ray. The water surface,
 // rather than the refracted bed, ends the column of sunlit air.
@@ -952,7 +1058,8 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
                       texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]],
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
-                      texture2d<half> glow [[texture(6)]],texture2d<half> slope [[texture(7)]]) {
+                      texture2d<half> glow [[texture(6)]],texture2d<half> slope [[texture(7)]],
+                      texture2d<float> line [[texture(8)]]) {
     constexpr sampler samp(filter::linear,address::clamp_to_edge);
     float4 scene=world.sample(samp,in.uv);
     float3 c=scene.rgb;
@@ -960,25 +1067,9 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     if(scene.a<0. && dir.y<-.001) {
         float distance=-f.eyeTime.y/dir.y;
         float2 p=f.eyeTime.xz+distance*dir.xz;
-        float3 wake=0.;
-        if(steps.ring.x>0.) {
-            float2 jitter=float2(noise(p*4.),noise(p*6.+2.))-.5;
-            float2 q=p+.026*jitter+.005*(noise(p*19.)-.5);
-            for(uint i=0;i<uint(steps.ring.x);i++) {
-                float4 contact=steps.splashes[i], bow=steps.trains[i];
-                float2 r=q-contact.xy, b=q-bow.xy;
-                float d=length(r);
-                wake+=footWave(r,d,contact.z,contact.w,84.);
-                // Only the water carried ahead by the toe forms a fast crest.
-                float front=smoothstep(.03,.56,d-contact.z);
-                wake+=footWave(b,length(b),bow.z,bow.w*front,57.);
-            }
-            wake.z*=.68+.46*jitter.x+.26*jitter.y;
-        }
-        float t=f.eyeTime.w;
-        float4 wind=windSample(p,f,slope,false);
-        float2 touch=ring(p-f.lightUp.xy,t-f.lightUp.z)*f.lightUp.w;
-        float2 grad=wind.xy+touch+wake.xy;
+        float3 wake=contactWaves(p,f,steps,line);
+        float4 wind=windSample(p,f,slope,line,false);
+        float2 grad=wind.xy+wake.xy;
         float3 normal=normalize(float3(grad.x,1.,grad.y));
         float3 reflected=reflect(dir,normal);
         float2 scale=float2(1./f.rightAspect.w,-1.)*(.5/f.upTan.w);
@@ -1001,7 +1092,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         color+=max(env-.94,0.)*(.105+.35*fresnel);
         float d=length(reflected-f.light.xyz);
         float glitter=exp(-d*d*5800.)*1.12+.082*exp(-d*d*202.);
-        float rough=saturate(wind.w+12.*length(touch+wake.xy));
+        float rough=saturate(wind.w+12.*length(wake.xy));
         float2 facet=grad+mix(.009,.081,rough)*(float2(noise(p*181.),noise(p*213.+4.))-.5);
         float sparkle=length(reflect(dir,normalize(float3(facet.x,1.,facet.y)))-f.light.xyz);
         glitter+=1.15*exp(-sparkle*sparkle*1480.);

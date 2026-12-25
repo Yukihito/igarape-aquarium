@@ -18,7 +18,8 @@ enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
 @property(nonatomic,strong) NSWindow *window;
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
        indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses
-        images:(const AquaShoreImages *)images;
+        images:(const AquaShoreImages *)images
+     waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height;
 - (BOOL)save:(NSString *)path;
 @end
 
@@ -211,7 +212,7 @@ static const float SkyInterval=2.;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves;
-    id<MTLTexture> _slope,_curvature;
+    id<MTLTexture> _slope,_curvature,_waterline;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     int _skyEpoch;
     uint32_t _rowsReady;
@@ -268,10 +269,18 @@ static const float SkyInterval=2.;
 }
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
        indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses
-        images:(const AquaShoreImages *)images {
+        images:(const AquaShoreImages *)images
+     waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height {
     _device=MTLCreateSystemDefaultDevice();
     _queue=[_device newCommandQueue];
     if(!_queue || !poses || poses>4096/sizeof(AquaPose))return NO;
+    MTLTextureDescriptor *bank=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG8Unorm
+                                                          width:width height:height mipmapped:NO];
+    bank.usage=MTLTextureUsageShaderRead;
+    bank.storageMode=MTLStorageModeShared;
+    _waterline=[_device newTextureWithDescriptor:bank];
+    if(!_waterline)return NO;
+    [_waterline replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:line bytesPerRow:2*width];
     _poseBytes=poses*sizeof(AquaPose);
     memcpy(_ends,bounds,sizeof(_ends));
     _foliage=bounds[4];
@@ -443,6 +452,7 @@ static const float SkyInterval=2.;
         [wind setBytes:&frame length:sizeof(frame) atIndex:0];
         [wind setTexture:_slope atIndex:0];
         [wind setTexture:_curvature atIndex:1];
+        [wind setTexture:_waterline atIndex:2];
         [wind dispatchThreadgroups:MTLSizeMake(_slope.width/8,_slope.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
         [wind endEncoding];
     }
@@ -471,6 +481,7 @@ static const float SkyInterval=2.;
         [e setVertexBytes:poses length:_poseBytes atIndex:2];
         if(k!=Sun){
             [e setFragmentTexture:_curvature atIndex:14];
+            [e setFragmentTexture:_waterline atIndex:15];
             [e setFragmentTexture:_shadow atIndex:0];
             [e setFragmentTexture:_albedo[Concrete] atIndex:4];
             [e setFragmentTexture:_detail[Concrete] atIndex:5];
@@ -543,6 +554,7 @@ static const float SkyInterval=2.;
     [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [e setFragmentTexture:_slope atIndex:7];
+    [e setFragmentTexture:_waterline atIndex:8];
     [e setFragmentTexture:_world atIndex:0];
     [e setFragmentTexture:_mirror atIndex:1];
     [e setFragmentTexture:_shafts atIndex:4];
@@ -640,13 +652,13 @@ static const float SkyInterval=2.;
 
 int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
               size_t foliage,size_t street,size_t ground,size_t solid,size_t end,size_t poses,
-              const AquaShoreImages *images,const char *png) {
+              const AquaShoreImages *images,const uint8_t *line,size_t width,size_t height,const char *png) {
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
         shore.state=state;
         size_t bounds[]={street,ground,solid,end,foliage};
         if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses
-                   images:images])return 1;
+                   images:images waterline:line width:width height:height])return 1;
         if(png)return [shore save:@(png)]?0:1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

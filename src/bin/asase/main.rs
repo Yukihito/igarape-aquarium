@@ -375,6 +375,9 @@ unsafe extern "C" {
         end: usize,
         pose_count: usize,
         images: *const abi::ShoreImages,
+        shore: *const [u8; 2],
+        width: usize,
+        height: usize,
         png: *const c_char,
     ) -> i32;
 }
@@ -423,6 +426,7 @@ fn run() -> Result<(), String> {
     street::pavement(&mut m);
     let ground_end = m.indices.len();
     street::drift(&mut m);
+    let shore = street::shoreline::build(&m);
     let solid_end = life::geometry(&mut m);
     let shader = CString::new(SHADER).unwrap();
     let status = unsafe {
@@ -439,6 +443,9 @@ fn run() -> Result<(), String> {
             m.indices.len(),
             life::COUNT,
             &IMAGES,
+            shore.as_ptr(),
+            street::shoreline::WIDTH,
+            street::shoreline::HEIGHT,
             png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
         )
     };
