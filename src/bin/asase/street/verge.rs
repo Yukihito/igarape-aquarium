@@ -374,6 +374,78 @@ fn courtyard(m: &mut Mesh) -> Vec<Spray> {
     sprays
 }
 
+// Behind the open verges, overlap the crowns of three stands of trees.
+// The continuous shaded understorey also closes gaps below the leaves
+// when the eye moves to either edge of the pavement.
+fn understorey(m: &mut Mesh) {
+    const SEGMENTS: usize = 512;
+    // Start below the existing shoulders and stay below the dry road
+    // until past the bend. Negative heights would be treated as water.
+    let shade = Skin::new(26, V(0.24, 0.34, 0.145));
+    m.grid(SEGMENTS, 2, |i, j| {
+        let a = TAU * (i % SEGMENTS) as f32 / SEGMENTS as f32;
+        let (s, c) = a.sin_cos();
+        let dir = V(s, 0., -c);
+        let top = 4.2 + 0.95 * noise(19. * s, 19. * c) + 0.48 * noise(65. * s, 65. * c);
+        let (radius, y) = [(17., 0.01), (68., 0.01), (147., top)][j];
+        shade.v(dir * radius + V::UP * y, V::UP, 0., 0., 0.)
+    });
+}
+
+// Break up the exposed edge of the soil where the view opens sideways.
+fn scrub(m: &mut Mesh) {
+    let mut rng = Rng::new(7315);
+    for side in [-1., 1.] {
+        for i in -42..42 {
+            let z = i as f32 * 0.5 + rng.range(-0.23, 0.23);
+            let d = rng.range(10.5, 15.8);
+            let h = rng.range(0.65, 1.53) + 0.41 * noise(z * 0.35, side);
+            let spray = Spray {
+                base: foot(side, d, z) - V::UP * 0.09,
+                stem: V(0.12, h, -0.06),
+                width: h * 1.52,
+                tile: 2,
+                tint: V(0.7, 0.82, 0.98) * rng.range(0.72, 1.03),
+            };
+            leaves(m, &mut rng, spray);
+        }
+    }
+}
+
+fn treeline(m: &mut Mesh) {
+    let mut rng = Rng::new(11985);
+    for (count, distance, scale) in [(156, 80., 0.725), (210, 116., 0.99), (270, 138., 1.23)] {
+        for i in 0..count {
+            let a = TAU * (i as f32 + rng.f() * 0.48) / count as f32;
+            let (s, c) = a.sin_cos();
+            let foot = V(s, 0., -c) * (distance + rng.range(-9., 9.));
+            let h = scale
+                * (6.2
+                    + 1.9 * noise(s * 9. + 15., c * 9.)
+                    + 1.55 * noise(s * 22., c * 22.)
+                    + rng.range(-1.8, 1.8));
+            let tint = V(0.71, 0.83, 0.91) * rng.range(0.74, 1.17);
+            for j in 0..5 {
+                let theta = a + j as f32 * 2.4;
+                let r = if j == 0 { 0. } else { rng.range(0.15, 0.42) };
+                let k = if j == 0 { 1. } else { rng.range(0.56, 0.86) };
+                let base = foot + V(r * theta.sin(), 1. - r * 0.55 - k, r * theta.cos()) * h;
+                leaves(
+                    m,
+                    &mut rng,
+                    Spray {
+                        base,
+                        stem: V(0.05, 1., -0.03) * k * h,
+                        width: h * k * 1.47,
+                        tile: 2,
+                        tint: tint * (0.98 - 0.35 * r),
+                    },
+                );
+            }
+        }
+    }
+}
+
 pub(super) fn woodland(m: &mut Mesh) -> usize {
     let start = m.vertices.len();
     let mut sprays = Vec::new();
@@ -419,6 +491,7 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     }
     route::follow(m, start);
     let distant = courtyard(m);
+    understorey(m);
     let foliage_start = m.indices.len();
     let leaves_start = m.vertices.len();
     for spray in &mut sprays {
@@ -431,16 +504,35 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     for spray in sprays {
         leaves(m, &mut rng, spray);
     }
+    scrub(m);
     route::follow(m, leaves_start);
     for spray in distant {
         leaves(m, &mut rng, spray);
     }
+    treeline(m);
     foliage_start
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ground_beyond_the_verge_closes_the_horizon_above_water() {
+        let mut m = Mesh::default();
+        understorey(&mut m);
+        assert!(m.vertices.iter().all(|v| v.p.1 > 0.));
+        // At eye level the outer ring must have no gap, including the seam.
+        let rim: Vec<_> = m
+            .vertices
+            .iter()
+            .filter(|v| v.p.1 > 1.6)
+            .map(|v| v.p)
+            .collect();
+        assert!(!rim.is_empty());
+        assert_eq!(rim.first(), rim.last());
+        assert!(rim.windows(2).all(|w| (w[0] - w[1]).len() < 3.));
+    }
     #[test]
     fn water_continues_past_the_broken_kerb_and_stops_on_the_bank() {
         for j in 0..=NZ {

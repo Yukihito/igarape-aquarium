@@ -30,7 +30,8 @@ float3 ray(float2 uv,constant AquaFrame& f) {
 // Reversed floating-point depth keeps centimetres distinct at the far
 // balconies, even with a near plane close enough to inspect the puddles.
 constant float depthScale=.015;
-constant float depthBias=.00008;
+// Keep the outermost roofs in range from either end of the walk.
+constant float depthBias=depthScale/400.;
 float4 project(float3 p,constant AquaFrame& f) {
     float3 d=p-f.eyeTime.xyz;
     float z=dot(d,f.forward.xyz);
@@ -702,7 +703,8 @@ float morningHaze(float3 p,constant AquaFrame& f){
     float d=distance(p,f.eyeTime.xyz);
     float mist=.32*smoothstep(8.,74.,d);
     float air=.42*smoothstep(8.,132.,d);
-    return mix(mist,air,smoothstep(.0,4.5,p.y));
+    float street=mix(mist,air,smoothstep(.0,4.5,p.y));
+    return mix(street,.74,smoothstep(115.,335.,d));
 }
 float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow){
     float3 p=v.world;
@@ -792,6 +794,11 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
+    if(v.kind==26.){
+        // Shaded ground through small gaps in the distant tree line.
+        float3 grass=v.tint*(.76+.42*fbm(p.xz*.87)+.22*noise(p.xz*5.));
+        return float4(mix(grass,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+    }
     if(v.kind==1. || v.kind==23. || v.kind==24. || v.kind==25.){
         // These blocks stand beyond the street shadow map. The atlas
         // carries recess shading, while the parapets catch direct sun.

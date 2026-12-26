@@ -2,6 +2,8 @@
 //! Unlike the kerbs they keep a straight baseline beyond the bend.
 use super::{Mesh, Rng, Skin, V, block};
 
+mod skyline;
+
 const BAY: f32 = 5.4;
 const STOREY: f32 = 2.72;
 const FLOORS: usize = 5;
@@ -155,6 +157,10 @@ fn wing(m: &mut Mesh, site: &Wing) {
         end,
     );
 
+    place(m, start, site);
+}
+
+fn place(m: &mut Mesh, start: usize, site: &Wing) {
     let (s, c) = site.angle.sin_cos();
     let rotate = |p: V| V(c * p.0 - s * p.2, p.1, s * p.0 + c * p.2);
     for v in &mut m.vertices[start..] {
@@ -172,6 +178,7 @@ pub(super) fn build(m: &mut Mesh) {
     for site in &WINGS {
         wing(m, site);
     }
+    skyline::build(m);
 }
 
 #[cfg(test)]
