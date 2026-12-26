@@ -92,7 +92,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     // above the verge for edge wear, soil and the pole's texture wrap.
     if(a.material==2.)local=float3(float2(a.uv),a.motion);
     if(a.material==15. || a.material==0.)local.x=a.motion;
-    if(a.material==19. || a.material==11.)local.y=a.motion;
+    if(a.material==19. || a.material==11. || a.material==12.)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
@@ -689,7 +689,11 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
         return v.tint*(.56+.42*sun+.13*n.y)+ambient*(.026+.084*rim)+.095*pow(shine,32.);
     }
     if(v.kind==14.){
-        return v.tint*(.62+.18*n.y+.43*sun)+ambient*(.067+.23*rim)+.6*pow(shine,92.);
+        // Dust settles on the upward-facing skirts. Keep a little of the
+        // porcelain glaze, distinct from the chalked paint beside it.
+        float dust=.06+.09*saturate(n.y)+.045*noise(p.xz*21.+p.y*8.);
+        return v.tint*(1.-dust)*(.62+.18*n.y+.43*sun)
+               +ambient*(.043+.11*rim)+.23*pow(shine,54.);
     }
     float3 grain=stoneFace(p/.365,n,zinc);
     float facet=surfaceLuma(grain)-.685;
@@ -710,26 +714,40 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
         color+=ambient*(.066+.18*rim)+.19*pow(shine,66.);
         return (color+roll*(.074+facet))*occlusion;
     }
-    // Dull zinc facets scatter the sky in the shade. Painted transformer
-    // panels retain a smoother finish than the exposed fastening hardware.
-    float exposed=float(v.kind==12.);
+    // Keep the fittings at eye level intact. A weathered surface picks
+    // up broad skylight with only a trace of a distinct cloud reflection.
+    bool tank=v.kind==16.;
+    float age=tank?1.:smoothstep(3.6,5.25,v.local.y);
     float dark=smoothstep(.27,.55,v.tint.g);
+    float oxide=smoothstep(-.095,.08,-facet+.035*(noise(p.xz*9.+p.y*5.)-.5));
     float rough=clamp(.51-facet*1.6,.3,.78);
-    float3 metal=v.tint+(grain-float3(.668,.686,.704))*mix(.19,1.12,exposed)*(.55+.45*dark);
+    rough=mix(rough,.705+.155*oxide,age);
+    float3 tint=tank?v.tint:mix(v.tint,v.tint*float3(.995,.976,.95),age);
+    float3 metal=tint+(grain-float3(.668,.686,.704))*(tank?.24:1.12-.36*age)*(.55+.45*dark);
     float3 c=metal*(.56+.21*n.y+.48*sun-.076*n.z);
-    c+=ambient*(.11+.28*rim+.145*exposed*dark)*(1.12-rough);
-    c+=pow(shine,mix(94.,18.,rough))*.36;
-    if(exposed<.5){
+    float3 broad=mix(float3(.28,.275,.24),float3(.65,.705,.75),.52+.43*n.y);
+    float3 reflected=mix(ambient,broad,age*.69);
+    c+=reflected*(.11+.28*rim+(tank?0.:.145*dark))*(1.12-rough);
+    c+=pow(shine,mix(94.,18.,rough))*mix(.36,.068,age);
+    if(tank){
+        // Radius and height in metres. Shelter the roots of the fins and
+        // collect rain stain under the lid, bands and rolled bottom edge.
         float y=v.uv.y;
-        float recess=1.-smoothstep(.236,.306,v.uv.x);
-        float fins=smoothstep(.43,.55,abs(n.z))*smoothstep(.042,.086,y)*(1.-smoothstep(.68,.72,y));
-        float drip=noise(p.xz*112.);
-        float lip=exp(-abs(.728-y)*mix(23.,57.,drip));
-        c*=1.-.33*recess*fins-.24*lip;
-        c*=1.-float3(.04,.11,.18)*lip*drip;
+        float recess=1.-smoothstep(.239,.308,v.uv.x);
+        float fins=smoothstep(.042,.086,y)*(1.-smoothstep(.68,.72,y));
+        float wet=noise(p.xz*26.+p.y*.84);
+        float trickle=noise(p.xz*69.+p.y*1.6);
+        float streak=smoothstep(.36,.85,.58*wet+.42*trickle);
+        float lip=exp(-abs(.728-y)*mix(27.,12.,wet));
+        float strap=min(min(abs(y-.125),abs(y-.39)),abs(y-.65));
+        float edge=exp(-abs(.027-y)*45.);
+        float deposit=.24*lip+.19*edge+.13*exp(-strap*62.);
+        c*=1.-.23*recess*fins-deposit;
+        c*=1.-float3(.095,.157,.224)*streak*(.55+2.7*deposit);
+    }else{
+        float rust=smoothstep(.02,.23,grain.r-grain.b);
+        c=mix(c,float3(.39,.218,.118),rust*.64);
     }
-    float rust=smoothstep(.02,.23,grain.r-grain.b);
-    c=mix(c,float3(.39,.218,.118),rust*.64*exposed);
     return c;
 }
 

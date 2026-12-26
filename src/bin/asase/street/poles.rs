@@ -204,11 +204,40 @@ fn bracket(m: &mut Mesh, p: V, level: usize, width: f32) {
     }
 }
 
+// The folded edge and both end faces share the tank's paint. The root
+// extends inside the tank, so only the outside of this profile is visible.
+fn cooling_fin(m: &mut Mesh, paint: Skin, c: V, out: V) {
+    let side = out.cross(Y);
+    let profile = |i: usize| {
+        let angle = (4. - i.clamp(1, 7) as f32) * (TAU / 12.);
+        let n = out * angle.cos() + side * angle.sin();
+        let d = if i == 0 || i == 8 { 0.236 } else { 0.306 };
+        (c + out * d + n * 0.009, n)
+    };
+    let heights = [0.074, 0.699];
+    m.grid(8, 1, |i, j| {
+        let (p, n) = profile(i);
+        paint.v(p + Y * heights[j], n, 0., 0., 0.)
+    });
+    for (j, normal) in [-Y, Y].into_iter().enumerate() {
+        let first = m.vertices.len() as u32;
+        for i in 0..=8 {
+            let at = if j == 0 { 8 - i } else { i };
+            m.vertices
+                .push(paint.v(profile(at).0 + Y * heights[j], normal, 0., 0., 0.));
+            if i >= 2 {
+                let k = first + i as u32;
+                m.indices.extend_from_slice(&[first, k - 1, k]);
+            }
+        }
+    }
+}
+
 // A single oil tank with pressed cooling fins, cover, support cradle,
 // terminal bushings and two separately looped leads from the upper arm.
 fn transformer(m: &mut Mesh, p: V, lengths: [f32; 2]) {
     let c = p + V(0.522, 5.98, 0.);
-    let paint = Skin::new(16, V(0.692, 0.745, 0.786));
+    let paint = Skin::new(16, V(0.65, 0.685, 0.709));
     band(m, p, 5.92, 0.05);
     block(m, c - V(0.17, 0.046, 0.), V(0.35, 0.046, 0.098), DARK);
     metal(m, p + V(0.13, 5.62, 0.), c - Y * 0.06, 0.029);
@@ -244,21 +273,7 @@ fn transformer(m: &mut Mesh, p: V, lengths: [f32; 2]) {
         if k.abs() > 0.89 {
             continue;
         }
-        let u = V(k, 0., s);
-        let side = u.cross(Y);
-        for sign in [-1., 1.] {
-            m.patch(1, 1, |a, b| {
-                let q =
-                    c + u * (0.236 + 0.07 * a) + side * (sign * 0.009) + Y * (0.074 + 0.625 * b);
-                paint.v(q, side * sign, a, b, 0.)
-            });
-        }
-        metal(
-            m,
-            c + u * 0.306 + Y * 0.074,
-            c + u * 0.306 + Y * 0.699,
-            0.009,
-        );
+        cooling_fin(m, paint, c, V(k, 0., s));
     }
     // The painted metal uses radius and height in metres for the shadow
     // under the lid and between fins, independently of its world position.
@@ -671,6 +686,12 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
                 fittings(m, p, i + 1, lengths(i));
             }
         }
+        // Weather upper steel by height on the pole, even on the hill.
+        for v in &mut m.vertices[shaft..] {
+            if v.material == f32::from(STEEL.mat) {
+                v.motion = v.p.1;
+            }
+        }
         Section::at(p.2).place(m, shaft);
     }
     for pair in poles.windows(2) {
@@ -727,6 +748,24 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cooling_fin_has_no_open_edges_outside_the_tank() {
+        let mut m = Mesh::default();
+        cooling_fin(&mut m, Skin::new(16, V::default()), V::default(), X);
+        // The end caps share positions with the sides but have separate normals.
+        let mut edges = Vec::new();
+        for tri in m.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| m.vertices[tri[i] as usize].p);
+            edges.extend([(a, b), (b, c), (c, a)]);
+        }
+        assert!(!edges.is_empty());
+        for &(a, b) in &edges {
+            if a.0.max(b.0) >= 0.24 {
+                assert!(edges.contains(&(b, a)), "open edge from {a:?} to {b:?}");
+            }
+        }
+    }
 
     #[test]
     fn taps_meet_the_sagging_span_on_either_side_of_a_pole() {
