@@ -1237,10 +1237,23 @@ kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float4& history 
         }
     }
 }
+// Four symmetric bilinear taps form a normalized 3x3 binomial filter.
+// Vary only the fraction of fine detail removed, never the sample centre
+// or the height channel used to distinguish water, land and sky.
+float3 focusDetail(texture2d<float> image,float2 uv,float3 center,float amount){
+    if(amount<=0.)return center;
+    constexpr sampler s(filter::linear,address::clamp_to_edge);
+    float2 d=.5/float2(image.get_width(),image.get_height());
+    float2 e=float2(d.x,-d.y);
+    float3 sum=image.sample(s,uv+d).rgb+image.sample(s,uv-d).rgb
+              +image.sample(s,uv+e).rgb+image.sample(s,uv-e).rgb;
+    return mix(center,.25*sum,amount);
+}
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
                       constant AquaWake *wakes [[buffer(3)]],
                       constant float2& exposure [[buffer(4)]],
+                      constant float& focusMix [[buffer(5)]],
                       texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]],
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
@@ -1264,10 +1277,13 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float2 uv=.5+offset*scale/max(.1,dot(virtualRay,f.forward.xyz));
         float4 mirrored=mirror.sample(samp,uv);
         float3 sky=skyLight(reflected,f,a,b);
-        float3 env=mix(sky,mirrored.rgb,smoothstep(-8.7,-.1,mirrored.a));
+        // The mirror is half resolution, so a tap spans twice the distance.
+        float3 reflectedDetail=focusDetail(mirror,uv,mirrored.rgb,.25*focusMix);
+        float3 env=mix(sky,reflectedDetail,smoothstep(-8.7,-.1,mirrored.a));
         float2 bend=float2(dot(grad,f.rightAspect.xz),dot(grad,f.upTan.xz));
-        float4 below=world.sample(samp,in.uv+bend*scale*scene.a/max(distance,.14)*.57);
-        float3 bottom=below.a<0.?below.rgb:c;
+        float2 bent=in.uv+bend*scale*scene.a/max(distance,.14)*.57;
+        float4 below=world.sample(samp,bent);
+        float3 bottom=focusDetail(world,below.a<0.?bent:in.uv,below.a<0.?below.rgb:c,focusMix);
         bottom*=1.+clamp(wake.z,-.22,.30)*smoothstep(0.,.045,-scene.a);
         float fresnel=pow(1.-saturate(-dot(dir,normal)),4.);
         float coverage=smoothstep(.0,.0015,-scene.a);
@@ -1284,6 +1300,8 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         glitter+=1.15*exp(-sparkle*sparkle*1480.);
         color+=float3(1.,.96,.89)*glitter;
         c=mix(c,color,coverage);
+    }else{
+        c=focusDetail(world,in.uv,c,focusMix);
     }
     float mu=dot(dir,f.light.xyz);
     float bloom=0.;

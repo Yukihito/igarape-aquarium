@@ -153,10 +153,24 @@ struct State {
     grain_off: bool,
     spill_off: bool,
     adaptation_off: bool,
+    focus_drift_off: bool,
     ring: [f32; 4],
 }
 
 impl State {
+    // A slight misfocus either side of the sharp plane softens the image.
+    // Two slow rhythms and a much smaller fast ripple keep the intervals
+    // uneven. Use scene time so pausing and replaying give the same result.
+    fn focus_mix(&self) -> f32 {
+        if self.focus_drift_off {
+            return 0.;
+        }
+        let t = self.time;
+        let slow = 0.55 * (1.42 * t + 0.42).sin() + 0.30 * (2.54 * t + 1.95).sin();
+        let ripple = 0.09 * (8.3 * t + 0.4).sin() + 0.06 * (11.8 * t).sin();
+        (0.38 * (slow + ripple).powi(2)) as f32
+    }
+
     fn advance(&mut self, dt: f32, aspect: f32) -> Frame {
         if !self.frozen {
             self.time += dt as f64;
@@ -302,6 +316,7 @@ impl State {
             26 => self.grain_off = !self.grain_off,
             27 => self.spill_off = !self.spill_off,
             28 => self.adaptation_off = !self.adaptation_off,
+            29 => self.focus_drift_off = !self.focus_drift_off,
             6 | 7 if self.walk.is_none() => {
                 if let Some(i) = cam.follow {
                     let (lo, n) = if i < life::SWIMMERS {
@@ -365,8 +380,13 @@ unsafe extern "C" fn shore_effect_enabled(state: *const State, action: u32) -> b
         26 => !state.grain_off,
         27 => !state.spill_off,
         28 => !state.adaptation_off,
+        29 => !state.focus_drift_off,
         _ => false,
     }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_focus_mix(state: *const State) -> f32 {
+    unsafe { &*state }.focus_mix()
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_frame(
@@ -411,12 +431,14 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] [--no-grain] [--no-spill] [--no-adaptation]";
+    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] \
+                 [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--no-grain") => state.grain_off = true,
             Some("--no-spill") => state.spill_off = true,
             Some("--no-adaptation") => state.adaptation_off = true,
+            Some("--no-focus-drift") => state.focus_drift_off = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -551,6 +573,29 @@ mod tests {
         s.event(27, 0., 0.);
         s.event(28, 0., 0.);
         assert!(enabled(&s, 28) && !enabled(&s, 27));
+    }
+
+    #[test]
+    fn focus_drift_is_bounded_and_cannot_move_the_camera() {
+        let mut s = State::default();
+        let mut range = (1.0_f32, 0.0_f32);
+        for frame in 0..600 {
+            s.time = frame as f64 / 60.;
+            let mix = s.focus_mix();
+            assert!((0.0..=0.38).contains(&mix));
+            range = (range.0.min(mix), range.1.max(mix));
+        }
+        assert!(range.0 < 0.001 && range.1 > 0.2);
+        s.event(25, 0., 0.);
+        s.event(5, 0., 0.);
+        let original = s.advance(0., 1.5);
+        let mix = s.focus_mix();
+        s.event(29, 0., 0.);
+        assert_eq!(s.focus_mix(), 0.);
+        assert_eq!(s.advance(0.05, 1.5), original);
+        s.event(29, 0., 0.);
+        assert_eq!(s.focus_mix(), mix);
+        assert_eq!(s.advance(0.05, 1.5), original);
     }
 
     #[test]

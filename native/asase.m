@@ -5,6 +5,7 @@
 
 extern bool shore_event(void *, uint32_t, float, float);
 extern bool shore_effect_enabled(const void *,uint32_t);
+extern float shore_focus_mix(const void *);
 extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
@@ -169,7 +170,7 @@ enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
     if(item.tag==13 && _walking)[self capturePointer];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if(item.tag>=26 && item.tag<=28)
+    if(item.tag>=26 && item.tag<=29)
         item.state=shore_effect_enabled(self.shore.state,(uint32_t)item.tag)?NSControlStateValueOn:NSControlStateValueOff;
     if(item.tag==13)item.title=_walking?@"鑑賞に戻る":@"一人称で歩く";
     if(item.tag==0)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
@@ -571,6 +572,8 @@ static const float SkyInterval=2.;
     if(!e)return nil;
     [self bindSky:e];
     [e setRenderPipelineState:_pipes[Water]];
+    float focusMix=shore_focus_mix(_state);
+    [e setFragmentBytes:&focusMix length:sizeof(focusMix) atIndex:5];
     if(shore_effect_enabled(_state,28)){
         [e setFragmentBuffer:_exposure offset:0 atIndex:4];
     }else{
@@ -671,6 +674,8 @@ static const float SkyInterval=2.;
     spill.target=view;spill.tag=27;spill.keyEquivalentModifierMask=0;
     NSMenuItem *adapt=[camera addItemWithTitle:@"明暗順応" action:@selector(choose:) keyEquivalent:@"e"];
     adapt.target=view;adapt.tag=28;adapt.keyEquivalentModifierMask=0;
+    NSMenuItem *focus=[camera addItemWithTitle:@"ピントの微細な変動" action:@selector(choose:) keyEquivalent:@"p"];
+    focus.target=view;focus.tag=29;focus.keyEquivalentModifierMask=0;
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
