@@ -40,6 +40,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     asphalt: texture_png(include_bytes!("../../../assets/asase_asphalt.png")),
     silt: texture_png(include_bytes!("../../../assets/asase_silt.png")),
     humus: texture_png(include_bytes!("../../../assets/asase_humus.png")),
+    danchi: texture_png(include_bytes!("../../../assets/asase_danchi.png")),
     sprigs: texture_png(include_bytes!("../../../assets/asase_sprigs.png")),
 };
 const SHADER: &str = concat!(

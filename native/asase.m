@@ -213,7 +213,7 @@ static const float SkyInterval=2.;
     id<MTLBuffer> _vertices,_indices,_exposure;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read;
-    id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs;
+    id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_adapt;
     id<MTLTexture> _slope,_curvature,_waterline;
@@ -298,10 +298,11 @@ static const float SkyInterval=2.;
     _zinc=[self surfaceImage:images->zinc];
     _plates=[self surfaceImage:images->plates];
     _sprigs=[self surfaceImage:images->sprigs];
+    _danchi=[self surfaceImage:images->danchi];
     id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
         [lib newFunctionWithName:@"bakeRelief"] error:&error];
     if(!bake){NSLog(@"%@",error);return NO;}
-    if(!_zinc || !_plates || !_sprigs ||
+    if(!_zinc || !_plates || !_sprigs || !_danchi ||
        ![self bakeSurface:images->concrete index:Concrete pipeline:bake] ||
        ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
        ![self bakeSurface:images->silt index:Silt pipeline:bake] ||
@@ -493,6 +494,7 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_curvature atIndex:14];
             [e setFragmentTexture:_waterline atIndex:15];
             [e setFragmentTexture:_shadow atIndex:0];
+            [e setFragmentTexture:_danchi atIndex:1];
             [e setFragmentTexture:_albedo[Concrete] atIndex:4];
             [e setFragmentTexture:_detail[Concrete] atIndex:5];
             [e setFragmentTexture:_zinc atIndex:6];

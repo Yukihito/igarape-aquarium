@@ -232,7 +232,7 @@ fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
             });
         }
         // Irregular low scrub beyond the grasses. Leave gaps between copses
-        // through which the ridge lines of the houses remain visible.
+        // through which the balconies remain visible.
         for _ in 0..6 {
             let z = k as f32 + rng.f();
             let d = rng.range(3.8, 10.4);
@@ -293,6 +293,87 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
     }
 }
 
+// The shared greens are in world space beyond the road's curved shoulders.
+// Keep the foot of the flats behind shrubs and break up the long roofline
+// with a few broad, high crowns. These are seen only at a distance.
+fn courtyard(m: &mut Mesh) -> Vec<Spray> {
+    let mut rng = Rng::new(64416);
+    let mut sprays = Vec::new();
+    let bark = Skin::new(2, V(0.31, 0.28, 0.23));
+    for (x, z, h) in [
+        (-18., -39., 5.4),
+        (-9.6, -41., 7.6),
+        (-4.9, -45., 5.7),
+        (2.9, -43., 7.1),
+        (6.1, -46., 4.5),
+        (12., -48., 5.3),
+        (26., -55., 4.5),
+        (13., 40., 6.3),
+        (23., 42., 7.6),
+    ] {
+        let foot = V(x, 0., z);
+        let lean = V(rng.range(-0.84, 0.84), 0., rng.range(-0.6, 0.6));
+        let mut root = foot;
+        for i in 0..12 {
+            let t = i as f32 / 12.;
+            let joint = foot + V::UP * h * (0.29 + 0.55 * t) + lean * t;
+            rod(
+                m,
+                bark,
+                root,
+                joint,
+                h * (0.026 - 0.020 * t),
+                h * (0.024 - 0.020 * t),
+                7,
+            );
+            root = joint;
+            let (s, c) = (t * 28.8 + x).sin_cos();
+            let radial = V(s, 0., c);
+            let shoulder =
+                joint + (radial * rng.range(0.07, 0.23) + V::UP * 0.17) * h * (1. - 0.54 * t);
+            rod(m, bark, joint, shoulder, h * 0.012, h * 0.007, 5);
+            for side in [-1., 1.] {
+                let tip = shoulder
+                    + (radial * rng.range(0.07, 0.29)
+                        + V::UP * rng.range(0.08, 0.27)
+                        + V(c, 0., -s) * side * 0.125)
+                        * h
+                        * (1. - 0.6 * t);
+                rod(m, bark, shoulder, tip, h * 0.007, 0.019, 5);
+                let exposure = 0.72 + t * 0.2 - s * 0.13;
+                for _ in 0..7 {
+                    let w = h * rng.range(0.12, 0.28);
+                    sprays.push(Spray {
+                        base: tip
+                            + V(
+                                rng.range(-0.52, 0.52),
+                                rng.range(-0.58, 0.13),
+                                rng.range(-0.52, 0.52),
+                            ) * w,
+                        stem: (radial * 0.39 + V::UP * 0.86) * w,
+                        width: w * 1.28,
+                        tile: 2,
+                        tint: V(0.91, 0.92, 0.95) * exposure * rng.range(0.67, 1.23),
+                    });
+                }
+            }
+        }
+    }
+    for (z, lo, hi) in [(-52., -46, 13), (-56., 14, 45), (43., 7, 48)] {
+        for x in lo..hi {
+            let w = 2.8 + noise(x as f32 * 0.12, z) * 1.45 + rng.range(-0.46, 0.46);
+            sprays.push(Spray {
+                base: V(x as f32, 0., z + rng.range(-1., 1.)),
+                stem: V(0.24, w, 0.),
+                width: w * 1.45,
+                tile: 2,
+                tint: V(0.68, 0.78, 0.9) * rng.range(0.8, 1.14),
+            });
+        }
+    }
+    sprays
+}
+
 pub(super) fn woodland(m: &mut Mesh) -> usize {
     let start = m.vertices.len();
     let mut sprays = Vec::new();
@@ -336,7 +417,10 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
             6,
         );
     }
+    route::follow(m, start);
+    let distant = courtyard(m);
     let foliage_start = m.indices.len();
+    let leaves_start = m.vertices.len();
     for spray in &mut sprays {
         if spray.width > 0. {
             pruning.fit(spray);
@@ -347,7 +431,10 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     for spray in sprays {
         leaves(m, &mut rng, spray);
     }
-    route::follow(m, start);
+    route::follow(m, leaves_start);
+    for spray in distant {
+        leaves(m, &mut rng, spray);
+    }
     foliage_start
 }
 

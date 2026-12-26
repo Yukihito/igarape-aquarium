@@ -18,6 +18,7 @@ pub struct ShoreImages {
     pub silt: Png,
     pub humus: Png,
     pub sprigs: Png,
+    pub danchi: Png,
 }
 
 #[repr(C, align(16))]

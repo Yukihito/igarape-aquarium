@@ -1,6 +1,7 @@
 use super::{Mesh, V, math::Rng, mesh::Skin};
 use std::f32::consts::{PI, TAU};
 
+mod estate;
 mod poles;
 mod route;
 pub mod shoreline;
@@ -340,78 +341,11 @@ pub fn drift(m: &mut Mesh) {
 }
 
 pub fn greenway(m: &mut Mesh) -> usize {
-    let mut rng = Rng::new(278);
-    let mut services = Vec::new();
-    let charcoal = Skin::new(1, V(0.21, 0.225, 0.25));
-    for s in [-1., 1.] {
-        verge::shoulder(m, s);
-        for k in -6i32..=6 {
-            let z = k as f32 * 7.2;
-            let h = rng.range(2.2, 3.7);
-            let h = if k <= -3 { h * 0.78 } else { h };
-            let home = V(s * rng.range(16., 20.), h * 0.5, z);
-            let wall = Skin::new(1, V(0.94, 0.91, 0.855) * rng.range(0.8, 1.06));
-            // Sample every plot above, including vacant ones, so the distant
-            // roofs keep their positions and colours. Leave both shoulders
-            // open until the bend and stagger the houses beyond the rise.
-            let outside_bend = s < 0. && (-5..=-3).contains(&k);
-            let uphill = k == 6 || (s < 0. && k == 5);
-            if !outside_bend && !uphill {
-                continue;
-            }
-            let site = Section::at(z);
-            let start = m.vertices.len();
-            if s < 0. && k.abs() <= 3 {
-                services.push(
-                    site.point(
-                        home + V(2.72, h * 0.5 - 0.27, if k % 2 == 0 { 2.35 } else { -2.35 }),
-                    ),
-                );
-            }
-            block(m, home - V::UP * 0.24, V(2.7, h * 0.5 + 0.24, 3.), wall);
-            let eaves = home + V::UP * h * 0.5;
-            let pitch = 0.87 + 0.21 * (k as f32 * 2.1).cos();
-            block(m, eaves, V(2.98, 0.072, 3.25), charcoal);
-            for face in [
-                V(2.98, 0., 0.),
-                V(-2.98, 0., 0.),
-                V(0., 0., 3.25),
-                V(0., 0., -3.25),
-            ] {
-                let along = V::UP.cross(face.unit());
-                let width = if face.0 == 0. { 2.98 } else { 3.25 };
-                m.patch(1, 1, |u, v| {
-                    let q = face + along * ((2. * u - 1.) * width);
-                    let ridge = V(0., pitch, q.2 * (0.27 / 3.25));
-                    charcoal.v(
-                        eaves + V::UP * 0.072 + q.lerp(ridge, v),
-                        (V::UP + face.unit() * 0.38).unit(),
-                        u,
-                        v,
-                        0.,
-                    )
-                });
-            }
-            block(
-                m,
-                eaves + V::UP * (pitch + 0.085),
-                V(0.085, 0.055, 0.34),
-                charcoal,
-            );
-            for w in [-1.8, 0., 1.8] {
-                let center = home + V(-s * 2.72, h * 0.5 - 1.2, w);
-                block(
-                    m,
-                    center,
-                    V(0.04, 0.61, 0.71),
-                    Skin::new(1, V(0.36, 0.43, 0.47)),
-                );
-                block(m, center + V::UP * 0.63, V(0.19, 0.043, 0.84), charcoal);
-                block(m, center - V(0.09 * s, 0., 0.), V(0.02, 0.62, 0.025), wall);
-            }
-            site.place(m, start);
-        }
+    for side in [-1., 1.] {
+        verge::shoulder(m, side);
     }
-    poles::build(m, &services);
+    estate::build(m);
+    // No service drops across the open ground to the distant blocks.
+    poles::build(m, &[]);
     verge::woodland(m)
 }

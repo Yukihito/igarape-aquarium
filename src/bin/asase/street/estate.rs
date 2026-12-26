@@ -1,0 +1,194 @@
+//! The long sides of the flats face the walk across a shared green.
+//! Unlike the kerbs they keep a straight baseline beyond the bend.
+use super::{Mesh, Rng, Skin, V, block};
+
+const BAY: f32 = 5.4;
+const STOREY: f32 = 2.72;
+const FLOORS: usize = 5;
+const FRONT: V = V(0., 0., 1.);
+
+struct Wing {
+    centre: V, // at the base of the recessed balcony wall
+    angle: f32,
+    bays: usize,
+    seed: u64,
+}
+
+const WINGS: [Wing; 3] = [
+    Wing {
+        centre: V(27., 0., -88.),
+        angle: 0.82,
+        bays: 12,
+        seed: 551,
+    },
+    Wing {
+        centre: V(-30., 0., -92.),
+        angle: 0.29,
+        bays: 8,
+        seed: 315,
+    },
+    Wing {
+        centre: V(37., 0., 74.),
+        angle: 2.76,
+        bays: 8,
+        seed: 413,
+    },
+];
+
+// A small atlas of actual room-sized bays. Mirror the plan across each
+// party wall, while the curtains and condensers vary independently.
+fn window(m: &mut Mesh, base: V, tile: u32, flip: bool, tone: f32) {
+    let skin = Skin::new(23, V(0.98, 1., 1.045) * tone);
+    m.patch(1, 1, |u, v| {
+        let x = if flip { 1. - u } else { u };
+        skin.v(
+            base + V((u - 0.5) * BAY, v * STOREY, 0.),
+            FRONT,
+            ((tile % 4) as f32 + 0.026 + 0.948 * x) * 0.25,
+            ((tile / 4) as f32 + 0.962 - 0.91 * v) * 0.25,
+            0.,
+        )
+    });
+}
+
+fn balcony(m: &mut Mesh, base: V, flip: bool, linen: bool, paint: Skin) {
+    let side = if flip { -1. } else { 1. };
+    // Solid apron under the small window, open railing at the sliding doors.
+    block(
+        m,
+        base + V(1.48 * side, 0.55, 1.09),
+        V(1.22, 0.48, 0.066),
+        paint,
+    );
+    let rail = Skin::new(24, V(0.90, 0.90, 0.88));
+    m.patch(1, 1, |u, v| {
+        rail.v(
+            base + V((2.96 * u - 2.70) * side, 0.12 + v * 0.98, 1.085),
+            FRONT,
+            u,
+            v,
+            0.,
+        )
+    });
+    block(
+        m,
+        base + V(0., 1.12, 1.09),
+        V(0.5 * BAY, 0.033, 0.037),
+        paint,
+    );
+    if linen {
+        block(
+            m,
+            base + V(0., 1.93, 0.88),
+            V(BAY * 0.5, 0.018, 0.018),
+            Skin::new(1, V(0.56, 0.58, 0.60)),
+        );
+        // A pair of pale towels, hung just inside the rail.
+        for (dx, h, w) in [(-1.46, 1.12, 0.91), (-0.54, 0.86, 0.68)] {
+            let cloth = Skin::new(1, V(1.02, 1.01, 0.985));
+            m.patch(10, 2, |u, v| {
+                let phase = 17. * u + dx;
+                let z = 0.88 + 0.053 * phase.sin() * (1. - v);
+                let y = 1.93 - (1. - v) * (h + 0.04 * (u - 0.5));
+                cloth.v(
+                    base + V((dx + w * (u - 0.5)) * side, y, z),
+                    V(-0.32 * phase.cos() * side, 0., 1.).unit(),
+                    u,
+                    v,
+                    0.,
+                )
+            });
+        }
+    }
+}
+
+fn wing(m: &mut Mesh, site: &Wing) {
+    let start = m.vertices.len();
+    let mut rng = Rng::new(site.seed);
+    let half = BAY * site.bays as f32 * 0.5;
+    let top = STOREY * FLOORS as f32;
+    let white = Skin::new(1, V(0.965, 0.953, 0.92));
+    let trim = Skin::new(1, V(0.72, 0.755, 0.76));
+    let end = Skin::new(1, V(0.74, 0.80, 0.86));
+    block(m, V(0., top * 0.5, -4.32), V(half, top * 0.5, 4.28), end);
+    for floor in 0..FLOORS {
+        let y = floor as f32 * STOREY;
+        block(m, V(0., y + 0.09, 0.56), V(half, 0.09, 0.65), white);
+        for col in 0..site.bays {
+            let x = (col as f32 + 0.5) * BAY - half;
+            let base = V(x, y, 0.);
+            let tile = (rng.f() * 16.) as u32;
+            let flip = col % 2 != 0;
+            window(m, base, tile, flip, rng.range(0.91, 1.04));
+            balcony(m, base, flip, rng.f() < 0.085 && floor > 0, white);
+        }
+    }
+    for col in 0..=site.bays {
+        let x = col as f32 * BAY - half;
+        let width = if col == 0 || col == site.bays {
+            0.11
+        } else {
+            0.065
+        };
+        block(m, V(x, top * 0.5, 0.58), V(width, top * 0.5, 0.655), white);
+        if col % 2 == 0 {
+            block(m, V(x, top * 0.5, 1.28), V(0.055, top * 0.5, 0.05), trim);
+        }
+    }
+    // A thin cap, parapet, and a low roof hatch against the sky.
+    block(
+        m,
+        V(0., top + 0.14, -3.65),
+        V(half + 0.26, 0.14, 5.06),
+        white,
+    );
+    block(
+        m,
+        V(0., top + 0.325, -3.65),
+        V(half + 0.29, 0.045, 5.09),
+        trim,
+    );
+    block(
+        m,
+        V(half * 0.47, top + 0.90, -1.80),
+        V(1.55, 0.54, 1.05),
+        end,
+    );
+
+    let (s, c) = site.angle.sin_cos();
+    let rotate = |p: V| V(c * p.0 - s * p.2, p.1, s * p.0 + c * p.2);
+    for v in &mut m.vertices[start..] {
+        v.p = site.centre + rotate(v.p);
+        v.n = rotate(v.n);
+    }
+}
+
+pub(super) fn build(m: &mut Mesh) {
+    for site in &WINGS {
+        wing(m, site);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_balcony_has_one_recessed_window_within_a_single_atlas_tile() {
+        for site in &WINGS {
+            let mut m = Mesh::default();
+            wing(&mut m, site);
+            let panes: Vec<_> = m.vertices.iter().filter(|v| v.material == 23.).collect();
+            assert_eq!(panes.len(), 4 * site.bays * FLOORS);
+            for panel in panes.chunks_exact(4) {
+                let tile = |uv: [f32; 2]| uv.map(|x| (x * 4.).floor());
+                let cell = tile(panel[0].uv);
+                for v in panel {
+                    assert!(v.uv.iter().all(|t| (0.0..1.0).contains(t)));
+                    assert_eq!(tile(v.uv), cell);
+                    assert!((v.p - site.centre).dot(v.n).abs() < 0.0001);
+                }
+            }
+        }
+    }
+}

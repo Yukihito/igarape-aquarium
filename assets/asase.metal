@@ -692,6 +692,14 @@ vertex LeafDepth leafSunVertex(uint id [[vertex_id]],device const AquaVertex* me
 fragment void leafShadow(LeafDepth v [[stage_in]],texture2d<float> atlas [[texture(1)]]) {
     if(atlas.sample(leafSampler,v.uv).a<.51)discard_fragment();
 }
+// Preserve the mist that hides the ends of the pavement, but keep the
+// treetops and the cables in front of the white blocks in the same air.
+float morningHaze(float3 p,constant AquaFrame& f){
+    float d=distance(p,f.eyeTime.xyz);
+    float mist=.32*smoothstep(8.,74.,d);
+    float air=.42*smoothstep(8.,132.,d);
+    return mix(mist,air,smoothstep(.0,4.5,p.y));
+}
 float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow){
     float3 p=v.world;
     float direct=saturate(dot(normalize(v.normal),f.light.xyz));
@@ -702,7 +710,7 @@ float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow
     c*=float3(.93,.92,1.03)*(.62+.22*direct+.27*rise);
     c+=float3(.045,.059,.083);
     c*=mix(float3(1.),float3(.53,.61,.74),occlusion*.83);
-    return mix(c,float3(.81,.88,.955),smoothstep(8.,57.,length(f.eyeTime.xyz-p))*.94);
+    return mix(c,float3(.81,.88,.955),morningHaze(p,f));
 }
 struct LeafSamples { float4 color [[color(0)]]; uint mask [[sample_mask]]; };
 fragment LeafSamples leafWorld(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
@@ -750,6 +758,7 @@ float3 kerbMoss(float3 c,float3 p,float3 n,float joint,float pore,texture2d<floa
 
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         depth2d<float> shadow [[texture(0)]],
+                        texture2d<float> flats [[texture(1)]],
                         texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
                         texture2d<float> poleColor [[texture(4)]],
                         texture2d<float> poleDetail [[texture(5)]],
@@ -762,6 +771,29 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
+    if(v.kind==1. || v.kind==23. || v.kind==24.){
+        // These blocks stand beyond the street shadow map. The atlas
+        // carries recess shading, while the parapets catch direct sun.
+        float sun=saturate(dot(n,light));
+        float3 wall=v.tint*(float3(.705,.762,.825)+sun*float3(.48,.40,.32));
+        if(v.kind==23.){
+            constexpr sampler panes(filter::linear,mip_filter::linear,address::clamp_to_edge);
+            wall=v.tint*flats.sample(panes,v.uv).rgb*float3(.83,.86,.90);
+        }else if(v.kind==24.){
+            // Average the fine vertical bars toward their coverage as
+            // they become narrower than a pixel in the water reflection.
+            float x=v.uv.x*24.;
+            float stripe=1.-smoothstep(.08,.17,abs(fract(x)-.5));
+            float bars=mix(stripe,.25,smoothstep(.18,.96,fwidth(x)));
+            wall=mix(float3(.34,.355,.37)+.09*v.uv.y,wall,bars);
+        }else{
+            float streaks=noise(p.xz*3.4+p.y*.035);
+            wall*=.975+.025*noise(p.xz*.86+p.y*.29)+.021*streaks;
+            wall*=1.-.27*saturate(-n.y);
+        }
+        float haze=morningHaze(p,f);
+        return float4(mix(wall,float3(.81,.88,.955),haze),p.y);
+    }
     float3 halfway=normalize(light+view);
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,halfway));
     float3 c=v.tint;
@@ -795,10 +827,6 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
         c=kerbMoss(c,p,n,joint,flecks.g,humus);
-    }else if(v.kind==1.){
-        float rough=fbm(p.xz*80.+p.y*47.);
-        c*=.67+.5*diffuse+(rough-.5)*.16;
-        c*=.78+.22*smoothstep(.0,.13,p.y);
     }else if(v.kind==2.){
         float3 q=p*float3(3.7,.81,3.7);
         float knots=fbm(p.xz*6.+p.y*2.5);
@@ -866,7 +894,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }
     if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==0.?0.72:v.kind==3.?.43:.65));
-    c=mix(c,float3(.81,.88,.955),smoothstep(8.,57.,length(f.eyeTime.xyz-p))*.94);
+    c=mix(c,float3(.81,.88,.955),morningHaze(p,f));
     return float4(c,alpha);
 }
 
