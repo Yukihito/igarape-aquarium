@@ -1,6 +1,7 @@
 use super::{Mesh, V, math::Rng, mesh::Skin};
 use std::f32::consts::{PI, TAU};
 
+mod cover;
 mod estate;
 mod poles;
 mod route;
@@ -92,7 +93,7 @@ struct Ground {
     drop: f32,
 }
 
-fn ground(x: f32, z: f32) -> Ground {
+fn weathered(x: f32, z: f32) -> Ground {
     let rough = 0.015 * noise(x * 3. + 8., z * 3.)
         + 0.007 * noise(x * 8., z * 8.)
         + 0.003 * noise(x * 25., z * 25.);
@@ -150,7 +151,17 @@ fn ground(x: f32, z: f32) -> Ground {
     }
 }
 
+fn ground(x: f32, z: f32) -> Ground {
+    let mut g = weathered(x, z);
+    g.y = cover::seat(x, z, g.y);
+    g
+}
+
 pub fn height(x: f32, z: f32) -> f32 {
+    sample_height(x, z, ground)
+}
+
+fn sample_height(x: f32, z: f32, ground: impl Fn(f32, f32) -> Ground) -> f32 {
     // Match Mesh::grid's diagonal exactly. A centimetre-sized stone
     // sampled from the continuous field can otherwise float off a cliff.
     let i = (x + EDGE) / STEP;
@@ -193,7 +204,7 @@ pub fn pavement(m: &mut Mesh) {
         let z = j as f32 * STEP - 11.;
         let dx = at(i.saturating_sub(1), j).y - at((i + 1).min(NX), j).y;
         let dz = at(i, j.saturating_sub(1)).y - at(i, (j + 1).min(NZ)).y;
-        skin.v(
+        Skin::new(0, WHITE * cover::patch(x, z)).v(
             V(x, g.y, z),
             V(dx, 2. * STEP, dz).unit(),
             g.inset,
@@ -251,6 +262,32 @@ pub fn rod(m: &mut Mesh, skin: Skin, a: V, b: V, r: f32, end: f32, n: usize) {
     });
 }
 
+// Turn a profile about a coordinate axis. Duplicate rings between faces to keep
+// sharp changes in the normals at the drip skirts and drum rims.
+fn turn(m: &mut Mesh, skin: Skin, base: V, axis: V, profile: &[(f32, f32)], sides: usize) {
+    let radial = if axis.2.abs() > 0.9 {
+        V(1., 0., 0.)
+    } else {
+        V(0., 0., 1.)
+    };
+    let side = axis.cross(radial);
+    for pair in profile.windows(2) {
+        let [(a, r), (b, s)] = [pair[0], pair[1]];
+        m.patch(sides, 1, |u, v| {
+            let (sn, cs) = (u * TAU).sin_cos();
+            let out = side * cs + radial * sn;
+            let normal = (out * (b - a) + axis * (r - s)).unit();
+            skin.v(
+                base + axis * (a + (b - a) * v) + out * (r + (s - r) * v),
+                normal,
+                u,
+                v,
+                0.,
+            )
+        });
+    }
+}
+
 // Chunks of exposed aggregate accumulate beneath the fractured lip.
 fn rubble(m: &mut Mesh) {
     let mut rng = Rng::new(1143);
@@ -294,17 +331,23 @@ fn rubble(m: &mut Mesh) {
 
 // These details cast shadows, but are never drawn in the sky reflection.
 pub fn drift(m: &mut Mesh) {
+    cover::build(m);
     rubble(m);
     let mut rng = Rng::new(6278);
     for _ in 0..5300 {
         let x = rng.range(-4.36, 4.36);
         let z = rng.range(-9., 9.);
-        let h = height(x, z);
+        // Sample the original paving for the random sequence. Installing
+        // the lid should only move grains in the actual patch.
+        let h = sample_height(x, z, weathered);
         if h.abs() > 0.037 && rng.f() > 0.13 {
             continue;
         }
         let r = rng.range(0.0014, 0.007);
         let c = V(0.52, 0.46, 0.37) * rng.range(0.5, 1.58);
+        let Some(h) = cover::grit_height(x, z, h) else {
+            continue;
+        };
         m.ellipsoid(V(x, h, z), V(r * 1.3, r * 0.52, r), Skin::new(18, c), 6);
     }
     for (x, z) in [

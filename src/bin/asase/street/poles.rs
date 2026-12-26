@@ -1,6 +1,6 @@
 // The house side of the greenway carries the service drops. The street
 // side (+X) has stacked conductors on cantilever arms, leaving open sky.
-use super::{Mesh, Section, Skin, TAU, V, block, rod};
+use super::{Mesh, Section, Skin, TAU, V, block, rod, turn};
 
 const STATIONS: [f32; 7] = [-56., -36., -16., 3.45, 23.5, 43., 63.];
 const POLE_X: f32 = -5.7;
@@ -43,28 +43,6 @@ const LINES: [(f32, f32, f32, f32); 9] = [
 
 fn metal(m: &mut Mesh, a: V, b: V, r: f32) {
     rod(m, STEEL, a, b, r, r, 8);
-}
-
-// Turn a profile about a coordinate axis. Duplicate rings between faces to keep
-// sharp changes in the normals at the drip skirts and drum rims.
-fn turn(m: &mut Mesh, skin: Skin, base: V, axis: V, profile: &[(f32, f32)], sides: usize) {
-    let radial = if axis.2.abs() > 0.9 { X } else { Z };
-    let side = axis.cross(radial);
-    for pair in profile.windows(2) {
-        let [(a, r), (b, s)] = [pair[0], pair[1]];
-        m.patch(sides, 1, |u, v| {
-            let (sn, cs) = (u * TAU).sin_cos();
-            let out = side * cs + radial * sn;
-            let normal = (out * (b - a) + axis * (r - s)).unit();
-            skin.v(
-                base + axis * (a + (b - a) * v) + out * (r + (s - r) * v),
-                normal,
-                u,
-                v,
-                0.,
-            )
-        });
-    }
 }
 
 // Carry the previous normal along the curve to keep adjacent rings

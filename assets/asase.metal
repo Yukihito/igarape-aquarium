@@ -98,7 +98,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     // above the verge for edge wear, soil and the pole's texture wrap.
     if(a.material==2.)local=float3(float2(a.uv),a.motion);
     if(a.material==15. || a.material==0.)local.x=a.motion;
-    if(a.material==19. || a.material==11. || a.material==12.)local.y=a.motion;
+    if(a.material==19. || a.material==11. || a.material==12. || a.material==29.)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
@@ -274,6 +274,20 @@ float3 pavement(float3 p,float lateral,float3 n,float3 view,float3 light,float p
     wet=max(wet,1.-smoothstep(-.001,.003,p.y));
     float3 c=float3(.866,.829,.79)+(g.color.rgb-roadMean)*.91;
     c+=float3(.23,.17,.09)*dust+.129*wear;
+    // Two 15 cm edge lines. Filter across the paint, not along it, so a
+    // long grazing view into the bend still has a continuous narrow line.
+    float dist=abs(abs(lateral)-3.22);
+    float aa=max(.0003,.55*fwidth(lateral));
+    float width=.075+.009*wear+.004*(g.color.a-.5);
+    float stripe=saturate((width+aa-dist)/(2.*aa))-saturate((aa-width-dist)/(2.*aa));
+    if(stripe>0.){
+        float scuff=noise(p.xz*float2(12.,3.1));
+        float edge=smoothstep(.046,.079,dist);
+        float loss=.71*hollow-.69*wear+.56*(scuff-.5)+.17*dust+.11*edge;
+        float paint=1.-smoothstep(.115,.345,loss);
+        float3 chalk=float3(1.005,1.005,.982)+.137*dust+.095*wear+.33*(g.color.rgb-roadMean);
+        c=mix(c,chalk,paint*stripe);
+    }
     c*=mix(float3(1.),float3(.724,.71,.682),wet);
     float shoulder=saturate(length(float2(dfdx(fissure),dfdy(fissure))));
     c*=1.-.65*fissure+.12*shoulder*(1.-fissure);
@@ -680,6 +694,35 @@ float3 numberPlate(float3 base,float2 uv,float id,texture2d<float> plates){
     return mix(base,paint,mask);
 }
 
+float3 ironCover(Surface v,float3 n,float3 view,float3 light,float pixel,texture2d<float> zinc){
+    float2 q=v.uv;
+    float r=length(q);
+    float3 grain=zinc.sample(stoneSampler,q/.41).rgb;
+    float grit=surfaceLuma(grain)-.685;
+    float patina=fbm(q*16.)+.38*grit;
+    float rubbed=smoothstep(.0014,.0049,v.local.y+.002*grit);
+    // The key slots sit in the two gaps in the tread. A small wave stamp
+    // in the central boss is intentionally independent of any real town.
+    float aa=clamp(pixel,.0003,.006);
+    float slot=length(float2(abs(q.x)-.235,max(0.,abs(q.y)-.005)));
+    float key=1.-smoothstep(.006-aa,.006+aa,slot);
+    float rim=1.-smoothstep(.006,.009+aa,slot);
+    float wave=q.y+.004*sin(q.x*94.);
+    float stamp=max(1.-smoothstep(.002-aa,.002+aa,abs(r-.057)),
+        (1.-smoothstep(.003-aa,.003+aa,abs(wave-clamp(round(wave/.018),-1.,1.)*.018)))
+        *(1.-smoothstep(.043-aa,.043+aa,r)));
+    rubbed=max(rubbed,max(stamp,.62*rim));
+    float oxide=smoothstep(.39,.75,patina-.76*grit)*(1.-.64*rubbed);
+    float3 c=mix(float3(.188,.177,.166),float3(.369,.363,.343),rubbed);
+    c+=.83*grit+.18*(patina-.5)+oxide*float3(.124,.043,-.015);
+    c*=.61+.62*saturate(dot(n,light));
+    float shine=saturate(dot(n,normalize(light+view)));
+    float sky=pow(1.-saturate(dot(n,view)),4.);
+    c+=float3(.73,.85,1.)*(.044+.17*sky+.31*pow(shine,52.))*(.46+.54*rubbed);
+    c*=.44+.56*smoothstep(.0005,.0015,v.local.y);
+    return mix(c,float3(.06,.052,.045),key);
+}
+
 float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
                 texture2d<half> dawn,texture2d<half> nextSky,
                 texture2d<float> zinc,texture2d<float> plates){
@@ -936,7 +979,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
     }else if(v.kind==0.){
         Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
-        c=pavement(p,v.local.x,n,view,light,pixel,road);
+        c=pavement(p,v.local.x,n,view,light,pixel,road)*v.tint;
         // Run the same soil over the road edge, with fingers of dark,
         // wet silt between the stones. The two meshes share the seam UV.
         if(p.x>3.48 && abs(p.z+5.5)<2.36){
@@ -953,6 +996,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
             float broken=smoothstep(.002,.012,v.uv.y+.38*min(0.,worn));
             c=mix(c,fracture(p,n,light,v.uv.x,asphalt,silt,siltDetail),broken);
         }
+    }else if(v.kind==29.){
+        c=ironCover(v,n,view,light,pixel,zinc);
     }else if(v.kind==17.){
         // The kerb has a finer cast surface than the road and stays damp at its foot.
         float3 flecks=stoneFace(p/.82,n,poleColor)-float3(.683,.655,.62);
