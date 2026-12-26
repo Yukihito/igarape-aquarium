@@ -1245,10 +1245,12 @@ float filmGrain(uint2 pixel,float time,float luminance){
 // reflection for water so tiny moving glints never drive the whole image.
 // History holds scene time, displayed gain, remaining lag and last target.
 kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float4& history [[buffer(1)]],
+                     constant float2& lens [[buffer(2)]],device float& focusDistance [[buffer(3)]],
                      texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
+                     depth2d<float> sceneZ [[texture(2)]],
                      uint id [[thread_index_in_threadgroup]]){
     constexpr sampler s(filter::linear,address::clamp_to_edge);
-    threadgroup float2 sums[256];
+    threadgroup float4 sums[256];
     float2 sum=0.;
     for(uint i=id;i<2048;i+=256){
         float2 uv=(float2(i%64,i/64)+.5)/float2(64.,32.);
@@ -1264,12 +1266,30 @@ kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float4& history 
         float luma=clamp(dot(c,float3(.2126,.7152,.0722)),.10,1.);
         sum+=weight*float2(luma,1.);
     }
-    sums[id]=sum;
+    // Average optical power over a small patch, not a single moving leaf
+    // or wire. When looking beyond the verge, keep a street-scale focus
+    // instead of bringing the whole skyline into perfect focus.
+    float2 meter=0.;
+    if(lens.x==0.){
+        float2 p=(float2(id%16,id/16)-7.5)/8.;
+        float2 uv=.5+.066*p/float2(f.rightAspect.w,1.);
+        constexpr sampler point(filter::nearest,address::clamp_to_edge);
+        float z=sceneZ.sample(point,uv,level(0.));
+        float power=clamp((z+depthBias)/depthScale,1./4.2,1./.3);
+        meter=float2(power,1.)/(1.+3.*dot(p,p));
+    }
+    sums[id]=float4(sum,meter);
     for(uint stride=128;stride>0;stride>>=1){
         threadgroup_barrier(mem_flags::mem_threadgroup);
         if(id<stride)sums[id]+=sums[id+stride];
     }
     if(id==0){
+        if(lens.x>0.)focusDistance=lens.x;
+        else {
+            float power=sums[0].z/sums[0].w;
+            float t=focusDistance>0.?lens.y:1.;
+            focusDistance=1./mix(1./max(.25,focusDistance),power,t);
+        }
         float light=sums[0].x/sums[0].y;
         // Display-like units. Preserve normal daylight and limit both
         // extremes so a deep shadow stays dark and the sky stays bright.
@@ -1304,11 +1324,20 @@ float3 focusDetail(texture2d<float> image,float2 uv,float3 center,float amount){
               +image.sample(s,uv+e).rgb+image.sample(s,uv-e).rgb;
     return mix(center,.25*sum,amount);
 }
+float4 finishFrame(float3 c,uint2 pixel,constant AquaFrame& f){
+    if(f.light.w>0.){
+        float luminance=dot(saturate(c),float3(.2126,.7152,.0722));
+        c+=f.light.w*filmGrain(pixel,f.eyeTime.w,luminance);
+    }
+    return float4(saturate(c),1.);
+}
+
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
                       constant AquaWake *wakes [[buffer(3)]],
                       constant float2& exposure [[buffer(4)]],
                       constant float& focusMix [[buffer(5)]],
+                      constant float& focusDistance [[buffer(6)]],
                       texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]],
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
@@ -1333,7 +1362,11 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float4 mirrored=mirror.sample(samp,uv);
         float3 sky=skyLight(reflected,f,a,b);
         // The mirror is half resolution, so a tap spans twice the distance.
-        float3 reflectedDetail=focusDetail(mirror,uv,mirrored.rgb,.25*focusMix);
+        // The reflected street lies beyond the focal plane of the
+        // puddle. Soften its virtual image independently of the bottom.
+        float reflectionMix=.25*focusMix;
+        if(focusDistance>0.)reflectionMix+=.67*smoothstep(-8.7,-.1,mirrored.a);
+        float3 reflectedDetail=focusDetail(mirror,uv,mirrored.rgb,reflectionMix);
         float3 env=mix(sky,reflectedDetail,smoothstep(-8.7,-.1,mirrored.a));
         float2 bend=float2(dot(grad,f.rightAspect.xz),dot(grad,f.upTan.xz));
         float2 bent=in.uv+bend*scale*scene.a/max(distance,.14)*.57;
@@ -1381,8 +1414,9 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     if(f.lightRight.y>0. && dir.y>0. && scene.a<skyHeight-1. && bloom<.15){
         c=skySpill(c,in.uv,dir,bloom,f,world,a,b);
     }
+    float z=sceneZ.read(uint2(in.clip.xy));
     if(mu>.12){
-        float light=shaftLight(in.uv,airLength(sceneZ.read(uint2(in.clip.xy)),dir,f),air);
+        float light=shaftLight(in.uv,airLength(z,dir,f),air);
         c+=saturate(1.-c)*float3(1.,.955,.815)*(1.-exp(-light));
     }
     if(bloom>0.){
@@ -1397,9 +1431,46 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     float peak=max(c.r,max(c.g,c.b));
     float protect=lift>0.?smoothstep(.72,1.,peak):smoothstep(1.02,1.20,peak);
     c*=1.+lift*(1.-protect);
-    if(f.light.w>0.){
-        float luminance=dot(saturate(c),float3(.2126,.7152,.0722));
-        c+=f.light.w*filmGrain(uint2(in.clip.xy),f.eyeTime.w,luminance);
+    if(focusDistance<=0.)return finishFrame(c,uint2(in.clip.xy),f);
+    // Signed circle of confusion in pixels. Reversed Z is already affine
+    // in inverse distance, including the refracted image below the surface.
+    // Keep a forgiving sharp zone around the whole animal and its shadow.
+    float error=1.-focusDistance*(z+depthBias)/depthScale;
+    float aperture=min(3.95,.00365*world.get_height()*sqrt(.49/f.upTan.w));
+    float radius=aperture*smoothstep(.12,1.,abs(error));
+    return float4(c,copysign(radius,error));
+}
+
+// Gather after water, shafts and glare, before grain. Paired samples keep
+// contrast centred on thin wires, with no temporal jitter while walking.
+fragment float4 develop(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                        texture2d<half> image [[texture(0)]]){
+    constexpr sampler s(filter::linear,address::clamp_to_edge);
+    uint2 pixel=uint2(in.clip.xy);
+    half4 center=image.read(pixel);
+    float radius=abs(float(center.a));
+    if(radius<.25)return finishFrame(float3(center.rgb),pixel,f);
+    // Group the lobes of a soft, symmetric aperture in bilinear pairs.
+    // At full radius the four offsets cover every pixel from -3 to +3.
+    float2 step=radius/float2(image.get_width(),image.get_height());
+    const float offset[]={-.62,-.18,.18,.62};
+    const half lobe[]={.43h,1.h,1.h,.43h};
+    half3 sum=0.h;
+    half weight=0.h;
+    for(int y=0;y<4;y++){
+        for(int x=0;x<4;x++){
+            float2 d=float2(offset[x],offset[y]);
+            half4 tap=image.sample(s,in.uv+step*d,level(0.));
+            // A sharp foreground object must not paint its colour into
+            // the sky behind it. A soft near edge can pick up background.
+            float reach=center.a<0.h?1.:smoothstep(-.25,.55,abs(float(tap.a))-radius*length(d));
+            half w=half(reach)*lobe[x]*lobe[y];
+            sum+=w*tap.rgb;
+            weight+=w;
+        }
     }
-    return float4(saturate(c),1.);
+    // Retain the centre at isolated depth discontinuities.
+    float3 c=mix(float3(center.rgb),float3(sum/max(weight,.001h)),
+                 smoothstep(.25,1.,radius)*smoothstep(.001,1.,float(weight)));
+    return finishFrame(c,pixel,f);
 }

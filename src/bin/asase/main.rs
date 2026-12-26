@@ -155,6 +155,8 @@ struct State {
     spill_off: bool,
     adaptation_off: bool,
     focus_drift_off: bool,
+    dof_off: bool,
+    focus_distance: f32,
     ring: [f32; 4],
 }
 
@@ -196,6 +198,8 @@ impl State {
         let (eye, right, forward, tan, center, d) = if let Some(walk) = &mut self.walk {
             walk.turn(turn.0 * 2.45, -turn.2 * 1.72);
             let view = walk.advance(dt, input, t, self.frozen);
+            // Walking has no explicit subject. Meter depth around the sightline.
+            self.focus_distance = 0.;
             // Keep a useful shadow footprint looking down, without sending
             // its centre to infinity when the walker looks at the skyline.
             // Keep the shadow texel size independent of head bob and uneven
@@ -237,6 +241,9 @@ impl State {
                 aim.1 *= mu / (0.7778 + mu * mu).sqrt();
             }
             let forward = (aim - eye).unit();
+            // Keep the focal plane on the apparent, refracted position, even
+            // when a transparent fin lets us see the bottom at screen centre.
+            self.focus_distance = (aim - eye).len();
 
             (eye, right, forward, 0.346, cam.target, d)
         };
@@ -319,6 +326,7 @@ impl State {
             27 => self.spill_off = !self.spill_off,
             28 => self.adaptation_off = !self.adaptation_off,
             29 => self.focus_drift_off = !self.focus_drift_off,
+            30 => self.dof_off = !self.dof_off,
             6 | 7 if self.walk.is_none() => {
                 if let Some(i) = cam.follow {
                     let (lo, n) = if i < life::SWIMMERS {
@@ -383,12 +391,17 @@ unsafe extern "C" fn shore_effect_enabled(state: *const State, action: u32) -> b
         27 => !state.spill_off,
         28 => !state.adaptation_off,
         29 => !state.focus_drift_off,
+        30 => !state.dof_off,
         _ => false,
     }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_focus_mix(state: *const State) -> f32 {
     unsafe { &*state }.focus_mix()
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_focus_distance(state: *const State) -> f32 {
+    unsafe { &*state }.focus_distance
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_frame(
@@ -434,13 +447,14 @@ fn run() -> Result<(), String> {
     let mut state = State::default();
     let mut png = None;
     let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] \
-                 [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift]";
+                 [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--no-grain") => state.grain_off = true,
             Some("--no-spill") => state.spill_off = true,
             Some("--no-adaptation") => state.adaptation_off = true,
             Some("--no-focus-drift") => state.focus_drift_off = true,
+            Some("--no-dof") => state.dof_off = true,
             Some("--snapshot") => {
                 png = Some(
                     CString::new(args.next().ok_or(usage)?.as_encoded_bytes())
@@ -575,6 +589,42 @@ mod tests {
         s.event(27, 0., 0.);
         s.event(28, 0., 0.);
         assert!(enabled(&s, 28) && !enabled(&s, 27));
+    }
+
+    #[test]
+    fn lens_tracks_apparent_depth_and_switches_to_metering_for_walks() {
+        let mut s = State::default();
+        let enabled = |s: &State| unsafe { shore_effect_enabled(s, 30) };
+        assert!(enabled(&s));
+        for preset in [1, 2] {
+            s.event(preset, 0., 0.);
+            for _ in 0..90 {
+                let frame = s.advance(1. / 30., 1.5);
+                let [x, y, z, _] = frame.eye_time;
+                let [u, v, w, _] = frame.forward;
+                let [a, b, c, _] = s.poses[s.camera.follow.unwrap()].center;
+                let mu = (V(x, y, z) - V(a, b, c)).unit().1;
+                let apparent = V(a, b * mu / (0.7778 + mu * mu).sqrt(), c);
+                let focus = V(x, y, z) + V(u, v, w) * s.focus_distance;
+                assert!((focus - apparent).len() < 1e-5);
+            }
+        }
+        s.event(5, 0., 0.);
+        let original = s.advance(0., 1.5);
+        let drift = s.focus_mix();
+        s.event(30, 0., 0.);
+        assert!(!enabled(&s));
+        assert_eq!(original, s.advance(0.05, 1.5));
+        assert_eq!(drift, s.focus_mix());
+        s.event(13, 0., 0.);
+        s.advance(0., 1.5);
+        assert_eq!(s.focus_distance, 0.);
+        assert!(!enabled(&s));
+        s.event(30, 0., 0.);
+        assert!(enabled(&s));
+        s.event(13, 0., 0.);
+        s.advance(0., 1.5);
+        assert!(s.focus_distance > 0.);
     }
 
     #[test]

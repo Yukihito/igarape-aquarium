@@ -6,12 +6,13 @@
 extern bool shore_event(void *, uint32_t, float, float);
 extern bool shore_effect_enabled(const void *,uint32_t);
 extern float shore_focus_mix(const void *);
+extern float shore_focus_distance(const void *);
 extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, Stages };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Stages };
 enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -170,7 +171,7 @@ enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
     if(item.tag==13 && _walking)[self capturePointer];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if(item.tag>=26 && item.tag<=29)
+    if(item.tag>=26 && item.tag<=30)
         item.state=shore_effect_enabled(self.shore.state,(uint32_t)item.tag)?NSControlStateValueOn:NSControlStateValueOff;
     if(item.tag==13)item.title=_walking?@"鑑賞に戻る":@"一人称で歩く";
     if(item.tag==0)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
@@ -210,11 +211,11 @@ static const float SkyInterval=2.;
 
 @implementation Shore {
     id<MTLCommandQueue> _queue;
-    id<MTLBuffer> _vertices,_indices,_exposure;
+    id<MTLBuffer> _vertices,_indices,_exposure,_focus;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read,_sunWrite;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi;
-    id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
+    id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_adapt;
     id<MTLTexture> _slope,_curvature,_waterline;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
@@ -325,7 +326,9 @@ static const float SkyInterval=2.;
     if(!_adapt){NSLog(@"%@",error);return NO;}
     const float initial[]={-1.f,1.f,0.f,1.f};
     _exposure=[_device newBufferWithBytes:initial length:sizeof(initial) options:MTLResourceStorageModeShared];
-    if(!_exposure)return NO;
+    const float startFocus=0.f;
+    _focus=[_device newBufferWithBytes:&startFocus length:sizeof(startFocus) options:MTLResourceStorageModeShared];
+    if(!_exposure || !_focus)return NO;
     MTLTextureDescriptor *bloom=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
         width:BloomSize height:BloomSize mipmapped:YES];
     bloom.storageMode=MTLStorageModePrivate;
@@ -349,16 +352,17 @@ static const float SkyInterval=2.;
     }
     _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen"];
-    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",@"shafts"];
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen"];
+    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",
+                   @"shafts",@"water",@"develop"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
-        if(k!=Water && k!=Shafts)p.depthAttachmentPixelFormat=depth;
+        if(k!=Water && k<Shafts)p.depthAttachmentPixelFormat=depth;
         if((k>=World && k<=Sky) || k==LeafWorld)p.rasterSampleCount=_aa;
         if(k!=Sun)p.fragmentFunction=[lib newFunctionWithName:fs[k]];
         if(k!=Sun && k!=LeafSun){
-            p.colorAttachments[0].pixelFormat=k==Water?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
+            p.colorAttachments[0].pixelFormat=(k==Water || k==Develop)?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
         }
         if(k==Wings){
             MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
@@ -392,6 +396,7 @@ static const float SkyInterval=2.;
         _shafts=[self texture:MTLPixelFormatRG16Float w:(w+2)/3 h:(h+2)/3 samples:1];
         _samples=[self texture:hdr w:w h:h samples:_aa];
         _world=[self texture:hdr w:w h:h samples:1];
+        _lensImage=nil;
     }
     return _world && _worldZ && _samples && _mirror && _mirrorZ && _sceneZ && _shafts;
 }
@@ -552,8 +557,14 @@ static const float SkyInterval=2.;
     [meter setComputePipelineState:_adapt];
     [meter setBytes:&frame length:sizeof(frame) atIndex:0];
     [meter setBuffer:_exposure offset:0 atIndex:1];
+    // A positive distance locks to the orbit subject. Smooth autofocus
+    // with real frame time so looking around still works while paused.
+    const float lens[]={shore_focus_distance(_state),dt>0.f?1.f-expf(-dt*9.f):1.f};
+    [meter setBytes:lens length:sizeof(lens) atIndex:2];
+    [meter setBuffer:_focus offset:0 atIndex:3];
     [meter setTexture:_world atIndex:0];
     [meter setTexture:_mirror atIndex:1];
+    [meter setTexture:_sceneZ atIndex:2];
     [meter dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
     [meter endEncoding];
     if(frame.focus[2]>0.){
@@ -571,13 +582,24 @@ static const float SkyInterval=2.;
         [blur generateMipmapsForTexture:_bloom];
         [blur endEncoding];
     }
+    BOOL dof=shore_effect_enabled(_state,30);
+    if(dof && !_lensImage){
+        _lensImage=[self texture:hdr w:color.width h:color.height samples:1];
+        if(!_lensImage)return nil;
+    }
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture=color;
+    pass.colorAttachments[0].texture=dof?_lensImage:color;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
     if(!e)return nil;
     [self bindSky:e];
-    [e setRenderPipelineState:_pipes[Water]];
+    [e setRenderPipelineState:_pipes[dof?WaterLens:Water]];
+    if(dof){
+        [e setFragmentBuffer:_focus offset:0 atIndex:6];
+    }else{
+        const float off=0.f;
+        [e setFragmentBytes:&off length:sizeof(off) atIndex:6];
+    }
     float focusMix=shore_focus_mix(_state);
     [e setFragmentBytes:&focusMix length:sizeof(focusMix) atIndex:5];
     if(shore_effect_enabled(_state,28)){
@@ -598,6 +620,16 @@ static const float SkyInterval=2.;
     [e setFragmentTexture:_bloom atIndex:6];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [e endEncoding];
+    if(dof){
+        pass.colorAttachments[0].texture=color;
+        id<MTLRenderCommandEncoder> lensPass=[cmd renderCommandEncoderWithDescriptor:pass];
+        if(!lensPass)return nil;
+        [lensPass setRenderPipelineState:_pipes[Develop]];
+        [lensPass setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+        [lensPass setFragmentTexture:_lensImage atIndex:0];
+        [lensPass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [lensPass endEncoding];
+    }
     return cmd;
 }
 - (BOOL)save:(NSString *)path {
@@ -682,6 +714,8 @@ static const float SkyInterval=2.;
     adapt.target=view;adapt.tag=28;adapt.keyEquivalentModifierMask=0;
     NSMenuItem *focus=[camera addItemWithTitle:@"ピントの微細な変動" action:@selector(choose:) keyEquivalent:@"p"];
     focus.target=view;focus.tag=29;focus.keyEquivalentModifierMask=0;
+    NSMenuItem *dof=[camera addItemWithTitle:@"被写界深度" action:@selector(choose:) keyEquivalent:@"o"];
+    dof.target=view;dof.tag=30;dof.keyEquivalentModifierMask=0;
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
