@@ -1,89 +1,170 @@
-//! Low flats beyond the shared green. The site plan follows the parallel
-//! rows and diagonal boundaries of Chiba Saiwaicho, at the scale of this walk.
-//! https://www.ichiura.co.jp/projects/1156/
+//! Small groups of parallel flats on separate terraces. The breaks in the
+//! skyline suggest valley roads and the low ground along a stream.
 use super::{BAY, Mesh, Rng, STOREY, Skin, V, Wing, block, place, window};
-use std::f32::consts::FRAC_PI_4;
 
-// Plan coordinates in metres. The long axis follows the small block
-// beyond the bend. Positive local Z is the sunny balcony side.
-const AXIS: f32 = 0.29;
 const DEPTH: f32 = 5.;
-
-struct Court {
-    centre: (f32, f32),
-    turn: f32,
-    columns: usize,
-    rows: usize,
-    bays: usize,
-    floors: usize,
-    paint: V,
-}
-
 const WHITE: V = V(0.865, 0.835, 0.77);
 const STONE: V = V(0.745, 0.74, 0.71);
 const SAND: V = V(0.79, 0.745, 0.68);
 
+// Local plan coordinates in metres along a row and across the slope,
+// followed by the number of bays and the height of the building pad.
+type Plot = (f32, f32, usize, f32);
+
+struct Court {
+    origin: (f32, f32),
+    degrees: f32,
+    floors: usize,
+    paint: V,
+    plots: &'static [Plot],
+}
+
 impl Court {
     const fn new(
-        centre: (f32, f32),
-        turn: f32,
-        grid: (usize, usize),
-        bays: usize,
+        origin: (f32, f32),
+        degrees: f32,
         floors: usize,
         paint: V,
+        plots: &'static [Plot],
     ) -> Self {
         Self {
-            centre,
-            turn,
-            columns: grid.0,
-            rows: grid.1,
-            bays,
+            origin,
+            degrees,
             floors,
             paint,
+            plots,
         }
     }
 
     fn sites(&self) -> impl Iterator<Item = Wing> + '_ {
-        let (x, z) = self.centre;
+        let (x, z) = self.origin;
         let seed = (u64::from(x.to_bits()) << 32) | u64::from(z.to_bits());
-        let (s, c) = AXIS.sin_cos();
-        let centre = V(c * x - s * z, 0., s * x + c * z);
-        let angle = AXIS + self.turn;
+        let angle = self.degrees.to_radians();
         let (s, c) = angle.sin_cos();
-        // End-to-end gaps serve paths. Leave a deeper sunlit garden
-        // between rows, increasing the setback with building height.
-        let along = V(c, 0., s) * (self.bays as f32 * BAY + 15.);
-        let across = V(-s, 0., c) * (2. * DEPTH + 2. * self.floors as f32 * STOREY);
-        (0..self.rows).flat_map(move |row| {
-            (0..self.columns).map(move |col| {
-                let u = col as f32 - (self.columns - 1) as f32 * 0.5;
-                let v = row as f32 - (self.rows - 1) as f32 * 0.5;
-                Wing {
-                    centre: centre + along * u + across * v,
-                    angle,
-                    bays: self.bays,
-                    seed: seed ^ (row * self.columns + col) as u64,
-                }
+        self.plots
+            .iter()
+            .enumerate()
+            .map(move |(i, &(u, v, bays, level))| Wing {
+                centre: V(x + c * u - s * v, level, z + s * u + c * v),
+                angle,
+                bays,
+                seed: seed ^ i as u64,
             })
-        })
     }
 }
 
-// Gaps between groups continue the greenways. Only the outer corners
-// turn, and the whole court turns together.
-const COURTS: [Court; 12] = [
-    Court::new((-91., -220.), 0., (2, 4), 8, 5, WHITE),
-    Court::new((64., -206.), 0., (3, 3), 7, 6, STONE),
-    Court::new((-63., 222.), 0., (3, 4), 7, 6, STONE),
-    Court::new((92., 205.), 0., (2, 3), 8, 5, WHITE),
-    Court::new((-228., -78.), 0., (3, 4), 7, 5, WHITE),
-    Court::new((-205., 82.), 0., (2, 4), 8, 6, SAND),
-    Court::new((204., -81.), 0., (2, 4), 8, 6, STONE),
-    Court::new((225., 81.), 0., (3, 4), 7, 6, WHITE),
-    Court::new((-222., -222.), -FRAC_PI_4, (2, 3), 7, 6, STONE),
-    Court::new((225., -225.), FRAC_PI_4, (2, 3), 7, 5, WHITE),
-    Court::new((-228., 228.), FRAC_PI_4, (2, 3), 7, 5, WHITE),
-    Court::new((231., 231.), -FRAC_PI_4, (2, 3), 7, 6, SAND),
+// Stagger the rows and shorten their ends as the usable land narrows.
+// Each group shares its orientation, finish and number of storeys.
+// Keep each line of plots on one physical row of the plan.
+#[rustfmt::skip]
+const COURTS: &[Court] = &[
+    // Beyond the bend
+    Court::new((-34., -159.), 13., 5, WHITE, &[
+        (0., 0., 8, 0.),
+        (-12., -39., 8, 2.), (46., -39., 7, 2.),
+        (-20., -78., 6, 5.), (33., -78., 7, 5.),
+    ]),
+    Court::new((74., -142.), -8., 6, STONE, &[
+        (0., 0., 7, 0.), (46., 0., 4, 0.),
+        (15., -42., 7, 2.), (56., -42., 4, 2.),
+    ]),
+    Court::new((33., -275.), -23., 6, SAND, &[
+        (0., 0., 8, 4.), (59., 0., 8, 4.),
+        (-12., -45., 6, 5.), (43., -45., 8, 5.),
+    ]),
+    Court::new((-119., -137.), -31., 5, WHITE, &[
+        (0., 0., 8, 2.),
+        (3., -42., 7, 4.), (-41., -42., 4, 4.),
+        (6., -84., 5, 6.),
+    ]),
+    // Across the meadow, two short banks with a gap between them
+    Court::new((147., -79.), -77., 6, STONE, &[
+        (0., 0., 5, 2.), (42., 0., 4, 2.),
+        (-23., 43., 5, 1.),
+        (-18., 85., 6, 2.),
+    ]),
+    Court::new((160., 34.), 77., 6, WHITE, &[
+        (0., 0., 8, 0.),
+        (-13., -42., 6, 0.), (28., -42., 5, 1.),
+        (-11., -84., 6, 3.),
+    ]),
+    Court::new((138., 83.), -66., 6, SAND, &[
+        (0., 0., 4, 1.),
+        (-15., 42., 6, 3.),
+        (-6., 84., 8, 4.),
+    ]),
+    Court::new((272., -111.), 43., 6, WHITE, &[
+        (0., 0., 7, 1.), (57., 0., 8, 1.),
+        (10., 41., 7, 3.),
+        (63., 47., 6, 3.),
+    ]),
+    Court::new((287., 39.), 13., 5, STONE, &[
+        (0., 0., 6, 4.), (49., 0., 6, 4.),
+        (16., 39., 7, 6.),
+        (14., 78., 5, 7.),
+    ]),
+    // Uphill, leaving a low saddle beyond the road
+    Court::new((95., 133.), 161., 5, WHITE, &[
+        (0., 0., 8, 0.),
+        (-8., -39., 8, 2.), (-58., -39., 5, 2.),
+        (-23., -78., 6, 5.), (-71., -78., 6, 5.),
+    ]),
+    Court::new((16., 165.), -15., 7, STONE, &[
+        (0., 0., 5, 1.),
+        (-15., 48., 6, 3.), (-58., 48., 4, 2.),
+    ]),
+    Court::new((-95., 138.), -131., 5, WHITE, &[
+        (0., 0., 8, 1.),
+        (-11., -40., 8, 3.), (-59., -40., 5, 3.),
+        (-35., -80., 6, 5.),
+    ]),
+    Court::new((12., 271.), 12., 6, WHITE, &[
+        (0., 0., 8, 3.), (58., 0., 8, 3.), (-47., 0., 5, 3.),
+        (-17., 42., 8, 5.), (36., 42., 7, 5.),
+    ]),
+    Court::new((-114., 291.), -22., 5, SAND, &[
+        (0., 0., 6, 4.),
+        (17., 40., 7, 6.),
+        (-40., 0., 4, 4.),
+    ]),
+    // Behind the cut bank
+    Court::new((-153., 57.), 44., 6, STONE, &[
+        (0., 0., 6, 0.),
+        (10., 42., 6, 2.), (-36., 42., 5, 2.),
+        (-4., 84., 7, 5.),
+    ]),
+    Court::new((-160., -21.), 66., 6, WHITE, &[
+        (0., 0., 6, 1.), (-48., 0., 6, 1.),
+        (-15., 43., 7, 3.), (34., 43., 5, 3.),
+    ]),
+    Court::new((-267., -42.), -28., 5, SAND, &[
+        (0., 0., 7, 2.),
+        (-21., 40., 7, 4.),
+        (-4., 80., 8, 5.),
+    ]),
+    Court::new((-252., 128.), 6., 6, WHITE, &[
+        (0., 0., 6, 2.),
+        (15., 42., 8, 4.), (-44., 42., 8, 4.),
+        (10., 84., 6, 5.),
+    ]),
+    // Outer slopes
+    Court::new((-233., -149.), 7., 6, STONE, &[
+        (0., 0., 8, 2.), (-54., 0., 7, 2.),
+        (13., -43., 7, 3.), (-40., -43., 8, 3.),
+    ]),
+    Court::new((-159., -269.), -15., 5, WHITE, &[
+        (0., 0., 8, 5.), (60., 0., 8, 5.),
+        (18., -39., 7, 7.), (67., -39., 4, 7.),
+    ]),
+    Court::new((159., -222.), 35., 6, WHITE, &[
+        (0., 0., 7, 2.), (50., 0., 6, 2.),
+        (10., -43., 6, 4.), (55., -43., 6, 4.),
+    ]),
+    Court::new((219., 207.), -37., 6, STONE, &[
+        (0., 0., 8, 2.), (52., 0., 6, 2.),
+        (-16., 44., 8, 4.), (41., 44., 7, 4.),
+        (-8., 72., 5, 6.),
+    ]),
 ];
 
 fn panel(m: &mut Mesh, skin: Skin, base: V, width: f32, height: f32) {
@@ -105,7 +186,15 @@ fn building(m: &mut Mesh, site: &Wing, court: &Court) {
     let top = STOREY * court.floors as f32;
     let wall = Skin::new(1, court.paint);
     let trim = Skin::new(1, court.paint * 0.88);
-    block(m, V::UP * (top * 0.5), V(half, top * 0.5, DEPTH), wall);
+    // The distant terraces have no ground mesh. Extend the foundation
+    // down to the common datum without shifting the windows or roof.
+    let base = site.centre.1;
+    block(
+        m,
+        V::UP * ((top - base) * 0.5),
+        V(half, (top + base) * 0.5, DEPTH),
+        wall,
+    );
     block(
         m,
         V(0., top + 0.14, 0.55),
@@ -184,7 +273,7 @@ fn building(m: &mut Mesh, site: &Wing, court: &Court) {
 }
 
 pub(super) fn build(m: &mut Mesh) {
-    for court in &COURTS {
+    for court in COURTS {
         for site in court.sites() {
             building(m, &site, court);
         }
