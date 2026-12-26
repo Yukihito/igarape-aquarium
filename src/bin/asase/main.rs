@@ -168,7 +168,8 @@ impl State {
         let t = self.time;
         let slow = 0.55 * (1.42 * t + 0.42).sin() + 0.30 * (2.54 * t + 1.95).sin();
         let ripple = 0.09 * (8.3 * t + 0.4).sin() + 0.06 * (11.8 * t).sin();
-        (0.38 * (slow + ripple).powi(2)) as f32
+        // Keep even coincident peaks inside the filter's interpolation range.
+        (1.14 * (slow + ripple).powi(2)).min(1.) as f32
     }
 
     fn advance(&mut self, dt: f32, aspect: f32) -> Frame {
@@ -579,13 +580,15 @@ mod tests {
     fn focus_drift_is_bounded_and_cannot_move_the_camera() {
         let mut s = State::default();
         let mut range = (1.0_f32, 0.0_f32);
-        for frame in 0..600 {
+        for frame in 0..3600 {
             s.time = frame as f64 / 60.;
             let mix = s.focus_mix();
-            assert!((0.0..=0.38).contains(&mix));
+            assert!((0.0..=1.0).contains(&mix));
             range = (range.0.min(mix), range.1.max(mix));
         }
-        assert!(range.0 < 0.001 && range.1 > 0.2);
+        assert!(range.0 < 0.001 && range.1 > 0.95);
+        s.time = 5.;
+        assert!((s.focus_mix() - 0.626).abs() < 0.001);
         s.event(25, 0., 0.);
         s.event(5, 0., 0.);
         let original = s.advance(0., 1.5);
