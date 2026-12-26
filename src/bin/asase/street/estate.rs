@@ -38,7 +38,7 @@ const WINGS: [Wing; 3] = [
 // A small atlas of actual room-sized bays. Mirror the plan across each
 // party wall, while the curtains and condensers vary independently.
 fn window(m: &mut Mesh, base: V, tile: u32, flip: bool, tone: f32) {
-    let skin = Skin::new(23, V(0.98, 1., 1.045) * tone);
+    let skin = Skin::new(23, V(1., 0.993, 0.97) * tone);
     m.patch(1, 1, |u, v| {
         let x = if flip { 1. - u } else { u };
         skin.v(
@@ -60,7 +60,7 @@ fn balcony(m: &mut Mesh, base: V, flip: bool, linen: bool, paint: Skin) {
         V(1.22, 0.48, 0.066),
         paint,
     );
-    let rail = Skin::new(24, V(0.90, 0.90, 0.88));
+    let rail = Skin::new(24, V(0.79, 0.78, 0.74));
     m.patch(1, 1, |u, v| {
         rail.v(
             base + V((2.96 * u - 2.70) * side, 0.12 + v * 0.98, 1.085),
@@ -85,7 +85,7 @@ fn balcony(m: &mut Mesh, base: V, flip: bool, linen: bool, paint: Skin) {
         );
         // A pair of pale towels, hung just inside the rail.
         for (dx, h, w) in [(-1.46, 1.12, 0.91), (-0.54, 0.86, 0.68)] {
-            let cloth = Skin::new(1, V(1.02, 1.01, 0.985));
+            let cloth = Skin::new(25, V(0.97, 0.965, 0.94));
             m.patch(10, 2, |u, v| {
                 let phase = 17. * u + dx;
                 let z = 0.88 + 0.053 * phase.sin() * (1. - v);
@@ -107,9 +107,9 @@ fn wing(m: &mut Mesh, site: &Wing) {
     let mut rng = Rng::new(site.seed);
     let half = BAY * site.bays as f32 * 0.5;
     let top = STOREY * FLOORS as f32;
-    let white = Skin::new(1, V(0.965, 0.953, 0.92));
-    let trim = Skin::new(1, V(0.72, 0.755, 0.76));
-    let end = Skin::new(1, V(0.74, 0.80, 0.86));
+    let white = Skin::new(1, V(0.865, 0.835, 0.77));
+    let trim = Skin::new(1, V(0.66, 0.655, 0.625));
+    let end = Skin::new(1, V(0.70, 0.69, 0.67));
     block(m, V(0., top * 0.5, -4.32), V(half, top * 0.5, 4.28), end);
     for floor in 0..FLOORS {
         let y = floor as f32 * STOREY;
@@ -158,6 +158,11 @@ fn wing(m: &mut Mesh, site: &Wing) {
     let (s, c) = site.angle.sin_cos();
     let rotate = |p: V| V(c * p.0 - s * p.2, p.1, s * p.0 + c * p.2);
     for v in &mut m.vertices[start..] {
+        // block() uses U for height on its X faces. Keep the top of
+        // every painted wall at V=1 for runoff below the coping.
+        if v.material == 1. && v.n.0.abs() > 0.5 {
+            v.uv.swap(0, 1);
+        }
         v.p = site.centre + rotate(v.p);
         v.n = rotate(v.n);
     }
@@ -172,6 +177,21 @@ pub(super) fn build(m: &mut Mesh) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn painted_faces_drain_downwards_on_both_sides_of_a_corner() {
+        let mut m = Mesh::default();
+        wing(&mut m, &WINGS[0]);
+        // The first block is the shell. Check each vertical face after
+        // the rotation into the street, including the two end walls.
+        for face in m.vertices[..24].chunks_exact(4) {
+            if face[0].n.1 == 0. {
+                for v in face {
+                    assert_eq!(v.uv[1], if v.p.1 > 0. { 1. } else { 0. });
+                }
+            }
+        }
+    }
 
     #[test]
     fn each_balcony_has_one_recessed_window_within_a_single_atlas_tile() {

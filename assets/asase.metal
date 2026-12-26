@@ -27,11 +27,15 @@ float3 ray(float2 uv,constant AquaFrame& f) {
     float2 p=(uv-.5)*float2(2,-2)*f.upTan.w;
     return normalize(f.forward.xyz+f.rightAspect.xyz*p.x*f.rightAspect.w+f.upTan.xyz*p.y);
 }
+// Reversed floating-point depth keeps centimetres distinct at the far
+// balconies, even with a near plane close enough to inspect the puddles.
+constant float depthScale=.015;
+constant float depthBias=.00008;
 float4 project(float3 p,constant AquaFrame& f) {
     float3 d=p-f.eyeTime.xyz;
     float z=dot(d,f.forward.xyz);
     return float4(dot(d,f.rightAspect.xyz)/(f.rightAspect.w*f.upTan.w),
-                  dot(d,f.upTan.xyz)/f.upTan.w,z*1.00008-.015,z);
+                  dot(d,f.upTan.xyz)/f.upTan.w,depthScale-depthBias*z,z);
 }
 // Shear sun space so the shadow map's horizontal axes stay aligned with
 // the pavement. High posts cast into the same map as the tiny swimmer.
@@ -756,6 +760,23 @@ float3 kerbMoss(float3 c,float3 p,float3 n,float joint,float pore,texture2d<floa
     return mix(c,c*moss,.78*cover);
 }
 
+// Soft chalking and faint runoff under the painted edges. Use metres on
+// the wall so stains stay in place in both the direct and reflected view.
+float agedPaint(float3 p,float3 n,float2 uv){
+    float side=dot(p.xz,float2(n.z,-n.x));
+    float patch=noise(float2(side*.56,p.y*.71));
+    float run=noise(float2(side*5.8,p.y*.44));
+    float face=1.-abs(n.y);
+    float edge=1.-saturate(uv.y);
+    float streak=face*smoothstep(.36,.93,run)*exp(-edge*4.);
+    return (.945+.088*patch-.085*streak)*(1.-.27*saturate(-n.y));
+}
+
+// Integral of one bar per period, covering a quarter of the interval.
+float railIntegral(float x){
+    return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
+}
+
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         depth2d<float> shadow [[texture(0)]],
                         texture2d<float> flats [[texture(1)]],
@@ -771,7 +792,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
-    if(v.kind==1. || v.kind==23. || v.kind==24.){
+    if(v.kind==1. || v.kind==23. || v.kind==24. || v.kind==25.){
         // These blocks stand beyond the street shadow map. The atlas
         // carries recess shading, while the parapets catch direct sun.
         float sun=saturate(dot(n,light));
@@ -780,16 +801,15 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
             constexpr sampler panes(filter::linear,mip_filter::linear,address::clamp_to_edge);
             wall=v.tint*flats.sample(panes,v.uv).rgb*float3(.83,.86,.90);
         }else if(v.kind==24.){
-            // Average the fine vertical bars toward their coverage as
-            // they become narrower than a pixel in the water reflection.
+            // Integrate coverage over the pixel, including the coarser
+            // reflection, instead of sampling each picket at its centre.
             float x=v.uv.x*24.;
-            float stripe=1.-smoothstep(.08,.17,abs(fract(x)-.5));
-            float bars=mix(stripe,.25,smoothstep(.18,.96,fwidth(x)));
-            wall=mix(float3(.34,.355,.37)+.09*v.uv.y,wall,bars);
-        }else{
-            float streaks=noise(p.xz*3.4+p.y*.035);
-            wall*=.975+.025*noise(p.xz*.86+p.y*.29)+.021*streaks;
-            wall*=1.-.27*saturate(-n.y);
+            float w=max(.02,fwidth(x));
+            float bars=(railIntegral(x+.5*w)-railIntegral(x-.5*w))/w;
+            bars=mix(bars,.25,smoothstep(.35,.92,w));
+            wall=mix(float3(.34,.35,.36)+.09*saturate(v.uv.y),wall,bars);
+        }else if(v.kind==1.){
+            wall*=agedPaint(p,n,v.uv);
         }
         float haze=morningHaze(p,f);
         return float4(mix(wall,float3(.81,.88,.955),haze),p.y);
@@ -1039,7 +1059,7 @@ float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,
 // Invert project() in metres along the camera ray. The water surface,
 // rather than the refracted bed, ends the column of sunlit air.
 float airLength(float z,float3 dir,constant AquaFrame& f) {
-    float t=.015/((1.00008-z)*dot(dir,f.forward.xyz));
+    float t=depthScale/((z+depthBias)*dot(dir,f.forward.xyz));
     return min(min(t,24.),f.eyeTime.y/max(.0001,-dir.y));
 }
 

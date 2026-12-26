@@ -212,7 +212,7 @@ static const float SkyInterval=2.;
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices,_indices,_exposure;
     id<MTLRenderPipelineState> _pipes[Stages];
-    id<MTLDepthStencilState> _write,_read;
+    id<MTLDepthStencilState> _write,_read,_sunWrite;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi;
     id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_adapt;
@@ -372,11 +372,15 @@ static const float SkyInterval=2.;
         if(!_pipes[k]){NSLog(@"%@",error);return NO;}
     }
     MTLDepthStencilDescriptor *d=[MTLDepthStencilDescriptor new];
-    d.depthCompareFunction=MTLCompareFunctionLessEqual;
+    // The camera and its reflection use reversed Z. The orthographic
+    // shadow map retains the height convention of shadowPosition().
+    d.depthCompareFunction=MTLCompareFunctionGreaterEqual;
     _read=[_device newDepthStencilStateWithDescriptor:d];
     d.depthWriteEnabled=YES;
     _write=[_device newDepthStencilStateWithDescriptor:d];
-    return _read && _write && _vertices && _indices && _shadow;
+    d.depthCompareFunction=MTLCompareFunctionLessEqual;
+    _sunWrite=[_device newDepthStencilStateWithDescriptor:d];
+    return _read && _write && _sunWrite && _vertices && _indices && _shadow;
 }
 - (BOOL)sizeFor:(id<MTLTexture>)color {
     NSUInteger w=color.width,h=color.height;
@@ -471,7 +475,7 @@ static const float SkyInterval=2.;
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=k==Sun?_shadow:k==Mirror?_mirrorZ:_worldZ;
         p.depthAttachment.loadAction=MTLLoadActionClear;
-        p.depthAttachment.clearDepth=1.;
+        p.depthAttachment.clearDepth=k==Sun?1.:0.;
         p.depthAttachment.storeAction=k==Sun?MTLStoreActionStore:MTLStoreActionDontCare;
         if(k!=Sun){
             p.colorAttachments[0].texture=k==Mirror?_mirror:_samples;
@@ -481,7 +485,7 @@ static const float SkyInterval=2.;
             if(k==World){
                 p.colorAttachments[0].resolveTexture=_world;
                 p.depthAttachment.resolveTexture=_sceneZ;
-                p.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMin;
+                p.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMax;
                 p.depthAttachment.storeAction=MTLStoreActionMultisampleResolve;
             }
         }
@@ -512,7 +516,7 @@ static const float SkyInterval=2.;
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             }
         }
-        [e setDepthStencilState:_write];
+        [e setDepthStencilState:k==Sun?_sunWrite:_write];
         [e setRenderPipelineState:_pipes[k]];
         // The substrate receives shadows. Only scenery above water reflects.
         [self mesh:e from:0 to:_foliage];
