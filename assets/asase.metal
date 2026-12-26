@@ -78,10 +78,16 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         float3x3 basis=float3x3(cross(up,side),up,side);
         p=pose.center.xyz+basis*p*pose.center.w;
         n=basis*n;
-    } else if(a.material==20.){
+    } else if(a.material==20. || a.material==27. || a.material==28.){
         float t=f.eyeTime.w;
         float gust=.48+.39*sin(t*.93+dot(p.xz,float2(.53,.81)));
-        p.xz+=float2(.033,.012)*a.motion*gust*sin(t*2.7+dot(p.xz,float2(1.4,2.3)));
+        float2 amplitude=a.material==20.?float2(.033,.012):float2(.026,.009);
+        p.xz+=amplitude*a.motion*gust*sin(t*2.7+dot(p.xz,float2(1.4,2.3)));
+        if(a.material==27.){
+            float pulse=sin(5.7*t+dot(p,float3(4.,7.,5.)));
+            p.y+=.006*gust*a.uv.y*a.uv.y*pulse;
+            n.x+=.12*gust*a.uv.y*pulse;
+        }
     } else if(a.material==22.){
         p.xz+=float2(.004,.002)*a.motion*sin(f.eyeTime.w*3.2+p.y*7.+p.z*3.);
     } else if(a.material==3.){
@@ -841,6 +847,32 @@ float agedPaint(float3 p,float3 n,float2 uv){
     return (.945+.088*patch-.085*streak)*(1.-.27*saturate(-n.y));
 }
 
+// Broad leaves seen from below. Fade the vein relief as it falls below
+// pixel size, including in the lower resolution water reflection.
+float3 crownLeaf(Surface v,float3 n,float3 view,float3 light,float shadeAmount){
+    float2 uv=v.uv;
+    float x=abs(uv.x);
+    float footprint=max(.001,length(fwidth(uv)));
+    float scale=1.-smoothstep(.015,.105,footprint);
+    float rib=1.-smoothstep(.002,.008+.45*footprint,x);
+    float vein=uv.y-.51*x-.55*x*x+.015*sin(uv.y*14.+uv.x*4.);
+    float veinDist=abs(fract(vein*6.+.5)-.5);
+    float ribs=1.-smoothstep(.004,.033+footprint*2.,veinDist);
+    float2 st=uv+v.tint.rg*25.;
+    float mottling=noise(st*9.)-.5;
+    float speckle=noise(st*45.)-.5;
+    float relief=.044*cos(vein*37.7)+.081*speckle;
+    float3 base=v.tint*(.82+.21*uv.y+.22*mottling+scale*relief);
+    base+=scale*(rib*.081+ribs*.044)*float3(1.,.84,.36);
+    float sun=abs(dot(n,light));
+    float back=saturate(-dot(view,light));
+    float3 diffuse=base*(.58+.29*sun+.09*n.y)+float3(.058,.068,.097);
+    float3 through=base*float3(.45,.36,.12)*(.22+.78*sun)*(.48+.52*back);
+    float sheen=pow(abs(dot(n,normalize(view+light))),24.);
+    return diffuse*mix(float3(1.),float3(.61,.69,.83),shadeAmount)
+        +(through+.067*sheen)*(1.-shadeAmount);
+}
+
 // Integral of one bar per period, covering a quarter of the interval.
 float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
@@ -896,7 +928,13 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float alpha=p.y;
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
     float shadeAmount=shade(p,n,v.kind==2. || v.kind==11.,shadow,f);
-    if(v.kind==0.){
+    if(v.kind==27.){
+        c=crownLeaf(v,n,view,light,shadeAmount);
+        return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+    }else if(v.kind==28.){
+        float fibre=noise(p.xz*145.+p.y*87.)-.5;
+        c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
+    }else if(v.kind==0.){
         Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
         c=pavement(p,v.local.x,n,view,light,pixel,road);
         // Run the same soil over the road edge, with fingers of dark,

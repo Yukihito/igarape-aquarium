@@ -4,6 +4,7 @@ use super::{
     EDGE, Mesh, NZ, Rng, STEP, Skin, TAU, V, WHITE, block, ease, height, noise, rod, route,
 };
 
+mod crown;
 mod pruning;
 mod washout;
 use pruning::Pruner;
@@ -559,6 +560,18 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
             V(lean, 0., 0.28),
         );
     }
+    // Build solid leaves before the cutout pass. Keep the spent sprays in
+    // sequence so the random rotations of the rest of the verge don't move.
+    let mut shoots = Rng::new(0x54ce_3301);
+    for spray in &mut sprays {
+        if spray.width > 0. {
+            pruning.fit(spray);
+            if spray.width > 0. && crown::near_path(spray) {
+                crown::shoot(m, &mut shoots, spray);
+                spray.width = 0.;
+            }
+        }
+    }
     washout::plants(m);
     // Resume the original gravel and foliage sequence independently of leaf counts.
     let mut rng = Rng::new(0xa2b4_fe46_8dc9_c527);
@@ -583,11 +596,6 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     understorey(m);
     let foliage_start = m.indices.len();
     let leaves_start = m.vertices.len();
-    for spray in &mut sprays {
-        if spray.width > 0. {
-            pruning.fit(spray);
-        }
-    }
     undergrowth(&mut sprays, -1.);
     undergrowth(&mut sprays, 1.);
     for spray in sprays {
