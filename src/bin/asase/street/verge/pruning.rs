@@ -1,7 +1,7 @@
 // Once at scene construction, prune the branches that grow into the sagging
 // span. Distances here are art direction in metres, not utility specifications.
 use super::super::poles;
-use super::{Mesh, Rng, Skin, Spray, TAU, V, rod, route};
+use super::{Grain, Mesh, Rng, Skin, Spray, TAU, V, route, wood};
 
 struct Wire {
     a: V,
@@ -61,7 +61,7 @@ impl Pruner {
         bark: Skin,
         [a, b]: [V; 2],
         [r, end]: [f32; 2],
-        sides: usize,
+        grain: Grain,
     ) -> bool {
         let margin = if r < 0.021 {
             0.36
@@ -79,15 +79,15 @@ impl Pruner {
             if (tip - a).len() > width * 1.5 {
                 if width > 0.021 {
                     let axis = (b - a).unit();
-                    rod(m, bark, a, tip - axis * (width * 0.42), r, width, sides);
+                    wood(m, bark, a, tip - axis * (width * 0.42), r, width, grain);
                     self.scar(m, bark, tip, axis, width);
                 } else {
-                    rod(m, bark, a, tip, r, width, sides);
+                    wood(m, bark, a, tip, r, width, grain);
                 }
             }
             return false;
         }
-        rod(m, bark, a, b, r, end, sides);
+        wood(m, bark, a, b, r, end, grain);
         true
     }
 
@@ -97,7 +97,15 @@ impl Pruner {
         if self.clearance(base, 1.) < r * 4. + 0.33 {
             return;
         }
-        rod(m, bark, base, end - dir * (r * 0.28), r * 0.92, r * 0.7, 11);
+        wood(
+            m,
+            bark,
+            base,
+            end - dir * (r * 0.28),
+            r * 0.92,
+            r * 0.7,
+            Grain::Along,
+        );
         self.scar(m, bark, end, dir, r * 0.7);
     }
 
@@ -112,7 +120,7 @@ impl Pruner {
             .unit();
         let other = axis.cross(side);
         let phase = self.rng.range(0., TAU);
-        let wood = Skin::new(21, V(0.61, 0.47, 0.335) * self.rng.range(0.81, 1.06));
+        let cut_face = Skin::new(21, V(0.61, 0.47, 0.335) * self.rng.range(0.81, 1.06));
         let profile = [
             (0.84, -1.02),
             (1.16, -0.42),
@@ -136,7 +144,7 @@ impl Pruner {
                 4 => (axis - out * 0.47).unit(),
                 _ => (axis + V(0.25, -0.48, 0.)).unit(),
             };
-            wood.v(p, n, radius * a.cos(), radius * a.sin(), 0.)
+            cut_face.v(p, n, radius * a.cos(), radius * a.sin(), 0.)
         });
 
         // New shoots emerge below the collar. Some turn towards the line,
@@ -153,7 +161,7 @@ impl Pruner {
                 if self.clearance(point, 1.) < 0.30 {
                     break;
                 }
-                rod(m, twig, root, point, width, width * 0.55, 5);
+                wood(m, twig, root, point, width, width * 0.55, Grain::Along);
                 self.young_leaves(m, root, point, angle);
             }
         }

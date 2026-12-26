@@ -17,6 +17,7 @@ pub struct ShoreImages {
     pub asphalt: Png,
     pub silt: Png,
     pub humus: Png,
+    pub bark: Png,
     pub sprigs: Png,
     pub danchi: Png,
 }

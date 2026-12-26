@@ -13,7 +13,7 @@ static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
 enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Stages };
-enum { Concrete, Asphalt, Silt, Humus, ReliefCount };
+enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
 @property(nonatomic,assign) void *state;
@@ -257,6 +257,8 @@ static const float SkyInterval=2.;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     id<MTLComputeCommandEncoder> e=[cmd computeCommandEncoder];
     [e setComputePipelineState:bake];
+    const uint32_t bark=i==Bark;
+    [e setBytes:&bark length:sizeof(bark) atIndex:0];
     [e setTexture:src atIndex:0];
     [e setTexture:_albedo[i] atIndex:1];
     [e setTexture:_detail[i] atIndex:2];
@@ -307,6 +309,7 @@ static const float SkyInterval=2.;
        ![self bakeSurface:images->concrete index:Concrete pipeline:bake] ||
        ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
        ![self bakeSurface:images->silt index:Silt pipeline:bake] ||
+       ![self bakeSurface:images->bark index:Bark pipeline:bake] ||
        ![self bakeSurface:images->humus index:Humus pipeline:bake])return NO;
     _makeWaves=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"waveField"] error:&error];
     if(!_makeWaves){NSLog(@"%@",error);return NO;}
@@ -500,6 +503,8 @@ static const float SkyInterval=2.;
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:poses length:_poseBytes atIndex:2];
         if(k!=Sun){
+            [e setFragmentTexture:_albedo[Bark] atIndex:16];
+            [e setFragmentTexture:_detail[Bark] atIndex:17];
             [e setFragmentTexture:_curvature atIndex:14];
             [e setFragmentTexture:_waterline atIndex:15];
             [e setFragmentTexture:_shadow atIndex:0];

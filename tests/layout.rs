@@ -14,6 +14,7 @@ fn native_compiler_rejects_layout_drift() {
         ("position, normal", "normal, position", "AquaVertex"),
         ("frames[35]", "frames[34]", "AquaBenchmark"),
         ("asphalt, silt", "silt, asphalt", "AquaShoreImages"),
+        ("humus, bark", "bark, humus", "AquaShoreImages"),
         ("sprigs, danchi;", "danchi, sprigs;", "AquaShoreImages"),
         (
             "size_t len; } AquaPng",

@@ -39,6 +39,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     plates: texture_png(include_bytes!("../../../assets/asase_plates.png")),
     asphalt: texture_png(include_bytes!("../../../assets/asase_asphalt.png")),
     silt: texture_png(include_bytes!("../../../assets/asase_silt.png")),
+    bark: texture_png(include_bytes!("../../../assets/asase_bark.png")),
     humus: texture_png(include_bytes!("../../../assets/asase_humus.png")),
     danchi: texture_png(include_bytes!("../../../assets/asase_danchi.png")),
     sprigs: texture_png(include_bytes!("../../../assets/asase_sprigs.png")),

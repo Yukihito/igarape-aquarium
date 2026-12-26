@@ -90,6 +90,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     // Static enamel faces carry the signed station number.
     // Static vertices also keep the lateral road coordinate and heights
     // above the verge for edge wear, soil and the pole's texture wrap.
+    if(a.material==2.)local=float3(float2(a.uv),a.motion);
     if(a.material==15. || a.material==0.)local.x=a.motion;
     if(a.material==19. || a.material==11.)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
@@ -521,6 +522,7 @@ float3 reliefTile(texture2d<float> src,float2 uv,float lod){
 float surfaceLuma(float3 c){ return dot(c,float3(.23,.68,.09)); }
 
 kernel void bakeRelief(texture2d<float> src [[texture(0)]],
+                         constant uint& bark [[buffer(0)]],
                          texture2d<float,access::write> color [[texture(1)]],
                          texture2d<float,access::write> detail [[texture(2)]],
                          uint2 id [[thread_position_in_grid]]){
@@ -537,10 +539,57 @@ kernel void bakeRelief(texture2d<float> src [[texture(0)]],
         float fine=surfaceLuma(reliefTile(src,uv+d,0.)-reliefTile(src,uv-d,0.));
         float broad=surfaceLuma(reliefTile(src,uv+d*3.,1.5)-reliefTile(src,uv-d*3.,1.5));
         slope[i]=fine*1.35+broad*1.7;
+        if(bark){
+            // Flaky edges and the wider shoulders of the furrows. Keep
+            // the broad slope in the map as the fine detail mips out.
+            float ridge=surfaceLuma(reliefTile(src,uv+d*9.,2.8)-reliefTile(src,uv-d*9.,2.8));
+            slope[i]=fine*.72+broad*1.38+ridge*1.58;
+        }
     }
     float rough=clamp(.77-.86*relief+.14*pore,.48,.99);
     color.write(float4(base,.5+relief*2.),id);
     detail.write(float4(.5+slope*.5,rough,1.-.48*pore),id);
+}
+
+// Two side projections in the plane of growth. Both use metres, with
+// the same longitudinal coordinate, even across a taper or a leaning fork.
+float3 barkSurface(Surface v,float3 n,float3 light,float3 view,
+                   texture2d<float> color,texture2d<float> detail){
+    float radius=length(v.local);
+    float3 axis=v.local/max(.0001,radius);
+    float3 side=normalize(cross(axis,abs(axis.y)>.85?float3(1,0,0):float3(0,1,0)));
+    float3 across=cross(axis,side);
+    float3 p=v.world;
+    float3 q=float3(dot(p,side),dot(p,across),-dot(p,axis))/.55;
+    // Break up long repeats without changing the proportions of the plates.
+    float drift=noise(q.xz*1.7+q.y*.42)-.5;
+    q.xy+=.056*drift;
+    q.z+=.14*(noise(q.xy*1.51+q.z*.54)-.5);
+    float2 a=q.xz,b=q.yz+float2(.43,.67);
+    float2 w=abs(float2(dot(n,across),dot(n,side)));
+    w*=w;
+    w*=w;
+    float t=w.y/max(.001,w.x+w.y);
+    float4 ca=color.sample(stoneSampler,a),cb=color.sample(stoneSampler,b);
+    float4 da=detail.sample(stoneSampler,a),db=detail.sample(stoneSampler,b);
+    float4 grain=mix(ca,cb,t), relief=mix(da,db,t);
+    float mature=smoothstep(.014,.096,radius);
+    float3 slope=mix(side*(da.r*2.-1.),across*(db.r*2.-1.),t)-axis*(relief.g*2.-1.);
+    slope-=n*dot(n,slope);
+    float3 face=normalize(n-slope*(.25+.96*mature));
+    float3 base=v.tint+(grain.rgb-float3(.471,.424,.376))*(.32+.64*mature);
+    float patch=fbm(p.xz*5.+p.y*2.34);
+    // Grey-green colonies on the upper side of limbs. Let flakes of
+    // bark interrupt the patches and leave the deepest fissures open.
+    float spot=patch+.18*(noise(p.xz*38.+p.y*29.)-.5)+.11*n.y;
+    float lichen=smoothstep(.51,.74,spot+.14*(grain.a-.5))*smoothstep(.12,.41,grain.g);
+    base=mix(max(.065,base),float3(.54,.57,.425)+.48*(grain.rgb-.4),.66*lichen);
+    float occlusion=mix(1.,relief.a,.7*mature);
+    float sky=.721+.22*face.y-.082*face.z+.045*face.x;
+    float sun=saturate(dot(face,light));
+    float scatter=pow(saturate(dot(face,normalize(light+view))),9.);
+    float sheen=.09*(1.-relief.b)*scatter*sun;
+    return (base*(sky+.46*sun)+sheen)*occlusion;
 }
 
 float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
@@ -790,7 +839,9 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]],
                         texture2d<half> curvature [[texture(14)]],
-                        texture2d<float> line [[texture(15)]]) {
+                        texture2d<float> line [[texture(15)]],
+                        texture2d<float> barkColor [[texture(16)]],
+                        texture2d<float> barkDetail [[texture(17)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -855,12 +906,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
         c=kerbMoss(c,p,n,joint,flecks.g,humus);
     }else if(v.kind==2.){
-        float3 q=p*float3(3.7,.81,3.7);
-        float knots=fbm(p.xz*6.+p.y*2.5);
-        float3 bark=stoneFace(q+.06*knots,n,humus);
-        float lichen=smoothstep(.59,.77,knots+.24*(noise(p.xz*51.+p.y*43.)-.5));
-        c=(c+.81*(bark-float3(.39,.32,.25)))*(.71+.39*diffuse+.08*knots);
-        c=mix(c,float3(.57,.59,.44),.56*lichen);
+        c=barkSurface(v,n,light,view,barkColor,barkDetail);
     }else if(v.kind==22.){
         float rib=1.-smoothstep(.0,.055+fwidth(v.uv.x),abs(v.uv.x-.5));
         c*=.71+.31*abs(dot(n,light))+.11*v.uv.y;

@@ -95,6 +95,78 @@ struct Spray {
     tint: V,
 }
 
+#[derive(Clone, Copy)]
+enum Grain {
+    Leader(V),
+    Fork { parent_radius: f32 },
+    Along,
+}
+
+// Carry the fibre direction times the local radius in the static UV and
+// motion channels. A single growth axis can span several bent sections.
+fn wood(m: &mut Mesh, skin: Skin, a: V, b: V, r: f32, end: f32, grain: Grain) {
+    let axis = (b - a).unit();
+    let x = axis
+        .cross(if axis.1.abs() > 0.9 {
+            V(1., 0., 0.)
+        } else {
+            V::UP
+        })
+        .unit();
+    let y = axis.cross(x);
+    let grain_axis = match grain {
+        Grain::Leader(growth) => growth.unit(),
+        _ => axis,
+    };
+    let near = a.2.abs() < 15. && a.0.abs() < 10.;
+    let sides = if near && r > 0.08 {
+        28
+    } else if r > 0.03 {
+        12
+    } else {
+        6
+    };
+    let length = (b - a).len();
+    let rows = if near && r > 0.03 {
+        let step = if matches!(grain, Grain::Fork { .. }) {
+            0.035
+        } else {
+            0.095
+        };
+        (length / step).ceil().max(1.) as usize
+    } else {
+        1
+    };
+    m.grid(sides, rows, |i, j| {
+        let t = j as f32 / rows as f32;
+        let angle = TAU * (i % sides) as f32 / sides as f32;
+        let radial = x * angle.cos() + y * angle.sin();
+        let radius = r + t * (end - r);
+        // Flare into the parent trunk, tapering to the original branch
+        // within a few centimetres. The slope rounds the shading as well.
+        let (flare, slope) = if let Grain::Fork { parent_radius } = grain {
+            let span = (parent_radius + 2.4 * r).min(length).max(0.001);
+            let u = (1. - t * length / span).max(0.);
+            let swell = r * (0.72 - radial.1 * 0.23);
+            (swell * u * u, 2. * swell * u / span)
+        } else {
+            (0., 0.)
+        };
+        let p = a.lerp(b, t) + radial * (radius + flare);
+        // Break up straight silhouettes under grazing light. Keep the
+        // collars and the saw cuts where the pruning pass placed them.
+        let ridge = if rows > 1 {
+            let q = p * 13.;
+            noise(q.0 + q.1 * 0.32, q.2 - q.1 * 0.24) * radius.min(0.12) * 0.053
+        } else {
+            0.
+        };
+        let fibre = grain_axis * radius.max(0.001);
+        let n = (radial + axis * slope).unit();
+        skin.v(p + radial * ridge, n, fibre.0, fibre.1, fibre.2)
+    });
+}
+
 fn tree(
     m: &mut Mesh,
     rng: &mut Rng,
@@ -110,17 +182,18 @@ fn tree(
     // heights and turn back up towards the light after reaching sideways.
     let sway = V(rng.range(-0.33, 0.34), 0., rng.range(-0.28, 0.28));
     let leader = |t: f32| p + V::UP * (t * h) + lean * (t * 1.24) + sway * (t * 5.7).sin();
+    let growth = leader(0.88) - p;
+    let radius = |u: f32| r * (1.04 - 0.99 * u + 0.43 * ease(1. - u * 9.));
     let mut top = 0.88;
     for j in 0..11 {
         let t = j as f32 * 0.08;
-        let radius = |u: f32| r * (1.04 - 0.99 * u + 0.43 * ease(1. - u * 9.));
         let base = leader(t) - V::UP * if j == 0 { 0.2 } else { 0.029 };
         if !pruning.limb(
             m,
             bark,
             [base, leader(t + 0.08)],
             [radius(t), radius(t + 0.08)],
-            12,
+            Grain::Leader(growth),
         ) {
             top = t;
             // An older cut at the collar of a road-facing limb, below
@@ -139,7 +212,15 @@ fn tree(
             let d = (-p.0 - EDGE - run * x * t).max(0.23);
             let b = foot(-1., d, p.2 + run * z * t + rng.range(-0.055, 0.055))
                 + V::UP * (0.058 - 0.068 * t + rng.range(-0.021, 0.015));
-            rod(m, bark, a, b, r * (1.1 - t) * 0.68, r * (1. - t) * 0.68, 7);
+            wood(
+                m,
+                bark,
+                a,
+                b,
+                r * (1.1 - t) * 0.68,
+                r * (1. - t) * 0.68,
+                Grain::Along,
+            );
             a = b;
         }
     }
@@ -157,13 +238,21 @@ fn tree(
             + dir.cross(V::UP) * rng.range(-0.24, 0.24);
         let width = r * (0.54 - 0.35 * t);
         let intact = attachment <= top
-            && pruning.limb(m, bark, [fork, knot], [width, width * 0.62], 8)
+            && pruning.limb(
+                m,
+                bark,
+                [fork, knot],
+                [width, width * 0.62],
+                Grain::Fork {
+                    parent_radius: radius(attachment),
+                },
+            )
             && pruning.limb(
                 m,
                 bark,
                 [knot - (crown - knot).unit() * 0.024, crown],
                 [width * 0.64, 0.009],
-                7,
+                Grain::Along,
             );
         // Still sample removed twigs so the surrounding trees, verge and
         // grass keep their original random sequence.
@@ -173,7 +262,7 @@ fn tree(
             let branch =
                 V(angle.cos(), rng.range(-0.52, 0.98), angle.sin()) * rng.range(0.27, 0.67);
             let b = a + branch;
-            let keep = intact && pruning.limb(m, bark, [a, b], [0.018, 0.004], 5);
+            let keep = intact && pruning.limb(m, bark, [a, b], [0.018, 0.004], Grain::Along);
             for base in [b, a.lerp(b, 0.59)] {
                 let stem =
                     (branch.unit() + V::UP * rng.range(0.25, 1.35)).unit() * rng.range(0.46, 0.96);
@@ -317,21 +406,21 @@ fn courtyard(m: &mut Mesh) -> Vec<Spray> {
         for i in 0..12 {
             let t = i as f32 / 12.;
             let joint = foot + V::UP * h * (0.29 + 0.55 * t) + lean * t;
-            rod(
+            wood(
                 m,
                 bark,
                 root,
                 joint,
                 h * (0.026 - 0.020 * t),
                 h * (0.024 - 0.020 * t),
-                7,
+                Grain::Along,
             );
             root = joint;
             let (s, c) = (t * 28.8 + x).sin_cos();
             let radial = V(s, 0., c);
             let shoulder =
                 joint + (radial * rng.range(0.07, 0.23) + V::UP * 0.17) * h * (1. - 0.54 * t);
-            rod(m, bark, joint, shoulder, h * 0.012, h * 0.007, 5);
+            wood(m, bark, joint, shoulder, h * 0.012, h * 0.007, Grain::Along);
             for side in [-1., 1.] {
                 let tip = shoulder
                     + (radial * rng.range(0.07, 0.29)
@@ -339,7 +428,7 @@ fn courtyard(m: &mut Mesh) -> Vec<Spray> {
                         + V(c, 0., -s) * side * 0.125)
                         * h
                         * (1. - 0.6 * t);
-                rod(m, bark, shoulder, tip, h * 0.007, 0.019, 5);
+                wood(m, bark, shoulder, tip, h * 0.007, 0.019, Grain::Along);
                 let exposure = 0.72 + t * 0.2 - s * 0.13;
                 for _ in 0..7 {
                     let w = h * rng.range(0.12, 0.28);
@@ -516,6 +605,23 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bark_keeps_the_same_fibres_through_a_bend_and_a_finite_axis_at_the_tip() {
+        let mut m = Mesh::default();
+        let bark = Skin::new(2, WHITE);
+        let a = V::default();
+        let b = V(0.17, 0.48, 0.12);
+        let tip = V(0.12, 1., 0.2);
+        let grain = Grain::Leader(tip - a);
+        wood(&mut m, bark, a, b, 0.13, 0.09, grain);
+        wood(&mut m, bark, b, tip, 0.09, 0., grain);
+        for v in &m.vertices {
+            let axis = V(v.uv[0], v.uv[1], v.motion);
+            assert!(axis.len() > 0.0001);
+            assert!(axis.unit().dot(tip.unit()) > 0.9999);
+        }
+    }
 
     #[test]
     fn ground_beyond_the_verge_closes_the_horizon_above_water() {
