@@ -321,7 +321,7 @@ static const float SkyInterval=2.;
     if(!_extractSun){NSLog(@"%@",error);return NO;}
     _adapt=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"adaptEye"] error:&error];
     if(!_adapt){NSLog(@"%@",error);return NO;}
-    const float initial[]={-1.f,1.f};
+    const float initial[]={-1.f,1.f,0.f,1.f};
     _exposure=[_device newBufferWithBytes:initial length:sizeof(initial) options:MTLResourceStorageModeShared];
     if(!_exposure)return NO;
     MTLTextureDescriptor *bloom=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float

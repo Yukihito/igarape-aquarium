@@ -1188,7 +1188,8 @@ float filmGrain(uint2 pixel,float time,float luminance){
 }
 // One workgroup meters a centre-weighted 64 x 32 grid. Use the flat
 // reflection for water so tiny moving glints never drive the whole image.
-kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float2& history [[buffer(1)]],
+// History holds scene time, displayed gain, remaining lag and last target.
+kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float4& history [[buffer(1)]],
                      texture2d<float> world [[texture(0)]],texture2d<float> mirror [[texture(1)]],
                      uint id [[thread_index_in_threadgroup]]){
     constexpr sampler s(filter::linear,address::clamp_to_edge);
@@ -1219,11 +1220,21 @@ kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float2& history 
         // extremes so a deep shadow stays dark and the sky stays bright.
         float target=1.+.090*(1.-smoothstep(.23,.49,light))-.108*smoothstep(.49,.78,light);
         float now=f.eyeTime.w;
-        float tau=target<history.y?.36:.86;
-        // Start already adapted (also for single-frame captures). Scene
-        // time stops on pause, including when the camera is still active.
-        float amount=history.x<0.?1.:1.-exp(-max(now-history.x,0.)/tau);
-        history=float2(now,mix(history.y,target,amount));
+        // Start fully adapted, and freeze even the transient on pause.
+        if(history.x<0.){
+            history=float4(now,target,0.,target);
+        }else if(now>history.x){
+            // Rebase the lag on the new target without feeding the extra
+            // contrast back into the next frame. Only 5% remains after
+            // two seconds looking into light or five looking into shade.
+            float lag=history.z+(history.w-target);
+            float seconds=lag>0.?2.:5.;
+            lag*=exp(log(.05)*(now-history.x)/seconds);
+            // Double the transient for ordinary changes of view. Limit
+            // the extra gain on extreme cuts to protect highlight detail.
+            float gain=target+lag+clamp(lag,-.11,.11);
+            history=float4(now,gain,lag,target);
+        }
     }
 }
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
