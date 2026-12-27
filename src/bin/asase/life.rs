@@ -6,6 +6,7 @@ use super::{
 use std::f32::consts::{PI, TAU};
 
 mod cuticle;
+mod eyes;
 mod lobes;
 mod spine;
 mod tail;
@@ -111,19 +112,8 @@ fn part(id: usize, mat: u8, tint: V) -> Skin {
 fn radiodont(m: &mut Mesh, id: usize) {
     let shell = part(id, 4, V(0.555, 0.49, 0.37));
     cuticle::body(m, id, shell.tint);
-    let eye = part(id, 5, V(0.115, 0.103, 0.085));
     for s in [-1., 1.] {
-        let center = V(0.132, 0.013, 0.045 * s);
-        rod(
-            m,
-            shell,
-            V(0.123, 0.003, 0.020 * s),
-            center,
-            0.009,
-            0.004,
-            14,
-        );
-        m.ellipsoid(center, V(0.008, 0.0074, 0.0088), eye, 22);
+        eyes::build(m, id, s);
         // Jointed sweep of the paired frontal appendages and inward spines.
         let point = |f: f32| {
             let a = f * 2.24 - 0.39;
@@ -279,8 +269,8 @@ mod tests {
                 // and the stroke envelope on both sides of the trunk.
                 for (u, v, below, above) in [
                     (0.195, 0., 0.034, 0.),
-                    (0.132, 0.045, 0.024, 0.021),
-                    (0.132, -0.045, 0.024, 0.021),
+                    (0.132, 0.045, 0.024, 0.025),
+                    (0.132, -0.045, 0.024, 0.025),
                     (-0.22, 0., 0.007, 0.022),
                     (-0.206, 0.049, 0.003, 0.024),
                     (-0.206, -0.049, 0.003, 0.024),

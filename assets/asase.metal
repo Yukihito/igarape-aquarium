@@ -95,7 +95,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             float3 tangent=trunkTangent(a,poses);
             offset=mix(poses[joint].center.xyz,poses[joint+1].center.xyz,blend)+p.x*tangent;
             along=normalize(tangent);
-            if(p.x>.135)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.135,.175,p.x);
+            if(p.x>.135 && a.material!=5.)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.135,.175,p.x);
             p.x=0.;
         }
         float3 side=normalize(cross(along,up));
@@ -972,6 +972,79 @@ float3 shellPigment(Surface v,texture2d<float> tile){
     return mix(float3(value),variation,.37)*1.16;
 }
 
+// Nearest centre of a triangular lattice. The two staggered rows give
+// hexagonal facets with a slightly rounded lens inside each cell.
+float4 eyeFacet(float2 p){
+    float2 period=float2(1.,1.7320508);
+    float2 a=p-period*round(p/period);
+    float2 b=a-copysign(.5*period,a);
+    float2 q=dot(a,a)<dot(b,b)?a:b;
+    float2 index=round((p-q)*float2(2.,1.1547));
+    index.x-=512.*floor(index.x/512.);
+    float3 variation=random3(index)-.5;
+    float rim=max(abs(q.x),dot(abs(q),float2(.5,.8660254)));
+    float lens=1.-smoothstep(.29,.52,rim);
+    return float4(lens-.66,variation.x,.105*q+.058*variation.yz);
+}
+
+float3 compoundEye(Surface v,float3 n,float3 view,float3 light,float3 pigment){
+    // The cornea and the folded lip share a continuous mesh. The disk
+    // radius measures distance along its surface, about 22 mm to the rim.
+    float r=length(v.uv);
+    float d=(1.-r)*22.;
+    float aa=max(.08,fwidth(d)*.55);
+    float diffuse=saturate(dot(n,light));
+    float3 skin=(v.tint+pigment)*(.69+.47*diffuse);
+    skin*=1.-.37*smoothstep(-2.8,0.,d);
+    skin+=.058*(1.-smoothstep(.05,.48,abs(d+.64)));
+    // Use the rest frame for both footprint and pigment. Average the
+    // individual lenses away before they can shimmer in the distance.
+    float pitch=.18;
+    float footprint=max(length(dfdx(v.local)),length(dfdy(v.local)))*1000.;
+    float detail=1.-smoothstep(.27,.82,footprint/pitch);
+    // Tangent to the corneal disk in world space. Derivatives are taken
+    // before discarding any lanes at the lip or the subpixel limit.
+    float2 dx=dfdx(v.uv),dy=dfdy(v.uv);
+    float3 t=dfdx(v.world)*dy.y-dfdy(v.world)*dx.y;
+    t-=n*dot(n,t);
+    t*=rsqrt(max(1.e-24,dot(t,t)))*sign(dx.x*dy.y-dx.y*dy.x);
+    if(d < -aa)return skin;
+    float4 facet=0.;
+    if(detail>0.){
+        // Change from a planar cap to 256 columns around the flank.
+        // An integral count lets the two sides of the wrap agree.
+        float2 plane=v.uv*(22./pitch);
+        facet=eyeFacet(plane);
+        if(r>.31){
+            float2 belt=float2(atan2(v.uv.y,v.uv.x)*(256./6.2831853),d/pitch);
+            float4 f=eyeFacet(belt);
+            float2 radial=v.uv/r;
+            f.zw=f.z*float2(-radial.y,radial.x)-f.w*radial;
+            facet=mix(facet,f,smoothstep(.31,.43,r));
+        }
+        facet*=detail;
+    }
+    // Screening pigment absorbs light along the axes of the individual
+    // lenses. The dark patch follows the observer through the water.
+    float3 sight=normalize(float3(view.x,sqrt(.7778+view.y*view.y),view.z));
+    float facing=saturate(dot(n,sight));
+    float pupil=smoothstep(.925,.996,facing);
+    float3 pigmentBed=mix(float3(.127,.114,.083),float3(.176,.126,.076),smoothstep(.48,1.,r));
+    pigmentBed+=.15*pigment+.031*(noise(v.uv*13.)-.5);
+    pigmentBed*=1.-.62*pupil;
+    float3 lens=pigmentBed*(.79+.40*diffuse);
+    // Cool light from above, warm bounce from the sandy bottom.
+    float3 curved=normalize(n+t*facet.z+cross(n,t)*sign(v.local.z)*facet.w);
+    float sky=smoothstep(.30,.79,reflect(-sight,curved).y);
+    lens+=mix(float3(.030,.021,.012),float3(.046,.077,.102),sky)*(.54+.46*diffuse);
+    float spec=saturate(dot(curved,normalize(light+sight)));
+    float glint=.085*pow(spec,42.)+.325*pow(spec,420.);
+    lens+=glint*(1.+.64*facet.x+.81*facet.y);
+    lens+=.082*facet.x+.042*facet.y+.098*pow(1.-facing,3.);
+    lens*=.67+.33*smoothstep(0.,1.18,d);
+    return mix(skin,lens,smoothstep(-aa,aa,d));
+}
+
 // The longitudinal coordinate advances once per flap pair. Across the
 // back a pair of finely striated fields narrows towards each lateral end.
 float3 cuticle(Surface v,float3 pigment,float diffuse,float spec,float facing){
@@ -1166,8 +1239,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
             c+=.19*pow(spec,32.)+.083*pow(1.-facing,2.);
         }
     }else if(v.kind==5.){
-        c*=.72+.28*diffuse;
-        c+=.74*pow(spec,96.)+.085*pow(1.-saturate(dot(view,n)),3.);
+        c=compoundEye(v,n,view,light,shellPigment(v,pigmentMap));
     }else if(v.kind==31. || v.kind==32.){
         c=swimmingLobe(v,shellPigment(v,pigmentMap),diffuse,spec,alpha);
         // Soft light through the neighbouring lobes fills the shadow.
