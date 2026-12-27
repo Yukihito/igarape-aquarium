@@ -13,6 +13,7 @@ mod cuticle;
 mod eyes;
 mod gait;
 mod lobes;
+mod rest;
 mod spine;
 mod tail;
 mod wake;
@@ -218,6 +219,15 @@ fn margins(p: &Pose, spine: &Spine) -> (f32, f32) {
     // Include the curved tips of the appendages, the tail fan
     // and the stroke envelope on both sides of the trunk.
     let roll = gait::Steering::from_pose(p).bank();
+    // A parked lobe has no 28 mm downstroke. Bound its actual sweep
+    // from the travelling power envelope and test the belly separately.
+    let sweep = |side| {
+        let power = [0.30, 0.40, 0.50]
+            .map(|u| gait::effort(p, u, side))
+            .into_iter()
+            .fold(0.0_f32, f32::max);
+        (0.009 + 0.025 * power).min(0.028)
+    };
     for (u, v, below, above) in [
         (0.182, 0., 0.035, 0.),
         (0.216, 0.04, 0.025, 0.006),
@@ -228,8 +238,11 @@ fn margins(p: &Pose, spine: &Spine) -> (f32, f32) {
         (-0.206, 0.049, 0.003, 0.024),
         (-0.206, -0.049, 0.003, 0.024),
         (0.10, 0., 0.026, 0.026),
-        (0., 0.095, 0.028, 0.029),
-        (0., -0.095, 0.028, 0.029),
+        (0.04, 0., 0.021, 0.022),
+        (0., 0., 0.021, 0.022),
+        (-0.042, 0., 0.0195, 0.020),
+        (0., 0.095, sweep(1.), 0.029),
+        (0., -0.095, sweep(-1.), 0.029),
     ] {
         let (point, axis) = spine.axis(u);
         let side = axis.cross(V::UP).unit();

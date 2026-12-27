@@ -27,7 +27,14 @@ struct Stroke {
     effort: f32,
 }
 
-fn stroke(index: usize, t: f32) -> Stroke {
+pub(super) struct Pause {
+    pub middle: f32,
+    pub half: f32,
+    before: f32,
+    after: f32,
+}
+
+pub(super) fn pause(index: usize, t: f32) -> Pause {
     let i = index as f32;
     // Once per long circuit pass just above the sand opposite the lip.
     // Integrating the slowdown keeps forward drift positive, and leaves
@@ -39,14 +46,29 @@ fn stroke(index: usize, t: f32) -> Stroke {
     let dt = t - sand - pause * 0.5;
     let lap = (dt / period).round();
     // Vary the stopping point within the sheltered stretch of sand.
-    let local = dt - lap * period - 0.52 * (lap * (2.37 + 0.57 * i)).sin();
-    let half = pause * 0.5 / 0.95;
+    Pause {
+        middle: sand + pause * 0.5 + lap * period + 0.52 * (lap * (2.37 + 0.57 * i)).sin(),
+        half: pause * 0.5 / 0.95,
+        before: lap * pause,
+        after: (lap + 1.) * pause,
+    }
+}
+
+fn stroke(index: usize, t: f32) -> Stroke {
+    let i = index as f32;
+    let Pause {
+        middle,
+        half,
+        before,
+        after,
+    } = pause(index, t);
+    let local = t - middle;
     let enter = local + half;
     let leave = local - half;
     let lost = if leave >= 1.2 {
-        (lap + 1.) * pause
+        after
     } else {
-        lap * pause + 0.95 * (ramp(enter, 1.2) - ramp(leave, 1.2))
+        before + 0.95 * (ramp(enter, 1.2) - ramp(leave, 1.2))
     };
     let quiet = |lead| ease((enter + lead + 1.2) / 2.4) * ease((1.2 - leave - lead) / 2.4);
     let settle = ease((enter + 2.1) / 3.1) * ease((2.1 - leave) / 3.1);
@@ -84,6 +106,15 @@ fn stroke(index: usize, t: f32) -> Stroke {
         span,
         effort,
     }
+}
+
+// Reconstruct recent work from the motor program, including glides
+// and the quiet part of each pause. Fixed lookback, even after a seek.
+pub(super) fn workload(id: usize, t: f32) -> f32 {
+    (0..10)
+        .map(|k| stroke(id, t - 0.7 * k as f32).effort.powi(2))
+        .sum::<f32>()
+        * 0.1
 }
 
 // Signed heading change across roughly one beat. Positive means the

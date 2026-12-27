@@ -70,7 +70,11 @@ impl Spine {
             // A climbing head levels out at the shelf while the rear
             // segments are still rising. Leave room for the fan below.
             let elevation = -look.dip * front + 0.78 * slope * (1. - settle) + root.breathing[2];
-            let (s, c) = elevation.sin_cos();
+            // Support the midbody, keeping the mouth, spines and fan
+            // clear of the sand. Preserve a little residual fin recoil.
+            let lifted =
+                0.19 * super::gait::ease(x / 0.096) - 0.08 * super::gait::ease((-x - 0.025) / 0.12);
+            let (s, c) = (elevation + (lifted - elevation) * look.grounded).sin_cos();
             (flat * yaw.cos() + side * yaw.sin()) * c + V::UP * s
         });
 

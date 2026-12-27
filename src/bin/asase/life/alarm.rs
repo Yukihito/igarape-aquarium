@@ -37,7 +37,8 @@ impl Flight {
             if (1..=55).all(|i| {
                 let (p, look) = self.pose(id, self.start + i as f32 * 0.05);
                 let spine = super::Spine::trunk(id, &p, look);
-                super::margins(&p, &spine).0 > 0.005
+                // The belly may still be lifting off before the turn.
+                super::margins(&p, &spine).0 > 0.005 * (1. - look.grounded)
             }) {
                 return self;
             }
@@ -214,6 +215,15 @@ impl Alarms {
     pub(super) fn pose(&self, id: usize, t: f32) -> (Pose, Look) {
         let flight = self.flights[id];
         let (mut p, mut look) = flight.pose(id, t);
+        // The escape strokes are additional work, outside the routine
+        // gait. Coast briefly once the body has cleared the disturbance.
+        if flight.gain > 0. {
+            let age = t - flight.start;
+            let recovery = ease((age - 1.55) / 0.85) * ease((4. - age) / 1.60);
+            for power in &mut p.pelvic {
+                *power *= 1. - 0.36 * recovery;
+            }
+        }
         let reflex = |age: f32| ease(age / 0.16) * ease((0.82 - age) / 0.50);
         let f = self.flinches[id];
         look.flinch = f.strength * reflex(t - f.start);
@@ -247,7 +257,8 @@ mod tests {
         assert_eq!(alarms.pose(0, t + 0.15).1.flinch, 0.);
         let (p, look) = alarms.pose(0, t + 0.56);
         assert!(look.flinch > 0.5);
-        assert_eq!(p.center, swimmer(0, t + 0.56).center);
+        assert_eq!(p.center, Alarms::default().pose(0, t + 0.56).0.center);
+        assert_eq!(look.grounded, 1.);
         assert_eq!(alarms.pose(0, t + 1.7).1.flinch, 0.);
         assert_eq!(alarms.clock(0, t + 2.), t + 2.);
         assert!(alarms.flinches[1..].iter().all(|f| f.strength == 0.));

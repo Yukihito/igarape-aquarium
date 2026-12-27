@@ -9,6 +9,7 @@ pub(super) struct Look {
     pub side: f32,
     pub flinch: f32,
     pub veer: f32,
+    pub grounded: f32,
 }
 
 fn bearing(p: &Pose, point: V) -> V {
@@ -80,6 +81,13 @@ fn encounter(id: usize, t: f32, shift: f32) -> Option<(usize, f32)> {
     if (1..=6).any(|j| sighting(id, at - j as f32 * 0.5, shift).is_some()) {
         return None;
     }
+    // After disengaging let this particular crawler fade from memory.
+    // Visibility on the preceding pass refreshes familiarity, without
+    // making a different animal wait through the same refractory period.
+    let ticks = super::rest::traits(id).memory_ticks;
+    if (7..=ticks).any(|j| sighting(id, at - j as f32 * 0.5, shift) == Some(i)) {
+        return None;
+    }
     Some((i, t - at))
 }
 
@@ -91,6 +99,14 @@ pub(super) fn sample(id: usize, t: f32) -> (Pose, Look) {
 // Keep the observed animal on world time even after a burst has
 // advanced the swimmer along its own circuit.
 pub(super) fn observe(id: usize, t: f32, shift: f32, attention: f32) -> (Pose, Look) {
+    let time = t + shift;
+    let activity = super::rest::activity(id, time);
+    let (mut p, mut look) = inspect(id, t, shift, attention, activity);
+    super::rest::apply(id, time, attention, activity, &mut p, &mut look);
+    (p, look)
+}
+
+fn inspect(id: usize, t: f32, shift: f32, attention: f32, activity: f32) -> (Pose, Look) {
     let mut p = swimmer(id, t + shift);
     if attention == 0. {
         return (p, Look::default());
@@ -117,6 +133,8 @@ pub(super) fn observe(id: usize, t: f32, shift: f32, attention: f32) -> (Pose, L
     let first = bearing(&swimmer(id, start + shift), crawler_path(i, start).0);
     let side = (first.2 / 0.095).tanh();
     let approach = attention
+        * super::rest::traits(id).curiosity
+        * (0.42 + 0.58 * activity)
         * gait::ease((age - 0.22) / 1.03)
         * gait::ease((3. - age) / 1.55)
         * room(&p, side)
@@ -206,10 +224,19 @@ mod tests {
             assert!(facing(look) > facing(Look::default()), "swimmer {id}");
             assert!(look.dip > 0.);
             assert_eq!(encounter(id, start + 2.9, 0.).unwrap().0, target);
-            let (end, look) = sample(id, start + 3.);
+            let (end, look) = inspect(id, start + 3., 0., 1., 1.);
             assert_eq!(look.interest, 0.);
             assert_eq!(end.center, swimmer(id, start + 3.).center);
         }
+    }
+
+    #[test]
+    fn seeing_the_same_crawler_again_soon_does_not_restart_the_inspection() {
+        assert_eq!(encounter(1, 24.5, 0.), Some((3, 0.)));
+        assert_eq!(sighting(1, 33.5, 0.), Some(3));
+        assert_eq!(encounter(1, 33.5, 0.), None);
+        assert_eq!(encounter(1, 85.5, 0.), Some((3, 0.)));
+        assert_eq!(encounter(1, 33.5, 0.), None);
     }
 
     #[test]
