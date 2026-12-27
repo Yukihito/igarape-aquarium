@@ -11,6 +11,9 @@ use crate::{
     },
 };
 
+mod contact;
+pub use contact::Touch;
+
 const TRAVEL: [f32; 13] = [
     14., 22., 20., 18., 16., 22., 18., 19., 12., 18., 12., 20., 0.,
 ];
@@ -64,7 +67,9 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
     // Once the combs take load, idle movements would work the teeth
     // across the midline. Brace both sides until the grip relaxes.
     let brace = ease((carry.look.grasp - 0.5) / 0.35);
-    let draw = carry.look.draw[usize::from(side > 0.)];
+    let arm = usize::from(side > 0.);
+    let draw = carry.look.draw[arm];
+    let probe = carry.look.probe[arm];
     let mut rotation = Rotation(V::default(), 1.);
     let mut offset = V::default();
     std::array::from_fn(|i| {
@@ -90,7 +95,13 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
         let b = section(side, i + 2, 0.);
         // The pivot lies ~80% of the way up from the ventral edge.
         let pivot = b.p - b.ventral * (0.6 * b.h);
+        // Open the comb a little and lower it across the proximal joints.
+        // Keep the shaft seated and preserve the hooked shape of the tip.
+        let flex = flex + (-0.20 - flex) * probe;
         let mut hinge = Rotation::about(-b.across, TRAVEL[i] * flex);
+        if i < 5 && probe > 0. {
+            hinge = Rotation::about(V(0., 0., 1.), -9.8 * probe).compose(hinge);
+        }
         if i == 0 {
             // A little abduction at the shaft; no side swing at the tip.
             hinge = Rotation::about(
@@ -247,12 +258,16 @@ mod tests {
             }
             let mut verts = Vec::with_capacity(m.vertices.len());
             for t in [
-                0., 1.4, 1.8, 2.25, 2.58, 6.2, 8., 12.3, 13.5, 22.8, 24.7, 25.8, 26.2, 26.40,
+                0., 1.4, 1.8, 2.25, 2.58, 5.85, 6.2, 8., 12.3, 13.5, 22.8, 24.7, 25.8, 26.2, 26.40,
                 26.52, 26.59, 26.70, 26.84, 26.93, 27.0, 27.08, 27.14, 27.2, 35., 35.7, 36.4, 38.,
                 46., 401.65, 432.75, 433.35, 478.08, 607.56, 1039.56,
             ] {
                 let mut frames = [Pose::default(); 13];
-                let (root, look) = crate::life::Alarms::default().pose(0, t);
+                let (root, mut look) = crate::life::Alarms::default().pose(0, t);
+                // Also exercise both sides at the full exploratory excursion.
+                if t == 5.85 {
+                    look.probe = [1., 1.];
+                }
                 sample(&mut frames, 0, t, &root, look);
                 verts.clear();
                 verts.extend(m.vertices.iter().map(|v| deform(v, &frames)));
@@ -268,6 +283,41 @@ mod tests {
                         (b - a).cross(c - a).dot(x + y + z) > 0.,
                         "fold at {tri:?} {a:?} t={t}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn posed_teeth_clear_the_road_stone_and_sand() {
+        use crate::life::{Alarms, Spine, spine::Head};
+        let mut head = Mesh::default();
+        let skin = part(0, 4, V::UP);
+        let mut touch = Touch::new(crate::street::drift(&mut Mesh::default()));
+        cuticle::body(&mut head, 0, skin.tint);
+        let alarms = Alarms::default();
+        for side in [-1., 1.] {
+            let rim = cuticle::socket(&head, 0, side);
+            let mut m = Mesh::default();
+            appendage::build(&mut m, skin, side, &rim);
+            for t in [
+                3.5, 5.6, 5.75, 6., 17.45, 17.5, 17.55, 17.60, 18.27, 18.33, 18.5,
+            ] {
+                let (p, mut look) = alarms.pose(0, t);
+                look.probe = touch.response(&alarms, 0, t, &p, look);
+                let head = Head::new(&p, &Spine::trunk(0, &p, look));
+                let mut frames = [Pose::default(); 13];
+                sample(&mut frames, 0, t, &p, look);
+                let mut min = f32::INFINITY;
+                for v in &m.vertices {
+                    let k = head.at(deform(v, &frames).0);
+                    let gap = k.1
+                        - crate::street::height(k.0, k.2).max(touch.stones.top(k).unwrap_or(-1.));
+                    min = min.min(gap);
+                }
+                assert!(min >= 0., "penetration on side {side} at {t}: {min}");
+                if (side > 0. && (t == 5.75 || t == 17.5)) || (side < 0. && t == 18.33) {
+                    assert!(min < 0.0006, "missed surface on side {side} at {t}: {min}");
                 }
             }
         }

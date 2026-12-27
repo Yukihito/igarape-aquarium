@@ -5,6 +5,8 @@ mod cover;
 mod estate;
 mod poles;
 mod route;
+mod stones;
+pub use stones::Stones;
 pub mod shoreline;
 mod verge;
 use route::Section;
@@ -308,30 +310,37 @@ fn rubble(m: &mut Mesh) {
             let r = rng.range(0.003, 0.010) + edge * rng.f().powi(3) * 0.023;
             let color = V(0.495, 0.433, 0.34) * rng.range(0.58, 1.42);
             let tilt = rng.range(-0.45, 0.45);
-            let skin = Skin::new(10, color);
-            let base = V(x, height(x, z) - r * 0.12, z);
-            let (sa, ca) = rng.range(0., TAU).sin_cos();
-            m.patch(6, 4, |u, v| {
-                let (a, b) = (TAU * u).sin_cos();
-                let (h, l) = ((v - 0.5) * PI).sin_cos();
-                let along = V(ca, 0., sa) * (b * l);
-                let side = V(-sa, 0., ca) * (a * l);
-                let p = base + (along * 1.38 + side * 0.82 + V::UP * (h * 0.67 + tilt * a * l)) * r;
-                skin.v(
-                    p,
-                    (along * 0.72 + side * 1.2 + V::UP * (h * 1.51)).unit(),
-                    u,
-                    v,
-                    0.,
-                )
-            });
+            pebble(m, x, z, r, color, tilt, rng.range(0., TAU));
         }
     }
+    // An exposed chip on the otherwise bare central patch of sand.
+    pebble(m, -3.033, -0.776, 0.012, V(0.44, 0.40, 0.33), -0.18, 0.52);
+}
+
+fn pebble(m: &mut Mesh, x: f32, z: f32, r: f32, color: V, tilt: f32, angle: f32) {
+    let skin = Skin::new(10, color);
+    let base = V(x, height(x, z) - r * 0.12, z);
+    let (sa, ca) = angle.sin_cos();
+    m.patch(6, 4, |u, v| {
+        let (a, b) = (TAU * u).sin_cos();
+        let (h, l) = ((v - 0.5) * PI).sin_cos();
+        let along = V(ca, 0., sa) * (b * l);
+        let side = V(-sa, 0., ca) * (a * l);
+        let p = base + (along * 1.38 + side * 0.82 + V::UP * (h * 0.67 + tilt * a * l)) * r;
+        skin.v(
+            p,
+            (along * 0.72 + side * 1.2 + V::UP * (h * 1.51)).unit(),
+            u,
+            v,
+            0.,
+        )
+    });
 }
 
 // These details cast shadows, but are never drawn in the sky reflection.
-pub fn drift(m: &mut Mesh) {
+pub fn drift(m: &mut Mesh) -> Stones {
     cover::build(m);
+    let start = m.indices.len();
     rubble(m);
     let mut rng = Rng::new(6278);
     for _ in 0..5300 {
@@ -350,6 +359,7 @@ pub fn drift(m: &mut Mesh) {
         };
         m.ellipsoid(V(x, h, z), V(r * 1.3, r * 0.52, r), Skin::new(18, c), 6);
     }
+    let stones = Stones::index(m, start);
     for (x, z) in [
         (-3.16, 0.92),
         (-3.12, -0.41),
@@ -381,6 +391,7 @@ pub fn drift(m: &mut Mesh) {
             5,
         );
     }
+    stones
 }
 
 pub fn greenway(m: &mut Mesh) -> usize {

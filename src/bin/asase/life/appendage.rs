@@ -5,6 +5,7 @@ use super::{Mesh, Skin, TAU, V, cuticle::RIM};
 use crate::abi::Vertex;
 
 mod flex;
+pub use flex::Touch;
 pub(super) use flex::{hooks, sample};
 
 // Material 4 uses uv for the proximal podomere (P1 = 0) and the
@@ -363,6 +364,25 @@ fn endites(m: &mut Mesh, skin: Skin, b: Section, j: usize) {
     }
 }
 
+fn dorsal(b: Section, j: usize) -> Spine {
+    let length = [2.1, 2.45, 5.1, 4.75, 4.25][j - 9] * 0.001;
+    Spine {
+        root: b.p - b.ventral * (b.h * 0.758),
+        reach: (b.axis - b.ventral * 0.575) * length,
+        bow: -b.ventral * (0.115 * length),
+        radius: b.w * 0.445,
+    }
+}
+
+fn terminal(b: Section) -> [Spine; 2] {
+    [(-0.32, 0.0043, 0.00065), (0.36, 0.0026, -0.00017)].map(|(height, length, bend)| Spine {
+        root: b.p + b.ventral * (b.h * height),
+        reach: (b.axis + b.ventral * (height * 0.85)) * length,
+        bow: -b.ventral * bend,
+        radius: 0.00051,
+    })
+}
+
 pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
     shaft(m, skin, side, rim);
     blade(m, skin, side);
@@ -386,14 +406,7 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
         endites(m, skin, section(side, j, 0.43), j);
         if j >= 9 {
             let b = section(side, j, 0.817);
-            let length = [2.1, 2.45, 5.1, 4.75, 4.25][j - 9] * 0.001;
-            Spine {
-                root: b.p - b.ventral * (b.h * 0.758),
-                reach: (b.axis - b.ventral * 0.575) * length,
-                bow: -b.ventral * (0.115 * length),
-                radius: b.w * 0.445,
-            }
-            .draw(m, skin, b.across, 10);
+            dorsal(b, j).draw(m, skin, b.across, 10);
         }
         // Each spine and all its barbs belong to the same hard shell,
         // including points that project well into the next segment.
@@ -404,14 +417,8 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
     let start = m.vertices.len();
     // Two unequal projections on the terminal podomere.
     let b = section(side, 14, 0.63);
-    for (height, length, bend) in [(-0.32, 0.0043, 0.00065), (0.36, 0.0026, -0.00017)] {
-        Spine {
-            root: b.p + b.ventral * (b.h * height),
-            reach: (b.axis + b.ventral * (height * 0.85)) * length,
-            bow: -b.ventral * bend,
-            radius: 0.00051,
-        }
-        .draw(m, skin, b.across, 10);
+    for tip in terminal(b) {
+        tip.draw(m, skin, b.across, 10);
     }
     for v in &mut m.vertices[start..] {
         v.uv = [13., 0.];

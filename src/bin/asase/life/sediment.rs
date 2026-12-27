@@ -38,7 +38,7 @@ fn emission(alarms: &Alarms, id: usize, tick: i32) -> Plume {
     let land = change.clamp(0., 1.);
     let lift = (-change).clamp(0., 1.4);
     // A startle can lift the whole belly in a fraction of a second.
-    let burst = if look.fleeing {
+    let burst = if look.alert > 0. {
         ease((-change - 1.18) / 1.85)
     } else {
         0.
@@ -70,7 +70,7 @@ fn emission(alarms: &Alarms, id: usize, tick: i32) -> Plume {
         let u = (0.125 - along) * 3.3;
         let near = 1. - ease((gap - 0.026) / 0.041);
         let reach = 1. - ease((gap - 0.035) / 0.049);
-        let load = if look.fleeing {
+        let load = if look.alert > 0. {
             // A startled launch displaces water with the entire body.
             let phase = p.breathing[0] - p.gaze[0] * u + steering.offset(u, side);
             let effort = gait::effort(&p, u, side);

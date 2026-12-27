@@ -7,6 +7,7 @@ use std::f32::consts::{PI, TAU};
 
 mod alarm;
 mod appendage;
+pub use appendage::Touch;
 mod attention;
 mod carapace;
 mod cuticle;
@@ -84,10 +85,18 @@ pub fn sample(state: &mut Poses, t: f32) {
 }
 
 impl Alarms {
+    #[allow(dead_code)] // The specimen viewer has no substrate.
     pub fn sample(&self, state: &mut Poses, t: f32) {
+        self.sample_on_bed(state, t, None);
+    }
+
+    pub fn sample_on_bed(&self, state: &mut Poses, t: f32, mut touch: Option<&mut Touch>) {
         let poses = &mut state.animals;
         for (index, pose) in poses[..SWIMMERS].iter_mut().enumerate() {
-            let (root, look) = self.pose(index, t);
+            let (root, mut look) = self.pose(index, t);
+            if let Some(bed) = touch.as_deref_mut() {
+                look.probe = bed.response(self, index, t, &root, look);
+            }
             *pose = root;
             state.joints[index] = Spine::new(index, self.clock(index, t), pose, look);
             look.prey

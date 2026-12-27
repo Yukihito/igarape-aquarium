@@ -152,6 +152,7 @@ struct State {
     alarms: life::Alarms,
     history: life::WakeHistory,
     sediment: life::Sediment,
+    touch: life::Touch,
     time: f64,
     keys: u32,
     pad: Pad,
@@ -208,7 +209,8 @@ impl State {
             }
             (view, walk.stance())
         });
-        self.alarms.sample(&mut self.poses, t);
+        self.alarms
+            .sample_on_bed(&mut self.poses, t, Some(&mut self.touch));
         let (eye, right, forward, tan, center, d) = if let Some((view, stance)) = walking {
             // Walking has no explicit subject. Meter depth around the sightline.
             self.focus_distance = 0.;
@@ -522,7 +524,7 @@ fn run() -> Result<(), String> {
     let street_end = m.indices.len();
     street::pavement(&mut m);
     let ground_end = m.indices.len();
-    street::drift(&mut m);
+    state.touch = life::Touch::new(street::drift(&mut m));
     let shore = street::shoreline::build(&m);
     let solid_end = life::geometry(&mut m);
     let shader = CString::new(SHADER).unwrap();

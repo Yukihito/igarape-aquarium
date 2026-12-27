@@ -35,6 +35,36 @@ fn xyz([x, y, z, _]: [f32; 4]) -> V {
 #[derive(Default)]
 pub(super) struct Spine([Pose; SEGMENTS]);
 
+// Rigid extension of the first trunk segment, including roll (deform()).
+pub(super) struct Head {
+    origin: V,
+    pub(super) forward: V,
+    pub(super) up: V,
+    pub(super) side: V,
+    pub(super) size: f32,
+}
+
+impl Head {
+    pub(super) fn new(p: &Pose, spine: &Spine) -> Self {
+        let [x, y, z, size] = p.center;
+        let (head, forward) = spine.axis(0.123);
+        let lateral = forward.cross(V::UP).unit();
+        let (s, c) = super::gait::Steering::from_pose(p).bank().sin_cos();
+        let up = lateral.cross(forward) * c + lateral * s;
+        Self {
+            origin: V(x, y, z) + (head - forward * 0.123) * size,
+            forward,
+            up,
+            side: forward.cross(up),
+            size,
+        }
+    }
+
+    pub(super) fn at(&self, local: V) -> V {
+        self.origin + (self.forward * local.0 + self.up * local.1 + self.side * local.2) * self.size
+    }
+}
+
 impl Spine {
     pub(super) fn new(index: usize, time: f32, root: &Pose, look: super::attention::Look) -> Self {
         let mut spine = Self::trunk(index, root, look);
