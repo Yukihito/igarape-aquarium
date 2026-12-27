@@ -5,6 +5,7 @@ use super::{
 };
 use std::f32::consts::{PI, TAU};
 
+mod appendage;
 mod carapace;
 mod cuticle;
 mod eyes;
@@ -110,47 +111,15 @@ fn part(id: usize, mat: u8, tint: V) -> Skin {
         tint,
     }
 }
-fn appendage(s: f32, f: f32) -> V {
-    let a = f * 2.24 - 0.39;
-    V(
-        0.129 + 0.049 * (a.sin() + 0.38),
-        -0.007 + 0.015 * (a.cos() - 0.93),
-        s * (0.018 + 0.013 * (f * 3.9).sin()),
-    )
-}
-
 fn radiodont(m: &mut Mesh, id: usize) {
     let shell = part(id, 4, V(0.555, 0.49, 0.37));
+    let head = m.vertices.len();
     cuticle::body(m, id, shell.tint);
     carapace::build(m, id, shell.tint);
     for s in [-1., 1.] {
         eyes::build(m, id, s);
-        // Jointed sweep of the paired frontal appendages and inward spines.
-        for j in 1..14 {
-            let f = j as f32 / 14.;
-            let a = appendage(s, f);
-            let b = appendage(s, f + 1. / 14.);
-            let radius = 0.007 * (1. - 0.87 * f);
-            if j == 1 {
-                carapace::basal_joint(m, shell, a, b, radius);
-            } else {
-                rod(m, shell, a, b, radius, radius * 0.82, 14);
-                m.ellipsoid(a, V(1., 1., 1.) * radius * 0.91, shell, 10);
-            }
-            if j > 1 {
-                let tip = a + V(-(0.004 + 0.01 * f), -0.012, -0.009 * s) * (1. - 0.64 * f);
-                rod(m, shell, a, tip, radius * 0.37, 0.00013, 7);
-                rod(
-                    m,
-                    shell,
-                    a.lerp(tip, 0.62),
-                    tip + V(0.003, 0., 0.),
-                    radius * 0.17,
-                    0.00009,
-                    6,
-                );
-            }
-        }
+        let socket = cuticle::socket(m, head, s);
+        appendage::build(m, shell, s, &socket);
     }
 }
 fn trilobite(m: &mut Mesh, id: usize) {

@@ -96,7 +96,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             offset=mix(poses[joint].center.xyz,poses[joint+1].center.xyz,blend)+p.x*tangent;
             along=normalize(tangent);
             // Keep the head shields rigid while the paired appendages sweep.
-            if(p.x>.135 && a.material==4.)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.135,.175,p.x);
+            if(p.x>.144 && a.material==4.)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.144,.175,p.x);
             p.x=0.;
         }
         float3 side=normalize(cross(along,up));

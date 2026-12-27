@@ -154,6 +154,65 @@ pub(super) fn posterior(col: usize, upper: bool) -> V {
     ring(LAST, TAU * row as f32 / SIDES as f32).0
 }
 
+// Two ventrolateral openings below the cheek plates. Walk the perimeter
+// in the same order as the shaft rings, reversing on the opposite side.
+const SOCKET_X: usize = 14;
+const SOCKET_Y: usize = 44;
+const WIDTH: usize = 14;
+const HEIGHT: usize = 18;
+pub(super) const RIM: usize = 2 * (WIDTH + HEIGHT);
+fn outside_socket(i: usize, j: usize) -> bool {
+    let j = j.min(SIDES * DETAIL - 1 - j);
+    !(SOCKET_X..SOCKET_X + WIDTH).contains(&i) || !(SOCKET_Y..SOCKET_Y + HEIGHT).contains(&j)
+}
+
+// Pull the corners of the grid opening onto an ellipse, fading back
+// to the unmodified head before the first small flap.
+fn socket_coords(i: usize, j: usize) -> (f32, f32) {
+    let x = i as f32;
+    let y = j.min(SIDES * DETAIL - j) as f32;
+    let u = (x - SOCKET_X as f32) * 2. / WIDTH as f32 - 1.;
+    let v = (y - SOCKET_Y as f32) * 2. / HEIGHT as f32 - 1.;
+    let r = u.abs().max(v.abs());
+    let flap = HEAD - 6 * DETAIL;
+    if r > 1.55 || r < 0.001 || i >= flap {
+        return (x, j as f32);
+    }
+    let t = ((1.55 - r) / 0.55).clamp(0., 1.);
+    let w = (1. - r / u.hypot(v)) * t * t * (3. - 2. * t);
+    let y = y - 0.5 * HEIGHT as f32 * v * w;
+    let x = x - 0.5 * WIDTH as f32 * u * w;
+    (
+        x,
+        if j > SIDES * DETAIL / 2 {
+            (SIDES * DETAIL) as f32 - y
+        } else {
+            y
+        },
+    )
+}
+
+pub(super) fn socket(mesh: &Mesh, base: usize, side: f32) -> [crate::abi::Vertex; RIM] {
+    std::array::from_fn(|col| {
+        let k = (if side > 0. { col } else { RIM - col } + HEIGHT / 2) % RIM;
+        let (i, j) = if k < HEIGHT {
+            (WIDTH, k)
+        } else if k < HEIGHT + WIDTH {
+            (WIDTH + HEIGHT - k, HEIGHT)
+        } else if k < 2 * HEIGHT + WIDTH {
+            (0, 2 * HEIGHT + WIDTH - k)
+        } else {
+            (k - 2 * HEIGHT - WIDTH, 0)
+        };
+        let row = if side > 0. {
+            SOCKET_Y + j
+        } else {
+            SIDES * DETAIL - SOCKET_Y - j
+        };
+        mesh.vertices[base + row * (HEAD + 1) + SOCKET_X + i]
+    })
+}
+
 pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
     let skin = part(id, 30, tint);
     let vertex = |i: usize, a: f32| {
@@ -175,15 +234,32 @@ pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
         v
     };
     let angle = |j: usize| TAU * (j % SIDES) as f32 / SIDES as f32;
-    mesh.grid(HEAD, SIDES * DETAIL, |i, j| {
-        // Collapse the extra edges onto the exact trunk seam vertices.
-        let a = if i == HEAD {
-            angle((j + DETAIL / 2) / DETAIL)
-        } else {
-            angle(j / DETAIL) + TAU * (j % DETAIL) as f32 / (SIDES * DETAIL) as f32
-        };
-        vertex(i, a)
-    });
+    mesh.grid_where(
+        HEAD,
+        SIDES * DETAIL,
+        |i, j| {
+            // Collapse the extra edges onto the exact trunk seam vertices.
+            let a = if i == HEAD {
+                angle((j + DETAIL / 2) / DETAIL)
+            } else {
+                angle(j / DETAIL) + TAU * (j % DETAIL) as f32 / (SIDES * DETAIL) as f32
+            };
+            let (x, y) = socket_coords(i, j);
+            if x == i as f32 && y == j as f32 {
+                return vertex(i, a);
+            }
+            let a = TAU * y / (SIDES * DETAIL) as f32;
+            let mut left = vertex(x.floor() as usize, a);
+            let right = vertex(x.ceil() as usize, a);
+            let t = x.fract();
+            left.p = left.p.lerp(right.p, t);
+            left.n = left.n.lerp(right.n, t).unit();
+            left.tint = left.tint.lerp(right.tint, t);
+            left.uv[0] += t * (right.uv[0] - left.uv[0]);
+            left
+        },
+        outside_socket,
+    );
     mesh.grid(LAST - HEAD, SIDES, |i, j| vertex(i + HEAD, angle(j)));
 }
 

@@ -1,6 +1,6 @@
 // Daley & Edgecombe (2014), figs. 10–11, and Moysiuk & Caron (2019),
 // supplementary fig. 8. Relief and fit around the appendages are inferred.
-use super::{Mesh, Skin, TAU, V, cuticle, part};
+use super::{Mesh, TAU, V, cuticle, part};
 
 const SIDES: usize = 80;
 // Radius in the unfolded shield and elevation in mm. The lip rises
@@ -119,7 +119,7 @@ struct Sockets {
 impl Sockets {
     fn new() -> Self {
         let (eye, axis) = super::eyes::stalk(1.);
-        let limb = super::appendage(1., 1. / 14.);
+        let (limb, direction) = super::appendage::insertion(1.);
         let mut edges = Vec::new();
         for plate in [Shield::Dorsal, Shield::LateralPair] {
             // Trace the actual turned-under edges. Zero height is the
@@ -144,7 +144,7 @@ impl Sockets {
         }
         Self {
             eye: (eye * 1000., axis),
-            limb: (limb * 1000., (super::appendage(1., 2. / 14.) - limb).unit()),
+            limb: (limb * 1000., direction),
             edges,
         }
     }
@@ -154,7 +154,7 @@ impl Sockets {
         // Signed distance to each cuff, measured perpendicular to its axis.
         let distance = |(origin, axis): (V, V)| (q - origin).cross(axis).len();
         let eye = distance(self.eye) - 9.;
-        let limb = distance(self.limb) - 7.8;
+        let limb = distance(self.limb) - 6.4;
         let bell = |x: f32| (-x * x).exp();
         let fade = ((q.0 - 111.6) / 5.).clamp(0., 1.);
         let fade = fade * fade * (3. - 2. * fade);
@@ -186,7 +186,8 @@ impl Sockets {
         }
         if let Some((edge, delta)) = seat {
             let d = nearest.sqrt();
-            let support = (brow + cuff + 0.48 * bell(q.2 / 5.)).min(1.);
+            // The soft socket no longer props up the whole cheek.
+            let support = (brow + 0.42 * cuff + 0.48 * bell(q.2 / 5.)).min(1.);
             let contact = edge.scale * (-0.34 + 0.75 * support);
             let t = ((d - 0.55) / 3.4).clamp(0., 1.);
             let w = 1. - t * t * (3. - 2. * t);
@@ -210,41 +211,6 @@ pub(super) fn seat(p: V) -> (V, f32) {
 pub(super) fn build(mesh: &mut Mesh, id: usize, tint: V) {
     Shield::Dorsal.build(mesh, id, tint);
     Shield::LateralPair.build(mesh, id, tint);
-}
-
-// The first segment emerges under the cheek. Use one continuous mesh
-// through the flexible collar and the next segment to keep the joint
-// sealed as the paired appendages sweep inward.
-pub(super) fn basal_joint(mesh: &mut Mesh, skin: Skin, a: V, b: V, radius: f32) {
-    let along = (b - a).unit();
-    let side = along.cross(V::UP).unit();
-    let up = side.cross(along);
-    // Axial distance from the joint, radius, relative pigmentation.
-    let cuff = [
-        (-0.013, 0.0074, 0.90),
-        (-0.008, 0.0080, 0.83),
-        (-0.0045, 0.0081, 0.91),
-        (-0.0025, 0.00775, 1.),
-        (-0.0016, 0.0073, 0.93),
-        (-0.0009, 0.00675, 0.75),
-        (-0.0004, 0.00643, 0.81),
-        (0., radius, 1.),
-        ((b - a).len(), radius * 0.82, 1.),
-    ];
-    mesh.grid(28, cuff.len() - 1, |col, i| {
-        let (s, c) = (TAU * (col % 28) as f32 / 28.).sin_cos();
-        let (x, r, value) = cuff[i];
-        let radial = up * c + side * s;
-        let p = a + along * x + radial * r;
-        let (x0, r0, _) = cuff[i.saturating_sub(1)];
-        let (x1, r1, _) = cuff[(i + 1).min(cuff.len() - 1)];
-        let n = (radial * (x1 - x0) - along * (r1 - r0)).unit();
-        Skin {
-            tint: skin.tint * value,
-            ..skin
-        }
-        .v(p, n, 0., 0., 0.)
-    });
 }
 
 #[cfg(test)]
@@ -335,7 +301,10 @@ mod tests {
                     max = max.max(gap);
                 }
                 if i == PROFILE.len() - 5 {
-                    assert!(max - min > 0.4, "rim has lost its variation in exposure");
+                    assert!(
+                        max - min > 0.4,
+                        "rim has lost its variation in exposure {min}..{max}"
+                    );
                 }
             }
         }

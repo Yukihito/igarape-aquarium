@@ -77,11 +77,17 @@ impl Mesh {
             vertex(i as f32 / cols as f32, j as f32 / rows as f32)
         });
     }
-    pub fn grid(
+    pub fn grid(&mut self, cols: usize, rows: usize, vertex: impl FnMut(usize, usize) -> Vertex) {
+        self.grid_where(cols, rows, vertex, |_, _| true);
+    }
+    // Keep the regular vertex indexing when another surface continues
+    // through an opening in the grid.
+    pub fn grid_where(
         &mut self,
         cols: usize,
         rows: usize,
         mut vertex: impl FnMut(usize, usize) -> Vertex,
+        face: impl Fn(usize, usize) -> bool,
     ) {
         let base = self.vertices.len() as u32;
         for j in 0..=rows {
@@ -92,6 +98,9 @@ impl Mesh {
         let stride = cols as u32 + 1;
         for j in 0..rows as u32 {
             for i in 0..cols as u32 {
+                if !face(i as usize, j as usize) {
+                    continue;
+                }
                 let a = base + j * stride + i;
                 self.indices.extend_from_slice(&[
                     a,
