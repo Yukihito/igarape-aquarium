@@ -73,7 +73,7 @@ pub const HOLLOWS: [Hollow; 3] = [
 impl Hollow {
     // Positive on the sand side. Break the outline up at three scales, but
     // keep an unbroken core wide enough to turn in under the chipped edge.
-    fn inset(self, x: f32, z: f32) -> f32 {
+    pub(crate) fn inset(self, x: f32, z: f32) -> f32 {
         let u = (x - self.x) / self.width;
         let v = (z - self.z) / self.length;
         let d = (u * u + v * v).sqrt();

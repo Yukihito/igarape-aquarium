@@ -46,6 +46,11 @@ typedef struct {
     AquaFloat4 arcs[AquaWakeArcs], rays[AquaWakeArcs];
 } AquaWake;
 
+enum { AquaSiltCapacity = 60, AquaMotesPerSite = 48 };
+typedef struct {
+    AquaFloat4 origin, axis, floor, load;
+} AquaPlume;
+
 enum { AquaSplashes = 8, AquaWaveCount = 8 };
 typedef struct {
     AquaFloat4 trains[AquaWaveCount]; // k.xz, phase at origin, peak slope

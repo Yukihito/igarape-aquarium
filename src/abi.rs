@@ -95,6 +95,18 @@ pub struct Wake {
     pub rays: [[f32; 4]; WAKE_ARCS], // direction XZ, wavenumber, age
 }
 
+// Fixed upper bound for one Metal setVertexBytes upload.
+pub const SILT_SAMPLES: usize = 20;
+pub const SILT_CAPACITY: usize = SWIM_WAKES * SILT_SAMPLES;
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Plume {
+    pub origin: [f32; 4], // centre XZ, size, age
+    pub axis: [f32; 4],   // heading XZ, seed, outward impulse
+    pub floor: [f32; 4],  // bed heights at front L/R and rear L/R
+    pub load: [f32; 4],   // entrainment at the same four sites
+}
+
 pub const SPLASHES: usize = 8;
 pub const WAVE_COUNT: usize = 8;
 

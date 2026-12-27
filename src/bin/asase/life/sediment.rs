@@ -1,0 +1,169 @@
+//! Sample the load on loose sand at fixed scene times. Each kick stays
+//! where it happened, even after a turn, a pause or a change of camera.
+use super::{
+    Alarms, HOLLOWS, SWIMMERS, V,
+    gait::{self, Steering, ease},
+    height,
+};
+use crate::abi::{Plume, SILT_CAPACITY, SILT_SAMPLES};
+
+const HZ: f32 = 6.;
+const _: () = assert!(SILT_SAMPLES * SWIMMERS == SILT_CAPACITY);
+
+fn emission(alarms: &Alarms, id: usize, tick: i32) -> Plume {
+    let t = tick as f32 / HZ;
+    let (p, look) = alarms.pose(id, t);
+    let [x, y, z, size] = p.center;
+    let mut plume = Plume::default();
+    // Even a fully loaded flap cannot stir the deep bed from the surface.
+    if y > -0.105 || HOLLOWS[id].inset(x, z) < -0.09 {
+        return plume;
+    }
+    let [a, pitch, b, _] = p.attitude;
+    let forward = V(a, 0., b).unit();
+    let lateral = forward.cross(V::UP);
+    let steering = Steering::from_pose(&p);
+    let (last, before) = alarms.pose(id, (tick - 1) as f32 / HZ);
+    let change = (look.grounded - before.grounded) * HZ;
+    let land = change.clamp(0., 1.);
+    let lift = (-change).clamp(0., 1.4);
+    // A startle can lift the whole belly in a fraction of a second.
+    let burst = ease((-change - 1.18) / 1.85);
+    // At liftoff the animal can already be several centimetres clear
+    // by the end of a sample. Use the lower end of that stroke.
+    let low = y.min(last.center[1]);
+    plume.origin = [x, z, size, 0.];
+    plume.axis = [
+        forward.0,
+        forward.2,
+        (tick.rem_euclid(65536) + id as i32 * 65536) as f32,
+        burst,
+    ];
+
+    for j in 0..4 {
+        let side = if j % 2 == 0 { -1. } else { 1. };
+        // Beneath the front and rear banks, matching siltVertex.
+        let along = if j < 2 { 0.052 } else { -0.059 };
+        let span = if j < 2 { 0.064 } else { 0.055 };
+        let q = V(x, y, z) + (forward * along + lateral * (span * side)) * size;
+        let sand = ease((HOLLOWS[id].inset(q.0, q.2) - 0.065) / 0.12);
+        if sand == 0. {
+            continue;
+        }
+        let bed = height(q.0, q.2);
+        plume.floor[j] = bed;
+        let gap = (low - bed) / size + pitch * along - side * span * steering.bank().sin();
+        let u = (0.125 - along) * 3.3;
+        let phase = p.breathing[0] - p.gaze[0] * u + steering.offset(u, side);
+        let effort = gait::effort(&p, u, side);
+        let downstroke = 0.5 - 0.5 * phase.cos();
+        let wash = ease((effort - 0.09) / 0.64) * (0.20 + 0.80 * downstroke);
+        // A descending belly displaces a thin sheet. The first active
+        // beats throw a taller plume, with the front pair leading.
+        let near = 1. - ease((gap - 0.026) / 0.041);
+        let squeeze = 0.33 * land + lift * (if j < 2 { 0.54 } else { 0.38 });
+        let kick = (0.74 + 0.7 * burst) * wash + 1.43 * burst;
+        plume.load[j] = sand * (near * squeeze + (1. - ease((gap - 0.035) / 0.049)) * kick);
+    }
+    // Drop imperceptible loads before caching or uploading the kick.
+    if plume.load.iter().any(|&power| power > 0.02) {
+        plume
+    } else {
+        Plume::default()
+    }
+}
+
+#[derive(Default)]
+pub struct Sediment {
+    slots: [[Option<(i32, Plume)>; SILT_SAMPLES]; SWIMMERS],
+}
+
+impl Sediment {
+    pub fn sample(&mut self, alarms: &Alarms, now: f32, out: &mut [Plume; SILT_CAPACITY]) -> usize {
+        let last = ((now * HZ).floor() as i32).max(i32::MIN + SILT_SAMPLES as i32);
+        let mut count = 0;
+        for (id, slots) in self.slots.iter_mut().enumerate() {
+            for tick in last - (SILT_SAMPLES as i32 - 1)..=last {
+                let slot = &mut slots[tick.rem_euclid(SILT_SAMPLES as i32) as usize];
+                let mut plume = match *slot {
+                    Some((at, p)) if at == tick => p,
+                    _ => {
+                        let p = emission(alarms, id, tick);
+                        *slot = Some((tick, p));
+                        p
+                    }
+                };
+                if plume.origin[2] > 0. {
+                    plume.origin[3] = now - tick as f32 / HZ;
+                    out[count] = plume;
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peak(alarms: &Alarms, id: usize, from: i32, until: i32) -> f32 {
+        (from * HZ as i32..until * HZ as i32)
+            .map(|tick| emission(alarms, id, tick).load.iter().sum())
+            .fold(0., f32::max)
+    }
+
+    #[test]
+    fn land_settle_lift_and_leave_clear_water_over_pavement() {
+        let alarms = Alarms::default();
+        let landing = peak(&alarms, 0, 16, 18);
+        let leaving = peak(&alarms, 0, 19, 21);
+        assert!(landing > 0. && leaving > landing);
+        assert_eq!(peak(&alarms, 0, 18, 19), 0.);
+        assert_eq!(peak(&alarms, 0, 3, 7), 0.);
+        assert!(peak(&alarms, 1, 26, 32) > 0.);
+        assert_eq!(peak(&alarms, 2, 10, 12), 0.);
+    }
+
+    #[test]
+    fn a_startled_launch_stirs_more_and_leaves_the_cloud_behind() {
+        let mut alarms = Alarms::default();
+        let normal = peak(&alarms, 0, 19, 21);
+        let [x, _, z, _] = alarms.pose(0, 18.).0.center;
+        alarms.tap(V(x, 0., z), 18.);
+        assert!(peak(&alarms, 0, 18, 19) > 2. * normal);
+        let mut history = Sediment::default();
+        let mut data = [Plume::default(); SILT_CAPACITY];
+        let n = history.sample(&alarms, 18.6, &mut data);
+        let burst = *data[..n].iter().find(|p| p.axis[3] > 0.9).unwrap();
+        let n = history.sample(&alarms, 19.9, &mut data);
+        let older = data[..n]
+            .iter()
+            .find(|p| p.axis[2] == burst.axis[2])
+            .unwrap();
+        let [a, _, b, _] = alarms.pose(0, 19.9).0.center;
+        assert_eq!(older.origin[..3], burst.origin[..3]);
+        assert!((older.origin[3] - burst.origin[3] - 1.3).abs() < 1e-5);
+        assert!((older.origin[0] - a).hypot(older.origin[1] - b) > 0.10);
+        let n = history.sample(&alarms, 22., &mut data);
+        assert!(data[..n].iter().all(|p| p.axis[2] != burst.axis[2]));
+    }
+
+    #[test]
+    fn cached_kicks_match_snapshots_across_a_pause_a_splash_and_a_seek() {
+        let mut alarms = Alarms::default();
+        let mut history = Sediment::default();
+        let mut live = [Plume::default(); SILT_CAPACITY];
+        let mut fresh = live;
+        for t in [15., 16., 17.6, 18., 18., 18.4, 19.3, 22., 27., 19.7] {
+            if t == 18. {
+                let [x, _, z, _] = alarms.pose(0, t).0.center;
+                alarms.tap(V(x, 0., z), t);
+            }
+            let n = history.sample(&alarms, t, &mut live);
+            let m = Sediment::default().sample(&alarms, t, &mut fresh);
+            assert_eq!(live[..n], fresh[..m]);
+        }
+    }
+}

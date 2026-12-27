@@ -7,12 +7,13 @@ extern bool shore_event(void *, uint32_t, float, float);
 extern bool shore_effect_enabled(const void *,uint32_t);
 extern float shore_focus_mix(const void *);
 extern float shore_focus_distance(const void *);
+extern size_t shore_sediment(void *, AquaPlume *);
 extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, BakeRoad, LitRoad, Stages };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, BakeRoad, LitRoad, Sediment, Stages };
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -359,9 +360,9 @@ static const float SkyInterval=2.;
     }
     _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"worldVertex",@"worldVertex"];
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"worldVertex",@"worldVertex",@"siltVertex"];
     NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",
-                   @"shafts",@"water",@"develop",@"bakeRoad",@"litRoad"];
+                   @"shafts",@"water",@"develop",@"bakeRoad",@"litRoad",@"siltFragment"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
@@ -371,7 +372,7 @@ static const float SkyInterval=2.;
         if(k!=Sun && k!=LeafSun){
             p.colorAttachments[0].pixelFormat=(k==Water || k==Develop)?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
         }
-        if(k==Wings){
+        if(k==Wings || k==Sediment){
             MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
             a.blendingEnabled=YES;
             a.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
@@ -598,6 +599,17 @@ static const float SkyInterval=2.;
         [self mesh:e from:_foliage to:_ends[0]];
         if(k==World){
             [e setDepthStencilState:_read];
+            // Behind the transparent lobes. Reuse world depth, lighting
+            // and refraction, leaving physical height and depth untouched.
+            AquaPlume plumes[AquaSiltCapacity];
+            size_t count=shore_sediment(_state,plumes);
+            if(count){
+                [e setRenderPipelineState:_pipes[Sediment]];
+                [e setFragmentTexture:_cloudNoise atIndex:20];
+                [e setVertexBytes:plumes length:count*sizeof(AquaPlume) atIndex:3];
+                [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4
+                    instanceCount:count*4*AquaMotesPerSite];
+            }
             [e setRenderPipelineState:_pipes[Wings]];
             [self mesh:e from:_ends[2] to:_ends[3]];
         }

@@ -151,6 +151,7 @@ struct State {
     poses: life::Poses,
     alarms: life::Alarms,
     history: life::WakeHistory,
+    sediment: life::Sediment,
     time: f64,
     keys: u32,
     pad: Pad,
@@ -414,6 +415,17 @@ unsafe extern "C" fn shore_focus_mix(state: *const State) -> f32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_focus_distance(state: *const State) -> f32 {
     unsafe { &*state }.focus_distance
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_sediment(state: *mut State, out: *mut abi::Plume) -> usize {
+    let state = unsafe { &mut *state };
+    let mut plumes = [abi::Plume::default(); abi::SILT_CAPACITY];
+    let count = state
+        .sediment
+        .sample(&state.alarms, state.time as f32, &mut plumes);
+    // The native caller reserves AquaSiltCapacity entries on its stack.
+    unsafe { out.copy_from_nonoverlapping(plumes.as_ptr(), count) };
+    count
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_frame(

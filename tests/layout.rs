@@ -28,6 +28,11 @@ fn native_compiler_rejects_layout_drift() {
             "AquaShrimpRig",
         ),
         ("arcs[AquaWakeArcs]", "arcs[AquaWakeArcs+1]", "AquaWake"),
+        (
+            "origin, axis, floor, load",
+            "origin, axis, load, floor",
+            "AquaPlume",
+        ),
         ("feeding[2]", "feeding[3]", "AquaShrimpRig"),
         (
             "trains[AquaWaveCount]",
