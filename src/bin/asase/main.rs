@@ -43,6 +43,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     humus: texture_png(include_bytes!("../../../assets/asase_humus.png")),
     danchi: texture_png(include_bytes!("../../../assets/asase_danchi.png")),
     sprigs: texture_png(include_bytes!("../../../assets/asase_sprigs.png")),
+    cuticle: texture_png(include_bytes!("../../../assets/asase_cuticle.png")),
 };
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),

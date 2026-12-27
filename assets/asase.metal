@@ -5,6 +5,7 @@ struct Surface {
     float3 world,normal,tint,local;
     float2 uv;
     float kind [[flat]];
+    half4 restNormalId;
 };
 // Clip only the reflection pass at the waterline. Metal consumes this
 // distance during rasterization, before the Surface fragment inputs.
@@ -13,6 +14,7 @@ struct MirrorSurface {
     float3 world,normal,tint,local;
     float2 uv;
     float kind [[flat]];
+    half4 restNormalId;
     float cut [[clip_distance]] [1];
 };
 struct Screen {
@@ -110,7 +112,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     if(a.material==2.)local=float3(float2(a.uv),a.motion);
     if(a.material==15. || a.material==0.)local.x=a.motion;
     if(a.material==19. || a.material==11. || a.material==12. || a.material==29.)local.y=a.motion;
-    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material};
+    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material,half4(float4(float3(a.normal),a.animal))};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -127,7 +129,7 @@ vertex MirrorSurface mirrorVertex(uint id [[vertex_id]],device const AquaVertex*
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
     Surface o=deform(mesh[id],poses,f);
     o.clip=project(o.world*float3(1,-1,1),f);
-    return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,{o.world.y}};
+    return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,o.restNormalId,{o.world.y}};
 }
 vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -927,9 +929,37 @@ float3 crownLeaf(Surface v,float3 n,float3 view,float3 light,float shadeAmount){
         +(through+.067*sheen)*(1.-shadeAmount);
 }
 
+// Sample all three planes at the same physical scale. Offset the bands
+// independently so patterns do not line up at the shoulder.
+float3 pigmentLayer(texture2d<float> tile,float3 p,float3 w,float row){
+    constexpr sampler skin(address::mirrored_repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+    float3 color=w.x*tile.sample(skin,p.zy+float2(.31,.23+row)).rgb
+                +w.y*tile.sample(skin,p.xz+float2(.51,.50+row)).rgb
+                +w.z*tile.sample(skin,p.xy+float2(.51,.67-row)).rgb;
+    return color-float3(.600,.443,.255);
+}
+
+// Both the projection and its weights live in the undeformed animal's
+// frame. A turn must not move the pigment under the specular highlights.
+float3 shellPigment(Surface v,texture2d<float> tile){
+    float3 w=float3(v.restNormalId.xyz);
+    w*=w;
+    w*=w;
+    w/=max(1.e-6,w.x+w.y+w.z);
+    float row=(float(v.restNormalId.w)-1.)*.21;
+    float3 variation=pigmentLayer(tile,v.local/.45,w,row);
+    if(v.kind!=7.){
+        // A second, finer population of flecks, at a different angle.
+        variation+=.60*pigmentLayer(tile,v.local.zxy/.139,w.zxy,.08-row);
+    }
+    // Re-centre the amber pigment around the original pale, sandy grey.
+    float value=dot(variation,float3(.26,.60,.14));
+    return mix(float3(value),variation,.37)*1.16;
+}
+
 // The longitudinal coordinate advances once per flap pair. Across the
 // back a pair of finely striated fields narrows towards each lateral end.
-float3 cuticle(Surface v,float2 uv,float fleck,float mottling,float diffuse,float spec,float facing){
+float3 cuticle(Surface v,float3 pigment,float diffuse,float spec,float facing){
     float u=v.uv.x;
     float side=abs(v.uv.y);
     float t=fract(u);
@@ -940,19 +970,18 @@ float3 cuticle(Surface v,float2 uv,float fleck,float mottling,float diffuse,floa
     float lip=smoothstep(.75,.89,t)*(1.-smoothstep(.92,.98,t));
     float field=smoothstep(.018,.21,side)*(1.-smoothstep(.74,.99,side));
     field*=dorsal*smoothstep(.04,.32,t)*(1.-smoothstep(.66,.89,t));
-    float blade=side*15.+t*(.73+side*2.45)+.12*noise(uv*250.);
+    float blade=asin(min(side,1.))*12.5+t*(.73+side*2.45)+.65*pigment.g;
     float fine=1.-smoothstep(.14,.54,fwidth(blade));
     float strands=cos(6.2831853*blade)*fine;
-    float grain=noise(uv*510.)-.5;
-    float3 c=v.tint+fleck+.54*mottling+.15*grain;
+    float3 c=v.tint+pigment;
     float paired=smoothstep(.11,.42,side)*(1.-smoothstep(.63,.96,side))*dorsal;
-    float pigment=.46+.54*noise(uv*139.);
+    float density=saturate(.73-pigment.g);
     float detail=trunk*resolved;
-    c-=detail*paired*pigment*float3(.145,.110,.064);
-    c+=detail*(field*(float3(.044,.048,.037)+.089*strands)+lip*float3(.116,.106,.089));
-    c*=1.-detail*fold*(.14+.20*paired)*pigment;
+    c-=detail*paired*density*float3(.145,.110,.064);
+    c+=detail*(field*(float3(.044,.048,.037)+.068*strands)+lip*float3(.116,.106,.089));
+    c*=1.-detail*fold*(.14+.20*paired)*density;
     c*=.69+.47*diffuse;
-    float gloss=.26+.14*grain+detail*(.19*lip-.21*fold-.07*field);
+    float gloss=.26+.25*pigment.g+detail*(.19*lip-.21*fold-.07*field);
     return c+gloss*pow(spec,48.)+.082*pow(1.-facing,2.);
 }
 
@@ -974,7 +1003,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<half> curvature [[texture(14)]],
                         texture2d<float> line [[texture(15)]],
                         texture2d<float> barkColor [[texture(16)]],
-                        texture2d<float> barkDetail [[texture(17)]]) {
+                        texture2d<float> barkDetail [[texture(17)]],
+                        texture2d<float> pigmentMap [[texture(18)]]) {
     float3 p=v.world;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
@@ -1087,26 +1117,33 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c*=.75+.25*smoothstep(0.,.016,p.y);
     }else if(v.kind==9.){
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
+    }else if(v.kind==30. || v.kind==4.){
+        float3 pigment=shellPigment(v,pigmentMap);
+        float facing=abs(dot(view,n));
+        if(v.kind==30.){
+            c=cuticle(v,pigment,diffuse,spec,facing);
+        }else{
+            c=(c+pigment)*(.69+.47*diffuse);
+            c+=.19*pow(spec,32.)+.083*pow(1.-facing,2.);
+        }
+    }else if(v.kind==5.){
+        c*=.72+.28*diffuse;
+        c+=.74*pow(spec,96.)+.085*pow(1.-saturate(dot(view,n)),3.);
+    }else if(v.kind==7.){
+        float rim=1.-smoothstep(.01,.082,min(min(v.uv.x,1.-v.uv.x),1.-v.uv.y));
+        float ribs=pow(abs(sin(37.*v.uv.x+v.uv.y*.85)),12.);
+        float3 pigment=shellPigment(v,pigmentMap);
+        c=c*(.68+.42*diffuse)+.15*rim+.069*ribs+pigment*(.38-.27*v.uv.y);
+        alpha=.38+.38*rim+.1*ribs+.22*(1.-v.uv.y);
     }else{
+        // Trilobites
         float2 uv=v.local.xz+float2(.31,.73)*v.local.y;
         float fleck=chips(uv*117.,max(.018,pixel*60.));
         float band=sin(uv.x*306.+fbm(uv*70.)*3.+abs(uv.y)*67.);
         float mottling=fbm(uv*58.)-.5;
-        if(v.kind==30.){
-            c=cuticle(v,uv,fleck,mottling,diffuse,spec,abs(dot(view,n)));
-        }else if(v.kind==5.){
-            c*=.72+.28*diffuse;
-            c+=.74*pow(spec,96.)+.085*pow(1.-saturate(dot(view,n)),3.);
-        }else if(v.kind==7.){
-            float rim=1.-smoothstep(.01,.082,min(min(v.uv.x,1.-v.uv.x),1.-v.uv.y));
-            float ribs=pow(abs(sin(37.*v.uv.x+v.uv.y*.85)),12.);
-            c=c*(.68+.42*diffuse)+.15*rim+.069*ribs+mottling*.25;
-            alpha=.38+.38*rim+.1*ribs+.22*(1.-v.uv.y);
-        }else{
-            c+=(v.kind==4.?1.:.45)*(fleck+.62*mottling+.071*band+.17*(noise(uv*510.)-.5));
-            c*=.69+.47*diffuse;
-            c+=.19*pow(spec,32.)+.083*pow(1.-abs(dot(view,n)),2.);
-        }
+        c+=.45*(fleck+.62*mottling+.071*band+.17*(noise(uv*510.)-.5));
+        c*=.69+.47*diffuse;
+        c+=.19*pow(spec,32.)+.083*pow(1.-abs(dot(view,n)),2.);
     }
     if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==0.?0.72:v.kind==3.?.43:.65));

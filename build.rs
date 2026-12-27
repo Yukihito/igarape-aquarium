@@ -64,7 +64,8 @@ fn write_layout_checks(out: &std::path::Path) {
     header.push_str("AQUA_CHECK(sizeof(AquaFrame) <= 4096);\n#ifndef __METAL_VERSION__\n");
     check!(Png, data => data, len => len);
     check!(ShoreImages, concrete => concrete, zinc => zinc, plates => plates,
-        asphalt => asphalt, silt => silt, humus => humus, bark => bark, sprigs => sprigs, danchi => danchi);
+        asphalt => asphalt, silt => silt, humus => humus, bark => bark, sprigs => sprigs,
+        danchi => danchi, cuticle => cuticle);
     check!(Draw,
         frame => frame, waves => waves, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
     writeln!(
