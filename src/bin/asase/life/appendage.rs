@@ -1,7 +1,7 @@
 // A short shaft precedes the more strongly articulated, spiny region
 // (Pates et al. 2019, fig. 1; De Vivo et al. 2021, fig. 1). The socket,
 // oblique fold and exact shaft section are reconstruction choices.
-use super::{Mesh, Skin, TAU, V, cuticle::RIM, rod};
+use super::{Mesh, Skin, TAU, V, cuticle::RIM};
 use crate::abi::Vertex;
 
 pub(super) fn insertion(side: f32) -> (V, V) {
@@ -12,19 +12,30 @@ pub(super) fn insertion(side: f32) -> (V, V) {
 }
 
 fn joint(side: f32, j: usize) -> V {
-    let f = j as f32 / 14.;
-    let a = f * 2.24 - 0.39;
-    // Rise gently from beneath the cheek into the original distal arc.
-    let t = ((7. - j as f32) / 5.).max(0.);
-    V(
-        0.129 + 0.049 * (a.sin() + 0.38) + 0.006 * t,
-        -0.007 + 0.015 * (a.cos() - 0.93) - 0.0027 * t * t,
-        side * (0.018 + 0.013 * (f * 3.9).sin()),
-    )
+    // Stations along the resting arc (mm). The third podomere is short.
+    let (x, y, z) = [
+        (150.19, -8.69, 24.87),
+        (156.82, -7.74, 27.64),
+        (161.78, -7.45, 29.2),
+        (168.83, -7.56, 30.69),
+        (174.95, -8.38, 30.95),
+        (180.65, -9.78, 30.07),
+        (185.73, -11.51, 28.29),
+        (190.12, -13.49, 25.71),
+        (193.47, -15.65, 22.53),
+        (195.64, -17.96, 19.0),
+        (196.58, -20.34, 15.4),
+        (196.27, -22.73, 12.18),
+        (194.72, -25.08, 9.65),
+        (192.6, -26.8, 8.32),
+    ][j - 2];
+    V(x, y, z * side) * 0.001
 }
 
-fn radius(j: usize) -> f32 {
-    0.007 * (1. - 0.87 * j as f32 / 14.)
+const SHAFT_RADIUS: f32 = 0.00613;
+
+fn shaft_phase(side: f32) -> usize {
+    if side > 0. { 5 } else { RIM / 2 - 5 }
 }
 
 fn shaft(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
@@ -60,7 +71,7 @@ fn shaft(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
         }
         // Align the first meridian with the rear of the opening. The
         // opposite rim already runs backwards, so mirror only the phase.
-        let phase = if side > 0. { 5 } else { RIM / 2 - 5 };
+        let phase = shaft_phase(side);
         let col = (k + phase) % RIM;
         let (s, c) = (TAU * (col as f32 / RIM as f32)).sin_cos();
         let basis = |d: V| {
@@ -69,7 +80,7 @@ fn shaft(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
         };
         let (x, y) = basis(tangent);
         if i == last {
-            return end + (x * c + y * s) * radius(2);
+            return end + (x * c + y * s) * SHAFT_RADIUS;
         }
         let (f, h, w, rx, ry, tilt, _) = sections[i];
         let center = V(f, h, side * w) * 0.001;
@@ -103,28 +114,261 @@ fn shaft(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
     });
 }
 
+// Daley & Edgecombe (2014), figs. 12–13 and Briggs (1979), fig. 15.
+// Count the shaft as P1. P2–14 share one skin across the oblique folds.
+// Thickness and roll in life are inferred, following the lenticular section
+// in De Vivo et al. (2021), supplementary material §1a.
+#[derive(Clone, Copy)]
+struct Section {
+    p: V,
+    axis: V,
+    across: V,
+    ventral: V,
+    h: f32,
+    w: f32,
+}
+
+fn section(side: f32, j: usize, t: f32) -> Section {
+    // Reconstruct the blade in its plane of flexion, including the inward
+    // curl at the tip. A world-up frame would roll over on the final bend.
+    let tangent = |i| match i {
+        2 => joint(side, 3) - joint(side, 2),
+        15 => joint(side, 15) - joint(side, 14),
+        _ => joint(side, i + 1) - joint(side, i - 1),
+    };
+    let axis = tangent(j).unit().lerp(tangent(j + 1).unit(), t).unit();
+    let ventral = axis.cross(V(0., -0.71 * side, 0.72)).unit();
+    let across = ventral.cross(axis);
+    let interpolate = |r: [f32; 14]| (r[j - 2] * (1. - t) + r[j - 1] * t) * 0.001;
+    Section {
+        p: joint(side, j).lerp(joint(side, j + 1), t),
+        axis,
+        across,
+        ventral,
+        h: interpolate([
+            6.13, 6., 5.65, 5.3, 4.93, 4.55, 4.17, 3.78, 3.32, 2.86, 2.4, 1.98, 1.56, 1.05,
+        ]),
+        w: interpolate([
+            6.13, 3.55, 2.93, 2.58, 2.31, 2.09, 1.88, 1.71, 1.52, 1.35, 1.17, 0.99, 0.82, 0.55,
+        ]),
+    }
+}
+
+// Close a sweep with one fan, avoiding zero-area faces at a collapsed ring.
+fn cap(m: &mut Mesh, cols: usize, tip: Vertex) {
+    let end = m.vertices.len() as u32;
+    let start = end - cols as u32 - 1;
+    m.vertices.push(tip);
+    for k in start..end - 1 {
+        m.indices.extend_from_slice(&[k, k + 1, end]);
+    }
+}
+
+fn blade(m: &mut Mesh, skin: Skin, side: f32) {
+    // Position, expansion of the flexible area towards the belly, relief,
+    // pigment. The shell overhangs the membrane slightly at its distal lip.
+    let profile = [
+        (0., 0., 0.884, 0.68),
+        (0.035, 0.040, 0.91, 0.79),
+        (0.07, 0.042, 0.978, 0.965),
+        (0.205, 0.035, 1., 1.),
+        (0.425, 0., 1.01, 1.),
+        (0.60, -0.015, 1.01, 1.),
+        (0.81, -0.085, 1.019, 1.),
+        (0.917, -0.111, 1.034, 1.04),
+        (0.952, -0.109, 1.012, 0.98),
+        (0.977, -0.098, 0.915, 0.80),
+    ];
+    let rows = 13 * profile.len();
+    // Reuse the entire shaft rim and halve the sampling density beyond
+    // it. Rotate the meridians into the plane of flexion before stitching.
+    const COLS: usize = RIM / 2;
+    let start = m.vertices.len();
+    let roll = if side > 0. { RIM / 8 } else { RIM - RIM / 8 };
+    let rim = |k| start - RIM - 1 + (k + roll + RIM - shaft_phase(side)) % RIM;
+    let mut points = Vec::with_capacity((rows + 1) * COLS);
+    for k in 0..COLS {
+        let [a, b, c] = [2 * k, 2 * k + 1, 2 * k + 2].map(|col| rim(col) as u32);
+        let d = (start + k) as u32;
+        m.indices
+            .extend_from_slice(&[a, b, d, b, d + 1, d, b, c, d + 1]);
+        points.push((m.vertices[a as usize].p, 1.));
+    }
+    for i in 1..=rows {
+        let j = (2 + i / profile.len()).min(14);
+        let (t, spread, relief, tone) = profile[i % profile.len()];
+        for k in 0..COLS {
+            let (s, c) = (TAU * (k as f32 / COLS as f32)).sin_cos();
+            let u = if i == rows {
+                1.
+            } else {
+                t + spread * (0.5 + 0.5 * s)
+            };
+            let b = section(side, j, u);
+            let fade = if j == 2 { u } else { 1. };
+            let r = if j == 14 && u > 0.2 {
+                1. - 0.71 * u.powi(4)
+            } else {
+                1. + fade * (relief - 1.)
+            };
+            // A low ventral boss supports both teeth on P2–10.
+            let boss = if j <= 10 {
+                (1. - ((u - 0.425) / 0.24).powi(2)).max(0.) * s.max(0.).powi(12)
+            } else {
+                0.
+            };
+            let keel = 1. + fade * 0.061 * (-s).max(0.).powi(16) + 0.12 * boss;
+            let p = b.p
+                + b.across * (b.w * c * r * (1. - fade * 0.22 * s * s + 0.21 * boss))
+                + b.ventral * (b.h * s * r * keel);
+            points.push((p, 1. + fade * (tone - 1.)));
+        }
+    }
+    m.grid(COLS, rows - 1, |k, row| {
+        let i = row + 1;
+        let at = |k: usize, i: usize| points[i * COLS + k % COLS].0;
+        let (p, tone) = points[i * COLS + k % COLS];
+        let along = (p - at(k, i - 1)).unit() + (at(k, (i + 1).min(rows)) - p).unit();
+        let n = (at(k + 1, i) - at(k + COLS - 1, i)).cross(along).unit();
+        Skin {
+            tint: skin.tint * tone,
+            ..skin
+        }
+        .v(p, n, 0., 0., 0.)
+    });
+    let b = section(side, 14, 1.);
+    cap(m, COLS, skin.v(b.p + b.axis * 0.00013, b.axis, 0., 0., 0.));
+}
+
+#[derive(Clone, Copy)]
+struct Spine {
+    root: V,
+    reach: V,
+    bow: V,
+    radius: f32,
+}
+
+impl Spine {
+    fn at(self, t: f32) -> V {
+        self.root + self.reach * t + self.bow * (4. * t * (1. - t))
+    }
+
+    fn draw(self, m: &mut Mesh, skin: Skin, flat: V, cols: usize) {
+        let rings = [
+            (0., 1.),
+            (0.19, 0.88),
+            (0.44, 0.64),
+            (0.72, 0.37),
+            (0.926, 0.115),
+        ];
+        m.grid(cols, rings.len() - 1, |k, i| {
+            let (t, r) = rings[i];
+            let d = (self.reach + self.bow * (4. - 8. * t)).unit();
+            let y = d.cross(flat).unit();
+            let x = y.cross(d);
+            let (s, c) = (TAU * ((k % cols) as f32 / cols as f32)).sin_cos();
+            let p = self.at(t) + (x * (0.76 * c) + y * s) * (r * self.radius);
+            let n = (x * (c / 0.76) + y * s + d * (self.radius / self.reach.len())).unit();
+            Skin {
+                tint: skin.tint * (1. - 0.29 * t * t),
+                ..skin
+            }
+            .v(p, n, 0., 0., 0.)
+        });
+        let n = (self.reach - self.bow * 4.).unit();
+        cap(
+            m,
+            cols,
+            Skin {
+                tint: skin.tint * 0.68,
+                ..skin
+            }
+            .v(self.at(1.), n, 0., 0., 0.),
+        );
+    }
+}
+
+fn endites(m: &mut Mesh, skin: Skin, b: Section, j: usize) {
+    // Opposing ranks diverge from a close pair of bases. The trident
+    // branches lie fore and aft on each endite, not across the pair.
+    let length = [
+        4.9, 13.6, 7.9, 12.5, 7.1, 11., 6., 9.1, 5.2, 7.4, 4.1, 3.5, 2.55,
+    ][j - 1]
+        * 0.001;
+    let rake = 0.13 + 0.55 * (j as f32 / 13.).powi(2);
+    for sign in [-1., 1.] {
+        let outward = b.across * sign;
+        let (depth, gap) = match j {
+            1 => (0.79, 0.125),
+            2..=10 => (0.86, 0.044),
+            _ => (0.65, 0.32),
+        };
+        let direction = (b.ventral - b.axis * rake + outward * 0.205).unit();
+        let main = Spine {
+            root: b.p + b.ventral * (b.h * depth) + outward * (b.w * gap),
+            reach: direction * length,
+            bow: b.axis * (length * 0.035),
+            radius: (b.h * 0.18).min(length * 0.155),
+        };
+        main.draw(m, skin, outward, 10);
+        if (2..=10).contains(&j) {
+            for flank in [-1., 1.] {
+                let t = 0.46 + 0.025 * flank;
+                let offset = (b.axis - direction * direction.dot(b.axis)).unit() * flank;
+                Spine {
+                    root: main.at(t),
+                    reach: (direction + offset * 0.5) * (length * 0.32),
+                    bow: offset * (length * 0.014),
+                    radius: main.radius * 0.46,
+                }
+                .draw(m, skin, outward, 7);
+            }
+        }
+    }
+}
+
 pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
     shaft(m, skin, side, rim);
-    for j in 2..14 {
-        let f = j as f32 / 14.;
-        let a = joint(side, j);
-        let b = joint(side, j + 1);
-        let r = radius(j);
-        rod(m, skin, a, b, r, r * 0.82, if j == 2 { RIM } else { 14 });
-        if j > 2 {
-            m.ellipsoid(a, V(1., 1., 1.) * r * 0.91, skin, 10);
+    blade(m, skin, side);
+    let shaft_axis = (joint(side, 3) - joint(side, 2)).unit();
+    let ventral = shaft_axis.cross(V(0., -0.36 * side, 1.)).unit();
+    endites(
+        m,
+        skin,
+        Section {
+            p: V(0.1458, -0.0106, 0.0227 * side),
+            axis: shaft_axis,
+            across: ventral.cross(shaft_axis),
+            ventral,
+            h: 0.006,
+            w: 0.0054,
+        },
+        1,
+    );
+    for j in 2..=13 {
+        endites(m, skin, section(side, j, 0.43), j);
+        if j >= 9 {
+            let b = section(side, j, 0.817);
+            let length = [2.1, 2.45, 5.1, 4.75, 4.25][j - 9] * 0.001;
+            Spine {
+                root: b.p - b.ventral * (b.h * 0.758),
+                reach: (b.axis - b.ventral * 0.575) * length,
+                bow: -b.ventral * (0.115 * length),
+                radius: b.w * 0.445,
+            }
+            .draw(m, skin, b.across, 10);
         }
-        let tip = a + V(-(0.004 + 0.01 * f), -0.012, -0.009 * side) * (1. - 0.64 * f);
-        rod(m, skin, a, tip, r * 0.37, 0.00013, 7);
-        rod(
-            m,
-            skin,
-            a.lerp(tip, 0.62),
-            tip + V(0.003, 0., 0.),
-            r * 0.17,
-            0.00009,
-            6,
-        );
+    }
+    // Two unequal projections on the terminal podomere.
+    let b = section(side, 14, 0.63);
+    for (height, length, bend) in [(-0.32, 0.0043, 0.00065), (0.36, 0.0026, -0.00017)] {
+        Spine {
+            root: b.p + b.ventral * (b.h * height),
+            reach: (b.axis + b.ventral * (height * 0.85)) * length,
+            bow: -b.ventral * bend,
+            radius: 0.00051,
+        }
+        .draw(m, skin, b.across, 10);
     }
 }
 
@@ -153,18 +397,10 @@ mod tests {
         for side in [-1., 1.] {
             let rim = cuticle::socket(&head, 0, side);
             let mut m = Mesh::default();
-            shaft(&mut m, skin, side, &rim);
-            let end = m.vertices.len();
-            let a = joint(side, 2);
-            rod(
-                &mut m,
-                skin,
-                a,
-                joint(side, 3),
-                radius(2),
-                radius(2) * 0.82,
-                RIM,
-            );
+            let mut shaft_only = Mesh::default();
+            shaft(&mut shaft_only, skin, side, &rim);
+            let end = shaft_only.vertices.len();
+            build(&mut m, skin, side, &rim);
             let mut boundary = [0; RIM];
             for tri in head.indices.chunks_exact(3) {
                 for k in 0..3 {
@@ -182,8 +418,20 @@ mod tests {
                 assert_eq!(m.vertices[i].p, v.p);
                 assert_eq!(m.vertices[i].n, v.n);
                 assert!(v.p.0 < 0.144);
-                let distal = m.vertices[end - RIM - 1 + i].p;
-                assert!(m.vertices[end..end + RIM].iter().any(|w| w.p == distal));
+                // No T-junctions where the blade steps down to half as
+                // many vertices as the shaft. Each rim edge is used once.
+                let a = (end - RIM - 1 + i) as u32;
+                let b = (end - RIM - 1 + (i + 1) % RIM) as u32;
+                let join = &m.indices[shaft_only.indices.len()..];
+                assert_eq!(
+                    join.chunks_exact(3)
+                        .filter(|tri| tri[0] == a && tri[1] == b)
+                        .count(),
+                    1
+                );
+            }
+            for v in &m.vertices {
+                assert!(v.p.2 * side > 0.0035, "crossed midline {:?}", v.p);
             }
             for tri in m.indices.chunks_exact(3) {
                 let [a, b, c] = [0, 1, 2].map(|k| m.vertices[tri[k] as usize]);
