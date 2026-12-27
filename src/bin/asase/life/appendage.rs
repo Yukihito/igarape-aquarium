@@ -4,6 +4,21 @@
 use super::{Mesh, Skin, TAU, V, cuticle::RIM};
 use crate::abi::Vertex;
 
+mod flex;
+pub(super) use flex::sample;
+
+// Material 4 uses uv for the proximal podomere (P1 = 0) and the
+// contribution of its distal neighbour. Only blend across the folds.
+fn binding(j: usize, u: f32) -> [f32; 2] {
+    let near = u < 0.5;
+    let lower = if near { j - 2 } else { j - 1 };
+    if lower >= 13 {
+        return [13., 0.];
+    }
+    let x = (0.5 + (if near { u } else { u - 1. }) / 0.64).clamp(0., 1.);
+    [lower as f32, x * x * (3. - 2. * x)]
+}
+
 pub(super) fn insertion(side: f32) -> (V, V) {
     (
         V(0.136, -0.0106, 0.0166 * side),
@@ -110,7 +125,13 @@ fn shaft(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
         } else {
             skin.tint * sections.get(i).map_or(1., |s| s.6)
         };
-        Skin { tint, ..skin }.v(p, n, 0., 0., 0.)
+        let u = match last - i {
+            0 => 0.,
+            1 => -0.106,
+            2 => -0.25,
+            _ => -1.,
+        };
+        Skin { tint, ..skin }.v(p, n, 0., binding(2, u)[1], 0.)
     });
 }
 
@@ -192,7 +213,7 @@ fn blade(m: &mut Mesh, skin: Skin, side: f32) {
         let d = (start + k) as u32;
         m.indices
             .extend_from_slice(&[a, b, d, b, d + 1, d, b, c, d + 1]);
-        points.push((m.vertices[a as usize].p, 1.));
+        points.push((m.vertices[a as usize].p, 1., [0., 0.5]));
     }
     for i in 1..=rows {
         let j = (2 + i / profile.len()).min(14);
@@ -221,23 +242,23 @@ fn blade(m: &mut Mesh, skin: Skin, side: f32) {
             let p = b.p
                 + b.across * (b.w * c * r * (1. - fade * 0.22 * s * s + 0.21 * boss))
                 + b.ventral * (b.h * s * r * keel);
-            points.push((p, 1. + fade * (tone - 1.)));
+            points.push((p, 1. + fade * (tone - 1.), binding(j, u)));
         }
     }
     m.grid(COLS, rows - 1, |k, row| {
         let i = row + 1;
         let at = |k: usize, i: usize| points[i * COLS + k % COLS].0;
-        let (p, tone) = points[i * COLS + k % COLS];
+        let (p, tone, [bone, weight]) = points[i * COLS + k % COLS];
         let along = (p - at(k, i - 1)).unit() + (at(k, (i + 1).min(rows)) - p).unit();
         let n = (at(k + 1, i) - at(k + COLS - 1, i)).cross(along).unit();
         Skin {
             tint: skin.tint * tone,
             ..skin
         }
-        .v(p, n, 0., 0., 0.)
+        .v(p, n, bone, weight, 0.)
     });
     let b = section(side, 14, 1.);
-    cap(m, COLS, skin.v(b.p + b.axis * 0.00013, b.axis, 0., 0., 0.));
+    cap(m, COLS, skin.v(b.p + b.axis * 0.00013, b.axis, 13., 0., 0.));
 }
 
 #[derive(Clone, Copy)]
@@ -346,6 +367,7 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
         1,
     );
     for j in 2..=13 {
+        let start = m.vertices.len();
         endites(m, skin, section(side, j, 0.43), j);
         if j >= 9 {
             let b = section(side, j, 0.817);
@@ -358,7 +380,13 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
             }
             .draw(m, skin, b.across, 10);
         }
+        // Each spine and all its barbs belong to the same hard shell,
+        // including points that project well into the next segment.
+        for v in &mut m.vertices[start..] {
+            v.uv = [(j - 1) as f32, 0.];
+        }
     }
+    let start = m.vertices.len();
     // Two unequal projections on the terminal podomere.
     let b = section(side, 14, 0.63);
     for (height, length, bend) in [(-0.32, 0.0043, 0.00065), (0.36, 0.0026, -0.00017)] {
@@ -369,6 +397,9 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
             radius: 0.00051,
         }
         .draw(m, skin, b.across, 10);
+    }
+    for v in &mut m.vertices[start..] {
+        v.uv = [13., 0.];
     }
 }
 
@@ -435,8 +466,8 @@ mod tests {
             }
             for tri in m.indices.chunks_exact(3) {
                 let [a, b, c] = [0, 1, 2].map(|k| m.vertices[tri[k] as usize]);
-                // Sweep in Metal is purely lateral. A separating plane
-                // along either X or Y clears the plates at every phase.
+                // Clearance in the reference pose. The animated hinge
+                // and midline checks live in flex::tests.
                 assert!(
                     a.p.0.min(b.p.0).min(c.p.0) > front || a.p.1.max(b.p.1).max(c.p.1) < bottom,
                     "plate clearance lost at {tri:?}"

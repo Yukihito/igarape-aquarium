@@ -69,11 +69,13 @@ impl Spine {
             let hinge = (station(j) + station(parent)) * 0.5;
             origins[j] = origins[parent] + (directions[parent] - directions[j]) * hinge;
         }
-        Self(std::array::from_fn(|j| Pose {
+        let mut frames = std::array::from_fn(|j| Pose {
             center: four(origins[j], 0.),
             attitude: four(directions[j], 0.),
             ..Pose::default()
-        }))
+        });
+        super::appendage::sample(&mut frames, index, time);
+        Self(frames)
     }
 
     // Same blend as Metal, for the surface wake and clearance checks.

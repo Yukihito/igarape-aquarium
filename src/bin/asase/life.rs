@@ -253,7 +253,9 @@ mod tests {
                 // Include the curved tips of the appendages, the tail fan
                 // and the stroke envelope on both sides of the trunk.
                 for (u, v, below, above) in [
-                    (0.195, 0., 0.034, 0.),
+                    (0.182, 0., 0.035, 0.),
+                    (0.216, 0.04, 0.025, 0.006),
+                    (0.216, -0.04, 0.025, 0.006),
                     (0.132, 0.045, 0.024, 0.025),
                     (0.132, -0.045, 0.024, 0.025),
                     (-0.22, 0., 0.007, 0.022),

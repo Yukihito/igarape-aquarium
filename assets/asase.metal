@@ -50,6 +50,18 @@ float3 trunkTangent(AquaVertex a,constant AquaPose *poses){
     uint j=uint(a.jawGill.x);
     return mix(poses[j].attitude.xyz,poses[j+1].attitude.xyz,a.jawGill.y);
 }
+// For each trunk frame the unused lanes hold the two local P2–14
+// transforms (appendage/flex.rs). P1 and the socket are in head space.
+struct LimbPose { float3 p,n; };
+LimbPose appendagePose(float3 p,float3 n,constant AquaPose *frames,uint bone) {
+    if(bone==0)return {p,n};
+    constant AquaPose& j=frames[bone-1];
+    bool right=p.z>0.;
+    float4 q=right ? j.pelvic : j.breathing;
+    float3 shift=right ? float3(j.attitude.w,j.gaze.zw) : float3(j.center.w,j.gaze.xy);
+    return {p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p)+shift,
+            n+2.*cross(q.xyz,cross(q.xyz,n)+q.w*n)};
+}
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
     float3 local=p;
@@ -92,11 +104,20 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             // their blend. The head and tail continue the end frames.
             uint joint=uint(a.jawGill.x);
             float blend=a.jawGill.y;
+            if(a.material==4.){
+                uint bone=uint(a.uv.x);
+                LimbPose lo=appendagePose(p,n,poses+joint,bone);
+                if(a.uv.y>0.){
+                    LimbPose hi=appendagePose(p,n,poses+joint,bone+1);
+                    lo.p=mix(lo.p,hi.p,a.uv.y);
+                    lo.n=normalize(mix(lo.n,hi.n,a.uv.y));
+                }
+                p=lo.p;
+                n=lo.n;
+            }
             float3 tangent=trunkTangent(a,poses);
             offset=mix(poses[joint].center.xyz,poses[joint+1].center.xyz,blend)+p.x*tangent;
             along=normalize(tangent);
-            // Keep the head shields rigid while the paired appendages sweep.
-            if(p.x>.144 && a.material==4.)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.144,.175,p.x);
             p.x=0.;
         }
         float3 side=normalize(cross(along,up));
