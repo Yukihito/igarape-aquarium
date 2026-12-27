@@ -62,8 +62,10 @@ impl Spine {
             let power = super::gait::effort(root, trailing, 0.);
             let recoil = 0.052 * power * trailing * (root.breathing[0] - 4.1 * trailing).sin();
             let front = (1. - trailing).powi(2);
-            let yaw =
-                look.yaw * front + (1. - 0.85 * settle) * 0.73 * (turn / 0.73).tanh() + recoil;
+            let yaw = look.veer * (1. - 0.68 * trailing)
+                + look.yaw * front
+                + (1. - 0.85 * settle) * 0.73 * (turn / 0.73).tanh()
+                + recoil;
             let slope = tangent.1.atan2(tangent.0.hypot(tangent.2));
             // A climbing head levels out at the shelf while the rear
             // segments are still rising. Leave room for the fan below.

@@ -149,6 +149,7 @@ struct State {
     camera: Camera,
     walk: Option<walk::Walk>,
     poses: life::Poses,
+    alarms: life::Alarms,
     time: f64,
     keys: u32,
     pad: Pad,
@@ -182,7 +183,7 @@ impl State {
             self.time += dt as f64;
         }
         let t = self.time as f32;
-        life::sample(&mut self.poses, t);
+
         let key = |n: u32| ((self.keys >> n) & 1) as f32;
         let keys = V(key(1) - key(0), 0., key(3) - key(2));
         let input = if self.keys != 0 {
@@ -197,16 +198,23 @@ impl State {
         if self.pad.zoom != 0. {
             self.event(9, dt * self.pad.zoom * 1.15, 0.);
         }
-        let (eye, right, forward, tan, center, d) = if let Some(walk) = &mut self.walk {
+        let walking = self.walk.as_mut().map(|walk| {
             walk.turn(turn.0 * 2.45, -turn.2 * 1.72);
             let view = walk.advance(dt, input, t, self.frozen);
+            if let Some(step) = view.landing {
+                self.alarms.step(step.point, step.time, step.strength);
+            }
+            (view, walk.stance())
+        });
+        self.alarms.sample(&mut self.poses, t);
+        let (eye, right, forward, tan, center, d) = if let Some((view, stance)) = walking {
             // Walking has no explicit subject. Meter depth around the sightline.
             self.focus_distance = 0.;
             // Keep a useful shadow footprint looking down, without sending
             // its centre to infinity when the walker looks at the skyline.
             // Keep the shadow texel size independent of head bob and uneven
             // terrain. Crouching to inspect the water still tightens the map.
-            let d = (walk.stance() / (-view.forward.1).max(0.23)).clamp(0.62, 4.1);
+            let d = (stance / (-view.forward.1).max(0.23)).clamp(0.62, 4.1);
             (
                 view.eye,
                 view.right,
@@ -367,6 +375,7 @@ impl State {
                     let p = V(ex, ey, ez) - dir * (ey / dir.1);
                     if street::flooded(p.0, p.2) {
                         self.ring = [p.0, p.2, t, 1.];
+                        self.alarms.tap(p, t);
                     }
                 }
             }
@@ -417,7 +426,7 @@ unsafe extern "C" fn shore_frame(
     let state = unsafe { &mut *state };
     let frame = state.advance(dt, aspect);
     unsafe {
-        wakes.write(life::wakes(&state.poses, frame.eye_time[3]));
+        wakes.write(state.alarms.wakes(&state.poses, frame.eye_time[3]));
         waves.write(walk::waves(state.walk.as_ref(), frame.eye_time[3]));
         out.write(frame);
     }
@@ -795,6 +804,27 @@ mod tests {
             assert!(s.camera.follow.is_none());
             s.event(11, 0., 0.);
         }
+    }
+
+    #[test]
+    fn tapping_while_paused_waits_for_the_water_to_move() {
+        let mut s = State {
+            time: 17.65,
+            ..State::default()
+        };
+        s.event(1, 0., 0.);
+        s.event(5, 0., 0.);
+        s.advance(0., 1.);
+        let here = s.poses.animals[0].center;
+        s.event(12, 0., 0.);
+        s.advance(2., 1.);
+        assert_eq!(s.poses.animals[0].center, here);
+        s.event(5, 0., 0.);
+        for _ in 0..120 {
+            s.advance(1. / 60., 1.);
+        }
+        assert!(s.poses.animals[0].center[0] - here[0] > 0.08);
+        assert_eq!(s.camera.target.0, s.poses.animals[0].center[0]);
     }
 
     #[test]

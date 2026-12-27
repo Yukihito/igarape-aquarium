@@ -8,6 +8,8 @@ pub(super) struct Look {
     pub dip: f32,
     pub interest: f32,
     pub side: f32,
+    pub flinch: f32,
+    pub veer: f32,
 }
 
 fn bearing(p: &Pose, point: V) -> V {
@@ -20,8 +22,8 @@ fn bearing(p: &Pose, point: V) -> V {
 
 // Select by motion relative to the ground, not the animal's own passing
 // speed. Only consider the exposed bed in the same hollow, ahead of the eyes.
-fn sighting(id: usize, t: f32) -> Option<usize> {
-    let p = swimmer(id, t);
+fn sighting(id: usize, t: f32, shift: f32) -> Option<usize> {
+    let p = swimmer(id, t + shift);
     if p.center[1] > -0.103 || p.gaze[1].abs() > 0.53 || p.breathing[1] > 0.255 {
         return None;
     }
@@ -53,30 +55,40 @@ fn sighting(id: usize, t: f32) -> Option<usize> {
 // Reconstruct the onset on a fixed half-second grid. Lock to one animal
 // and require three clear seconds before another encounter. No mutable
 // timer, including when seeking backwards or reconstructing a past wake.
-fn encounter(id: usize, t: f32) -> Option<(usize, f32)> {
+fn encounter(id: usize, t: f32, shift: f32) -> Option<(usize, f32)> {
     let tick = (t * 2.).floor() * 0.5;
     let (i, at) = (0..6).rev().find_map(|j| {
         let at = tick - j as f32 * 0.5;
-        sighting(id, at).map(|i| (i, at))
+        sighting(id, at, shift).map(|i| (i, at))
     })?;
-    if (1..=6).any(|j| sighting(id, at - j as f32 * 0.5).is_some()) {
+    if (1..=6).any(|j| sighting(id, at - j as f32 * 0.5, shift).is_some()) {
         return None;
     }
     Some((i, t - at))
 }
 
+#[cfg(test)]
 pub(super) fn sample(id: usize, t: f32) -> (Pose, Look) {
-    let mut p = swimmer(id, t);
-    let Some((i, age)) = encounter(id, t) else {
+    observe(id, t, 0., 1.)
+}
+
+// Keep the observed animal on world time even after a burst has
+// advanced the swimmer along its own circuit.
+pub(super) fn observe(id: usize, t: f32, shift: f32, attention: f32) -> (Pose, Look) {
+    let mut p = swimmer(id, t + shift);
+    if attention == 0. {
+        return (p, Look::default());
+    }
+    let Some((i, age)) = encounter(id, t, shift) else {
         return (p, Look::default());
     };
     // Ease off for the inspection, then regain the route gradually.
     // Keep the original travelling wave clock for the surface wake.
     let u = (age / 1.05).min(1.);
     let v = ((3. - age) / 1.95).min(1.);
-    let lag = 0.36 * gait::ease(u) * gait::ease(v);
-    let pace = 1. - 0.36 * 6. * (u * (1. - u) / 1.05 - v * (1. - v) / 1.95);
-    let held = swimmer(id, t - lag);
+    let lag = attention * 0.36 * gait::ease(u) * gait::ease(v);
+    let pace = 1. - attention * 0.36 * 6. * (u * (1. - u) / 1.05 - v * (1. - v) / 1.95);
+    let held = swimmer(id, t + shift - lag);
     p.center = held.center;
     p.attitude = held.attitude;
     p.breathing[1] = held.breathing[1] * pace;
@@ -87,7 +99,7 @@ pub(super) fn sample(id: usize, t: f32) -> (Pose, Look) {
     let d = bearing(&p, point);
     let side = (d.2 / 0.095).tanh();
     let visible = gait::ease((d.0 + 0.055) / 0.15);
-    let strength = visible * gait::ease((3. - age) / 1.1);
+    let strength = attention * visible * gait::ease((3. - age) / 1.1);
     let interest = strength * gait::ease(age / 0.44);
     let aim = strength * gait::ease((age - 0.18) / 0.70);
     // Keep the tips above sand, particularly when already hovering low.
@@ -109,6 +121,7 @@ pub(super) fn sample(id: usize, t: f32) -> (Pose, Look) {
             dip,
             interest,
             side,
+            ..Look::default()
         },
     )
 }
@@ -124,7 +137,7 @@ mod tests {
             let (target, start) = (0..240)
                 .find_map(|j| {
                     let t = j as f32 * 0.5;
-                    let (i, age) = encounter(id, t)?;
+                    let (i, age) = encounter(id, t, 0.)?;
                     (age == 0.).then_some((i, t))
                 })
                 .unwrap();
@@ -143,7 +156,7 @@ mod tests {
             };
             assert!(facing(look) > facing(Look::default()), "swimmer {id}");
             assert!(look.dip > 0.);
-            assert_eq!(encounter(id, start + 2.9).unwrap().0, target);
+            assert_eq!(encounter(id, start + 2.9, 0.).unwrap().0, target);
             let (end, look) = sample(id, start + 3.);
             assert_eq!(look.interest, 0.);
             assert_eq!(end.center, swimmer(id, start + 3.).center);
@@ -160,7 +173,7 @@ mod tests {
                 let (p, look) = sample(id, t);
                 assert!(p.attitude[3] > route && p.attitude[3] - route < 0.1 || k == 0);
                 route = p.attitude[3];
-                if let Some((_, age)) = encounter(id, t) {
+                if let Some((_, age)) = encounter(id, t, 0.) {
                     if age == 0. {
                         assert!(t - last > 3.);
                         last = t;

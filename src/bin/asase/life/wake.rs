@@ -1,11 +1,11 @@
 //! Reconstruct the last beats from their phase so that a snapshot or a pause
 //! has exactly the same wake as swimming through that instant.
-use super::{Pose, Poses, SWIMMERS, Spine, TAU, V, attention, gait};
+use super::{Alarms, Pose, Poses, SWIMMERS, Spine, TAU, V, gait};
 use crate::abi::{SWIM_WAKES, WAKE_ARCS, Wake};
 use gait::Steering;
 
 const _: () = assert!(SWIMMERS == SWIM_WAKES && WAKE_ARCS == 2 * 2 * 2);
-const LIFETIME: f32 = 1.36;
+pub(super) const LIFETIME: f32 = 1.36;
 
 fn ease(x: f32) -> f32 {
     let u = x.clamp(0., 1.);
@@ -22,10 +22,17 @@ fn response(p: &Pose, rise: f32) -> f32 {
 
 // Phase increases even while hovering. Bisect to adjacent floats so
 // the same stroke always has the same world origin on subsequent frames.
-fn stroke_time(index: usize, now: f32, u: f32, side: f32, phase: f32) -> Option<f32> {
+fn stroke_time(
+    alarms: &Alarms,
+    index: usize,
+    now: f32,
+    u: f32,
+    side: f32,
+    phase: f32,
+) -> Option<f32> {
     let mut lo = now - LIFETIME;
     let mut hi = now;
-    if gait::wave_phase(index, lo, u, side) >= phase {
+    if alarms.wave_phase(index, lo, u, side) >= phase {
         return None;
     }
     for _ in 0..32 {
@@ -33,7 +40,7 @@ fn stroke_time(index: usize, now: f32, u: f32, side: f32, phase: f32) -> Option<
         if mid == lo || mid == hi {
             break;
         }
-        if gait::wave_phase(index, mid, u, side) < phase {
+        if alarms.wave_phase(index, mid, u, side) < phase {
             lo = mid;
         } else {
             hi = mid;
@@ -42,7 +49,7 @@ fn stroke_time(index: usize, now: f32, u: f32, side: f32, phase: f32) -> Option<
     Some(hi)
 }
 
-fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
+fn wake(alarms: &Alarms, index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
     let [x, _, z, size] = p.center;
     let (head, dir) = spine.axis(0.132);
     let forward = V(dir.0, 0., dir.2).unit();
@@ -65,14 +72,14 @@ fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
             let phase_now = p.breathing[0] - p.gaze[0] * u + Steering::from_pose(p).offset(u, side);
             let last = ((phase_now - 0.55) / TAU).floor() * TAU + 0.55;
             for phase in [last, last - TAU] {
-                let Some(time) = stroke_time(index, now, u, side, phase) else {
+                let Some(time) = stroke_time(alarms, index, now, u, side, phase) else {
                     continue;
                 };
                 let age = now - time;
                 if age <= 0. || age >= LIFETIME {
                     continue;
                 }
-                let (past, look) = attention::sample(index, time);
+                let (past, look) = alarms.pose(index, time);
                 // Even a fully vertical segment cannot reach the active
                 // wave layer from this depth.
                 if -past.center[1] > size * (0.10 + along.abs()) {
@@ -106,10 +113,11 @@ fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
     out
 }
 
-pub fn wakes(poses: &Poses, t: f32) -> [Wake; SWIM_WAKES] {
-    std::array::from_fn(|i| wake(i, &poses.animals[i], &poses.joints[i], t))
+impl Alarms {
+    pub fn wakes(&self, poses: &Poses, t: f32) -> [Wake; SWIM_WAKES] {
+        std::array::from_fn(|i| wake(self, i, &poses.animals[i], &poses.joints[i], t))
+    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,8 +129,14 @@ mod tests {
             let (mut shallow, mut lingering, mut still) = (false, false, false);
             for sample in 0..1800 {
                 let t = sample as f32 * 0.05;
-                let (pose, look) = attention::sample(index, t);
-                let w = wake(index, &pose, &Spine::new(index, t, &pose, look), t);
+                let (pose, look) = Alarms::default().pose(index, t);
+                let w = wake(
+                    &Alarms::default(),
+                    index,
+                    &pose,
+                    &Spine::new(index, t, &pose, look),
+                    t,
+                );
                 let count = w.axis[3] as usize;
                 assert!(count <= WAKE_ARCS);
                 shallow |= pose.center[1] > -0.05 && w.body[2] > 0.005 && count >= 4;
@@ -146,7 +160,13 @@ mod tests {
     fn coasting_keeps_the_bow_wave_but_quiets_the_side_arcs() {
         let sample = |t| {
             let p = swimmer(0, t);
-            let w = wake(0, &p, &Spine::new(0, t, &p, Default::default()), t);
+            let w = wake(
+                &Alarms::default(),
+                0,
+                &p,
+                &Spine::new(0, t, &p, Default::default()),
+                t,
+            );
             let strength = w.arcs.iter().map(|a| a[3]).sum::<f32>();
             (w.body[2], strength)
         };
@@ -160,7 +180,13 @@ mod tests {
     fn recent_arcs_follow_the_loaded_side_during_the_tight_turn() {
         let t = 4.95;
         let p = swimmer(0, t);
-        let w = wake(0, &p, &Spine::new(0, t, &p, Default::default()), t);
+        let w = wake(
+            &Alarms::default(),
+            0,
+            &p,
+            &Spine::new(0, t, &p, Default::default()),
+            t,
+        );
         let mut inner = 0.;
         let mut outer = 0.;
         for (arc, ray) in w.arcs.iter().zip(w.rays).take(w.axis[3] as usize) {
@@ -183,7 +209,13 @@ mod tests {
     fn a_turn_leaves_previous_strokes_in_world_space() {
         let at = |t| {
             let p = swimmer(0, t);
-            wake(0, &p, &Spine::new(0, t, &p, Default::default()), t)
+            wake(
+                &Alarms::default(),
+                0,
+                &p,
+                &Spine::new(0, t, &p, Default::default()),
+                t,
+            )
         };
         let a = at(4.55);
         let b = at(4.75);

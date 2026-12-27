@@ -152,7 +152,7 @@ impl Viewer {
             if self.playing {
                 *t += dt.clamp(0., 0.08);
             }
-            life::sample(&mut self.poses, *t);
+            life::Alarms::default().sample(&mut self.poses, *t);
         }
         let cam = &self.camera;
         let h = cam.half_height(aspect);

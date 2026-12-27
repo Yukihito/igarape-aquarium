@@ -132,6 +132,10 @@ impl Steering {
     }
 }
 
+pub(super) fn phase(id: usize, t: f32) -> f32 {
+    stroke(id, t).phase
+}
+
 pub(super) fn wave_phase(index: usize, t: f32, u: f32, side: f32) -> f32 {
     let s = stroke(index, t);
     s.phase - s.span * u + Steering::sample(index, t, &s).offset(u, side)

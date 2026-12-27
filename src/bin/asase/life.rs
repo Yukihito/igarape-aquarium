@@ -5,6 +5,7 @@ use super::{
 };
 use std::f32::consts::{PI, TAU};
 
+mod alarm;
 mod appendage;
 mod attention;
 mod carapace;
@@ -15,10 +16,10 @@ mod lobes;
 mod spine;
 mod tail;
 mod wake;
+pub use alarm::{Alarms, step_radius};
 use gait::swimmer;
 pub use spine::{POSE_COUNT, Poses};
 use spine::{SEGMENTS, Spine};
-pub use wake::wakes;
 
 // The phase is continuous across the lip. A longer beat occasionally
 // carries one turn out of the hollow and along the submerged pavement.
@@ -71,29 +72,36 @@ fn crawler_path(i: usize, t: f32) -> (V, f32) {
     (V(pool.x + u + 0.077 * c, 0., pool.z + v + 0.069 * s), theta)
 }
 
+#[cfg(test)]
 pub fn sample(state: &mut Poses, t: f32) {
-    let poses = &mut state.animals;
-    for (index, pose) in poses[..SWIMMERS].iter_mut().enumerate() {
-        let (root, look) = attention::sample(index, t);
-        *pose = root;
-        state.joints[index] = Spine::new(index, t, pose, look);
-    }
-    for i in 0..CRAWLERS.len() {
-        let (V(x, _, z), theta) = crawler_path(i, t);
-        let (s, c) = theta.sin_cos();
-        let n = V(
-            height(x - 0.01, z) - height(x + 0.01, z),
-            0.02,
-            height(x, z - 0.01) - height(x, z + 0.01),
-        )
-        .unit();
-        poses[SWIMMERS + i] = Pose {
-            center: four(V(x, height(x, z) + 0.002, z), 1. - (i % 3) as f32 * 0.12),
-            attitude: four(V(-s, 0., c), 0.),
-            pelvic: four(n, 0.),
-            breathing: [theta * 49., 0., i as f32, 1.],
-            ..Pose::default()
-        };
+    Alarms::default().sample(state, t);
+}
+
+impl Alarms {
+    pub fn sample(&self, state: &mut Poses, t: f32) {
+        let poses = &mut state.animals;
+        for (index, pose) in poses[..SWIMMERS].iter_mut().enumerate() {
+            let (root, look) = self.pose(index, t);
+            *pose = root;
+            state.joints[index] = Spine::new(index, self.clock(index, t), pose, look);
+        }
+        for i in 0..CRAWLERS.len() {
+            let (V(x, _, z), theta) = crawler_path(i, t);
+            let (s, c) = theta.sin_cos();
+            let n = V(
+                height(x - 0.01, z) - height(x + 0.01, z),
+                0.02,
+                height(x, z - 0.01) - height(x, z + 0.01),
+            )
+            .unit();
+            poses[SWIMMERS + i] = Pose {
+                center: four(V(x, height(x, z) + 0.002, z), 1. - (i % 3) as f32 * 0.12),
+                attitude: four(V(-s, 0., c), 0.),
+                pelvic: four(n, 0.),
+                breathing: [theta * 49., 0., i as f32, 1.],
+                ..Pose::default()
+            };
+        }
     }
 }
 fn part(id: usize, mat: u8, tint: V) -> Skin {
@@ -203,6 +211,35 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {
     opaque
 }
 
+fn margins(p: &Pose, spine: &Spine) -> (f32, f32) {
+    let [x, y, z, size] = p.center;
+    let (mut floor, mut top) = (1f32, 1f32);
+    // Include the curved tips of the appendages, the tail fan
+    // and the stroke envelope on both sides of the trunk.
+    let roll = gait::Steering::from_pose(p).bank();
+    for (u, v, below, above) in [
+        (0.182, 0., 0.035, 0.),
+        (0.216, 0.04, 0.025, 0.006),
+        (0.216, -0.04, 0.025, 0.006),
+        (0.132, 0.045, 0.024, 0.025),
+        (0.132, -0.045, 0.024, 0.025),
+        (-0.22, 0., 0.007, 0.022),
+        (-0.206, 0.049, 0.003, 0.024),
+        (-0.206, -0.049, 0.003, 0.024),
+        (0.10, 0., 0.026, 0.026),
+        (0., 0.095, 0.028, 0.029),
+        (0., -0.095, 0.028, 0.029),
+    ] {
+        let (point, axis) = spine.axis(u);
+        let side = axis.cross(V::UP).unit();
+        let rolled = side * roll.cos() - side.cross(axis) * roll.sin();
+        let q = V(x, y, z) + (point + rolled * v) * size;
+        floor = floor.min(q.1 - height(q.0, q.2) - below * size);
+        top = top.min(-q.1 - above * size);
+    }
+    (floor, top)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,7 +259,7 @@ mod tests {
             let t = step as f32 * 0.05;
             sample(&mut poses, t);
             for (id, p) in poses.animals.iter().enumerate() {
-                let [x, y, z, size] = p.center;
+                let [x, y, z, _] = p.center;
                 assert!(y < 0.);
                 if id >= SWIMMERS {
                     continue;
@@ -242,29 +279,9 @@ mod tests {
                     peak[id] = peak[id].max((f - last[id]).len() * 20.);
                 }
                 last[id] = f;
-                // Include the curved tips of the appendages, the tail fan
-                // and the stroke envelope on both sides of the trunk.
-                let roll = gait::Steering::from_pose(p).bank();
-                for (u, v, below, above) in [
-                    (0.182, 0., 0.035, 0.),
-                    (0.216, 0.04, 0.025, 0.006),
-                    (0.216, -0.04, 0.025, 0.006),
-                    (0.132, 0.045, 0.024, 0.025),
-                    (0.132, -0.045, 0.024, 0.025),
-                    (-0.22, 0., 0.007, 0.022),
-                    (-0.206, 0.049, 0.003, 0.024),
-                    (-0.206, -0.049, 0.003, 0.024),
-                    (0.10, 0., 0.026, 0.026),
-                    (0., 0.095, 0.028, 0.029),
-                    (0., -0.095, 0.028, 0.029),
-                ] {
-                    let (point, axis) = poses.joints[id].axis(u);
-                    let side = axis.cross(V::UP).unit();
-                    let rolled = side * roll.cos() - side.cross(axis) * roll.sin();
-                    let q = V(x, y, z) + (point + rolled * v) * size;
-                    clearance[id] = clearance[id].min(q.1 - height(q.0, q.2) - below * size);
-                    top[id] = top[id].min(-q.1 - above * size);
-                }
+                let (floor, surface) = margins(p, &poses.joints[id]);
+                clearance[id] = clearance[id].min(floor);
+                top[id] = top[id].min(surface);
             }
         }
 

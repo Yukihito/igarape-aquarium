@@ -72,7 +72,8 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
         let close = carry.tuck * (1. - extend) * (1. - attention);
         let idle = 0.029 * (1.79 * clock - 1.2 * distal + side * 0.52).sin()
             + 0.018 * (3.04 * clock + side * 1.45 - 0.82 * distal).sin();
-        let flex = idle + 0.167 * close - 0.226 * reach;
+        let normal = 0.167 * close - 0.226 * reach;
+        let flex = idle + normal + (0.202 - normal) * carry.look.flinch;
         let b = section(side, i + 2, 0.);
         // The pivot lies ~80% of the way up from the ventral edge.
         let pivot = b.p - b.ventral * (0.6 * b.h);

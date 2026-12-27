@@ -6,11 +6,11 @@ use std::f32::consts::{PI, TAU};
 // Each landing sends out a local ripple and a broader bow wave pushed
 // ahead by the shoe. Keep both in world space when the walker turns.
 #[derive(Clone, Copy, Default)]
-struct Footfall {
-    point: V,
+pub(super) struct Footfall {
+    pub point: V,
     push: V,
-    time: f32,
-    strength: f32,
+    pub time: f32,
+    pub strength: f32,
 }
 
 pub struct Walk {
@@ -31,6 +31,7 @@ pub struct View {
     pub right: V,
     pub forward: V,
     pub tan: f32,
+    pub landing: Option<Footfall>,
 }
 
 impl Default for Walk {
@@ -107,10 +108,10 @@ impl Walk {
         1.24 - 0.79 * self.crouch
     }
 
-    fn land(&mut self, foot: V, velocity: V, time: f32) {
+    fn land(&mut self, foot: V, velocity: V, time: f32) -> Option<Footfall> {
         let depth = -street::height(foot.0, foot.2);
         if depth <= 0. {
-            return;
+            return None;
         }
         let wet = (depth / 0.055).min(1.).sqrt();
         self.steps.rotate_right(1);
@@ -120,6 +121,7 @@ impl Walk {
             time,
             strength: wet * (0.32 + 0.68 * (velocity.len() / 1.32).min(1.)),
         };
+        Some(self.steps[0])
     }
 
     pub fn advance(&mut self, dt: f32, input: V, time: f32, frozen: bool) -> View {
@@ -156,7 +158,7 @@ impl Walk {
         let reach = effort.max((self.velocity.len() / pace).min(1.));
         let stride = (0.635 - 0.28 * self.crouch) * (0.4 + 0.6 * reach);
         self.stride = (before + PI * distance / stride) % TAU;
-        if !frozen && (self.stride < before || (before < PI && self.stride >= PI)) {
+        let landing = if !frozen && (self.stride < before || (before < PI && self.stride >= PI)) {
             // Interpolate the contact within the frame, including when
             // sliding along a kerb or letting go of the movement key.
             let over = (self.stride % PI) * stride / PI;
@@ -165,8 +167,10 @@ impl Walk {
                 + right * (if self.stride < PI { 0.093 } else { -0.093 })
                 + direction * (stride * 0.54 - over);
             let speed = distance / dt;
-            self.land(foot, direction * speed, time - over / speed);
-        }
+            self.land(foot, direction * speed, time - over / speed)
+        } else {
+            None
+        };
         if dt > 0. {
             self.sway = distance / dt;
         }
@@ -176,6 +180,7 @@ impl Walk {
             + right * (0.012 * weight * self.stride.sin());
         let (h, v) = self.pitch.sin_cos();
         View {
+            landing,
             eye,
             right,
             forward: ahead * v - V::UP * h,
@@ -205,7 +210,7 @@ pub fn waves(walk: Option<&Walk>, time: f32) -> abi::Waves {
             }
             let p = step.point;
             let amp = step.strength * (age / 0.06).min(1.) * (1. - age / 2.1).powi(2);
-            *local = [p.0, p.2, 0.075 + 0.74 * age, 0.19 * amp];
+            *local = [p.0, p.2, super::life::step_radius(age), 0.19 * amp];
             // The initial surge loses its forward momentum, leaving a
             // widening arc. At a crouch the displacement is much smaller.
             let push = step.push * (1. - (-4. * age).exp());
