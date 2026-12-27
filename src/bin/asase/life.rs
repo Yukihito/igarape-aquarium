@@ -108,18 +108,21 @@ fn part(id: usize, mat: u8, tint: V) -> Skin {
         tint,
     }
 }
-fn body_shape(x: f32) -> f32 {
-    let taper = ((x + 0.169) / 0.258).clamp(0., 1.);
-    let head = (1. - ((x - 0.099).max(0.) / 0.044).powi(2)).max(0.).sqrt();
-    (0.17 + 0.83 * taper.powf(0.74)) * head
-}
 fn radiodont(m: &mut Mesh, id: usize) {
     let shell = part(id, 4, V(0.555, 0.49, 0.37));
     cuticle::body(m, id, shell.tint);
     let eye = part(id, 5, V(0.115, 0.103, 0.085));
     for s in [-1., 1.] {
-        let center = V(0.123, 0.013, 0.047 * s);
-        rod(m, shell, V(0.107, 0., 0.019 * s), center, 0.009, 0.004, 14);
+        let center = V(0.132, 0.013, 0.045 * s);
+        rod(
+            m,
+            shell,
+            V(0.123, 0.003, 0.020 * s),
+            center,
+            0.009,
+            0.004,
+            14,
+        );
         m.ellipsoid(center, V(0.008, 0.0074, 0.0088), eye, 22);
         // Jointed sweep of the paired frontal appendages and inward spines.
         let point = |f: f32| {
@@ -276,8 +279,8 @@ mod tests {
                 // and the stroke envelope on both sides of the trunk.
                 for (u, v, below, above) in [
                     (0.195, 0., 0.034, 0.),
-                    (0.123, 0.047, 0.024, 0.021),
-                    (0.123, -0.047, 0.024, 0.021),
+                    (0.132, 0.045, 0.024, 0.021),
+                    (0.132, -0.045, 0.024, 0.021),
                     (-0.22, 0., 0.007, 0.022),
                     (-0.206, 0.049, 0.003, 0.024),
                     (-0.206, -0.049, 0.003, 0.024),
