@@ -150,6 +150,10 @@ mod tests {
         geometry(&mut mesh);
         for v in mesh.vertices {
             let id = v.animal as usize;
+            if v.material == 36. {
+                assert!(id < SWIMMERS);
+                assert_eq!(v.motion, (POSE_COUNT - 1) as f32);
+            }
             if id >= SWIMMERS {
                 assert_eq!(v.jaw_gill, [0., 0.]);
                 continue;

@@ -136,7 +136,7 @@ impl Pass {
         look.side += ((d.2 / 0.063).tanh() - look.side) * strength;
         look.interest += aim;
         look.reach = ease((age + 0.95) / 0.56) * ease((0.24 - age) / 0.33) * strength;
-        look.grasp = ease((age + 0.15) / 0.34) * ease((1.22 - age) / 0.45) * strength;
+        look.grasp = ease((age + 0.15) / 0.34) * ease((1.22 - age) / 0.39) * strength;
         let align = ease((age + 1.48) / 1.29) * ease((1.28 - age) / 1.17);
         let burst = ease((age + 0.57) / 0.59) * ease((1.74 - age) / 1.59);
         let hold = ease((age + 1.75) / 0.98) * ease((-age) / 0.62);
@@ -202,17 +202,18 @@ pub(super) fn observe(
     if active > 0. {
         pass.stalk(age, active, &mut p, &mut look);
         if caught {
-            look.draw = ease((age - 0.20) / 0.43) * ease((1.04 - age) / 0.26);
+            look.draw = prey::draw(age, pass.side);
         } else if age > 0. {
             look.grasp *= ease((0.45 - age) / 0.36);
         }
     }
     look.prey = if caught {
-        Prey::Held(
+        Prey::Held {
             age,
-            pass.free(0., alarm),
-            (pass.free(0.015, alarm) - pass.free(-0.015, alarm)).unit(),
-        )
+            hit: pass.free(0., alarm),
+            heading: (pass.free(0.015, alarm) - pass.free(-0.015, alarm)).unit(),
+            tail_side: pass.side,
+        }
     } else {
         Prey::Swimming(
             pass.free(age, alarm),
@@ -238,21 +239,21 @@ mod tests {
         let mut state = Poses::default();
         alarms.sample(&mut state, at + 0.20);
         let [x, y, z, feed] = state.prey.center;
-        assert!((0.7..1.).contains(&feed));
+        assert!((0.25..0.30).contains(&feed));
         let head = Head::new(&state.animals[0], &state.joints[0]);
         let [a, b] = state.joints[0].hooks();
         assert!((V(x, y, z) - head.at((a + b) * 0.5)).len() < 0.0051);
-        alarms.sample(&mut state, at + 0.97);
+        alarms.sample(&mut state, at + 0.8675);
         let [x, y, z, feed] = state.prey.center;
-        assert!((feed - 1.5).abs() < 0.001);
+        assert!((feed - 1.565).abs() < 0.001);
         let head = Head::new(&state.animals[0], &state.joints[0]);
         let (s, c) = state.prey.pelvic[0].sin_cos();
         let (u, v) = state.prey.gaze[0].sin_cos();
-        let tip = V(x, y, z) + V(c * v, u, s * v) * 0.017;
-        assert!((tip - head.at(V(0.123, -0.021, 0.))).len() < 1e-5);
+        let tip = V(x, y, z) - V(c * v, u, s * v) * 0.017;
+        assert!((tip - head.at(V(0.123, -0.0206, 0.))).len() < 1e-5);
         alarms.sample(&mut state, at + 1.2);
         assert!(state.prey.center[3] < 0.);
-        alarms.sample(&mut state, at + 0.97);
+        alarms.sample(&mut state, at + 0.8675);
         assert_eq!(state.prey.center, [x, y, z, feed]);
     }
 
@@ -263,7 +264,7 @@ mod tests {
         let alarms = Alarms::default();
         let missed = alarms.pose(0, pass.at + 0.55).1;
         assert!(matches!(missed.prey, Prey::Swimming(..)));
-        assert_eq!((missed.draw, missed.grasp), (0., 0.));
+        assert_eq!((missed.draw, missed.grasp), ([0.; 2], 0.));
         pass.crossing = pass.crossing - pass.forward * 1.2;
         assert!(pass.sighting().is_none());
     }
@@ -275,7 +276,7 @@ mod tests {
         alarms.tap(V(x, 0., z), 25.55);
         let look = alarms.pose(0, 26.1).1;
         assert!(look.veer.abs() > 0.01);
-        assert_eq!((look.grasp, look.draw), (0., 0.));
+        assert_eq!((look.grasp, look.draw), (0., [0.; 2]));
         assert!(matches!(look.prey, Prey::Swimming(..)));
     }
 

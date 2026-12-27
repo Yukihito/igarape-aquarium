@@ -102,31 +102,74 @@ float2 materialUV(AquaVertex a){
 }
 // Pikaia, shared by the puddle and the isolated specimen. The median
 // folds, gut and cord follow the same travelling wave as the myomeres.
-void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,float feed){
+// 0 = free. Between interception and seating the tail, time advances
+// from 0 to 1. From 1 to 2 the fraction past the oral rim drives motion.
+void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,float transfer){
     float u=saturate(uv.x),length=.034*(1.-.095*id);
-    float held=saturate(feed);
-    feed=max(0.,feed-1.);
-    float remaining=u-feed;
-    float open=mix(1.,smoothstep(0.,.15,remaining),smoothstep(0.,.08,feed));
-    float clock=time*16.2+1.8*id+.74*sin(4.1*time+id);
-    float phase=clock-7.6*u;
+    float held=smoothstep(0.,.115,transfer);
+    float phase=time*16.2+1.8*id+.74*sin(4.1*time+id)-7.6*u;
     float power=.74+.26*sin(3.72*time+1.2*id);
-    power*=1.-held*(.67-.58*u);
-    float roll=.19*sin(phase*.5-.5)+held*(1.04+.24*sin(phase));
+    float roll=.19*sin(phase*.5-.5);
+    float swallowed=saturate(transfer-1.);
+    float remaining=1.-u-swallowed;
+    float open=mix(1.,smoothstep(0.,.126,remaining),smoothstep(0.,.06,swallowed));
+    // Switch off the travelling wave on restraint. Two short escape
+    // efforts and a weaker recoil bend the free ends around the grip.
+    float strain=0.;
+    if(transfer>0.){
+        float t=transfer;
+        float kick=smoothstep(.035,.145,t)-smoothstep(.16,.25,t);
+        float counter=smoothstep(.16,.285,t)-smoothstep(.30,.435,t);
+        float recoil=smoothstep(.46,.61,t)-smoothstep(.62,.755,t);
+        float last=smoothstep(.68,.79,t)-smoothstep(.81,.96,t);
+        float effort=.88+.12*cos(time*1.09+id*3.4);
+        strain=(1.15*kick-.94*counter+.89*recoil-.49*last)*effort;
+        roll=mix(roll,.84+.41*strain+.39*smoothstep(.42,.85,t),held);
+    }
     float2x2 twist=float2x2(cos(roll),sin(roll),-sin(roll),cos(roll));
     p.yz=twist*p.yz;
     n.yz=twist*n.yz;
-    float envelope=(.009+.018*u+.078*u*u)*power;
-    float slope=(7.6*envelope*cos(phase)-(.018+.156*u)*power*sin(phase))*open;
+    float wave=power*(1.-held);
+    float envelope=(.009+.018*u+.078*u*u)*wave;
+    float slope=7.6*envelope*cos(phase)-(.018+.156*u)*wave*sin(phase);
     float c=rsqrt(1.+slope*slope);
-    p.x=length*(.5-max(0.,remaining));
-    p.xz=float2(p.x-slope*c*p.z*open,p.z*c*open+length*envelope*sin(phase)*open);
-    p.y=(p.y+length*.011*u*u*sin(phase*.5+.5))*open;
+    p.xz=float2(p.x-slope*c*p.z,p.z*c+length*envelope*sin(phase));
+    p.y+=length*.011*u*u*sin(phase*.5+.5)*(1.-held);
     n.xz=c*float2(n.x-slope*n.z,slope*n.x+n.z);
+    if(transfer>0.){
+        // Bend along an arc, shortening the projected span as the
+        // ends curl. A braced middle cannot propel the prey forward.
+        float x=.5-u;
+        float angle=2.*x*strain;
+        float sn=sin(angle),cs=cos(angle);
+        float arc=length*x*(1.-angle*angle*(1./6.-angle*angle/120.));
+        float bow=.5*length*x*angle*(1.-angle*angle/12.);
+        p.xz+=float2(arc-length*x-sn*p.z,bow+(cs-1.)*p.z);
+        n.xz=float2(cs*n.x-sn*n.z,sn*n.x+cs*n.z);
+        // Curve the last few mm down over the rim. As suction takes
+        // over the trailing head is pulled straight, then disappears.
+        float seat=smoothstep(.76,1.,transfer);
+        float exposed=max(0.,remaining);
+        float lip=seat*exp(-exposed*12.);
+        p.x-=length*(min(1.-u,swallowed)+.034*(seat-lip));
+        p.y-=length*.082*(seat-lip);
+        // The pinned span bows under compression. Let it flick back
+        // once as the combs release. Both ends stay on their supports.
+        float flex=seat*(.32-.68*smoothstep(1.02,1.26,transfer));
+        p.z+=length*flex*exposed*u;
+        float tangent=flex*(u-exposed);
+        n.xz=normalize(float2(1.,tangent)).x*float2(n.x-tangent*n.z,n.z+tangent*n.x);
+        p.yz*=open;
+        float2 edge=normalize(float2(1.-.408*lip,-.984*lip));
+        n.xy=float2(dot(n.xy,float2(edge.x,-edge.y)),dot(n.xy,edge.yx));
+    }
     if((uv.y>1.5 && uv.y<3.5) || uv.y>5.5){
         float tip=uv.y<2.5 || uv.y>5.5 ? smoothstep(.0002,.002,abs(p.y)) : smoothstep(.0009,.0024,p.y);
         p.z+=length*.005*tip*sin(phase*.5+1.4+uv.x*31.)*open;
     }
+}
+float4 preySlot(AquaPose prey,uint i){
+    return i==0 ? prey.center : i==1 ? prey.attitude : prey.breathing;
 }
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
@@ -141,7 +184,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         float3 offset=0.;
         if(a.material==37.){
             uint i=uint(a.motion);
-            float4 swimmer=i==0 ? pose.center : i==1 ? pose.attitude : pose.breathing;
+            float4 swimmer=preySlot(pose,i);
             float yaw=pose.pelvic[i],pitch=pose.gaze[i];
             along=float3(cos(yaw)*cos(pitch),sin(pitch),sin(yaw)*cos(pitch));
             // Keep a stable basis even as the animal dives into the bed.
@@ -178,7 +221,18 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             float fold=inner*(1.-.85*recovery);
             power+=.91*(1.10-power)*outer-.97*power*fold;
             float lift=power*(sin(phase)+.22*sin(2.*phase));
-            float motion=a.material==4. ? 0. : a.motion;
+            // A slight opening of the inner rim at handoff, followed by
+            // a short inward pulse. The outer seam stays fixed.
+            if(a.material==36.){
+                float t=preySlot(poses[uint(a.motion)],uint(a.animal)).w;
+                float2 r=p.xz-float2(.123,0.);
+                float inlet=(1.-smoothstep(.002,.0068,length(r)));
+                float part=smoothstep(.82,1.,t)-smoothstep(1.1,1.25,t);
+                float pull=smoothstep(1.13,1.42,t)-smoothstep(1.45,1.97,t);
+                p.xz+=r*inlet*(.14*part+.19*pull);
+                p.y+=inlet*(.00065*pull-.00028*part);
+            }
+            float motion=(a.material==4. || a.material==36.) ? 0. : a.motion;
             float flap=motion*.0215;
             if(a.material==31.){
                 // Both the body seam (0) and membrane seam (1) stay closed.

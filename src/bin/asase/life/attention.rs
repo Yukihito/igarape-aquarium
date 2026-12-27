@@ -12,7 +12,7 @@ pub(super) struct Look {
     pub grounded: f32,
     pub reach: f32,
     pub grasp: f32,
-    pub draw: f32,
+    pub draw: [f32; 2],
     pub prey: super::hunt::Prey,
 }
 

@@ -201,6 +201,10 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {
         tail::base(m, id);
         for v in &mut m.vertices[start..] {
             v.jaw_gill = spine::bind(id, v.p.0);
+            // Oral vertices follow the same transfer as the captured animal.
+            if v.material == 36. {
+                v.motion = (POSE_COUNT - 1) as f32;
+            }
         }
     }
     for id in 0..swimmers {

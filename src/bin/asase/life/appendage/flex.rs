@@ -61,6 +61,10 @@ impl Carry {
 fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] {
     let clock = time * (1. + id as f32 * 0.057) + id as f32 * 3.93;
     let near = side * carry.look.side;
+    // Once the combs take load, idle movements would work the teeth
+    // across the midline. Brace both sides until the grip relaxes.
+    let brace = ease((carry.look.grasp - 0.5) / 0.35);
+    let draw = carry.look.draw[usize::from(side > 0.)];
     let mut rotation = Rotation(V::default(), 1.);
     let mut offset = V::default();
     std::array::from_fn(|i| {
@@ -79,11 +83,10 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
         let curl = ease((carry.look.grasp - 0.18 * (1. - distal) + 0.032 * near) / 0.80);
         let extended = normal + (-0.22 - normal) * open;
         // Keep the hook closed while flexion moves proximally to
-        // bring the prey's head to the oral cone.
-        let draw = carry.look.draw;
-        let bend = 0.29 + 0.28 * draw * (1. - 1.5 * distal);
+        // press the prey tail-first against the oral cone.
+        let bend = 0.29 + 0.24 * draw * (1. - 1.5 * distal);
         let hunting = extended + (bend - extended) * curl;
-        let flex = idle + hunting + (0.202 - hunting) * carry.look.flinch;
+        let flex = idle * (1. - 0.91 * brace) + hunting + (0.202 - hunting) * carry.look.flinch;
         let b = section(side, i + 2, 0.);
         // The pivot lies ~80% of the way up from the ventral edge.
         let pivot = b.p - b.ventral * (0.6 * b.h);
@@ -92,16 +95,16 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
             // A little abduction at the shaft; no side swing at the tip.
             hinge = Rotation::about(
                 -V::UP,
-                side * (0.95 + 1.6 * open - 0.8 * curl
-                    + 4.8 * draw
+                side * (0.95 + 1.1 * brace + 1.6 * open - 0.8 * curl
+                    + 3.4 * draw
                     + 1.15 * reach
                     + 2.65 * close
                     + 1.8 * attention
-                    + 0.38 * (1.6 * clock).sin()),
+                    + 0.38 * (1. - brace) * (1.6 * clock).sin()),
             )
             .compose(hinge);
             // Roll the two combs slightly apart as they fold underneath.
-            hinge = Rotation::about(V(1., 0., 0.), -side * 7. * draw).compose(hinge);
+            hinge = Rotation::about(V(1., 0., 0.), -side * 5.9 * draw).compose(hinge);
         }
         let next = rotation.compose(hinge);
         offset = offset + rotation.apply(pivot) - next.apply(pivot);
@@ -245,7 +248,8 @@ mod tests {
             let mut verts = Vec::with_capacity(m.vertices.len());
             for t in [
                 0., 1.4, 1.8, 2.25, 2.58, 6.2, 8., 12.3, 13.5, 22.8, 24.7, 25.8, 26.2, 26.40,
-                26.70, 26.84, 27.0, 27.2, 35., 35.7, 36.4, 38., 46., 478.08, 607.56, 1039.56,
+                26.52, 26.59, 26.70, 26.84, 26.93, 27.0, 27.08, 27.14, 27.2, 35., 35.7, 36.4, 38.,
+                46., 401.65, 432.75, 433.35, 478.08, 607.56, 1039.56,
             ] {
                 let mut frames = [Pose::default(); 13];
                 let (root, look) = crate::life::Alarms::default().pose(0, t);
