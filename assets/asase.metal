@@ -2,8 +2,14 @@
 // carries physical height (metres) through the opaque multisample resolve.
 struct Surface {
     float4 clip [[position]];
-    float3 world,normal,tint,local;
-    float2 uv;
+    float3 world,normal;
+    // MSAA can cover a subpixel spine or fan without covering the pixel
+    // centre. Extrapolating there can turn the diameter negative and
+    // amplify transmitted light. Keep both pigment and section data
+    // inside the triangle, leaving position derivatives centre-based.
+    float3 tint [[centroid_perspective]];
+    float3 local;
+    float2 uv [[centroid_perspective]];
     float kind [[flat]];
     half4 restNormalId;
     half compression;
@@ -1399,7 +1405,7 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
         float chord=mix(29.,13.,flank)*(.18+.82*facing)*(1.-.41*crease);
         c+=transmittedLight(chord,incidence,forward,shadeAmount);
     }else if(v.kind==4.){
-        float thickness=v.uv.x*(.42+.58*facing);
+        float thickness=max(0.,v.uv.x)*(.42+.58*facing);
         float thin=exp2(-.45*thickness);
         c+=shellPigment(v,pigmentMap)*(1.-.59*thin);
         c*=.69+.47*diffuse;
