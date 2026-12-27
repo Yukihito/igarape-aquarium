@@ -1,5 +1,4 @@
-//! Briefly orient toward movement over sand. This is a visual hypothesis,
-//! with no bite, contact sensing or pursuit of the trilobite.
+//! Briefly approach movement over clear sand, inspect it and pass by.
 use super::{CRAWLERS, Pose, V, crawler_path, gait, height, swimmer};
 
 #[derive(Default, Clone, Copy)]
@@ -18,6 +17,23 @@ fn bearing(p: &Pose, point: V) -> V {
     let f = V(a, 0., b).unit();
     let d = point - V(x, y, z);
     V(d.dot(f) - 0.135 * size, d.1, d.dot(f.cross(V::UP)))
+}
+
+// Test the corridor under the near lobe and both tips, including the
+// proposed sidestep. A rising shoulder leaves room to look but not dive.
+fn room(p: &Pose, side: f32) -> f32 {
+    let [x, y, z, size] = p.center;
+    let [a, b, c, _] = p.attitude;
+    let f = V(a, b, c);
+    let across = f.cross(V::UP).unit();
+    let gap = |u, v| {
+        let q = V(x, y, z) + (f * u + across * v) * size;
+        (q.1 - height(q.0, q.2)) / size
+    };
+    let min = gap(0.04, side * 0.145)
+        .min(gap(0.21, side * 0.11))
+        .min(gap(0.21, side * 0.02));
+    gait::ease((min - 0.06) / 0.058)
 }
 
 // Select by motion relative to the ground, not the animal's own passing
@@ -95,16 +111,30 @@ pub(super) fn observe(id: usize, t: f32, shift: f32, attention: f32) -> (Pose, L
     p.breathing[2] = held.breathing[2];
     p.gaze[2] = held.gaze[2];
 
+    // Choose a side once, rather than flicking across the target as
+    // the head passes it. Ease back onto the track after inspection.
+    let start = t - age;
+    let first = bearing(&swimmer(id, start + shift), crawler_path(i, start).0);
+    let side = (first.2 / 0.095).tanh();
+    let approach = attention
+        * gait::ease((age - 0.22) / 1.03)
+        * gait::ease((3. - age) / 1.55)
+        * room(&p, side)
+        * (1. - p.gaze[2]);
+    let [a, _, b, _] = p.attitude;
+    let across = V(-b, 0., a).unit();
+    let offset = (across * (0.046 * side) - V::UP * 0.019) * (approach * p.center[3]);
+    p.center[0] += offset.0;
+    p.center[1] += offset.1;
+    p.center[2] += offset.2;
     let (point, _) = crawler_path(i, t);
     let d = bearing(&p, point);
-    let side = (d.2 / 0.095).tanh();
     let visible = gait::ease((d.0 + 0.055) / 0.15);
     let strength = attention * visible * gait::ease((3. - age) / 1.1);
     let interest = strength * gait::ease(age / 0.44);
     let aim = strength * gait::ease((age - 0.18) / 0.70);
     // Keep the tips above sand, particularly when already hovering low.
     let [x, y, z, size] = p.center;
-    let [a, _, b, _] = p.attitude;
     let clearance = (y - height(x + 0.19 * size * a, z + 0.19 * size * b)) / size;
     let dip = 0.13 * aim * gait::ease((clearance - 0.05) / 0.05) * (1. - 0.85 * p.gaze[2]);
     // A short differential stroke before the head turns. Leave a little
@@ -130,6 +160,25 @@ pub(super) fn observe(id: usize, t: f32, shift: f32, attention: f32) -> (Pose, L
 mod tests {
     use super::*;
     use crate::life::{SWIMMERS, Spine};
+
+    #[test]
+    fn clear_sand_allows_a_closer_look_but_a_rising_bed_does_not() {
+        let t = 36.75;
+        let (p, look) = sample(0, t);
+        let held = swimmer(0, t - 0.36 * gait::ease((3. - 1.25) / 1.95));
+        let target = crawler_path(2, t).0;
+        let distance = |q: Pose| {
+            let [x, _, z, _] = q.center;
+            (target - V(x, 0., z)).len()
+        };
+        assert!(look.interest > 0.5 && p.center[1] < held.center[1] - 0.006);
+        assert!(distance(p) < distance(held) - 0.01);
+        let mut lip = held;
+        lip.center[0] = -3.2;
+        lip.center[2] = 0.20;
+        lip.attitude = [0., 0., 1., 0.];
+        assert_eq!(room(&lip, 1.), 0.);
+    }
 
     #[test]
     fn an_encounter_slows_travel_and_aims_the_head_before_releasing() {
