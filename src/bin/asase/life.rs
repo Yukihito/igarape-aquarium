@@ -5,7 +5,10 @@ use super::{
 };
 use std::f32::consts::{PI, TAU};
 
+mod spine;
 mod wake;
+pub use spine::{POSE_COUNT, Poses};
+use spine::{SEGMENTS, Spine};
 pub use wake::wakes;
 
 // The phase is continuous across the lip. A longer beat occasionally
@@ -51,26 +54,27 @@ fn beat(t: f32, i: f32) -> f32 {
     t * beat_rate(i) + 0.74 * (1.4 * t + i).sin()
 }
 
+fn velocity(index: usize, t: f32) -> V {
+    let at = |s| swim(HOLLOWS[index], s, index as f32);
+    (at(t + 0.15) - at(t - 0.15)) / 0.3
+}
+
 fn swimmer(index: usize, t: f32) -> Pose {
     let i = index as f32;
-    let p = |s| swim(HOLLOWS[index], s, i);
-    let delta = p(t + 0.15) - p(t - 0.15);
-    let speed = delta.len() / 0.3;
-    let curvature = delta.unit().cross((p(t + 0.5) - p(t)).unit()).1;
+    let v = velocity(index, t);
     Pose {
-        center: four(p(t), 1. - i * 0.095),
-        attitude: four(
-            V(delta.0, delta.1 * 0.41, delta.2).unit(),
-            curvature.clamp(-0.35, 0.35),
-        ),
-        breathing: [beat(t, i), speed, i, 0.],
+        center: four(swim(HOLLOWS[index], t, i), 1. - i * 0.095),
+        attitude: four(v.unit(), 0.),
+        breathing: [beat(t, i), v.len(), i, 0.],
         ..Pose::default()
     }
 }
 
-pub fn sample(poses: &mut [Pose; COUNT], t: f32) {
+pub fn sample(state: &mut Poses, t: f32) {
+    let poses = &mut state.animals;
     for (index, pose) in poses[..SWIMMERS].iter_mut().enumerate() {
         *pose = swimmer(index, t);
+        state.joints[index] = Spine::new(index, t, pose);
     }
     for (i, &(r, u, v)) in CRAWLERS.iter().enumerate() {
         let pool = HOLLOWS[r];
@@ -160,12 +164,13 @@ fn radiodont(m: &mut Mesh, id: usize) {
 }
 fn fins(m: &mut Mesh, id: usize) {
     for s in [-1., 1.] {
-        for j in 0..13 {
-            let f = j as f32 / 12.;
-            let x = 0.101 - 0.248 * f;
+        for j in 0..SEGMENTS {
+            let f = j as f32 / (SEGMENTS - 1) as f32;
+            let x = spine::station(j);
             let w = body_shape(x);
             let reach = 0.074 * w.powf(0.78) * (0.61 + 0.39 * (f * PI * 1.37).sin().max(0.));
             let fin = part(id, 7, V(0.76, 0.7, 0.58));
+            let start = m.vertices.len();
             m.patch(12, 14, |u, v| {
                 let width = (1. - (v * 0.99).powi(4)).sqrt();
                 let p = V(
@@ -175,7 +180,13 @@ fn fins(m: &mut Mesh, id: usize) {
                 );
                 fin.v(p, V((u - 0.5) * 0.41, 1., -s * 0.12).unit(), u, v, v)
             });
+            // The base conforms to the shell. Toward the tip the lobe
+            // follows its own segment, not the one it sweeps back over.
+            for v in &mut m.vertices[start..] {
+                v.jaw_gill = spine::bind(id, v.p.0 + (x - v.p.0) * v.motion);
+            }
         }
+        let fan = m.vertices.len();
         for j in 0..3 {
             let t = j as f32;
             m.patch(10, 12, |u, v| {
@@ -187,6 +198,9 @@ fn fins(m: &mut Mesh, id: usize) {
                 );
                 part(id, 7, V(0.67, 0.62, 0.5)).v(p, V::UP, u, v, v * 0.4)
             });
+        }
+        for v in &mut m.vertices[fan..] {
+            v.jaw_gill = spine::bind(id, v.p.0);
         }
     }
 }
@@ -249,7 +263,11 @@ fn trilobite(m: &mut Mesh, id: usize) {
 }
 pub fn geometry(m: &mut Mesh) -> usize {
     for id in 0..SWIMMERS {
+        let start = m.vertices.len();
         radiodont(m, id);
+        for v in &mut m.vertices[start..] {
+            v.jaw_gill = spine::bind(id, v.p.0);
+        }
     }
     for id in SWIMMERS..COUNT {
         trilobite(m, id);
@@ -266,7 +284,7 @@ mod tests {
     use super::*;
     #[test]
     fn cross_the_lip_safely_and_return_to_sand() {
-        let mut poses = [Pose::default(); COUNT];
+        let mut poses = Poses::default();
         let mut deep = [0usize; SWIMMERS];
         let mut shallow = [0usize; SWIMMERS];
         let mut last = [V::default(); SWIMMERS];
@@ -279,7 +297,7 @@ mod tests {
         for step in 0..STEPS {
             let t = step as f32 * 0.05;
             sample(&mut poses, t);
-            for (id, p) in poses.iter().enumerate() {
+            for (id, p) in poses.animals.iter().enumerate() {
                 let [x, y, z, size] = p.center;
                 assert!(y < 0.);
                 if id >= SWIMMERS {
@@ -303,13 +321,16 @@ mod tests {
                 // Include the curved tips of the appendages, the tail fan
                 // and the stroke envelope on both sides of the trunk.
                 for (u, v, below, above) in [
-                    (0.19, 0., 0.032, 0.),
+                    (0.195, 0., 0.034, 0.),
+                    (0.123, 0.047, 0.024, 0.021),
+                    (0.123, -0.047, 0.024, 0.021),
                     (-0.22, 0., 0.007, 0.022),
                     (0.10, 0., 0.026, 0.026),
                     (0., 0.095, 0.028, 0.029),
                     (0., -0.095, 0.028, 0.029),
                 ] {
-                    let q = V(x, y, z) + (f * u + f.cross(V::UP).unit() * v) * size;
+                    let (point, axis) = poses.joints[id].axis(u);
+                    let q = V(x, y, z) + (point + axis.cross(V::UP).unit() * v) * size;
                     clearance[id] = clearance[id].min(q.1 - height(q.0, q.2) - below * size);
                     top[id] = top[id].min(-q.1 - above * size);
                 }

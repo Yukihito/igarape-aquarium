@@ -147,7 +147,7 @@ struct Pad {
 struct State {
     camera: Camera,
     walk: Option<walk::Walk>,
-    poses: [Pose; life::COUNT],
+    poses: life::Poses,
     time: f64,
     keys: u32,
     pad: Pad,
@@ -218,7 +218,7 @@ impl State {
             let cam = &mut self.camera;
             cam.yaw += turn.0 * 1.85;
             cam.pitch = (cam.pitch - turn.2 * 1.25).clamp(0.348, 1.55);
-            cam.track(&self.poses);
+            cam.track(&self.poses.animals);
             let speed = dt * (cam.distance * 0.64).min(2.2);
             if input != V::default() {
                 cam.move_by(speed * input.0, speed * input.2);
@@ -237,7 +237,7 @@ impl State {
             // descends while viewed at a grazing angle.
             let mut aim = cam.target;
             if let Some(i) = cam.follow {
-                aim.1 = self.poses[i].center[1];
+                aim.1 = self.poses.animals[i].center[1];
                 let mu = (eye - aim).unit().1;
                 aim.1 *= mu / (0.7778 + mu * mu).sqrt();
             }
@@ -320,7 +320,7 @@ impl State {
                 self.walk = None;
                 self.keys = 0;
                 cam.preset(action);
-                cam.track(&self.poses);
+                cam.track(&self.poses.animals);
             }
             5 => self.frozen = !self.frozen,
             26 => self.grain_off = !self.grain_off,
@@ -336,7 +336,7 @@ impl State {
                         (life::SWIMMERS, life::COUNT - life::SWIMMERS)
                     };
                     cam.follow = Some(lo + (i - lo + if action == 6 { n - 1 } else { 1 }) % n);
-                    cam.track(&self.poses);
+                    cam.track(&self.poses.animals);
                 }
             }
             8 => {
@@ -420,7 +420,7 @@ unsafe extern "C" fn shore_frame(
         waves.write(walk::waves(state.walk.as_ref(), frame.eye_time[3]));
         out.write(frame);
     }
-    state.poses.as_ptr()
+    std::ptr::from_ref(&state.poses).cast()
 }
 #[link(name = "GameController", kind = "framework")]
 unsafe extern "C" {
@@ -509,7 +509,7 @@ fn run() -> Result<(), String> {
             ground_end,
             solid_end,
             m.indices.len(),
-            life::COUNT,
+            life::POSE_COUNT,
             &IMAGES,
             shore.as_ptr(),
             street::shoreline::WIDTH,
@@ -603,7 +603,7 @@ mod tests {
                 let frame = s.advance(1. / 30., 1.5);
                 let [x, y, z, _] = frame.eye_time;
                 let [u, v, w, _] = frame.forward;
-                let [a, b, c, _] = s.poses[s.camera.follow.unwrap()].center;
+                let [a, b, c, _] = s.poses.animals[s.camera.follow.unwrap()].center;
                 let mu = (V(x, y, z) - V(a, b, c)).unit().1;
                 let apparent = V(a, b * mu / (0.7778 + mu * mu).sqrt(), c);
                 let focus = V(x, y, z) + V(u, v, w) * s.focus_distance;
@@ -788,7 +788,7 @@ mod tests {
             s.event(7, 0., 0.);
             assert_eq!(s.camera.follow, Some(start));
             let frame = s.advance(0.1, 1.6);
-            assert_eq!(frame.light_right[0], s.poses[start].center[0]);
+            assert_eq!(frame.light_right[0], s.poses.animals[start].center[0]);
             s.event(11, 8., 0.);
             s.advance(0.1, 1.6);
             assert!(s.camera.follow.is_none());

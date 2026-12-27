@@ -44,6 +44,10 @@ float3 shadowPosition(float3 p,constant AquaFrame& f) {
     float2 xz=p.xz-p.y*f.light.xz/f.light.y;
     return float3((xz-f.lightRight.xz)/f.lightRight.w,0.94-p.y*.091);
 }
+float3 trunkTangent(AquaVertex a,constant AquaPose *poses){
+    uint j=uint(a.jawGill.x);
+    return mix(poses[j].attitude.xyz,poses[j+1].attitude.xyz,a.jawGill.y);
+}
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
     float3 local=p;
@@ -52,6 +56,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         float3 along=pose.attitude.xyz;
         float3 up=float3(0,1,0);
         float t=pose.breathing.x;
+        float3 offset=0.;
         if(pose.breathing.w>0.5){
             up=pose.pelvic.xyz;
             if(a.material==8.) {
@@ -69,14 +74,20 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             p.y+=flap*lift;
             p.z*=1.-a.motion*.12*max(0.,cos(phase));
             n.z-=sign(p.z)*a.motion*.46*lift;
-            p.z+=u*u*(.014*sin(t*.68-3.*u)+.105*pose.attitude.w);
-            p.y+=.002*sin(t-4.*u);
+            // Asase uses jawGill for the two adjacent trunk frames and
+            // their blend. The head and tail continue the end frames.
+            uint joint=uint(a.jawGill.x);
+            float blend=a.jawGill.y;
+            float3 tangent=trunkTangent(a,poses);
+            offset=mix(poses[joint].center.xyz,poses[joint+1].center.xyz,blend)+p.x*tangent;
+            along=normalize(tangent);
             if(p.x>.135)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.135,.175,p.x);
+            p.x=0.;
         }
         float3 side=normalize(cross(along,up));
         up=cross(side,along);
         float3x3 basis=float3x3(cross(up,side),up,side);
-        p=pose.center.xyz+basis*p*pose.center.w;
+        p=pose.center.xyz+(offset+basis*p)*pose.center.w;
         n=basis*n;
     } else if(a.material==20. || a.material==27. || a.material==28.){
         float t=f.eyeTime.w;
@@ -107,7 +118,7 @@ vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[bu
     Surface v=deform(a,poses,f);
     if(a.material==7.) {
         AquaPose pose=poses[uint(a.animal)];
-        float3 lateral=normalize(cross(pose.attitude.xyz,float3(0,1,0)));
+        float3 lateral=normalize(cross(trunkTangent(a,poses),float3(0,1,0)));
         v.world-=lateral*float(a.position.z)*a.motion*.47*pose.center.w;
     }
     return float4(shadowPosition(v.world,f),1.);

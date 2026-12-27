@@ -1,0 +1,169 @@
+// Daley & Edgecombe (2014), fig. 5: the trunk flaps L1–L13 are
+// distinct from the small anterior flaps. Use their insertions as rig
+// stations. Joint travel and timing are animation choices, not fossil data.
+use super::{COUNT, Pose, SWIMMERS, V, four, velocity};
+
+pub(super) const SEGMENTS: usize = 13;
+const FIRST: f32 = 0.101;
+const SPAN: f32 = 0.248;
+const STEP: f32 = SPAN / (SEGMENTS - 1) as f32;
+const ROOT: usize = 5; // segment straddling the tracked centre (x = 0)
+
+pub(super) fn station(i: usize) -> f32 {
+    FIRST - STEP * i as f32
+}
+
+// The head and the tail fan continue the two end frames rigidly.
+// Adjacent frames meet at the hinge; blend only across its soft tissue.
+fn binding(x: f32) -> (usize, f32) {
+    let u = ((FIRST - x) / STEP).clamp(0., (SEGMENTS - 1) as f32);
+    let index = (u as usize).min(SEGMENTS - 2);
+    let t = ((u - index as f32 - 0.12) / 0.76).clamp(0., 1.);
+    (index, t * t * (3. - 2. * t))
+}
+
+pub(super) fn bind(id: usize, x: f32) -> [f32; 2] {
+    let (joint, weight) = binding(x);
+    [(COUNT + id * SEGMENTS + joint) as f32, weight]
+}
+
+fn xyz([x, y, z, _]: [f32; 4]) -> V {
+    V(x, y, z)
+}
+
+#[repr(transparent)]
+#[derive(Default)]
+pub(super) struct Spine([Pose; SEGMENTS]);
+
+impl Spine {
+    pub(super) fn new(index: usize, time: f32, root: &Pose) -> Self {
+        let forward = xyz(root.attitude);
+        let side = forward.cross(V::UP).unit();
+        let flat = V::UP.cross(side);
+        // Look along the trajectory ahead of the centre and back along
+        // its wake. Limit delay at low speed so a tight turn cannot fold
+        // the animal in half. This also works on a seek or paused frame.
+        let delay = root.center[3] / root.breathing[1].hypot(0.135);
+
+        let directions: [V; SEGMENTS] = std::array::from_fn(|j| {
+            let x = station(j);
+            let tangent = velocity(index, time + x * delay);
+            let turn = tangent.dot(side).atan2(tangent.dot(flat));
+            let trailing = (FIRST - x) / SPAN;
+            let recoil = 0.052 * trailing * (root.breathing[0] - 4.1 * trailing).sin();
+            let yaw = 0.73 * (turn / 0.73).tanh() + recoil;
+            let slope = tangent.1.atan2(tangent.0.hypot(tangent.2));
+            // A climbing head levels out at the shelf while the rear
+            // segments are still rising. Leave room for the fan below.
+            let elevation = 0.78 * slope;
+            let (s, c) = elevation.sin_cos();
+            (flat * yaw.cos() + side * yaw.sin()) * c + V::UP * s
+        });
+
+        // Each rigid transform is origin + forward*x in unscaled metres.
+        // Solve from the centre towards both ends so the neighbouring
+        // transforms give exactly the same point at each hinge.
+        let mut origins = [V::default(); SEGMENTS];
+        for j in (0..ROOT).rev().chain(ROOT + 1..SEGMENTS) {
+            let parent = if j < ROOT { j + 1 } else { j - 1 };
+            let hinge = (station(j) + station(parent)) * 0.5;
+            origins[j] = origins[parent] + (directions[parent] - directions[j]) * hinge;
+        }
+        Self(std::array::from_fn(|j| Pose {
+            center: four(origins[j], 0.),
+            attitude: four(directions[j], 0.),
+            ..Pose::default()
+        }))
+    }
+
+    // Same blend as Metal, for the surface wake and clearance checks.
+    pub(super) fn axis(&self, x: f32) -> (V, V) {
+        let (i, t) = binding(x);
+        let (a, b) = (&self.0[i], &self.0[i + 1]);
+        let along = xyz(a.attitude).lerp(xyz(b.attitude), t);
+        (
+            xyz(a.center).lerp(xyz(b.center), t) + along * x,
+            along.unit(),
+        )
+    }
+}
+
+// A single Metal constant buffer: tracked animals first, then the frames
+// referenced by the vertices. The host copies this block once per frame.
+#[derive(Default)]
+#[repr(C)]
+pub struct Poses {
+    pub animals: [Pose; COUNT],
+    pub(super) joints: [Spine; SWIMMERS],
+}
+pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS;
+const _: () =
+    assert!(size_of::<Poses>() == POSE_COUNT * size_of::<Pose>() && size_of::<Poses>() <= 4096);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Mesh;
+    use crate::life::{geometry, swimmer};
+
+    fn at(t: f32) -> Spine {
+        Spine::new(0, t, &swimmer(0, t))
+    }
+
+    #[test]
+    fn bindings_stay_inside_each_swimmers_own_palette() {
+        let mut mesh = Mesh::default();
+        geometry(&mut mesh);
+        for v in mesh.vertices {
+            let id = v.animal as usize;
+            if id >= SWIMMERS {
+                assert_eq!(v.jaw_gill, [0., 0.]);
+                continue;
+            }
+            let [j, blend] = v.jaw_gill;
+            let base = COUNT + id * SEGMENTS;
+            assert_eq!(j.fract(), 0.);
+            assert!((base..base + SEGMENTS - 1).contains(&(j as usize)));
+            assert!((0.0..=1.).contains(&blend));
+            if v.p.0 >= 0.12 {
+                assert_eq!([j, blend], [base as f32, 0.]);
+            }
+        }
+    }
+
+    #[test]
+    fn articulated_trunk_keeps_its_length_and_does_not_kink() {
+        let min_alignment = 13.0f32.to_radians().cos();
+        for id in 0..SWIMMERS {
+            for step in 0..1200 {
+                let t = step as f32 * 0.1;
+                let spine = Spine::new(id, t, &swimmer(id, t));
+                assert!(spine.axis(0.).0.len() < 1e-6);
+                let mut length = 0.;
+                for j in 1..SEGMENTS {
+                    let (a, u) = spine.axis(station(j - 1));
+                    let (b, v) = spine.axis(station(j));
+                    assert!(u.dot(v) > min_alignment, "swimmer {id}, t={t}, joint {j}");
+                    length += (a - b).len();
+                }
+                assert!((length - SPAN).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn head_leads_into_the_turn_dive_and_climb() {
+        let directions = |t| {
+            let spine = at(t);
+            (spine.axis(0.12).1, spine.axis(-0.19).1)
+        };
+        let (head, tail) = directions(4.4);
+        assert!(head.cross(tail).1 > 0.5);
+        let (head, tail) = directions(10.15);
+        assert!(head.1 < tail.1 - 0.05);
+        let (head, tail) = directions(89.24);
+        assert!(head.1 > tail.1 + 0.05);
+        let (head, tail) = directions(90.18);
+        assert!(head.1 < tail.1 - 0.05);
+    }
+}
