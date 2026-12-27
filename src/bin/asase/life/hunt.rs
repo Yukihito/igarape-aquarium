@@ -8,7 +8,7 @@ use super::{
     height, swimmer,
 };
 mod prey;
-pub(super) use prey::{Prey, geometry};
+pub(super) use prey::Prey;
 
 // Rigid extension of the first trunk segment, including roll (deform()).
 struct Head {
@@ -238,13 +238,13 @@ mod tests {
         let mut state = Poses::default();
         alarms.sample(&mut state, at + 0.20);
         let [x, y, z, feed] = state.prey.center;
-        assert_eq!(feed, 0.);
+        assert!((0.7..1.).contains(&feed));
         let head = Head::new(&state.animals[0], &state.joints[0]);
         let [a, b] = state.joints[0].hooks();
         assert!((V(x, y, z) - head.at((a + b) * 0.5)).len() < 0.0051);
         alarms.sample(&mut state, at + 0.97);
         let [x, y, z, feed] = state.prey.center;
-        assert!((feed - 0.5).abs() < 0.001);
+        assert!((feed - 1.5).abs() < 0.001);
         let head = Head::new(&state.animals[0], &state.joints[0]);
         let (s, c) = state.prey.pelvic[0].sin_cos();
         let (u, v) = state.prey.gaze[0].sin_cos();

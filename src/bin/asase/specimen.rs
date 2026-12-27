@@ -42,6 +42,8 @@ fn four(p: V, w: f32) -> [f32; 4] {
     [p.0, p.1, p.2, w]
 }
 
+// Keep the same orbit, zoom and shadow-map units on the smaller mount.
+const PIKAIA_SCALE: f32 = 12.;
 struct Camera {
     center: V,
     right: V,
@@ -90,6 +92,29 @@ impl Camera {
             _ => {}
         }
     }
+    fn mount(&mut self, id: u32, pikaia: bool) {
+        self.preset(id);
+        if !pikaia {
+            return;
+        }
+        self.center = V::default();
+        if id <= 3 {
+            self.right = V(-1., 0., 0.);
+            self.up = V::UP;
+            self.rotate(-0.15, 0.24, 0.);
+        }
+        match id {
+            2 => {
+                self.center = V(0.158, 0., 0.);
+                self.zoom = 3.42;
+            }
+            3 => {
+                self.center = V(-0.132, 0., 0.);
+                self.zoom = 2.85;
+            }
+            _ => self.zoom = 1.07,
+        }
+    }
     // Screen coordinates in units of half the window height, Y up.
     fn half_height(&self, aspect: f32) -> f32 {
         (0.266 / aspect).max(0.155) / self.zoom
@@ -115,12 +140,13 @@ impl Camera {
     }
     // Pick the nearest surface along an orthographic ray. This changes
     // the depth of the pivot too, so a chosen eye stays put on rotation.
-    fn pick(&self, mesh: &Mesh, p: V) -> V {
+    fn pick(&self, mesh: &Mesh, point: V, pikaia: bool) -> V {
+        let scale = if pikaia { PIKAIA_SCALE } else { 1. };
+        let p = point / scale;
         let dir = self.right.cross(self.up);
         let mut nearest = f32::NEG_INFINITY;
         for tri in mesh.indices.chunks_exact(3) {
-            // The swimming prey is absent from the static mount.
-            if mesh.vertices[tri[0] as usize].animal != 0. {
+            if (mesh.vertices[tri[0] as usize].material == 37.) != pikaia {
                 continue;
             }
             let a = mesh.vertices[tri[0] as usize].p;
@@ -139,9 +165,9 @@ impl Camera {
             }
         }
         if nearest.is_finite() {
-            p + dir * nearest
+            point + dir * (nearest * scale)
         } else {
-            p
+            point
         }
     }
 }
@@ -154,6 +180,7 @@ struct Viewer {
     time: Option<f32>,
     playing: bool,
     feeding: bool,
+    pikaia: bool,
     light: u32,
     ivory: bool,
 }
@@ -173,7 +200,9 @@ impl Viewer {
         if self.playing {
             self.advance(dt.clamp(0., 0.08) * if self.feeding { 0.35 } else { 1. });
         }
-        if let Some(t) = self.time {
+        if let Some(t) = self.time
+            && !self.pikaia
+        {
             life::Alarms::default().sample(&mut self.poses, t);
         }
         let cam = &self.camera;
@@ -195,7 +224,12 @@ impl Viewer {
             light: four(light, 0.),
             light_right: four(lr, 0.),
             light_up: four(light.cross(lr), 0.),
-            focus: [self.ivory as u8 as f32, 0., 0., 0.],
+            focus: [
+                self.ivory as u8 as f32,
+                if self.pikaia { PIKAIA_SCALE } else { 0. },
+                0.,
+                0.,
+            ],
         }
     }
 }
@@ -224,7 +258,7 @@ unsafe extern "C" fn specimen_event(
     let viewer = unsafe { &mut *state };
     let cam = &mut viewer.camera;
     match action {
-        1..=6 => cam.preset(action),
+        1..=6 => cam.mount(action, viewer.pikaia),
         7 => viewer.light = (viewer.light + 1) % 4,
         8 => viewer.ivory = !viewer.ivory,
         9 => {
@@ -232,7 +266,7 @@ unsafe extern "C" fn specimen_event(
             viewer.playing = !viewer.playing;
         }
         10 => {
-            *cam = Camera::default();
+            cam.mount(1, viewer.pikaia);
             viewer.time = None;
             viewer.feeding = false;
             viewer.playing = false;
@@ -245,13 +279,21 @@ unsafe extern "C" fn specimen_event(
         14 => {
             let p = cam.plane(x, y, aspect);
             cam.center = if viewer.time.is_none() {
-                cam.pick(&viewer.mesh, p)
+                cam.pick(&viewer.mesh, p, viewer.pikaia)
             } else {
                 p
             };
             cam.zoom = (cam.zoom * 2.).min(48.);
         }
+        17 => {
+            viewer.pikaia = !viewer.pikaia;
+            viewer.feeding = false;
+            viewer.playing = false;
+            viewer.time = None;
+            cam.mount(1, viewer.pikaia);
+        }
         16 => {
+            viewer.pikaia = false;
             cam.preset(7);
             viewer.time = Some(FEED_START);
             viewer.playing = true;
@@ -278,18 +320,19 @@ unsafe extern "C" {
         texture: *const abi::Png,
         pose_bytes: usize,
         png: *const c_char,
+        pikaia: bool,
     ) -> i32;
 }
 fn run() -> Option<i32> {
     let mut viewer = Viewer::default();
     let mut snapshot = None;
+    let mut view = 1;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
-            "--view" => viewer
-                .camera
-                .preset(args.next()?.parse().ok().filter(|v| (1..=7).contains(v))?),
+            "--view" => view = args.next()?.parse().ok().filter(|v| (1..=7).contains(v))?,
+            "--pikaia" => viewer.pikaia = true,
             "--time" => {
                 viewer.time = Some(
                     args.next()?
@@ -303,6 +346,10 @@ fn run() -> Option<i32> {
             _ => return None,
         }
     }
+    if viewer.pikaia && view == 7 {
+        return None;
+    }
+    viewer.camera.mount(view, viewer.pikaia);
     let opaque = life::specimen(&mut viewer.mesh);
     let shader = CString::new(SHADER).unwrap();
     let texture = abi::Png {
@@ -323,6 +370,7 @@ fn run() -> Option<i32> {
             &texture,
             size_of::<life::Poses>(),
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            viewer.pikaia,
         )
     })
 }
@@ -332,7 +380,7 @@ fn main() -> ExitCode {
         Some(_) => ExitCode::FAILURE,
         None => {
             eprintln!(
-                "specimen [--snapshot FILE.png] [--view 1..7] [--time SECONDS] [--ivory] [--backlight]"
+                "specimen [--snapshot FILE.png] [--view 1..7] [--pikaia] [--time SECONDS] [--ivory] [--backlight]"
             );
             ExitCode::from(2)
         }
@@ -397,6 +445,27 @@ mod tests {
     }
 
     #[test]
+    fn pikaia_can_be_inspected_played_and_switched_back_to_feeding() {
+        let mut viewer = Viewer::default();
+        life::specimen(&mut viewer.mesh);
+        let action = |v: &mut Viewer, key| unsafe { specimen_event(v, key, 0., 0., 0., 1.6) };
+        action(&mut viewer, 16);
+        assert!(!action(&mut viewer, 17));
+        assert!(viewer.pikaia && !viewer.feeding && viewer.time.is_none());
+        action(&mut viewer, 5);
+        let point = viewer.camera.pick(&viewer.mesh, V::default(), true);
+        assert!(point.2 < -0.006 && point.2 > -0.014);
+        assert!(action(&mut viewer, 9));
+        let f = viewer.frame(0.02, 1.6);
+        assert_eq!((f.focus[1], f.eye_time[3]), (PIKAIA_SCALE, 0.02));
+        assert!(!action(&mut viewer, 10));
+        assert!(viewer.pikaia && viewer.time.is_none());
+        assert!(action(&mut viewer, 16));
+        assert!(viewer.feeding && !viewer.pikaia);
+        assert_eq!(viewer.frame(0., 1.6).focus[1], 0.);
+    }
+
+    #[test]
     fn anchored_zoom_and_free_rotation() {
         let mut c = Camera::default();
         for i in 0..10000 {
@@ -420,8 +489,8 @@ mod tests {
         }));
         let mut c = Camera::default();
         c.preset(4);
-        let p = c.pick(&mesh, c.center);
+        let p = c.pick(&mesh, c.center, false);
         assert!(p.1 > 0. && p.1 < 0.06);
-        assert!((c.pick(&mesh, p + V::UP * 0.15) - p).len() < 1e-6);
+        assert!((c.pick(&mesh, p + V::UP * 0.15, false) - p).len() < 1e-6);
     }
 }

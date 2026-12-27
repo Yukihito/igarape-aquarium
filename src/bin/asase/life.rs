@@ -14,6 +14,7 @@ mod eyes;
 mod gait;
 mod hunt;
 mod lobes;
+mod pikaia;
 mod rest;
 mod spine;
 mod tail;
@@ -209,12 +210,13 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {
         trilobite(m, id);
     }
     for id in 0..swimmers {
-        hunt::geometry(m, id);
+        pikaia::organs(m, id);
     }
     let opaque = m.indices.len();
     for id in 0..swimmers {
         lobes::membranes(m, id);
         tail::blades(m, id);
+        pikaia::tissue(m, id);
     }
     opaque
 }

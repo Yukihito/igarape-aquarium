@@ -100,6 +100,34 @@ float flexCuticle(thread float3& p,thread float3& n,float u,float3 bend,float3 t
 float2 materialUV(AquaVertex a){
     return a.material==4. ? float2(a.motion,a.uv.y) : float2(a.uv);
 }
+// Pikaia, shared by the puddle and the isolated specimen. The median
+// folds, gut and cord follow the same travelling wave as the myomeres.
+void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,float feed){
+    float u=saturate(uv.x),length=.034*(1.-.095*id);
+    float held=saturate(feed);
+    feed=max(0.,feed-1.);
+    float remaining=u-feed;
+    float open=mix(1.,smoothstep(0.,.15,remaining),smoothstep(0.,.08,feed));
+    float clock=time*16.2+1.8*id+.74*sin(4.1*time+id);
+    float phase=clock-7.6*u;
+    float power=.74+.26*sin(3.72*time+1.2*id);
+    power*=1.-held*(.67-.58*u);
+    float roll=.19*sin(phase*.5-.5)+held*(1.04+.24*sin(phase));
+    float2x2 twist=float2x2(cos(roll),sin(roll),-sin(roll),cos(roll));
+    p.yz=twist*p.yz;
+    n.yz=twist*n.yz;
+    float envelope=(.009+.018*u+.078*u*u)*power;
+    float slope=(7.6*envelope*cos(phase)-(.018+.156*u)*power*sin(phase))*open;
+    float c=rsqrt(1.+slope*slope);
+    p.x=length*(.5-max(0.,remaining));
+    p.xz=float2(p.x-slope*c*p.z*open,p.z*c*open+length*envelope*sin(phase)*open);
+    p.y=(p.y+length*.011*u*u*sin(phase*.5+.5))*open;
+    n.xz=c*float2(n.x-slope*n.z,slope*n.x+n.z);
+    if((uv.y>1.5 && uv.y<3.5) || uv.y>5.5){
+        float tip=uv.y<2.5 || uv.y>5.5 ? smoothstep(.0002,.002,abs(p.y)) : smoothstep(.0009,.0024,p.y);
+        p.z+=length*.005*tip*sin(phase*.5+1.4+uv.x*31.)*open;
+    }
+}
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
     float3 local=p;
@@ -120,18 +148,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             up=float3(-cos(yaw)*sin(pitch),cos(pitch),-sin(yaw)*sin(pitch));
             float feed=swimmer.w;
             pose.center=float4(swimmer.xyz,feed<0. ? 0. : 1.);
-            float size=1.-.095*i;
-            float length=.034*size;
-            float tail=saturate(.5-p.x/length);
-            float flick=sin(24.*f.eyeTime.w-5.6*tail+1.8*i);
-            p.z+=.0039*flick*tail*tail;
-            p.y+=.0008*sin(34.*f.eyeTime.w-tail*7.)*tail;
-            n.x+=.40*tail*flick*n.z;
-            // Feed head first. Collapse only the part already inside the
-            // aperture, leaving the exposed tail wriggling at full length.
-            float remaining=tail-max(0.,feed);
-            p.x=length*(.5-max(0.,remaining));
-            p.yz*=mix(1.,smoothstep(-.01,.20,remaining),smoothstep(0.,.1,feed));
+            pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,float(i),feed);
         }else if(pose.breathing.w>0.5){
             up=pose.pelvic.xyz;
             if(a.material==8.) {
@@ -1475,10 +1492,61 @@ float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
 }
 
-float3 swimmerColor(Surface v,float3 n,float3 view,float3 light){
-    float soft=.68+.32*saturate(dot(n,light));
-    float rim=pow(saturate(1.-abs(dot(view,n))),3.);
-    return v.tint*soft+float3(.086,.115,.097)*rim+.082*pow(saturate(dot(n,normalize(view+light))),18.);
+// 37 carries the axial distance and either signed cross-section height
+// (-1..1) or a tract identifier. Only the internal tracts write depth.
+float3 pikaiaColor(Surface v,float3 n,float3 view,float3 light,thread float& alpha){
+    float u=v.uv.x,y=v.uv.y;
+    float2 mm=float2(34.*u,1000.*(v.local.y+.64*v.local.z));
+    float detail=1.-smoothstep(.046,.24,length(fwidth(mm)));
+    float cloud=fbm(mm*float2(.83,1.6));
+    float fleck=(noise(mm*23.)-.5)*detail;
+    float3 pigment=v.tint;
+    float granules=noise(mm*8.1+.4*cloud);
+    if(y>3.5){
+        // Fine sediment inside the gut, and a paler nerve cord.
+        float bolus=smoothstep(.41,.65,noise(mm*float2(1.32,.58)));
+        if(y<4.5) pigment=mix(float3(.49,.36,.218),float3(.21,.148,.088),bolus);
+        return pigment*(.64+.27*dot(n,light)+.32*cloud+.26*granules+.34*fleck);
+    }
+    float facing=abs(dot(n,view));
+    float rim=pow(1.-saturate(facing),2.3);
+    float gloss=pow(saturate(dot(n,normalize(view+light))),53.);
+    float trans=saturate(-dot(view,light));
+    float septum=0.;
+    if(y<1.5){
+        float keel=smoothstep(.185,.25,u)*smoothstep(.48,.93,-y);
+        float sail=smoothstep(.60,.78,u)*smoothstep(.08,.88,y);
+        float film=max(keel,sail*.86);
+        // Weak sigmoidal septa bend towards the head on the dorsal
+        // side and continue faintly into the posterior dorsal fold.
+        float bend=.76*exp(-9.*(y-.38)*(y-.38))+.29*exp(-13.*(y+.84)*(y+.84))-.37*y;
+        float count=100.*u+1.52*sin(5.5*u)+.16*noise(float2(24.*u,7.));
+        float phase=count+bend*(1.-.32*sail)+.13*cloud;
+        float filter=1.-smoothstep(.17,.67,fwidth(phase));
+        float band=fract(phase)-.5;
+        float muscle=smoothstep(.034,.094,u)*(1.-.74*film)*filter;
+        muscle*=.38+.52*cloud+.28*granules;
+        septum=exp(-86.*band*band)*muscle;
+        float fibre=sin(6.283185*phase)*muscle;
+        float edge=exp(-390.*pow(1.-abs(y),2.));
+        float blush=exp(-85.*(u-.095)*(u-.095)-4.*(y-.3)*(y-.3));
+        pigment=mix(float3(.62,.65,.57),float3(.46,.535,.49),smoothstep(-.64,.86,y));
+        pigment+=float3(.095,.003,-.025)*blush+float3(.095,.066,.034)*cloud;
+        pigment+=.128*septum+.042*fibre+.112*fleck+.072*edge;
+        float spot=smoothstep(.62,.88,noise(mm*12.)) * detail;
+        float patches=smoothstep(.44,.83,noise(mm*float2(.65,2.3)+.21*granules));
+        pigment-=float3(.095,.085,.067)*patches*(.26+.94*granules);
+        pigment+=float3(.11,.096,.052)*smoothstep(.68,.85,granules)*detail;
+        pigment-=float3(.20,.18,.135)*spot*(.3+.7*cloud);
+        alpha=(.42+.22*cloud+.14*fleck)*(1.-.72*film)+.105*septum+.085*edge+.11*rim;
+    }else{
+        pigment+=.21*(cloud-.5)+.18*fleck+.11*(granules-.5);
+        alpha=y<2.5 ? .51 : .44;
+    }
+    float front=smoothstep(-.45,.15,dot(n,view));
+    alpha*=.41+.59*front;
+    float wrap=.79+.28*dot(n,light)+.14*trans;
+    return pigment*wrap+float3(.135,.16,.17)*rim+.265*gloss+.055*trans*septum;
 }
 
 // Only the road material is time independent at a fixed viewpoint.
@@ -1657,7 +1725,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==4. || v.kind==5. || v.kind==7. || (v.kind>=30. && v.kind<=36.)){
         c=radiodontColor(v,n,view,light,pigmentMap,true,alpha,shadeAmount);
     }else if(v.kind==37.){
-        c=swimmerColor(v,n,view,light);
+        c=pikaiaColor(v,n,view,light,alpha);
     }else{
         // Trilobites
         float2 uv=v.local.xz+float2(.31,.73)*v.local.y;

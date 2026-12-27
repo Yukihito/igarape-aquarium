@@ -8,6 +8,13 @@ fragment float4 specimenBackdrop(Screen s [[stage_in]],constant AquaFrame& f [[b
 }
 
 Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses){
+    if(f.focus.y>0.){
+        float3 p=a.position,n=a.normal;
+        if(a.material!=37.)p=0.;
+        else if(f.forward.w!=0.)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
+        return {float4(0),p*f.focus.y,n,float3(a.tint),float3(a.position),materialUV(a),
+                a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
+    }
     if(f.forward.w==0.){
         return {float4(0),a.material==37. ? float3(0) : float3(a.position),float3(a.normal),float3(a.tint),float3(a.position),
             materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
@@ -41,7 +48,7 @@ vertex Surface specimenVertex(uint i [[vertex_id]],device const AquaVertex *mesh
 fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
         texture2d<float> pigment [[texture(0)]],depth2d<float> shadow [[texture(1)]]){
     float3 view=f.forward.xyz,light=f.light.xyz,n=normalize(v.normal);
-    if(dot(n,view)<0.)n=-n;
+    if(v.kind!=37. && dot(n,view)<0.)n=-n;
     constexpr sampler pcf(filter::linear,compare_func::less_equal,address::clamp_to_edge);
     float3 q=specimenLightPosition(v.world+n*.00027,f);
     float2 uv=q.xy*float2(.5,-.5)+.5;
@@ -50,7 +57,7 @@ fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[
         visible+=shadow.sample_compare(pcf,uv+float2(i,j)/float(shadow.get_width()),q.z-.00068);
     }
     float shadeAmount=1.-visible/9.,alpha=1.;
-    float3 c=v.kind==37. ? swimmerColor(v,n,view,light) : radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
+    float3 c=v.kind==37. ? pikaiaColor(v,n,view,light,alpha) : radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
     float rim=pow(1.-saturate(dot(n,view)),3.)*saturate(.42+.58*dot(n,f.rightAspect.xyz));
     c=c*(1.08-.32*shadeAmount)+float3(.075,.105,.134)*rim;
     return float4(c,alpha);
