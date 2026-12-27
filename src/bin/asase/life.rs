@@ -110,6 +110,15 @@ fn part(id: usize, mat: u8, tint: V) -> Skin {
         tint,
     }
 }
+fn appendage(s: f32, f: f32) -> V {
+    let a = f * 2.24 - 0.39;
+    V(
+        0.129 + 0.049 * (a.sin() + 0.38),
+        -0.007 + 0.015 * (a.cos() - 0.93),
+        s * (0.018 + 0.013 * (f * 3.9).sin()),
+    )
+}
+
 fn radiodont(m: &mut Mesh, id: usize) {
     let shell = part(id, 4, V(0.555, 0.49, 0.37));
     cuticle::body(m, id, shell.tint);
@@ -117,18 +126,10 @@ fn radiodont(m: &mut Mesh, id: usize) {
     for s in [-1., 1.] {
         eyes::build(m, id, s);
         // Jointed sweep of the paired frontal appendages and inward spines.
-        let point = |f: f32| {
-            let a = f * 2.24 - 0.39;
-            V(
-                0.129 + 0.049 * (a.sin() + 0.38),
-                -0.007 + 0.015 * (a.cos() - 0.93),
-                s * (0.018 + 0.013 * (f * 3.9).sin()),
-            )
-        };
         for j in 1..14 {
             let f = j as f32 / 14.;
-            let a = point(f);
-            let b = point(f + 1. / 14.);
+            let a = appendage(s, f);
+            let b = appendage(s, f + 1. / 14.);
             let radius = 0.007 * (1. - 0.87 * f);
             if j == 1 {
                 carapace::basal_joint(m, shell, a, b, radius);

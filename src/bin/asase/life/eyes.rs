@@ -51,10 +51,15 @@ fn point(row: usize, a: f32) -> V {
     V(r * c, 0.91 * r * s, x)
 }
 
-pub(super) fn build(mesh: &mut Mesh, id: usize, side: f32) {
-    let skin = part(id, 5, V(0.555, 0.49, 0.37));
+pub(super) fn stalk(side: f32) -> (V, V) {
     let origin = V(0.127, 0.010, 0.032 * side);
     let axis = V(0.33, 0.35, 0.88 * side).unit();
+    (origin, axis)
+}
+
+pub(super) fn build(mesh: &mut Mesh, id: usize, side: f32) {
+    let skin = part(id, 5, V(0.555, 0.49, 0.37));
+    let (origin, axis) = stalk(side);
     let forward = V::UP.cross(axis).unit() * side;
     let up = axis.cross(forward) * side;
     let orient = |v: V| forward * v.0 + up * v.1 + axis * v.2;

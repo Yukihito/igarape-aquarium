@@ -17,7 +17,9 @@ const PROFILE: [(f32, f32); 10] = [
     (0.946, 0.013),
     (0.977, -0.063),
 ];
-const HEAD: usize = 16;
+// Refine only the head. The original 16 stations still locate H1–H3.
+const DETAIL: usize = 3;
+const HEAD: usize = 16 * DETAIL;
 const LAST: usize = HEAD + SEGMENTS * PROFILE.len();
 const SIDES: usize = 48;
 
@@ -73,7 +75,7 @@ pub(super) fn section(x: f32) -> V {
     (a.lerp(b, t * t * (3. - 2. * t)) + bend * (span * t * (1. - t))) * 0.001
 }
 
-fn ring(i: usize, angle: f32) -> (V, f32) {
+fn surface(i: usize, angle: f32) -> (V, f32, f32) {
     let (s, c) = angle.sin_cos();
     let step = spine::station(0) - spine::station(1);
     let front = spine::station(0) + 0.5 * step;
@@ -88,7 +90,8 @@ fn ring(i: usize, angle: f32) -> (V, f32) {
         (front - step * u, h, u)
     };
     if i == 0 {
-        return (V(x, 0., 0.), u);
+        let (p, value) = super::carapace::seat(V(x, 0., 0.));
+        return (p, u, value);
     }
     let V(radius, back, belly) = section(x);
     let w = radius / 0.036;
@@ -106,15 +109,26 @@ fn ring(i: usize, angle: f32) -> (V, f32) {
     // Tuck it in again just above the muscle, leaving a narrow recess.
     let rim = (1. - ((c + 0.22) / 0.24).powi(2)).max(0.).powi(2);
     let rim = rim * w * trunk * (0.56 + 0.44 * (u.fract() * TAU * 0.5).sin());
-    (V(x + sweep, y - 0.0015 * rim, z + 0.0042 * s * rim), u)
+    let p = V(x + sweep, y - 0.0015 * rim, z + 0.0042 * s * rim);
+    if i < HEAD {
+        let (p, value) = super::carapace::seat(p);
+        (p, u, value)
+    } else {
+        (p, u, 1.)
+    }
+}
+
+fn ring(i: usize, angle: f32) -> (V, f32) {
+    let (p, u, _) = surface(i, angle);
+    (p, u)
 }
 
 pub(super) const INSERTION_COLS: usize = PROFILE.len();
 
-// Each of the three small anterior flaps spans two intervals of
+// Each small anterior flap spans two original intervals of
 // the head grid. H3 ends exactly where the first trunk muscle starts.
 pub(super) fn collar(i: usize, side: f32) -> V {
-    flank(HEAD - 6 + i, side, true)
+    flank(HEAD - (6 - i) * DETAIL, side, true)
 }
 
 // Reuse the exact two rows of the body grid at the flank and belly.
@@ -142,9 +156,8 @@ pub(super) fn posterior(col: usize, upper: bool) -> V {
 
 pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
     let skin = part(id, 30, tint);
-    mesh.grid(LAST, SIDES, |i, j| {
-        let a = TAU * (j % SIDES) as f32 / SIDES as f32;
-        let (p, u) = ring(i, a);
+    let vertex = |i: usize, a: f32| {
+        let (p, u, value) = surface(i, a);
         let n = match i {
             0 => V(1., 0., 0.),
             _ => {
@@ -157,8 +170,21 @@ pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
                 along.cross(across.unit()).unit()
             }
         };
-        skin.v(p, n, u, a.sin(), 0.)
+        let mut v = skin.v(p, n, u, a.sin(), 0.);
+        v.tint = v.tint * value;
+        v
+    };
+    let angle = |j: usize| TAU * (j % SIDES) as f32 / SIDES as f32;
+    mesh.grid(HEAD, SIDES * DETAIL, |i, j| {
+        // Collapse the extra edges onto the exact trunk seam vertices.
+        let a = if i == HEAD {
+            angle((j + DETAIL / 2) / DETAIL)
+        } else {
+            angle(j / DETAIL) + TAU * (j % DETAIL) as f32 / (SIDES * DETAIL) as f32
+        };
+        vertex(i, a)
     });
+    mesh.grid(LAST - HEAD, SIDES, |i, j| vertex(i + HEAD, angle(j)));
 }
 
 #[cfg(test)]
@@ -183,23 +209,34 @@ mod tests {
     fn folded_skin_closes_at_the_seam_and_nose() {
         let mut mesh = Mesh::default();
         body(&mut mesh, 0, V::default());
-        let stride = LAST + 1;
-        for row in mesh.vertices.chunks_exact(stride) {
-            assert_eq!(row[0].p, mesh.vertices[0].p);
-            for (i, v) in row.iter().enumerate() {
-                assert!((v.n.len() - 1.).abs() < 1e-5);
-                assert!(v.p.1.abs() < 0.026);
-                if i > 0 {
-                    assert!(v.p.0 < row[i - 1].p.0, "fold reversed at ring {i}");
+        let (head, trunk) = mesh.vertices.split_at((HEAD + 1) * (SIDES * DETAIL + 1));
+        for (patch, stride, nose) in [(head, HEAD + 1, true), (trunk, LAST - HEAD + 1, false)] {
+            assert!(patch[..stride] == patch[patch.len() - stride..]);
+            for row in patch.chunks_exact(stride) {
+                if nose {
+                    assert_eq!(row[0].p, head[0].p);
+                }
+                for (i, v) in row.iter().enumerate() {
+                    assert!((v.n.len() - 1.).abs() < 1e-5);
+                    assert!(v.p.1.abs() < 0.026);
+                    if i > 0 && !nose {
+                        assert!(v.p.0 < row[i - 1].p.0, "fold reversed at ring {i}");
+                    }
                 }
             }
         }
-        for (a, b) in mesh.vertices[..stride]
-            .iter()
-            .zip(&mesh.vertices[SIDES * stride..])
-        {
-            assert_eq!(a.p, b.p);
-            assert_eq!(a.n, b.n);
+        for (j, row) in head.chunks_exact(HEAD + 1).enumerate() {
+            assert!(row[HEAD] == trunk[(j + DETAIL / 2) / DETAIL * (LAST - HEAD + 1)]);
+        }
+        for tri in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]);
+            if a.p != b.p && b.p != c.p && a.p != c.p {
+                assert!(
+                    (b.p - a.p).cross(c.p - a.p).dot(a.n + b.n + c.n) > 0.,
+                    "inverted triangle {tri:?} at {:?}",
+                    a.p
+                );
+            }
         }
     }
 

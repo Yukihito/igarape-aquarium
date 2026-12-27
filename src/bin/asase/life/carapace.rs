@@ -100,6 +100,113 @@ impl Shield {
     }
 }
 
+// The soft tissue around the insertions is a reconstruction. Work in mm
+// on one side of the head, mirroring the result across the midline.
+struct Edge {
+    a: V,
+    span: V,
+    inward: V,
+    scale: f32,
+    projection: V,
+}
+
+struct Sockets {
+    eye: (V, V),
+    limb: (V, V),
+    edges: Vec<Edge>,
+}
+
+impl Sockets {
+    fn new() -> Self {
+        let (eye, axis) = super::eyes::stalk(1.);
+        let limb = super::appendage(1., 1. / 14.);
+        let mut edges = Vec::new();
+        for plate in [Shield::Dorsal, Shield::LateralPair] {
+            // Trace the actual turned-under edges. Zero height is the
+            // original head surface, not the top of the raised rim.
+            let at = |i: f32, h| {
+                let (s, c) = (TAU * i / SIDES as f32).sin_cos();
+                plate.point(c, s, h) * 1000.
+            };
+            for i in 0..SIDES / 2 {
+                let i = i as f32;
+                let a = at(i, 0.);
+                let rise = at(i + 0.5, 1.) - at(i + 0.5, 0.);
+                let span = at(i + 1., 0.) - a;
+                edges.push(Edge {
+                    a,
+                    span,
+                    projection: span / span.dot(span),
+                    inward: span.cross(rise).unit(),
+                    scale: rise.len(),
+                });
+            }
+        }
+        Self {
+            eye: (eye * 1000., axis),
+            limb: (limb * 1000., (super::appendage(1., 2. / 14.) - limb).unit()),
+            edges,
+        }
+    }
+
+    fn fit(&self, p: V) -> (V, f32) {
+        let q = V(p.0, p.1, p.2.abs()) * 1000.;
+        // Signed distance to each cuff, measured perpendicular to its axis.
+        let distance = |(origin, axis): (V, V)| (q - origin).cross(axis).len();
+        let eye = distance(self.eye) - 9.;
+        let limb = distance(self.limb) - 7.8;
+        let bell = |x: f32| (-x * x).exp();
+        let fade = ((q.0 - 111.6) / 5.).clamp(0., 1.);
+        let fade = fade * fade * (3. - 2. * fade);
+        // A broad buttress trails the stalk. A lower, tighter lip cups
+        // the moving appendage. The two meet in a shallow saddle.
+        let brow = bell((eye - 1.85) / 3.85);
+        let cuff = bell((limb - 1.55) / 3.0);
+        let furrow = bell((eye - 5.) / 2.2) * bell((limb - 4.) / 4.5);
+        let mut h = 1.65 * brow + 1.24 * cuff
+            - 0.78 * furrow
+            - 1.15 * bell((eye - 0.12) / 1.15)
+            - 0.91 * bell((limb - 0.15) / 1.15);
+        let mut occlusion = 0.28 * bell(eye / 1.3) + 0.28 * bell(limb / 1.4) + 0.13 * furrow;
+        let out = V((q.0 - 124.).max(0.), q.1, 0.46 * q.2 * p.2.signum()).unit();
+
+        // Let the skin rise to support the rim near a socket and dip
+        // between supports. Keep the whole return buried even in a dip.
+        let mut nearest = f32::INFINITY;
+        let mut seat = None;
+        for e in &self.edges {
+            let v = q - e.a;
+            let t = v.dot(e.projection).clamp(0., 1.);
+            let delta = v - e.span * t;
+            let d = delta.dot(delta);
+            if d < nearest {
+                nearest = d;
+                seat = Some((e, delta));
+            }
+        }
+        if let Some((edge, delta)) = seat {
+            let d = nearest.sqrt();
+            let support = (brow + cuff + 0.48 * bell(q.2 / 5.)).min(1.);
+            let contact = edge.scale * (-0.34 + 0.75 * support);
+            let t = ((d - 0.55) / 3.4).clamp(0., 1.);
+            let w = 1. - t * t * (3. - 2. * t);
+            if edge.inward.dot(delta) > 0. {
+                h = contact * w;
+            } else {
+                h += (contact - h) * w;
+            }
+            occlusion += 0.30 * (1. - 0.57 * support) * bell(d / 1.12);
+        }
+
+        (p + out * (h * fade * 0.001), 1. - occlusion * fade)
+    }
+}
+
+pub(super) fn seat(p: V) -> (V, f32) {
+    static SOCKETS: std::sync::LazyLock<Sockets> = std::sync::LazyLock::new(Sockets::new);
+    SOCKETS.fit(p)
+}
+
 pub(super) fn build(mesh: &mut Mesh, id: usize, tint: V) {
     Shield::Dorsal.build(mesh, id, tint);
     Shield::LateralPair.build(mesh, id, tint);
@@ -171,6 +278,64 @@ mod tests {
                     let inside = w > 0. && (y / height).hypot(z / w) < 1.;
                     assert_eq!(inside, i == PROFILE.len() - 1, "row {i} at {:?}", v.p);
                     assert!(x > spine::station(0) && y.abs() < 0.025);
+                }
+            }
+        }
+    }
+
+    // Cast radial rays against the actual triangulated head beneath each plate.
+    #[test]
+    fn tissue_stays_between_the_rim_and_its_return() {
+        let mut skin = Mesh::default();
+        cuticle::body(&mut skin, 0, V::default());
+        let center = V(0.124, 0., 0.);
+        let clearance = |p: V| {
+            let dir = (p - center).unit();
+            for tri in skin.indices.chunks_exact(3) {
+                let a = skin.vertices[tri[0] as usize].p;
+                if (a - p).dot(a - p) > 0.006_f32.powi(2) {
+                    continue;
+                }
+                let b = skin.vertices[tri[1] as usize].p - a;
+                let c = skin.vertices[tri[2] as usize].p - a;
+                let n = b.cross(c);
+                let det = n.dot(dir);
+                if det <= 0. {
+                    continue;
+                }
+                let q = (p - a).cross(dir);
+                let u = q.dot(b) / det;
+                let v = -q.dot(c) / det;
+                if u >= -0.0001 && v >= -0.0001 && u + v <= 1.0001 {
+                    return 1000. * (p - a).dot(n) / det;
+                }
+            }
+            panic!("no surface at {p:?}");
+        };
+        for shield in [Shield::Dorsal, Shield::LateralPair] {
+            let mut mesh = Mesh::default();
+            shield.build(&mut mesh, 0, V::default());
+            for (i, ring) in mesh.vertices.chunks_exact(SIDES + 1).enumerate() {
+                // The last two intermediate rows round over into the
+                // skin, so the intersection may move across either one.
+                let buried = i == PROFILE.len() - 1;
+                if i >= PROFILE.len() - 3 && !buried {
+                    continue;
+                }
+                let mut min = f32::INFINITY;
+                let mut max = f32::NEG_INFINITY;
+                for v in ring {
+                    let gap = clearance(v.p);
+                    assert!(
+                        if buried { gap < 0. } else { gap > 0. },
+                        "row {i} at {:?}, gap {gap} mm",
+                        v.p
+                    );
+                    min = min.min(gap);
+                    max = max.max(gap);
+                }
+                if i == PROFILE.len() - 5 {
+                    assert!(max - min > 0.4, "rim has lost its variation in exposure");
                 }
             }
         }
