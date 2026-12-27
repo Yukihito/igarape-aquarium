@@ -2,6 +2,7 @@
 //! has exactly the same wake as swimming through that instant.
 use super::{Pose, Poses, SWIMMERS, Spine, TAU, V, gait, swimmer};
 use crate::abi::{SWIM_WAKES, WAKE_ARCS, Wake};
+use gait::Steering;
 
 const _: () = assert!(SWIMMERS == SWIM_WAKES && WAKE_ARCS == 2 * 2 * 2);
 const LIFETIME: f32 = 1.36;
@@ -21,10 +22,10 @@ fn response(p: &Pose, rise: f32) -> f32 {
 
 // Phase increases even while hovering. Bisect to adjacent floats so
 // the same stroke always has the same world origin on subsequent frames.
-fn stroke_time(index: usize, now: f32, u: f32, phase: f32) -> Option<f32> {
+fn stroke_time(index: usize, now: f32, u: f32, side: f32, phase: f32) -> Option<f32> {
     let mut lo = now - LIFETIME;
     let mut hi = now;
-    if gait::wave_phase(index, lo, u) >= phase {
+    if gait::wave_phase(index, lo, u, side) >= phase {
         return None;
     }
     for _ in 0..32 {
@@ -32,7 +33,7 @@ fn stroke_time(index: usize, now: f32, u: f32, phase: f32) -> Option<f32> {
         if mid == lo || mid == hi {
             break;
         }
-        if gait::wave_phase(index, mid, u) < phase {
+        if gait::wave_phase(index, mid, u, side) < phase {
             lo = mid;
         } else {
             hi = mid;
@@ -58,13 +59,13 @@ fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
     let mut count = 0;
     for side in [-1., 1.] {
         // The front and rear lobes rise in sequence. Match the travelling
-        // phase in deform(), including the small left/right offset.
+        // phase in deform(), including the steering offset.
         for (along, span) in [(0.052, 0.074), (-0.059, 0.055)] {
             let u = (0.125 - along) * 3.3;
-            let lag = 0.55 - 0.36 * side;
-            let last = ((p.breathing[0] - p.gaze[0] * u - lag) / TAU).floor() * TAU + lag;
+            let phase_now = p.breathing[0] - p.gaze[0] * u + Steering::from_pose(p).offset(u, side);
+            let last = ((phase_now - 0.55) / TAU).floor() * TAU + 0.55;
             for phase in [last, last - TAU] {
-                let Some(time) = stroke_time(index, now, u, phase) else {
+                let Some(time) = stroke_time(index, now, u, side, phase) else {
                     continue;
                 };
                 let age = now - time;
@@ -78,14 +79,15 @@ fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
                     continue;
                 }
                 let (point, dir) = Spine::new(index, time, &past).axis(along);
-                let coupling = response(&past, point.1);
+                let bank = Steering::from_pose(&past).bank();
+                let coupling = response(&past, point.1 - side * span * bank.sin());
                 if coupling == 0. {
                     continue;
                 }
                 let heading = V(dir.0, 0., dir.2).unit();
                 let outward = heading.cross(V::UP) * side;
                 let root = V(past.center[0], 0., past.center[2])
-                    + (V(point.0, 0., point.2) + outward * span) * size;
+                    + (V(point.0, 0., point.2) + outward * (span * bank.cos())) * size;
                 let drive = (past.breathing[1] / 0.36).min(1.);
                 let ray = (outward - heading * (0.18 + 0.36 * drive)).unit();
                 let fade = ease(age / 0.12) * (1. - ease((age - 0.38) / (LIFETIME - 0.38)));
@@ -151,6 +153,29 @@ mod tests {
         let (gliding, faint) = sample(9.25);
         assert!(gliding > 0.02 && gliding > 0.8 * bow);
         assert!(faint < active * 0.5, "{faint} vs {active}");
+    }
+
+    #[test]
+    fn recent_arcs_follow_the_loaded_side_during_the_tight_turn() {
+        let t = 4.95;
+        let p = swimmer(0, t);
+        let w = wake(0, &p, &Spine::new(0, t, &p), t);
+        let mut inner = 0.;
+        let mut outer = 0.;
+        for (arc, ray) in w.arcs.iter().zip(w.rays).take(w.axis[3] as usize) {
+            let age = ray[3];
+            if age > 0.95 {
+                continue;
+            }
+            // Classify by the heading when each wave was emitted.
+            let [x, _, z, _] = swimmer(0, t - age).attitude;
+            if (ray[1] * x - ray[0] * z) * p.gaze[1] > 0. {
+                inner += arc[3];
+            } else {
+                outer += arc[3];
+            }
+        }
+        assert!(outer > 0.02 && outer > 4. * inner, "{outer} vs {inner}");
     }
 
     #[test]

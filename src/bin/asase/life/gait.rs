@@ -86,9 +86,55 @@ fn stroke(index: usize, t: f32) -> Stroke {
     }
 }
 
-pub(super) fn wave_phase(index: usize, t: f32, u: f32) -> f32 {
+// Signed heading change across roughly one beat. Positive means the
+// +Z flank is inside. Looking ahead lets the lobes initiate the turn
+// before the trajectory bends, without state that would break seeking.
+#[derive(Clone, Copy)]
+pub(super) struct Steering {
+    now: f32,
+    ahead: f32,
+}
+
+impl Steering {
+    fn sample(index: usize, t: f32, s: &Stroke) -> Self {
+        let demand = |s: &Stroke| {
+            let a = velocity(index, s.route - 0.54);
+            let b = velocity(index, s.route + 0.54);
+            let angle = b.cross(a).1.atan2(a.0 * b.0 + a.2 * b.2);
+            (1.14 * angle * s.pace).tanh()
+        };
+        Self {
+            now: demand(s),
+            ahead: demand(&stroke(index, t + 0.78)),
+        }
+    }
+
+    pub fn from_pose(p: &Pose) -> Self {
+        Self {
+            now: p.gaze[1],
+            ahead: p.gaze[3],
+        }
+    }
+
+    // Match deform() in asase.metal. The change in timing travels aft.
+    // A phase lead accelerates the outer stroke on entry, then gives
+    // the returning inner stroke the lead as the animal straightens.
+    fn command(self, u: f32) -> f32 {
+        self.ahead + (self.now - self.ahead) * u
+    }
+
+    pub fn offset(self, u: f32, side: f32) -> f32 {
+        side * (0.10 - 1.28 * self.command(u))
+    }
+
+    pub fn bank(self) -> f32 {
+        0.094 * self.now * self.now.abs()
+    }
+}
+
+pub(super) fn wave_phase(index: usize, t: f32, u: f32, side: f32) -> f32 {
     let s = stroke(index, t);
-    s.phase - s.span * u
+    s.phase - s.span * u + Steering::sample(index, t, &s).offset(u, side)
 }
 
 // Four stations along the mantle, interpolated just as in deform().
@@ -98,8 +144,15 @@ pub(super) fn effort(p: &Pose, u: f32, side: f32) -> f32 {
     let j = (x as usize).min(2);
     let a = p.pelvic[j];
     let power = a + (p.pelvic[j + 1] - a) * (x - j as f32);
-    let turn = side * p.gaze[1];
-    power * (1. - 0.24 * turn - 0.12 * turn.abs())
+    let steering = Steering::from_pose(p);
+    let turn = side * steering.command(u);
+    let outer = ease((-turn - 0.12) / 0.67);
+    let inner = ease((turn - 0.12) / 0.65);
+    // Release the inner bank early on exit, braking yaw before the
+    // fan levels out. The next strong stroke uses both sides together.
+    let recovery = ease((side * (steering.now - steering.ahead) - 0.04) / 0.34);
+    let fold = inner * (1. - 0.85 * recovery);
+    power + (1.10 - power) * 0.91 * outer - 0.97 * power * fold
 }
 
 pub(super) fn swimmer(index: usize, t: f32) -> Pose {
@@ -111,9 +164,7 @@ pub(super) fn swimmer(index: usize, t: f32) -> Pose {
     center.1 += (low - center.1) * s.settle;
 
     let v = velocity(index, s.route);
-    let side = v.cross(V::UP).unit();
-    let turn = velocity(index, s.route + 0.39).unit() - velocity(index, s.route - 0.27).unit();
-    let rudder = (turn.dot(side) * 1.85 * s.pace).tanh();
+    let steering = Steering::sample(index, t, &s);
     let forward = V(v.0, v.1 * (1. - s.settle) + s.pitch * v.len(), v.2).unit();
     let power = std::array::from_fn(|j| {
         let drive = if j == 0 {
@@ -121,16 +172,16 @@ pub(super) fn swimmer(index: usize, t: f32) -> Pose {
         } else {
             stroke(index, t - 0.36 * j as f32).effort
         };
-        drive.max(0.65 * rudder.abs())
+        drive.max(0.65 * steering.now.abs())
     });
-    // Root lanes shared with Metal. Keep both route and actual speed:
-    // the spine follows path curvature even when the bow wave subsides.
+    // Root lanes shared with Metal. The spine uses route time for
+    // curvature while the bow wave follows the actual forward speed.
     Pose {
         center: four(center, 1. - i * 0.095),
         attitude: four(forward, s.route),
         breathing: [s.phase, v.len() * s.pace, s.pitch, 0.],
         pelvic: power,
-        gaze: [s.span, rudder, s.settle, v.len()],
+        gaze: [s.span, steering.now, s.settle, steering.ahead],
     }
 }
 
@@ -182,11 +233,46 @@ mod tests {
     }
 
     #[test]
+    fn outer_stroke_leads_then_the_inside_pauses_and_recovers() {
+        let start = swimmer(0, 3.4);
+        let turn = swimmer(0, 4.4);
+        let exit = swimmer(0, 5.6);
+        let coast = swimmer(0, 7.2);
+        let inside = turn.gaze[1].signum();
+        let power = |p: &Pose| effort(p, 0.42, inside);
+        let rate = |t, side| wave_phase(0, t + 0.1, 0.42, side) - wave_phase(0, t, 0.42, side);
+        assert!(start.gaze[1].abs() < 0.4);
+        assert!(rate(3.4, -inside) > rate(3.4, inside));
+        assert!(effort(&start, 0.2, inside) < effort(&start, 0.8, inside));
+        assert!(power(&turn) < 0.06 && effort(&turn, 0.42, -inside) > 1.);
+        assert!(rate(5.6, inside) > rate(5.6, -inside));
+        assert!(power(&exit) > 0.7);
+        assert!((power(&coast) - effort(&coast, 0.42, -inside)).abs() < 0.1);
+        // Reflect this turn. Either flank can provide the thrust.
+        let mut mirror = turn;
+        mirror.gaze[1] *= -1.;
+        mirror.gaze[3] *= -1.;
+        assert_eq!(power(&turn), effort(&mirror, 0.42, -inside));
+        assert_eq!(
+            Steering::from_pose(&turn).bank(),
+            -Steering::from_pose(&mirror).bank()
+        );
+    }
+
+    #[test]
     fn progress_and_local_wave_phase_never_reverse_on_a_circuit() {
         for id in 0..HOLLOWS.len() {
             let mut prev = stroke(id, 0.);
             for k in 1..=3000 {
-                let s = stroke(id, k as f32 * 0.05);
+                let t = k as f32 * 0.05;
+                let s = stroke(id, t);
+                // The wake inverts both travelling waves independently.
+                // Each is linear along the body, so check both ends.
+                for side in [-1., 1.] {
+                    for u in [0., 1.] {
+                        assert!(wave_phase(id, t, u, side) > wave_phase(id, t - 0.05, u, side));
+                    }
+                }
                 assert!(s.route > prev.route && s.route - prev.route < 0.07);
                 assert!(s.phase > prev.phase);
                 assert!(s.phase - s.span > prev.phase - prev.span);

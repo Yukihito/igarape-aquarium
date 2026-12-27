@@ -44,7 +44,7 @@ impl Spine {
         // its wake. Limit delay at low speed so a tight turn cannot fold
         // the animal in half. This also works on a seek or paused frame.
         let route = root.attitude[3];
-        let delay = root.center[3] / root.gaze[3].hypot(0.135);
+        let delay = root.center[3] / velocity(index, route).len().hypot(0.135);
         let settle = root.gaze[2];
 
         let directions: [V; SEGMENTS] = std::array::from_fn(|j| {

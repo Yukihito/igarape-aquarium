@@ -236,6 +236,7 @@ mod tests {
                 last[id] = f;
                 // Include the curved tips of the appendages, the tail fan
                 // and the stroke envelope on both sides of the trunk.
+                let roll = gait::Steering::from_pose(p).bank();
                 for (u, v, below, above) in [
                     (0.182, 0., 0.035, 0.),
                     (0.216, 0.04, 0.025, 0.006),
@@ -250,7 +251,9 @@ mod tests {
                     (0., -0.095, 0.028, 0.029),
                 ] {
                     let (point, axis) = poses.joints[id].axis(u);
-                    let q = V(x, y, z) + (point + axis.cross(V::UP).unit() * v) * size;
+                    let side = axis.cross(V::UP).unit();
+                    let rolled = side * roll.cos() - side.cross(axis) * roll.sin();
+                    let q = V(x, y, z) + (point + rolled * v) * size;
                     clearance[id] = clearance[id].min(q.1 - height(q.0, q.2) - below * size);
                     top[id] = top[id].min(-q.1 - above * size);
                 }
@@ -264,7 +267,10 @@ mod tests {
             );
             assert!(deep[id] > STEPS / 2);
             assert!((STEPS / 12..STEPS / 3).contains(&shallow[id]));
-            assert!(clearance[id] > 0. && top[id] > 0.);
+            assert!(
+                clearance[id] > 0. && top[id] > 0.,
+                "swimmer {id}, floor {clearance:?}, water {top:?}"
+            );
             assert!(peak[id] < 2.6);
         }
     }

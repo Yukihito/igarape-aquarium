@@ -233,9 +233,11 @@ mod tests {
                 assert!(outer > 0.);
                 for row in 0..=BLADE_ROWS {
                     let v = lobe.blade(u, row as f32 / BLADE_ROWS as f32);
-                    // Maximum inward displacement on the return stroke in deform().
+                    // Bound both the loaded return stroke and the tucked
+                    // inner rim in deform(), even if their maxima coincide.
+                    let inward = (1. - 0.12 * 1.10 * v.motion) * (1. - 0.14 * v.motion.powi(2));
                     assert!(
-                        v.p.2 * (1. - 0.12 * v.motion) > outer,
+                        v.p.2 * inward > outer,
                         "segment {segment}, col {col}, row {row}"
                     );
                 }

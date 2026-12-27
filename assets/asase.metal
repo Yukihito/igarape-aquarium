@@ -120,12 +120,17 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             // through its centre so the median blade never tears in two.
             bool tail=a.material==7. || a.material==33.;
             float lateral=tail ? clamp(p.z*23.,-1.,1.) : sign(p.z);
-            float phase=t-pose.gaze.x*u+.36*lateral;
+            float steer=mix(pose.gaze.w,pose.gaze.y,u);
+            float phase=t-pose.gaze.x*u+lateral*(.10-1.28*steer);
             // Same travelling envelope and inside/outside bias as gait.rs.
             uint j=min(uint(3.*u),2u);
             float power=mix(pose.pelvic[j],pose.pelvic[j+1],3.*u-float(j));
-            float turn=lateral*pose.gaze.y;
-            power*=1.-.24*turn-.12*abs(turn);
+            float turn=lateral*steer;
+            float outer=smoothstep(.12,.79,-turn);
+            float inner=smoothstep(.12,.77,turn);
+            float recovery=smoothstep(.04,.38,lateral*(pose.gaze.y-pose.gaze.w));
+            float fold=inner*(1.-.85*recovery);
+            power+=.91*(1.10-power)*outer-.97*power*fold;
             float lift=power*(sin(phase)+.22*sin(2.*phase));
             float motion=a.material==4. ? 0. : a.motion;
             float flap=motion*.0215;
@@ -141,13 +146,20 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             p.z*=1.-motion*.12*power*max(0.,cos(phase));
             if(tail) {
                 // Bank the whole fan into a turn, holding the insertion fixed.
-                float bank=pose.gaze.y*(motion/.24);
-                p.y+=.125*bank*p.z;
-                p.z+=.009*bank;
-                n.z-=.125*bank*n.y;
+                float fan=pose.gaze.y*(motion/.24);
+                p.y-=.065*fan*p.z;
+                p.z+=.012*fan;
+                n.z+=.065*fan*n.y;
                 n.x+=motion*.44*lift;
             }
-            else n.z-=sign(p.z)*motion*.46*lift;
+            else {
+                // Feather the resting blades and cup the loaded outer rim.
+                // Both sides of each membrane share the insertion weight.
+                float rim=motion*motion;
+                p.z*=1.-rim*(.14*fold+.035*outer);
+                p.y+=rim*(.003*fold+.002*outer);
+                n.z-=lateral*(motion*.46*lift+rim*(.19*fold+.12*outer));
+            }
             // Asase uses jawGill for the two adjacent trunk frames and
             // their blend. The head and tail continue the end frames.
             uint joint=uint(a.jawGill.x);
@@ -170,6 +182,13 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             }
             offset=mix(poses[joint].center.xyz,poses[joint+1].center.xyz,blend)+p.x*tangent;
             along=normalize(tangent);
+            // Roll the entire cross-section, including eyes and limbs,
+            // around the bent spine. Positive yaw lowers the +Z flank.
+            float bank=.094*pose.gaze.y*abs(pose.gaze.y);
+            float c=cos(bank),s=sin(bank);
+            float2x2 roll=float2x2(c,s,-s,c);
+            p.yz=roll*p.yz;
+            n.yz=roll*n.yz;
             p.x=0.;
         }
         float3 side=normalize(cross(along,up));
