@@ -18,29 +18,24 @@ const PROFILE: [(f32, f32); 10] = [
     (0.977, -0.063),
 ];
 const HEAD: usize = 16;
-const END: usize = HEAD + SEGMENTS * PROFILE.len();
-const LAST: usize = END + 8;
+const LAST: usize = HEAD + SEGMENTS * PROFILE.len();
 const SIDES: usize = 48;
 
 fn ring(i: usize, angle: f32) -> (V, f32) {
     let (s, c) = angle.sin_cos();
     let step = spine::station(0) - spine::station(1);
     let front = spine::station(0) + 0.5 * step;
-    let back = spine::station(SEGMENTS - 1) - 0.5 * step;
     let (x, relief, u) = if i < HEAD {
         // Round the head down into the first fold, preserving the eye sockets.
         let t = ((HEAD - i) as f32 / HEAD as f32 * TAU * 0.25).sin();
         let x = front + (0.143 - front) * t;
         (x, 0.016 * (1. - t), (front - x) / step)
-    } else if i > END {
-        let t = (i - END) as f32 / (LAST - END) as f32;
-        (back - (back + 0.169) * t, -t.powi(4), SEGMENTS as f32 + t)
     } else {
         let (t, h) = PROFILE[(i - HEAD) % PROFILE.len()];
         let u = ((i - HEAD) / PROFILE.len()) as f32 + t;
         (front - step * u, h, u)
     };
-    if i == 0 || i == LAST {
+    if i == 0 {
         return (V(x, 0., 0.), u);
     }
     let w = body_shape(x);
@@ -74,6 +69,17 @@ pub(super) fn insertion(segment: usize, side: f32, col: usize, upper: bool) -> V
     .0
 }
 
+// The last ring opens directly into the caudal base. Walk its dorsal
+// and ventral halves in the same order, from left to right.
+pub(super) fn posterior(col: usize, upper: bool) -> V {
+    let row = if upper {
+        (col + SIDES * 3 / 4) % SIDES
+    } else {
+        SIDES * 3 / 4 - col
+    };
+    ring(LAST, TAU * row as f32 / SIDES as f32).0
+}
+
 pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
     let skin = part(id, 30, tint);
     mesh.grid(LAST, SIDES, |i, j| {
@@ -81,10 +87,12 @@ pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
         let (p, u) = ring(i, a);
         let n = match i {
             0 => V(1., 0., 0.),
-            LAST => V(-1., 0., 0.),
             _ => {
                 // Equal weight for either face even at closely sampled lips.
-                let along = (p - ring(i - 1, a).0).unit() + (ring(i + 1, a).0 - p).unit();
+                let mut along = (p - ring(i - 1, a).0).unit();
+                if i < LAST {
+                    along = along + (ring(i + 1, a).0 - p).unit();
+                }
                 let across = ring(i, a + 0.01).0 - ring(i, a - 0.01).0;
                 along.cross(across.unit()).unit()
             }
@@ -98,13 +106,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn folded_skin_closes_at_the_seam_and_both_ends() {
+    fn folded_skin_closes_at_the_seam_and_nose() {
         let mut mesh = Mesh::default();
         body(&mut mesh, 0, V::default());
         let stride = LAST + 1;
         for row in mesh.vertices.chunks_exact(stride) {
             assert_eq!(row[0].p, mesh.vertices[0].p);
-            assert_eq!(row[LAST].p, mesh.vertices[LAST].p);
             for (i, v) in row.iter().enumerate() {
                 assert!((v.n.len() - 1.).abs() < 1e-5);
                 assert!(v.p.1.abs() < 0.026);

@@ -70,7 +70,10 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             // A travelling wave beginning at the front lobes. The return
             // stroke folds each trailing edge in towards the body.
             float u=saturate((.125-p.x)*3.3);
-            float phase=t-7.8*u+0.36*sign(p.z);
+            // The fan flexes as one surface. Fade the phase difference
+            // through its centre so the median blade never tears in two.
+            bool tail=a.material==7. || a.material==33.;
+            float phase=t-7.8*u+0.36*(tail ? clamp(p.z*23.,-1.,1.) : sign(p.z));
             float lift=sin(phase)+.22*sin(2.*phase);
             float flap=a.motion*(.014+.029*pose.breathing.y);
             if(a.material==31.){
@@ -83,7 +86,8 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             }
             p.y+=flap*lift;
             p.z*=1.-a.motion*.12*max(0.,cos(phase));
-            n.z-=sign(p.z)*a.motion*.46*lift;
+            if(tail) n.x+=a.motion*.44*lift;
+            else n.z-=sign(p.z)*a.motion*.46*lift;
             // Asase uses jawGill for the two adjacent trunk frames and
             // their blend. The head and tail continue the end frames.
             uint joint=uint(a.jawGill.x);
@@ -131,7 +135,7 @@ vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[bu
         float3 lateral=normalize(cross(trunkTangent(a,poses),float3(0,1,0)));
         // Keep the shadow attached to the moving seam. Shorten only
         // the exposed membrane, without folding its shadow over the root.
-        float shrink=a.material==32.?(.23*(a.uv.y-.25)):(a.motion*.47);
+        float shrink=(a.material==32. ? .23 : .13)*(a.uv.y-.25);
         v.world-=lateral*float(a.position.z)*shrink*pose.center.w;
     }
     return float4(shadowPosition(v.world,f),1.);
@@ -959,7 +963,7 @@ float3 shellPigment(Surface v,texture2d<float> tile){
     w/=max(1.e-6,w.x+w.y+w.z);
     float row=(float(v.restNormalId.w)-1.)*.21;
     float3 variation=pigmentLayer(tile,v.local/.45,w,row);
-    if(v.kind!=7. && v.kind!=32. && v.kind!=31.){
+    if(v.kind!=7. && v.kind!=32. && v.kind!=31. && v.kind!=33.){
         // A second, finer population of flecks, at a different angle.
         variation+=.60*pigmentLayer(tile,v.local.zxy/.139,w.zxy,.08-row);
     }
@@ -1168,12 +1172,24 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=swimmingLobe(v,shellPigment(v,pigmentMap),diffuse,spec,alpha);
         // Soft light through the neighbouring lobes fills the shadow.
         shadeAmount*=1.-.48*smoothstep(.04,.39,v.uv.y);
-    }else if(v.kind==7.){
-        float rim=1.-smoothstep(.01,.082,min(min(v.uv.x,1.-v.uv.x),1.-v.uv.y));
-        float ribs=pow(abs(sin(37.*v.uv.x+v.uv.y*.85)),12.);
+    }else if(v.kind==33. || v.kind==7.){
+        float u=v.uv.x, span=v.uv.y;
+        float belly=4.*u*(1.-u);
+        float rim=1.-smoothstep(.0,.085,min(min(u,1.-u),1.-span));
+        float tissue=1.-smoothstep(.12,.53+.10*belly,span);
         float3 pigment=shellPigment(v,pigmentMap);
-        c=c*(.68+.42*diffuse)+.15*rim+.069*ribs+pigment*(.38-.27*v.uv.y);
-        alpha=.38+.38*rim+.1*ribs+.22*(1.-v.uv.y);
+        // The seven blades are smoother than the swimming lobes. Let
+        // the pigment and folds of the base fade into the clear margins.
+        c=mix(c,float3(.563,.492,.376),tissue);
+        c+=pigment*(.19+.52*tissue)+mix(.137,-.042,tissue)*rim;
+        c*=mix(.61,1.,smoothstep(.0,.14,span))*(.69+.43*diffuse);
+        float seam=pow(abs(sin(u*13.+.52*span+.69*pigment.g)),8.);
+        c+=.13*pow(spec,36.)+.056*belly*tissue+.045*seam*(1.-smoothstep(.25,.86,span));
+        shadeAmount*=1.-.43*smoothstep(.07,.40,span);
+        if(v.kind==7.){
+            float film=.43+.34*rim+.16*(1.-span);
+            alpha=mix(1.,film,smoothstep(.25,.52+.10*belly,span));
+        }
     }else{
         // Trilobites
         float2 uv=v.local.xz+float2(.31,.73)*v.local.y;

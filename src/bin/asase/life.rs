@@ -8,6 +8,7 @@ use std::f32::consts::{PI, TAU};
 mod cuticle;
 mod lobes;
 mod spine;
+mod tail;
 mod wake;
 pub use spine::{POSE_COUNT, Poses};
 use spine::{SEGMENTS, Spine};
@@ -152,27 +153,6 @@ fn radiodont(m: &mut Mesh, id: usize) {
         }
     }
 }
-fn fins(m: &mut Mesh, id: usize) {
-    lobes::membranes(m, id);
-    for s in [-1., 1.] {
-        let fan = m.vertices.len();
-        for j in 0..3 {
-            let t = j as f32;
-            m.patch(10, 12, |u, v| {
-                let w = 0.022 * (0.045 + (PI * v).sin()).sqrt();
-                let p = V(
-                    -0.127 - 0.015 * t - v * (0.068 - 0.005 * t),
-                    v * (0.007 + 0.004 * t),
-                    s * (0.004 + v * (0.04 - 0.014 * t) + w * (u - 0.5)),
-                );
-                part(id, 7, V(0.67, 0.62, 0.5)).v(p, V::UP, u, v, v * 0.4)
-            });
-        }
-        for v in &mut m.vertices[fan..] {
-            v.jaw_gill = spine::bind(id, v.p.0);
-        }
-    }
-}
 fn trilobite(m: &mut Mesh, id: usize) {
     let shell = part(id, 6, V(0.355, 0.326, 0.285));
     let axial = part(id, 6, V(0.44, 0.395, 0.33));
@@ -234,6 +214,7 @@ pub fn geometry(m: &mut Mesh) -> usize {
     for id in 0..SWIMMERS {
         let start = m.vertices.len();
         radiodont(m, id);
+        tail::base(m, id);
         for v in &mut m.vertices[start..] {
             v.jaw_gill = spine::bind(id, v.p.0);
         }
@@ -246,7 +227,8 @@ pub fn geometry(m: &mut Mesh) -> usize {
     }
     let opaque = m.indices.len();
     for id in 0..SWIMMERS {
-        fins(m, id);
+        lobes::membranes(m, id);
+        tail::blades(m, id);
     }
     opaque
 }
@@ -297,6 +279,8 @@ mod tests {
                     (0.123, 0.047, 0.024, 0.021),
                     (0.123, -0.047, 0.024, 0.021),
                     (-0.22, 0., 0.007, 0.022),
+                    (-0.206, 0.049, 0.003, 0.024),
+                    (-0.206, -0.049, 0.003, 0.024),
                     (0.10, 0., 0.026, 0.026),
                     (0., 0.095, 0.028, 0.029),
                     (0., -0.095, 0.028, 0.029),
