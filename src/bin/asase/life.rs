@@ -210,7 +210,16 @@ fn trilobite(m: &mut Mesh, id: usize) {
     }
 }
 pub fn geometry(m: &mut Mesh) -> usize {
-    for id in 0..SWIMMERS {
+    build_geometry(m, SWIMMERS, COUNT - SWIMMERS)
+}
+
+#[allow(dead_code)]
+pub fn specimen(m: &mut Mesh) -> usize {
+    build_geometry(m, 1, 0)
+}
+
+fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {
+    for id in 0..swimmers {
         let start = m.vertices.len();
         radiodont(m, id);
         tail::base(m, id);
@@ -218,14 +227,14 @@ pub fn geometry(m: &mut Mesh) -> usize {
             v.jaw_gill = spine::bind(id, v.p.0);
         }
     }
-    for id in 0..SWIMMERS {
+    for id in 0..swimmers {
         lobes::muscles(m, id);
     }
-    for id in SWIMMERS..COUNT {
+    for id in SWIMMERS..SWIMMERS + crawlers {
         trilobite(m, id);
     }
     let opaque = m.indices.len();
-    for id in 0..SWIMMERS {
+    for id in 0..swimmers {
         lobes::membranes(m, id);
         tail::blades(m, id);
     }

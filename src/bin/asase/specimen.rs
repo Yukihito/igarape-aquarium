@@ -1,0 +1,356 @@
+//! Orthographic inspection of the same mesh, materials and rig as 浅瀬.
+#[allow(dead_code)]
+#[path = "../../abi.rs"]
+mod abi;
+#[allow(dead_code, unused_imports)]
+mod life;
+#[allow(dead_code)]
+#[path = "../../math.rs"]
+mod math;
+#[allow(dead_code, unused_imports)]
+#[path = "../../mesh.rs"]
+mod mesh;
+#[allow(dead_code)]
+mod street;
+
+use abi::{Frame, Pose, Vertex};
+use math::V;
+use mesh::Mesh;
+use std::{
+    ffi::{CString, c_char},
+    process::ExitCode,
+};
+include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+
+const SHADER: &str = concat!(
+    include_str!("../../../native/gpu.h"),
+    "\n",
+    include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
+    "\n",
+    include_str!("../../../assets/asase_sky.metal"),
+    include_str!("../../../assets/asase.metal"),
+    "\n",
+    include_str!("../../../assets/specimen.metal")
+);
+const CUTICLE: &[u8] = include_bytes!("../../../assets/asase_cuticle.png");
+const _: () = assert!(
+    matches!(CUTICLE, [137, 80, 78, 71, 13, 10, 26, 10, ..]),
+    "Run git lfs pull"
+);
+
+fn four(p: V, w: f32) -> [f32; 4] {
+    [p.0, p.1, p.2, w]
+}
+
+struct Camera {
+    center: V,
+    right: V,
+    up: V,
+    zoom: f32,
+}
+impl Default for Camera {
+    fn default() -> Self {
+        let toward = V(0.29, 0.77, -0.57).unit();
+        let right = V::UP.cross(toward).unit();
+        Self {
+            center: V(-0.01, 0., 0.),
+            right,
+            up: toward.cross(right),
+            zoom: 1.,
+        }
+    }
+}
+impl Camera {
+    fn preset(&mut self, id: u32) {
+        *self = Self::default();
+        match id {
+            2 => {
+                self.center = V(0.132, 0.003, 0.);
+                self.rotate(0.21, 0., 0.);
+                self.zoom = 2.36;
+            }
+            3 => {
+                self.center = V(-0.165, 0., 0.);
+                self.zoom = 2.65;
+            }
+            4..=6 => {
+                self.right = V(-1., 0., 0.);
+                self.up = match id {
+                    4 => V(0., 0., 1.),
+                    5 => V::UP,
+                    _ => V(0., 0., -1.),
+                };
+            }
+            _ => {}
+        }
+    }
+    // Screen coordinates in units of half the window height, Y up.
+    fn half_height(&self, aspect: f32) -> f32 {
+        (0.266 / aspect).max(0.155) / self.zoom
+    }
+    fn plane(&self, x: f32, y: f32, aspect: f32) -> V {
+        self.center + (self.right * x + self.up * y) * self.half_height(aspect)
+    }
+    fn zoom_at(&mut self, x: f32, y: f32, delta: f32, aspect: f32) {
+        let point = self.plane(x, y, aspect);
+        self.zoom = (self.zoom * delta.exp()).clamp(0.35, 48.);
+        self.center = point - (self.plane(x, y, aspect) - self.center);
+    }
+    fn rotate(&mut self, x: f32, y: f32, roll: f32) {
+        // Screen-space rotations pass through both poles without snapping.
+        let (sx, cx) = x.sin_cos();
+        let (sy, cy) = y.sin_cos();
+        let (sr, cr) = roll.sin_cos();
+        let right = self.right * cx + self.right.cross(self.up) * sx;
+        let up = self.up * cy + right.cross(self.up) * sy;
+        let toward = right.cross(up).unit();
+        self.right = (right * cr - up * sr).unit();
+        self.up = toward.cross(self.right).unit();
+    }
+    // Pick the nearest surface along an orthographic ray. This changes
+    // the depth of the pivot too, so a chosen eye stays put on rotation.
+    fn pick(&self, mesh: &Mesh, p: V) -> V {
+        let dir = self.right.cross(self.up);
+        let mut nearest = f32::NEG_INFINITY;
+        for tri in mesh.indices.chunks_exact(3) {
+            let a = mesh.vertices[tri[0] as usize].p;
+            let u = mesh.vertices[tri[1] as usize].p - a;
+            let v = mesh.vertices[tri[2] as usize].p - a;
+            let n = u.cross(v);
+            let d = n.dot(dir);
+            if d.abs() < 1e-14 {
+                continue;
+            }
+            let q = (p - a).cross(dir);
+            let s = q.dot(u) / d;
+            let t = -q.dot(v) / d;
+            if s >= 0. && t >= 0. && s + t <= 1. {
+                nearest = nearest.max((a - p).dot(n) / d);
+            }
+        }
+        if nearest.is_finite() {
+            p + dir * nearest
+        } else {
+            p
+        }
+    }
+}
+
+#[derive(Default)]
+struct Viewer {
+    camera: Camera,
+    mesh: Mesh,
+    poses: life::Poses,
+    time: Option<f32>,
+    playing: bool,
+    light: u32,
+    ivory: bool,
+}
+impl Viewer {
+    fn frame(&mut self, dt: f32, aspect: f32) -> Frame {
+        if let Some(t) = &mut self.time {
+            if self.playing {
+                *t += dt.clamp(0., 0.08);
+            }
+            life::sample(&mut self.poses, *t);
+        }
+        let cam = &self.camera;
+        let h = cam.half_height(aspect);
+        let toward = cam.right.cross(cam.up);
+        let light = match self.light {
+            0 => cam.right * (-0.58) + cam.up * 0.68 + toward * 0.62,
+            1 => cam.right * 0.94 + cam.up * 0.36 + toward * 0.22,
+            _ => toward + cam.up * 0.1,
+        }
+        .unit();
+        let lr = cam.up.cross(light).unit();
+        Frame {
+            eye_time: four(cam.center, self.time.unwrap_or_default()),
+            right_aspect: four(cam.right, h * aspect),
+            up_tan: four(cam.up, h),
+            forward: four(toward, self.time.is_some() as u8 as f32),
+            light: four(light, 0.),
+            light_right: four(lr, 0.),
+            light_up: four(light.cross(lr), 0.),
+            focus: [self.ivory as u8 as f32, 0., 0., 0.],
+        }
+    }
+}
+
+// The AppKit bridge calls both callbacks synchronously on the main thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn specimen_frame(
+    state: *mut Viewer,
+    dt: f32,
+    aspect: f32,
+    out: *mut Frame,
+) -> *const Pose {
+    let viewer = unsafe { &mut *state };
+    unsafe { out.write(viewer.frame(dt, aspect)) };
+    std::ptr::from_ref(&viewer.poses).cast()
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn specimen_event(
+    state: *mut Viewer,
+    action: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    aspect: f32,
+) -> bool {
+    let viewer = unsafe { &mut *state };
+    let cam = &mut viewer.camera;
+    match action {
+        1..=6 => cam.preset(action),
+        7 => viewer.light = (viewer.light + 1) % 3,
+        8 => viewer.ivory = !viewer.ivory,
+        9 => {
+            viewer.time.get_or_insert(0.);
+            viewer.playing = !viewer.playing;
+        }
+        10 => {
+            *cam = Camera::default();
+            viewer.time = None;
+            viewer.playing = false;
+            viewer.light = 0;
+            viewer.ivory = false;
+        }
+        11 => cam.rotate(x, y, z),
+        12 => cam.center = cam.plane(-x, -y, aspect),
+        13 => cam.zoom_at(x, y, z, aspect),
+        14 => {
+            let p = cam.plane(x, y, aspect);
+            cam.center = if viewer.time.is_none() {
+                cam.pick(&viewer.mesh, p)
+            } else {
+                p
+            };
+            cam.zoom = (cam.zoom * 2.).min(48.);
+        }
+        15 => {
+            viewer.playing = false;
+            *viewer.time.get_or_insert(0.) += 1. / 60.;
+        }
+        _ => {}
+    }
+    viewer.playing
+}
+
+unsafe extern "C" {
+    fn specimen_run(
+        state: *mut std::ffi::c_void,
+        shader: *const c_char,
+        vertices: *const Vertex,
+        vertex_bytes: usize,
+        indices: *const u32,
+        opaque: usize,
+        count: usize,
+        texture: *const abi::Png,
+        pose_bytes: usize,
+        png: *const c_char,
+    ) -> i32;
+}
+fn run() -> Option<i32> {
+    let mut viewer = Viewer::default();
+    let mut snapshot = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
+            "--view" => viewer
+                .camera
+                .preset(args.next()?.parse().ok().filter(|v| (1..=6).contains(v))?),
+            "--time" => {
+                viewer.time = Some(
+                    args.next()?
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v >= 0.)?,
+                )
+            }
+            "--ivory" => viewer.ivory = true,
+            _ => return None,
+        }
+    }
+    let opaque = life::specimen(&mut viewer.mesh);
+    let shader = CString::new(SHADER).unwrap();
+    let texture = abi::Png {
+        data: CUTICLE.as_ptr(),
+        len: CUTICLE.len(),
+    };
+    // The bridge copies both buffers before any callbacks, and releases
+    // the window and stops drawing before returning to Rust.
+    Some(unsafe {
+        specimen_run(
+            (&raw mut viewer).cast(),
+            shader.as_ptr(),
+            viewer.mesh.vertices.as_ptr(),
+            size_of_val(viewer.mesh.vertices.as_slice()),
+            viewer.mesh.indices.as_ptr(),
+            opaque,
+            viewer.mesh.indices.len(),
+            &texture,
+            size_of::<life::Poses>(),
+            snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+        )
+    })
+}
+fn main() -> ExitCode {
+    match run() {
+        Some(0) => ExitCode::SUCCESS,
+        Some(_) => ExitCode::FAILURE,
+        None => {
+            eprintln!("specimen [--snapshot FILE.png] [--view 1..6] [--time SECONDS] [--ivory]");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pan_tracks_drag_and_step_holds_the_pose_until_reset() {
+        let mut viewer = Viewer::default();
+        let initial = viewer.frame(0., 1.6);
+        let p = viewer.camera.center;
+        unsafe {
+            specimen_event(&mut viewer, 13, 0., 0., 1.5, 1.6);
+            specimen_event(&mut viewer, 12, 0.4, -0.2, 0., 1.6);
+            assert!((viewer.camera.plane(0.4, -0.2, 1.6) - p).len() < 1e-6);
+            assert!(specimen_event(&mut viewer, 9, 0., 0., 0., 1.6));
+            let playing = viewer.frame(0.02, 1.6);
+            assert!(!specimen_event(&mut viewer, 15, 0., 0., 0., 1.6));
+            let stepped = viewer.frame(0.02, 1.6);
+            assert!((stepped.eye_time[3] - playing.eye_time[3] - 1. / 60.).abs() < 1e-6);
+            assert_eq!(viewer.frame(1., 1.6), stepped);
+            specimen_event(&mut viewer, 10, 0., 0., 0., 1.6);
+            assert_eq!(viewer.frame(1., 1.6), initial);
+        }
+    }
+
+    #[test]
+    fn anchored_zoom_and_free_rotation() {
+        let mut c = Camera::default();
+        for i in 0..10000 {
+            c.rotate(0.017, -0.021, 0.009);
+            let p = c.plane(0.6, -0.41, 1.5);
+            c.zoom_at(0.6, -0.41, if i % 2 == 0 { 0.05 } else { -0.05 }, 1.5);
+            assert!((p - c.plane(0.6, -0.41, 1.5)).len() < 1e-6);
+            assert!((c.right.cross(c.up).len() - 1.).abs() < 1e-5);
+            assert!(c.right.dot(c.up).abs() < 1e-5);
+        }
+    }
+    #[test]
+    fn single_animal_and_surface_pivot() {
+        let mut mesh = Mesh::default();
+        let opaque = life::specimen(&mut mesh);
+        assert!(opaque > 0 && opaque < mesh.indices.len());
+        assert!(mesh.vertices.iter().all(|v| v.animal == 0.));
+        let mut c = Camera::default();
+        c.preset(4);
+        let p = c.pick(&mesh, c.center);
+        assert!(p.1 > 0. && p.1 < 0.06);
+        assert!((c.pick(&mesh, p + V::UP * 0.15) - p).len() < 1e-6);
+    }
+}

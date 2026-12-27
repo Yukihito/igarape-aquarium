@@ -104,14 +104,18 @@ fn main() {
     assert_eq!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos"));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     write_layout_checks(&out);
-    let objects = [out.join("window.o"), out.join("asase.o")];
+    let objects = [
+        out.join("window.o"),
+        out.join("asase.o"),
+        out.join("specimen.o"),
+    ];
     let library = out.join("libaquaview.a");
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",
         _ => panic!("unsupported Mac architecture"),
     };
-    for (source, object) in ["native/window.m", "native/asase.m"]
+    for (source, object) in ["native/window.m", "native/asase.m", "native/specimen.m"]
         .into_iter()
         .zip(&objects)
     {

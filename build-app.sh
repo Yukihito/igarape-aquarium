@@ -11,6 +11,10 @@ elif [ "${1:-}" = --asase ]; then
     name=浅瀬
     binary=asase
     shift
+elif [ "${1:-}" = --specimen ]; then
+    name=標本室
+    binary=specimen
+    shift
 fi
 destination=${1:-"$build_dir/release"}
 bundle="$destination/$name.app"
@@ -24,8 +28,8 @@ if [ "$name" != "Igarapé" ]; then
     plutil -replace CFBundleName -string "$name" "$info"
     plutil -replace CFBundleDisplayName -string "$name" "$info"
 fi
-if [ "$binary" = asase ]; then
-    plutil -replace CFBundleIdentifier -string local.igarape.asase "$info"
+if [ "$binary" != igarape ]; then
+    plutil -replace CFBundleIdentifier -string "local.igarape.$binary" "$info"
     plutil -replace CFBundleExecutable -string "$binary" "$info"
 elif [ "$name" = "Igarapé Light" ]; then
     plutil -replace CFBundleIdentifier -string local.igarape.aquarium.light "$info"

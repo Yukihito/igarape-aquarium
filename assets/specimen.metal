@@ -1,0 +1,56 @@
+// The inspection camera has no waterline, refraction or depth of field.
+fragment float4 specimenBackdrop(Screen s [[stage_in]],constant AquaFrame& f [[buffer(1)]]){
+    float2 p=(s.uv-.5)*float2(f.rightAspect.w/f.upTan.w,1.)+float2(.04,.09);
+    float glow=exp(-3.9*dot(p,p));
+    float3 ink=mix(float3(.043,.057,.071),float3(.172,.209,.231),glow);
+    float3 paper=mix(float3(.755,.747,.721),float3(.969,.965,.935),glow);
+    return float4(mix(ink,paper,f.focus.x),1.);
+}
+
+Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses){
+    if(f.forward.w==0.){
+        return {float4(0),float3(a.position),float3(a.normal),float3(a.tint),float3(a.position),
+            float2(a.uv),a.material,half4(float4(float3(a.normal),a.animal))};
+    }
+    Surface v=deform(a,poses,f);
+    // Cancel travel and heading while keeping the flex of the spine.
+    float3 along=normalize(float3(poses[0].attitude.x,0,poses[0].attitude.z));
+    float3 up=float3(0,1,0);
+    float3x3 inv=transpose(float3x3(along,up,cross(along,up)));
+    v.world=inv*(v.world-poses[0].center.xyz);
+    v.normal=inv*v.normal;
+    return v;
+}
+float3 specimenLightPosition(float3 p,constant AquaFrame& f){
+    return float3(dot(p,f.lightRight.xyz)/.245,dot(p,f.lightUp.xyz)/.245,.5-dot(p,f.light.xyz)*1.8);
+}
+vertex float4 specimenShadow(uint i [[vertex_id]],device const AquaVertex *mesh [[buffer(0)]],
+        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]){
+    Surface v=specimenPose(mesh[i],f,poses);
+    return float4(specimenLightPosition(v.world,f),1.);
+}
+vertex Surface specimenVertex(uint i [[vertex_id]],device const AquaVertex *mesh [[buffer(0)]],
+        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]){
+    Surface v=specimenPose(mesh[i],f,poses);
+    float3 d=v.world-f.eyeTime.xyz;
+    v.clip=float4(dot(d,f.rightAspect.xyz)/f.rightAspect.w,dot(d,f.upTan.xyz)/f.upTan.w,
+        .5-dot(v.world,f.forward.xyz)*1.8,1.);
+    return v;
+}
+fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+        texture2d<float> pigment [[texture(0)]],depth2d<float> shadow [[texture(1)]]){
+    float3 view=f.forward.xyz,light=f.light.xyz,n=normalize(v.normal);
+    if(dot(n,view)<0.)n=-n;
+    constexpr sampler pcf(filter::linear,compare_func::less_equal,address::clamp_to_edge);
+    float3 q=specimenLightPosition(v.world+n*.00027,f);
+    float2 uv=q.xy*float2(.5,-.5)+.5;
+    float visible=0.;
+    for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+        visible+=shadow.sample_compare(pcf,uv+float2(i,j)/float(shadow.get_width()),q.z-.00068);
+    }
+    float shadeAmount=1.-visible/9.,alpha=1.;
+    float3 c=radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
+    float rim=pow(1.-saturate(dot(n,view)),3.)*saturate(.42+.58*dot(n,f.rightAspect.xyz));
+    c=c*(1.08-.32*shadeAmount)+float3(.075,.105,.134)*rim;
+    return float4(c,alpha);
+}

@@ -6,6 +6,10 @@ edition = "2024"
 publish = false
 build = "build.rs"
 
+[[bin]]
+name = "specimen"
+path = "src/bin/asase/specimen.rs"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
