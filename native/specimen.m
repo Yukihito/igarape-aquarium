@@ -199,7 +199,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     tools.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     NSArray *titles=@[@"全身",@"頭部",@"尾扇",@"背面",@"側面",@"腹面",@"照明",@"背景",@"再生",@"リセット"];
     NSArray *tips=@[@"1　全身を斜めから見る",@"2　複眼と前部付属肢に寄る",@"3　尾扇に寄る",
-        @"4　真上から見る",@"5　真横から見る",@"6　真下から見る",@"L　照明を切り替える（斜め・横・正面）",
+        @"4　真上から見る",@"5　真横から見る",@"6　真下から見る",@"L　照明を切り替える（斜め・横・正面・逆光）",
         @"B　背景の明暗を切り替える",@"Space　遊泳の再生と一時停止　／　.　コマ送り",@"R　静止した標本と初期の表示に戻す"];
     for(NSInteger n=1;n<=10;n++){
         if(n==4 || n==7 || n==9){

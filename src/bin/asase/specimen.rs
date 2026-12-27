@@ -160,7 +160,8 @@ impl Viewer {
         let light = match self.light {
             0 => cam.right * (-0.58) + cam.up * 0.68 + toward * 0.62,
             1 => cam.right * 0.94 + cam.up * 0.36 + toward * 0.22,
-            _ => toward + cam.up * 0.1,
+            2 => toward + cam.up * 0.1,
+            _ => -toward + cam.up * 0.52 + cam.right * 0.29,
         }
         .unit();
         let lr = cam.up.cross(light).unit();
@@ -202,7 +203,7 @@ unsafe extern "C" fn specimen_event(
     let cam = &mut viewer.camera;
     match action {
         1..=6 => cam.preset(action),
-        7 => viewer.light = (viewer.light + 1) % 3,
+        7 => viewer.light = (viewer.light + 1) % 4,
         8 => viewer.ivory = !viewer.ivory,
         9 => {
             viewer.time.get_or_insert(0.);
@@ -269,6 +270,7 @@ fn run() -> Option<i32> {
                 )
             }
             "--ivory" => viewer.ivory = true,
+            "--backlight" => viewer.light = 3,
             _ => return None,
         }
     }
@@ -300,7 +302,9 @@ fn main() -> ExitCode {
         Some(0) => ExitCode::SUCCESS,
         Some(_) => ExitCode::FAILURE,
         None => {
-            eprintln!("specimen [--snapshot FILE.png] [--view 1..6] [--time SECONDS] [--ivory]");
+            eprintln!(
+                "specimen [--snapshot FILE.png] [--view 1..6] [--time SECONDS] [--ivory] [--backlight]"
+            );
             ExitCode::from(2)
         }
     }
@@ -309,6 +313,23 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backlight_follows_the_camera_and_cycles_to_default() {
+        for preset in 1..=6 {
+            let mut viewer = Viewer::default();
+            viewer.camera.preset(preset);
+            let initial = viewer.frame(0., 1.6);
+            for i in 1..=4 {
+                unsafe { specimen_event(&mut viewer, 7, 0., 0., 0., 1.6) };
+                let f = viewer.frame(0., 1.6);
+                let direction: f32 = (0..3).map(|k| f.light[k] * f.forward[k]).sum();
+                assert_eq!(direction < 0., i == 3);
+                assert!(f.light_right.iter().all(|x| x.is_finite()));
+            }
+            assert_eq!(initial, viewer.frame(0., 1.6));
+        }
+    }
+
     #[test]
     fn pan_tracks_drag_and_step_holds_the_pose_until_reset() {
         let mut viewer = Viewer::default();

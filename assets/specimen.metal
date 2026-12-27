@@ -10,7 +10,7 @@ fragment float4 specimenBackdrop(Screen s [[stage_in]],constant AquaFrame& f [[b
 Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses){
     if(f.forward.w==0.){
         return {float4(0),float3(a.position),float3(a.normal),float3(a.tint),float3(a.position),
-            float2(a.uv),a.material,half4(float4(float3(a.normal),a.animal)),half(0.)};
+            materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
     }
     Surface v=deform(a,poses,f);
     // Cancel travel and heading while keeping the flex of the spine.
@@ -19,6 +19,7 @@ Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses
     float3x3 inv=transpose(float3x3(along,up,cross(along,up)));
     v.world=inv*(v.world-poses[0].center.xyz);
     v.normal=inv*v.normal;
+    v.trunkAxis=half3(inv*float3(v.trunkAxis));
     return v;
 }
 float3 specimenLightPosition(float3 p,constant AquaFrame& f){

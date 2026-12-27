@@ -7,6 +7,7 @@ struct Surface {
     float kind [[flat]];
     half4 restNormalId;
     half compression;
+    half3 trunkAxis;
 };
 // Clip only the reflection pass at the waterline. Metal consumes this
 // distance during rasterization, before the Surface fragment inputs.
@@ -17,6 +18,7 @@ struct MirrorSurface {
     float kind [[flat]];
     half4 restNormalId;
     half compression;
+    half3 trunkAxis;
     float cut [[clip_distance]] [1];
 };
 struct Screen {
@@ -87,10 +89,16 @@ float flexCuticle(thread float3& p,thread float3& n,float u,float3 bend,float3 t
     n.x+=q*(170.*trough*groove-42.*swell*roll)*(12./.248);
     return strain;
 }
+// After skinning, material 4 no longer needs its joint indices. Pass
+// the section diameter to the fragment stage in their place.
+float2 materialUV(AquaVertex a){
+    return a.material==4. ? float2(a.motion,a.uv.y) : float2(a.uv);
+}
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
     float3 local=p;
     float compression=0.;
+    half3 trunkAxis=half3(1,0,0);
     if(a.animal>=0.){
         AquaPose pose=poses[uint(a.animal)];
         float3 along=pose.attitude.xyz;
@@ -113,7 +121,8 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             bool tail=a.material==7. || a.material==33.;
             float phase=t-7.8*u+0.36*(tail ? clamp(p.z*23.,-1.,1.) : sign(p.z));
             float lift=sin(phase)+.22*sin(2.*phase);
-            float flap=a.motion*(.014+.029*pose.breathing.y);
+            float motion=a.material==4. ? 0. : a.motion;
+            float flap=motion*(.014+.029*pose.breathing.y);
             if(a.material==31.){
                 // Both the body seam (0) and membrane seam (1) stay closed.
                 // Lift shortens and thickens the fleshy part of the lobe.
@@ -123,9 +132,9 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
                 n.z+=sign(p.z)*.24*(2.*r-1.)*swell*lift;
             }
             p.y+=flap*lift;
-            p.z*=1.-a.motion*.12*max(0.,cos(phase));
-            if(tail) n.x+=a.motion*.44*lift;
-            else n.z-=sign(p.z)*a.motion*.46*lift;
+            p.z*=1.-motion*.12*max(0.,cos(phase));
+            if(tail) n.x+=motion*.44*lift;
+            else n.z-=sign(p.z)*motion*.46*lift;
             // Asase uses jawGill for the two adjacent trunk frames and
             // their blend. The head and tail continue the end frames.
             uint joint=uint(a.jawGill.x);
@@ -153,6 +162,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         float3 side=normalize(cross(along,up));
         up=cross(side,along);
         float3x3 basis=float3x3(cross(up,side),up,side);
+        trunkAxis=half3(basis[0]);
         p=pose.center.xyz+(offset+basis*p)*pose.center.w;
         n=basis*n;
     } else if(a.material==20. || a.material==27. || a.material==28.){
@@ -176,7 +186,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     if(a.material==2.)local=float3(float2(a.uv),a.motion);
     if(a.material==15. || a.material==0.)local.x=a.motion;
     if(a.material==19. || a.material==11. || a.material==12. || a.material==29.)local.y=a.motion;
-    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material,half4(float4(float3(a.normal),a.animal)),half(compression)};
+    return {float4(0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -196,7 +206,7 @@ vertex MirrorSurface mirrorVertex(uint id [[vertex_id]],device const AquaVertex*
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
     Surface o=deform(mesh[id],poses,f);
     o.clip=project(o.world*float3(1,-1,1),f);
-    return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,o.restNormalId,o.compression,{o.world.y}};
+    return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,o.restNormalId,o.compression,o.trunkAxis,{o.world.y}};
 }
 vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -1025,6 +1035,16 @@ float3 shellPigment(Surface v,texture2d<float> tile){
     return mix(float3(value),variation,.37)*1.16;
 }
 
+// Trace into the undeformed segment. Its lateral axis stays horizontal
+// in both the pond and the inspection camera, even on a diving turn.
+float3 tissueRay(Surface v,float3 view){
+    float3 axis=normalize(float3(v.trunkAxis));
+    float3 side=normalize(cross(axis,float3(0,1,0)));
+    float3 sight=view*float3x3(axis,cross(side,axis),side);
+    float3 normal=normalize(float3(v.restNormalId.xyz));
+    return refract(-sight,normal,.88);
+}
+
 // Nearest centre of a triangular lattice. The two staggered rows give
 // hexagonal facets with a slightly rounded lens inside each cell.
 float4 eyeFacet(float2 p){
@@ -1048,6 +1068,21 @@ float3 compoundEye(Surface v,float3 n,float3 sight,float3 light,float3 pigment){
     float aa=max(.08,fwidth(d)*.55);
     float diffuse=saturate(dot(n,light));
     float3 skin=(v.tint+pigment)*(.69+.47*diffuse);
+    if(float(v.restNormalId.w)<float(AquaSwimWakes)){
+        // A diffuse core under the clear cuff, along eyes.rs::stalk.
+        float3 p=v.local*1000.;
+        float3 dir=tissueRay(v,sight);
+        p.z=abs(p.z);
+        dir.z*=sign(v.local.z);
+        p-=float3(127.,10.,32.);
+        float3 axis=normalize(float3(.33,.35,.88));
+        p-=axis*dot(axis,p);
+        dir-=axis*dot(axis,dir);
+        float3 closest=p+dir*clamp(-dot(dir,p)/max(.01,dot(dir,dir)),0.,10.);
+        float core=exp2(-dot(closest,closest)*.097);
+        skin=mix(skin,float3(.52,.506,.421)*(.85+.28*diffuse),.42);
+        skin-=float3(.085,.098,.087)*core;
+    }
     skin*=1.-.37*smoothstep(-2.8,0.,d);
     skin+=.058*(1.-smoothstep(.05,.48,abs(d+.64)));
     // Use the rest frame for both footprint and pigment. Average the
@@ -1138,9 +1173,59 @@ float3 headShield(Surface v,float3 pigment,float3 n,float3 view,float3 light){
     return color*(1.-.38*smoothstep(.968,1.,r));
 }
 
+// Six pairs flanking a narrow midgut, with a broader fore/hindgut.
+// Daley & Edgecombe (2014), figs. 7, 9, 14. Centres and radii (mm),
+// tissue colours and optical depths here are reconstruction choices.
+constant float4 gutGlands[6]={
+    {39.,1.5,8.2,6.4}, {20.,2.,9.0,7.3}, {0.,1.7,9.2,7.1},
+    {-20.,1.1,8.7,6.7}, {-39.,.8,8.3,6.1}, {-57.,.5,7.5,5.5}
+};
+
+// Project soft volumes onto the viewing ray, in the bending body's
+// own frame. Deeper structures lose contrast and broaden in the flesh.
+float3 viscera(float3 p,float3 d){
+    float t=clamp(-dot(p.yz,d.yz)/max(.01,dot(d.yz,d.yz)),0.,36.);
+    float3 q=p+t*d;
+    float wide=smoothstep(47.,69.,abs(q.x+9.));
+    float radius=1.42+.069*t+wide*mix(3.9,1.1,smoothstep(80.,145.,-q.x));
+    float gut=exp2(-dot(q.yz,q.yz)/(radius*radius)-t*.059);
+    gut*=smoothstep(-153.,-123.,q.x)*(1.-smoothstep(92.,121.,q.x));
+    float glands=0.;
+    if(abs(p.x+9.)<99.){
+        for(int i=0;i<6;i++){
+            float4 g=gutGlands[i];
+            for(int s=-1;s<=1;s+=2){
+                float3 r=g.xyz*float3(1.,1.,s)-p;
+                float depth=clamp(dot(r,d),0.,36.);
+                float3 delta=r-d*depth;
+                float width=g.w+.052*depth;
+                glands+=exp2(-1.82*dot(delta,delta)/(width*width)-.054*depth);
+            }
+        }
+    }
+    return gut*float3(.328,.424,.415)+glands*float3(.281,.505,.562);
+}
+
+// The paired swimming muscles spread towards L5, then approach the
+// axis again. A shallower layer than the gut, fanning into each root.
+float muscleBundles(float3 p){
+    float u=(111.333-p.x)*(12./248.);
+    float tail=smoothstep(6.,13.,u);
+    float reach=12.+11.*smoothstep(-.3,4.6,u)-16.*tail;
+    float lateral=abs(p.z)-reach;
+    float phase=u-.009*lateral+.006*p.y;
+    float x=fract(phase)-.5;
+    float y=p.y-.25*(reach-lateral);
+    float2 r=float2(lateral,y)/(1.-.55*tail);
+    float mass=exp2(-dot(r,r)*.0065)*(1.-smoothstep(.17,.5,abs(x)));
+    float strand=phase*4.+.028*r.x+.011*r.y;
+    float fibre=cos(6.2831853*strand)*(1.-smoothstep(.19,.53,fwidth(strand)));
+    return mass*(.84+.16*fibre)*smoothstep(-.1,.54,u)*(1.-smoothstep(11.9,13.,u));
+}
+
 // The longitudinal coordinate advances once per flap pair. Across the
 // back a pair of finely striated fields narrows towards each lateral end.
-float3 cuticle(Surface v,float3 pigment,float incidence,float spec,float facing){
+float3 cuticle(Surface v,float3 rayIn,texture2d<float> tile,float incidence,float spec,float facing){
     float u=v.uv.x;
     float side=abs(v.uv.y);
     float t=fract(u);
@@ -1150,20 +1235,34 @@ float3 cuticle(Surface v,float3 pigment,float incidence,float spec,float facing)
     float dist=min(t,1.-t);
     float strain=float(v.compression);
     float fold=(1.-smoothstep(.012,.155,dist))*(.32+.68*dorsal)*(1.+.74*strain);
+    // Sample the pigment bed along the refracted ray. The depth is
+    // illustrative. Leave the specular film and folds on the surface.
+    float3 normal=normalize(float3(v.restNormalId.xyz));
+    float depth=mix(.00038,.00092,trunk)*(1.-.31*min(fold,1.));
+    Surface bed=v;
+    bed.local+=rayIn*(depth/max(.45,-dot(normal,rayIn)));
+    float3 pigment=shellPigment(bed,tile);
     float field=smoothstep(.018,.21,side)*(1.-smoothstep(.74,.99,side));
     field*=dorsal*smoothstep(.04,.32,t)*(1.-smoothstep(.66,.89,t));
     float blade=asin(min(side,1.))*12.5+t*(.73+side*2.45)+.65*pigment.g;
     float fine=1.-smoothstep(.14,.54,fwidth(blade));
     float strands=cos(6.2831853*blade)*fine;
-    // Approximate a shallow scattering layer under a wet surface. Soften
-    // the pigment and wrap the light farther around the thin sides. Keep
-    // the face, rigid shields and spines on their own optical response.
+    // Milky muscle under a discontinuous amber pigment layer. Dense
+    // flecks absorb more of the light returning through the tissue.
     float paired=smoothstep(.11,.42,side)*(1.-smoothstep(.63,.96,side))*dorsal;
     float thin=smoothstep(.55,.99,side);
-    float soft=smoothstep(-.40,.36,u);
+    float soft=.44+.56*smoothstep(-.40,.36,u);
     float wrap=soft*(.31+.20*thin);
     float diffuse=saturate((incidence+wrap)/(1.+wrap));
-    float3 c=v.tint+pigment*(1.-soft*(.12+.10*thin));
+    float clear=smoothstep(-.17,.115,pigment.g);
+    float3 muscle=v.tint+float3(-.067,.003,.068);
+    float3 c=mix(v.tint,muscle,soft*(.32+.65*clear));
+    c+=pigment*mix(1.,.94-.42*clear,soft);
+    float3 mm=v.local*1000.;
+    float bundle=muscleBundles(mm+rayIn*7.);
+    float window=(.42+.58*clear)*smoothstep(.04,.68,facing);
+    c+=window*bundle*float3(.106,.087,.062);
+    c-=window*(1.-.65*bundle)*viscera(mm,rayIn);
     float density=saturate(.73-pigment.g);
     float detail=trunk*resolved;
     c-=detail*paired*density*float3(.112,.084,.045);
@@ -1171,11 +1270,11 @@ float3 cuticle(Surface v,float3 pigment,float incidence,float spec,float facing)
     c*=1.-detail*fold*(.142+.135*paired)*density;
     c*=.69+.47*diffuse;
     float grazing=1.-facing;
-    float through=soft*(.20+.80*thin)*saturate(.36-incidence)*grazing;
-    c+=through*float3(.081,.052,.021);
-    float gloss=.26+.25*pigment.g-detail*(.105*fold+.045*field);
-    float sheen=mix(pow(spec,48.),.42*pow(spec,14.)+.23*pow(spec,75.),soft);
-    return c+gloss*sheen+mix(.082,.055,soft)*grazing*grazing;
+    float through=soft*(.20+.80*thin)*saturate(.47-incidence)*grazing;
+    c+=through*float3(.108,.080,.044);
+    float gloss=.25-detail*(.070*fold+.031*field);
+    float sheen=mix(pow(spec,48.),.39*pow(spec,13.)+.38*pow(spec,98.),soft);
+    return c+gloss*sheen+float3(.072,.095,.114)*grazing*grazing;
 }
 
 // Fibres run across the thick root and continue into the translucent
@@ -1189,14 +1288,21 @@ float3 swimmingLobe(Surface v,float3 pigment,float diffuse,float spec,thread flo
     float fine=1.-smoothstep(.5,2.6,fwidth(strand));
     float fibres=fine*pow(abs(sin(strand)),12.);
     float seam=smoothstep(.015,.27,span);
-    float3 base=mix(v.tint,float3(.605,.536,.407),tissue);
+    // Short, closely spaced supports just beyond the muscle, along
+    // the leading overlap. Their relief fades below pixel resolution.
+    float support=10.5*(span-.22)/.29+.12*sin(u*16.+span*10.);
+    float ribs=(1.-smoothstep(.17,.50,fwidth(support)))*pow(abs(cos(3.14159265*support)),4.);
+    ribs*=smoothstep(.22,.28,span)*(1.-smoothstep(.44,.51,span));
+    ribs*=smoothstep(.015,.082,u)*(1.-smoothstep(.16,.24,u));
+    float3 base=mix(v.tint,float3(.544,.522,.448),tissue);
     base+=pigment*(.18+.43*tissue)+.066*fibres;
+    base-=float3(.084,.091,.084)*ribs;
     base+=edge*mix(.15,-.066,tissue);
     // Occlusion under the curled lip fades as the lobe clears the flank.
     base*=mix(.52,1.,seam)*(.68+.42*diffuse);
     base+=.12*tissue*pow(spec,28.)+.045*core*tissue;
     if(v.kind==32.){
-        float film=.38+.38*edge+.1*fibres+.22*(1.-span);
+        float film=.285+.32*edge+.15*fibres+.30*(1.-span)+.09*ribs;
         alpha=mix(1.,film,smoothstep(.25,.46+.24*core,span));
     }
     return base;
@@ -1221,32 +1327,56 @@ float3 gatheredSkin(Surface v,float3 n){
     return normalize(n-gradient*rsqrt(1.+2.*dot(gradient,gradient))*(buckle*fade));
 }
 
+// Attenuate incident light through a local thickness in millimetres.
+// The solids keep their depth and coverage. Only the free membranes
+// transmit a background image, using the separate blended draw.
+float3 transmittedLight(float thickness,float incidence,float forward,thread float& shade){
+    float3 pass=exp2(-float3(.21,.29,.39)*thickness);
+    float back=saturate(.32-.68*incidence);
+    float scatter=back*(.13+.46*forward*forward);
+    shade*=1.-pass.g*(.22+.62*back);
+    return pass*scatter;
+}
+
 // Shared by the street and the specimen viewer, before atmospheric effects.
 float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<float> pigmentMap,
         bool submerged,thread float& alpha,thread float& shadeAmount){
     float3 c=v.tint;
+    float3 sight=submerged ? normalize(float3(view.x,sqrt(.7778+view.y*view.y),view.z)) : view;
+    float forward=saturate(-dot(sight,light));
+    float incidence=dot(n,light);
+    float facing=saturate(abs(dot(n,sight)));
     if(v.kind==30.)n=gatheredSkin(v,n);
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,normalize(light+view)));
     if(v.kind==34. || v.kind==35.){
         c=headShield(v,shellPigment(v,pigmentMap),n,view,light);
+        float lip=smoothstep(.80,.96,length(v.uv));
+        c+=transmittedLight(mix(40.,3.2,lip),incidence,forward,shadeAmount);
     }else if(v.kind==36.){
         float plate=v.uv.x, visibility=v.uv.y;
         c+=shellPigment(v,pigmentMap)*visibility*(1.-.55*plate);
         c*=.69+.47*diffuse;
         c+=visibility*(.26*pow(spec,48.)+.082*pow(1.-abs(dot(view,n)),2.));
-    }else if(v.kind==30. || v.kind==4.){
-        float3 pigment=shellPigment(v,pigmentMap);
-        float facing=abs(dot(view,n));
-        if(v.kind==30.){
-            c=cuticle(v,pigment,dot(n,light),spec,facing);
-        }else{
-            c=(c+pigment)*(.69+.47*diffuse);
-            c+=.19*pow(spec,32.)+.083*pow(1.-facing,2.);
-        }
+    }else if(v.kind==30.){
+        c=cuticle(v,tissueRay(v,sight),pigmentMap,dot(n,light),spec,facing);
+        // Shorter paths across the rolled edge and between muscle crowns.
+        float flank=smoothstep(.63,1.,abs(v.uv.y));
+        float crease=1.-smoothstep(.02,.13,abs(v.uv.x-round(v.uv.x)));
+        float chord=mix(29.,13.,flank)*(.18+.82*facing)*(1.-.41*crease);
+        c+=transmittedLight(chord,incidence,forward,shadeAmount);
+    }else if(v.kind==4.){
+        float thickness=v.uv.x*(.42+.58*facing);
+        float thin=exp2(-.45*thickness);
+        c+=shellPigment(v,pigmentMap)*(1.-.59*thin);
+        c*=.69+.47*diffuse;
+        c+=.19*pow(spec,32.)+.083*pow(1.-facing,2.);
+        c+=transmittedLight(thickness,incidence,forward,shadeAmount);
     }else if(v.kind==5.){
-        // Only the outdoor camera looks through a water surface.
-        float3 sight=submerged ? normalize(float3(view.x,sqrt(.7778+view.y*view.y),view.z)) : view;
         c=compoundEye(v,n,sight,light,shellPigment(v,pigmentMap));
+        if(float(v.restNormalId.w)<float(AquaSwimWakes)){
+            float stalk=smoothstep(1.,1.10,length(v.uv));
+            c+=transmittedLight(mix(40.,1.6+10.*facing,stalk),incidence,forward,shadeAmount);
+        }
     }else if(v.kind==31. || v.kind==32.){
         c=swimmingLobe(v,shellPigment(v,pigmentMap),diffuse,spec,alpha);
         // Soft light through the neighbouring lobes fills the shadow.
@@ -1266,9 +1396,15 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
         c+=.13*pow(spec,36.)+.056*belly*tissue+.045*seam*(1.-smoothstep(.25,.86,span));
         shadeAmount*=1.-.43*smoothstep(.07,.40,span);
         if(v.kind==7.){
-            float film=.43+.34*rim+.16*(1.-span);
+            float film=.35+.29*rim+.22*(1.-span)+.086*seam;
             alpha=mix(1.,film,smoothstep(.25,.52+.10*belly,span));
         }
+    }
+    if(v.kind==7. || (v.kind>=31. && v.kind<=33.)){
+        float span=v.uv.y;
+        float thickness=mix(9.,.56,smoothstep(.04,.63,span));
+        float path=thickness/max(.38,abs(incidence));
+        c+=transmittedLight(path,incidence,forward,shadeAmount);
     }
     return c;
 }
