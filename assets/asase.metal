@@ -73,6 +73,14 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             float phase=t-7.8*u+0.36*sign(p.z);
             float lift=sin(phase)+.22*sin(2.*phase);
             float flap=a.motion*(.014+.029*pose.breathing.y);
+            if(a.material==31.){
+                // Both the body seam (0) and membrane seam (1) stay closed.
+                // Lift shortens and thickens the fleshy part of the lobe.
+                float r=a.uv.y*4.;
+                float swell=6.75*r*(1.-r)*(1.-r)*sin(3.14159265*a.uv.x);
+                p.y+=sign(n.y)*.0011*lift*swell*saturate(abs(p.z)*24.);
+                n.z+=sign(p.z)*.24*(2.*r-1.)*swell*lift;
+            }
             p.y+=flap*lift;
             p.z*=1.-a.motion*.12*max(0.,cos(phase));
             n.z-=sign(p.z)*a.motion*.46*lift;
@@ -118,10 +126,13 @@ vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[bu
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
     AquaVertex a=mesh[id];
     Surface v=deform(a,poses,f);
-    if(a.material==7.) {
+    if(a.material==7. || a.material==32.) {
         AquaPose pose=poses[uint(a.animal)];
         float3 lateral=normalize(cross(trunkTangent(a,poses),float3(0,1,0)));
-        v.world-=lateral*float(a.position.z)*a.motion*.47*pose.center.w;
+        // Keep the shadow attached to the moving seam. Shorten only
+        // the exposed membrane, without folding its shadow over the root.
+        float shrink=a.material==32.?(.23*(a.uv.y-.25)):(a.motion*.47);
+        v.world-=lateral*float(a.position.z)*shrink*pose.center.w;
     }
     return float4(shadowPosition(v.world,f),1.);
 }
@@ -948,7 +959,7 @@ float3 shellPigment(Surface v,texture2d<float> tile){
     w/=max(1.e-6,w.x+w.y+w.z);
     float row=(float(v.restNormalId.w)-1.)*.21;
     float3 variation=pigmentLayer(tile,v.local/.45,w,row);
-    if(v.kind!=7.){
+    if(v.kind!=7. && v.kind!=32. && v.kind!=31.){
         // A second, finer population of flecks, at a different angle.
         variation+=.60*pigmentLayer(tile,v.local.zxy/.139,w.zxy,.08-row);
     }
@@ -983,6 +994,30 @@ float3 cuticle(Surface v,float3 pigment,float diffuse,float spec,float facing){
     c*=.69+.47*diffuse;
     float gloss=.26+.25*pigment.g+detail*(.19*lip-.21*fold-.07*field);
     return c+gloss*pow(spec,48.)+.082*pow(1.-facing,2.);
+}
+
+// Fibres run across the thick root and continue into the translucent
+// blade. The opaque and blended draws meet at span = .25.
+float3 swimmingLobe(Surface v,float3 pigment,float diffuse,float spec,thread float& alpha){
+    float u=v.uv.x,span=v.uv.y;
+    float core=sin(u*3.14159265);
+    float tissue=1.-smoothstep(.08,.43+.18*core,span);
+    float edge=1.-smoothstep(.0,.077,min(min(u,1.-u),1.-span));
+    float strand=37.*(1.-u)+.85*span+.44*sin(5.*u+span)+.68*pigment.g;
+    float fine=1.-smoothstep(.5,2.6,fwidth(strand));
+    float fibres=fine*pow(abs(sin(strand)),12.);
+    float seam=smoothstep(.015,.27,span);
+    float3 base=mix(v.tint,float3(.605,.536,.407),tissue);
+    base+=pigment*(.18+.43*tissue)+.066*fibres;
+    base+=edge*mix(.15,-.066,tissue);
+    // Occlusion under the curled lip fades as the lobe clears the flank.
+    base*=mix(.52,1.,seam)*(.68+.42*diffuse);
+    base+=.12*tissue*pow(spec,28.)+.045*core*tissue;
+    if(v.kind==32.){
+        float film=.38+.38*edge+.1*fibres+.22*(1.-span);
+        alpha=mix(1.,film,smoothstep(.25,.46+.24*core,span));
+    }
+    return base;
 }
 
 // Integral of one bar per period, covering a quarter of the interval.
@@ -1129,6 +1164,10 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==5.){
         c*=.72+.28*diffuse;
         c+=.74*pow(spec,96.)+.085*pow(1.-saturate(dot(view,n)),3.);
+    }else if(v.kind==31. || v.kind==32.){
+        c=swimmingLobe(v,shellPigment(v,pigmentMap),diffuse,spec,alpha);
+        // Soft light through the neighbouring lobes fills the shadow.
+        shadeAmount*=1.-.48*smoothstep(.04,.39,v.uv.y);
     }else if(v.kind==7.){
         float rim=1.-smoothstep(.01,.082,min(min(v.uv.x,1.-v.uv.x),1.-v.uv.y));
         float ribs=pow(abs(sin(37.*v.uv.x+v.uv.y*.85)),12.);

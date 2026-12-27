@@ -6,6 +6,7 @@ use super::{
 use std::f32::consts::{PI, TAU};
 
 mod cuticle;
+mod lobes;
 mod spine;
 mod wake;
 pub use spine::{POSE_COUNT, Poses};
@@ -152,29 +153,8 @@ fn radiodont(m: &mut Mesh, id: usize) {
     }
 }
 fn fins(m: &mut Mesh, id: usize) {
+    lobes::membranes(m, id);
     for s in [-1., 1.] {
-        for j in 0..SEGMENTS {
-            let f = j as f32 / (SEGMENTS - 1) as f32;
-            let x = spine::station(j);
-            let w = body_shape(x);
-            let reach = 0.074 * w.powf(0.78) * (0.61 + 0.39 * (f * PI * 1.37).sin().max(0.));
-            let fin = part(id, 7, V(0.76, 0.7, 0.58));
-            let start = m.vertices.len();
-            m.patch(12, 14, |u, v| {
-                let width = (1. - (v * 0.99).powi(4)).sqrt();
-                let p = V(
-                    x + (u - 0.5) * 0.034 * width - v * v * 0.024,
-                    -0.005 + v * 0.008 - 0.004 * u + 0.002 * (u * PI).sin(),
-                    s * (0.019 * w + v * reach),
-                );
-                fin.v(p, V((u - 0.5) * 0.41, 1., -s * 0.12).unit(), u, v, v)
-            });
-            // The base conforms to the shell. Toward the tip the lobe
-            // follows its own segment, not the one it sweeps back over.
-            for v in &mut m.vertices[start..] {
-                v.jaw_gill = spine::bind(id, v.p.0 + (x - v.p.0) * v.motion);
-            }
-        }
         let fan = m.vertices.len();
         for j in 0..3 {
             let t = j as f32;
@@ -257,6 +237,9 @@ pub fn geometry(m: &mut Mesh) -> usize {
         for v in &mut m.vertices[start..] {
             v.jaw_gill = spine::bind(id, v.p.0);
         }
+    }
+    for id in 0..SWIMMERS {
+        lobes::muscles(m, id);
     }
     for id in SWIMMERS..COUNT {
         trilobite(m, id);

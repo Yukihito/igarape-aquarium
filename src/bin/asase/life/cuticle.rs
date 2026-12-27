@@ -53,7 +53,25 @@ fn ring(i: usize, angle: f32) -> (V, f32) {
     let relief = relief * (0.18 + dorsal * (0.25 + 0.50 * shoulder + 0.49 * s * s));
     let y = 0.024 * c * w * (1. + relief + 0.095 * shoulder * dorsal * trunk);
     let z = 0.036 * s * w * (1. + 0.69 * relief);
-    (V(x + sweep, y, z), u)
+    // The lower margin of each flank curls over the soft insertion.
+    // Tuck it in again just above the muscle, leaving a narrow recess.
+    let rim = (1. - ((c + 0.22) / 0.24).powi(2)).max(0.).powi(2);
+    let rim = rim * w * trunk * (0.56 + 0.44 * (u.fract() * TAU * 0.5).sin());
+    (V(x + sweep, y - 0.0015 * rim, z + 0.0042 * s * rim), u)
+}
+
+pub(super) const INSERTION_COLS: usize = PROFILE.len();
+
+// Reuse the exact two rows of the body grid at the flank and belly.
+// Each attachment follows the folds, including their posterior sweep.
+pub(super) fn insertion(segment: usize, side: f32, col: usize, upper: bool) -> V {
+    let row = if upper { 15 } else { 19 };
+    let row = if side > 0. { row } else { SIDES - row };
+    ring(
+        HEAD + segment * INSERTION_COLS + col,
+        TAU * row as f32 / SIDES as f32,
+    )
+    .0
 }
 
 pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
