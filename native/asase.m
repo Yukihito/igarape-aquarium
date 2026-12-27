@@ -12,7 +12,7 @@ extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Stages };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, BakeRoad, LitRoad, Stages };
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -224,12 +224,15 @@ static const float SkyInterval=2.;
     size_t _ends[4],_poseBytes,_foliage;
     NSUInteger _aa;
     double _last;
+    id<MTLTexture> _road;
+    AquaFrame _roadView;
+    NSUInteger _stillFrames;
 }
 - (id<MTLTexture>)texture:(MTLPixelFormat)format w:(NSUInteger)w h:(NSUInteger)h samples:(NSUInteger)aa {
     MTLTextureDescriptor *t=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
     t.usage=MTLTextureUsageRenderTarget;
     if(aa>1){ t.textureType=MTLTextureType2DMultisample;t.sampleCount=aa; }
-    else t.usage|=MTLTextureUsageShaderRead;
+    if(aa==1 || format==hdr)t.usage|=MTLTextureUsageShaderRead;
     t.storageMode=format==screen?MTLStorageModeShared:MTLStorageModePrivate;
     return [_device newTextureWithDescriptor:t];
 }
@@ -356,14 +359,14 @@ static const float SkyInterval=2.;
     }
     _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen"];
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"worldVertex",@"worldVertex"];
     NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",
-                   @"shafts",@"water",@"develop"];
+                   @"shafts",@"water",@"develop",@"bakeRoad",@"litRoad"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
-        if(k!=Water && k<Shafts)p.depthAttachmentPixelFormat=depth;
-        if((k>=World && k<=Sky) || k==LeafWorld)p.rasterSampleCount=_aa;
+        if((k!=Water && k<Shafts) || k>=BakeRoad)p.depthAttachmentPixelFormat=depth;
+        if((k>=World && k<=Sky) || k==LeafWorld || k>=BakeRoad)p.rasterSampleCount=_aa;
         if(k!=Sun)p.fragmentFunction=[lib newFunctionWithName:fs[k]];
         if(k!=Sun && k!=LeafSun){
             p.colorAttachments[0].pixelFormat=(k==Water || k==Develop)?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
@@ -401,6 +404,8 @@ static const float SkyInterval=2.;
         _samples=[self texture:hdr w:w h:h samples:_aa];
         _world=[self texture:hdr w:w h:h samples:1];
         _lensImage=nil;
+        _road=nil;
+        _stillFrames=0;
     }
     return _world && _worldZ && _samples && _mirror && _mirrorZ && _sceneZ && _shafts;
 }
@@ -452,6 +457,50 @@ static const float SkyInterval=2.;
     [e setFragmentTexture:_dome[_skyEpoch%3] atIndex:2];
     [e setFragmentTexture:_dome[(_skyEpoch+1)%3] atIndex:3];
 }
+// Never quantize a slow pan into a stationary view. Reuse only the
+// material under exactly the same projection, eye and sun direction.
+- (BOOL)roadReady:(id<MTLCommandBuffer>)cmd frame:(const AquaFrame *)f poses:(const AquaPose *)poses {
+    if(memcmp(_roadView.eyeTime,f->eyeTime,3*sizeof(float)) ||
+       memcmp(_roadView.forward,f->forward,sizeof(f->forward)) ||
+       memcmp(_roadView.rightAspect,f->rightAspect,sizeof(f->rightAspect)) ||
+       memcmp(_roadView.upTan,f->upTan,sizeof(f->upTan)) ||
+       memcmp(_roadView.light,f->light,3*sizeof(float))){
+        _roadView=*f;
+        _stillFrames=0;
+        return NO;
+    }
+    if(f->forward[1]>f->upTan[3])return NO;
+    if(_stillFrames>=8)return _road!=nil;
+    if(++_stillFrames<8)return NO;
+    if(!_road)_road=[self texture:hdr w:_world.width h:_world.height samples:_aa];
+    if(!_road)return NO;
+    MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=_road;
+    pass.colorAttachments[0].loadAction=MTLLoadActionDontCare;
+    pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    pass.depthAttachment.texture=_worldZ;
+    pass.depthAttachment.loadAction=MTLLoadActionClear;
+    pass.depthAttachment.clearDepth=0.;
+    pass.depthAttachment.storeAction=MTLStoreActionDontCare;
+    id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
+    if(!e){_stillFrames=0;return NO;}
+    [e setRenderPipelineState:_pipes[BakeRoad]];
+    [e setDepthStencilState:_write];
+    [e setVertexBuffer:_vertices offset:0 atIndex:0];
+    [e setVertexBytes:f length:sizeof(*f) atIndex:1];
+    [e setVertexBytes:poses length:_poseBytes atIndex:2];
+    [e setFragmentBytes:f length:sizeof(*f) atIndex:1];
+    [e setFragmentTexture:_albedo[Asphalt] atIndex:8];
+    [e setFragmentTexture:_detail[Asphalt] atIndex:9];
+    [e setFragmentTexture:_albedo[Silt] atIndex:10];
+    [e setFragmentTexture:_detail[Silt] atIndex:11];
+    [e setFragmentTexture:_albedo[Humus] atIndex:12];
+    [e setFragmentTexture:_detail[Humus] atIndex:13];
+    [self mesh:e from:_ends[0] to:_ends[1]];
+    [e endEncoding];
+    return YES;
+}
+
 - (id<MTLCommandBuffer>)render:(id<MTLTexture>)color delta:(float)dt {
     if(![self sizeFor:color])return nil;
     AquaFrame frame;
@@ -480,6 +529,7 @@ static const float SkyInterval=2.;
         [wind dispatchThreadgroups:MTLSizeMake(_slope.width/8,_slope.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
         [wind endEncoding];
     }
+    BOOL cached=[self roadReady:cmd frame:&frame poses:poses];
     for(int k=Sun;k<=World;k++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=k==Sun?_shadow:k==Mirror?_mirrorZ:_worldZ;
@@ -533,7 +583,15 @@ static const float SkyInterval=2.;
         // The substrate receives shadows. Only scenery above water reflects.
         [self mesh:e from:0 to:_foliage];
         if(k==Sun)[self mesh:e from:_ends[1] to:_ends[3]];
-        if(k==World)[self mesh:e from:_ends[0] to:_ends[2]];
+        if(k==World){
+            if(cached){
+                [e setRenderPipelineState:_pipes[LitRoad]];
+                [e setFragmentTexture:_road atIndex:19];
+                [self mesh:e from:_ends[0] to:_ends[1]];
+                [e setRenderPipelineState:_pipes[World]];
+            }
+            [self mesh:e from:cached?_ends[1]:_ends[0] to:_ends[2]];
+        }
         // Keep alpha testing out of the opaque scene, including the depth-only pass.
         [e setRenderPipelineState:_pipes[LeafSun+k]];
         [e setFragmentTexture:_sprigs atIndex:1];
@@ -660,6 +718,11 @@ static const float SkyInterval=2.;
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView *)view {
     @autoreleasepool {
+        // A covered window needs neither a new sky nor a new frame.
+        if(!(view.window.occlusionState & NSWindowOcclusionStateVisible)){
+            _last=0.;
+            return;
+        }
         id<CAMetalDrawable> drawable=view.currentDrawable;
         if(!drawable)return;
         [(PathView *)view readController];

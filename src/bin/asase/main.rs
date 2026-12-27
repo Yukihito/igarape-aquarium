@@ -150,6 +150,7 @@ struct State {
     walk: Option<walk::Walk>,
     poses: life::Poses,
     alarms: life::Alarms,
+    history: life::WakeHistory,
     time: f64,
     keys: u32,
     pad: Pad,
@@ -426,7 +427,11 @@ unsafe extern "C" fn shore_frame(
     let state = unsafe { &mut *state };
     let frame = state.advance(dt, aspect);
     unsafe {
-        wakes.write(state.alarms.wakes(&state.poses, frame.eye_time[3]));
+        wakes.write(
+            state
+                .history
+                .sample(&state.alarms, &state.poses, frame.eye_time[3]),
+        );
         waves.write(walk::waves(state.walk.as_ref(), frame.eye_time[3]));
         out.write(frame);
     }

@@ -30,11 +30,12 @@ fn stroke_time(
     side: f32,
     phase: f32,
 ) -> Option<f32> {
-    let mut lo = now - LIFETIME;
-    let mut hi = now;
-    if alarms.wave_phase(index, lo, u, side) >= phase {
-        return None;
-    }
+    // Use the same bracket on every frame. Rounding near the crossing
+    // can otherwise move a reconstructed stroke by a few microseconds.
+    let mut hi = (0..=LIFETIME.ceil() as usize)
+        .map(|i| now.ceil() - i as f32)
+        .find(|&end| end > now - LIFETIME && alarms.wave_phase(index, end - 1., u, side) < phase)?;
+    let mut lo = hi - 1.;
     for _ in 0..32 {
         let mid = 0.5 * (lo + hi);
         if mid == lo || mid == hi {
@@ -46,10 +47,32 @@ fn stroke_time(
             hi = mid;
         }
     }
-    Some(hi)
+    (hi <= now && hi > now - LIFETIME).then_some(hi)
 }
 
-fn wake(alarms: &Alarms, index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
+// A wave that has already left the body cannot be changed by a later
+// turn or splash. Retain just the last two beats at each of four sites.
+// Age, falloff and reach are still evaluated at the current frame time.
+#[derive(Clone, Copy)]
+struct Beat {
+    phase: f32,
+    time: f32,
+    pose: Pose,
+    look: super::attention::Look,
+}
+
+type Beats = [Option<Beat>; WAKE_ARCS];
+#[derive(Default)]
+pub struct WakeHistory([Beats; SWIMMERS]);
+
+fn wake(
+    alarms: &Alarms,
+    index: usize,
+    p: &Pose,
+    spine: &Spine,
+    now: f32,
+    history: &mut Beats,
+) -> Wake {
     let [x, _, z, size] = p.center;
     let (head, dir) = spine.axis(0.132);
     let forward = V(dir.0, 0., dir.2).unit();
@@ -64,6 +87,7 @@ fn wake(alarms: &Alarms, index: usize, p: &Pose, spine: &Spine, now: f32) -> Wak
     };
     let mut reach: f32 = if bow > 0. { 0.34 } else { 0. };
     let mut count = 0;
+    let mut slots = history.iter_mut();
     for side in [-1., 1.] {
         // The front and rear lobes rise in sequence. Match the travelling
         // phase in deform(), including the steering offset.
@@ -72,14 +96,29 @@ fn wake(alarms: &Alarms, index: usize, p: &Pose, spine: &Spine, now: f32) -> Wak
             let phase_now = p.breathing[0] - p.gaze[0] * u + Steering::from_pose(p).offset(u, side);
             let last = ((phase_now - 0.55) / TAU).floor() * TAU + 0.55;
             for phase in [last, last - TAU] {
-                let Some(time) = stroke_time(alarms, index, now, u, side, phase) else {
-                    continue;
+                let slot = slots.next().unwrap();
+                let beat = match *slot {
+                    Some(b) if b.phase == phase && b.time <= now => b,
+                    _ => {
+                        let Some(time) = stroke_time(alarms, index, now, u, side, phase) else {
+                            continue;
+                        };
+                        let (pose, look) = alarms.pose(index, time);
+                        let b = Beat {
+                            phase,
+                            time,
+                            pose,
+                            look,
+                        };
+                        *slot = Some(b);
+                        b
+                    }
                 };
-                let age = now - time;
+                let age = now - beat.time;
                 if age <= 0. || age >= LIFETIME {
                     continue;
                 }
-                let (past, look) = alarms.pose(index, time);
+                let (past, look) = (beat.pose, beat.look);
                 // Even a fully vertical segment cannot reach the active
                 // wave layer from this depth.
                 if -past.center[1] > size * (0.10 + along.abs()) {
@@ -113,15 +152,49 @@ fn wake(alarms: &Alarms, index: usize, p: &Pose, spine: &Spine, now: f32) -> Wak
     out
 }
 
+impl WakeHistory {
+    pub fn sample(&mut self, alarms: &Alarms, poses: &Poses, t: f32) -> [Wake; SWIM_WAKES] {
+        std::array::from_fn(|i| {
+            wake(
+                alarms,
+                i,
+                &poses.animals[i],
+                &poses.joints[i],
+                t,
+                &mut self.0[i],
+            )
+        })
+    }
+}
+
+#[cfg(test)]
 impl Alarms {
     pub fn wakes(&self, poses: &Poses, t: f32) -> [Wake; SWIM_WAKES] {
-        std::array::from_fn(|i| wake(self, i, &poses.animals[i], &poses.joints[i], t))
+        WakeHistory::default().sample(self, poses, t)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::life::swimmer;
+
+    #[test]
+    fn reusing_beats_matches_reconstruction_across_a_splash_and_pause() {
+        let mut history = WakeHistory::default();
+        let mut alarms = Alarms::default();
+        let mut poses = Poses::default();
+        for j in 0..240 {
+            let t = 4. + j as f32 / 30.;
+            alarms.sample(&mut poses, t);
+            if j == 70 {
+                let [x, _, z, _] = poses.animals[0].center;
+                alarms.tap(V(x + 0.1, 0., z), t);
+            }
+            let expected = alarms.wakes(&poses, t);
+            assert_eq!(history.sample(&alarms, &poses, t), expected);
+            assert_eq!(history.sample(&alarms, &poses, t), expected);
+        }
+    }
 
     #[test]
     fn all_swimmers_leave_arcs_then_the_water_settles() {
@@ -136,6 +209,7 @@ mod tests {
                     &pose,
                     &Spine::new(index, t, &pose, look),
                     t,
+                    &mut Beats::default(),
                 );
                 let count = w.axis[3] as usize;
                 assert!(count <= WAKE_ARCS);
@@ -166,6 +240,7 @@ mod tests {
                 &p,
                 &Spine::new(0, t, &p, Default::default()),
                 t,
+                &mut Beats::default(),
             );
             let strength = w.arcs.iter().map(|a| a[3]).sum::<f32>();
             (w.body[2], strength)
@@ -186,6 +261,7 @@ mod tests {
             &p,
             &Spine::new(0, t, &p, Default::default()),
             t,
+            &mut Beats::default(),
         );
         let mut inner = 0.;
         let mut outer = 0.;
@@ -215,6 +291,7 @@ mod tests {
                 &p,
                 &Spine::new(0, t, &p, Default::default()),
                 t,
+                &mut Beats::default(),
             )
         };
         let a = at(4.55);

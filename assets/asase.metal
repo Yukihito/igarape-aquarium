@@ -1454,6 +1454,69 @@ float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
 }
 
+// Only the road material is time independent at a fixed viewpoint.
+// The animated shadow, focused light, water and lens still run every frame.
+float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
+                    texture2d<float> asphalt,texture2d<float> asphaltDetail,
+                    texture2d<float> silt,texture2d<float> siltDetail,
+                    texture2d<float> humus,texture2d<float> soilDetail){
+    float3 p=v.world;
+    Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
+    float3 c=pavement(p,v.local.x,n,view,light,pixel,road)*v.tint;
+    // Run the same soil over the road edge, with fingers of dark,
+    // wet silt between the stones. The two meshes share the seam UV.
+    if(p.x>3.48 && abs(p.z+5.5)<2.36){
+        float2 st=float2(p.x-4.4+.45*p.y,p.z);
+        float fingers=.38*fbm(p.xz*4.)+.14*(noise(p.xz*38.)-.5);
+        float reach=1.-smoothstep(1.53,2.33,abs(p.z+5.5)+.19*(noise(p.xz*5.)-.5));
+        float edge=smoothstep(-.24,.02,st.x+reach*(.16+fingers));
+        c=mix(c,forestFloor(p,n,light,st,0.,humus,soilDetail),edge*reach);
+    }
+    if(v.uv.x>-.075){
+        float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
+        float edge=1.-smoothstep(0.,.057,abs(worn+.014));
+        c*=1.-.24*edge;
+        float broken=smoothstep(.002,.012,v.uv.y+.38*min(0.,worn));
+        c=mix(c,fracture(p,n,light,v.uv.x,asphalt,silt,siltDetail),broken);
+    }
+    return c;
+}
+
+fragment float4 bakeRoad(Surface v [[stage_in]],uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
+                         texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
+                         texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
+                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]]){
+    float3 view=normalize(f.eyeTime.xyz-v.world);
+    float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
+    return float4(roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,
+                               asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail),float(face&2047u));
+}
+
+// Match the original MSAA coverage even on the broken edge of a hollow.
+fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
+                        uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
+                        depth2d<float> shadow [[texture(0)]],texture2d_ms<half> road [[texture(19)]],
+                        texture2d<half> curvature [[texture(14)]],texture2d<float> line [[texture(15)]]){
+    float3 p=v.world;
+    // Another face can hide just the first sample at a steep lip.
+    // Match the triangle without running the whole shader per sample.
+    uint2 xy=uint2(v.clip.xy);
+    half4 cached=road.read(xy,ctz(max(mask,1u)));
+    // A half stores all integers through 2048 exactly. This tag only
+    // distinguishes adjacent folds, not faces across the entire street.
+    mask &= mask-1u;
+    while(mask && cached.a!=half(face&2047u)){
+        cached=road.read(xy,ctz(mask));
+        mask &= mask-1u;
+    }
+    float3 c=float3(cached.rgb);
+    float pixel=max(.00006,length(fwidth(p.xz))*.64);
+    float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
+    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
+    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
+    return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+}
+
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         depth2d<float> shadow [[texture(0)]],
                         texture2d<float> flats [[texture(1)]],
@@ -1512,24 +1575,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         float fibre=noise(p.xz*145.+p.y*87.)-.5;
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
     }else if(v.kind==0.){
-        Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
-        c=pavement(p,v.local.x,n,view,light,pixel,road)*v.tint;
-        // Run the same soil over the road edge, with fingers of dark,
-        // wet silt between the stones. The two meshes share the seam UV.
-        if(p.x>3.48 && abs(p.z+5.5)<2.36){
-            float2 st=float2(p.x-4.4+.45*p.y,p.z);
-            float fingers=.38*fbm(p.xz*4.)+.14*(noise(p.xz*38.)-.5);
-            float reach=1.-smoothstep(1.53,2.33,abs(p.z+5.5)+.19*(noise(p.xz*5.)-.5));
-            float edge=smoothstep(-.24,.02,st.x+reach*(.16+fingers));
-            c=mix(c,forestFloor(p,n,light,st,0.,humus,soilDetail),edge*reach);
-        }
-        if(v.uv.x>-.075){
-            float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
-            float edge=1.-smoothstep(0.,.057,abs(worn+.014));
-            c*=1.-.24*edge;
-            float broken=smoothstep(.002,.012,v.uv.y+.38*min(0.,worn));
-            c=mix(c,fracture(p,n,light,v.uv.x,asphalt,silt,siltDetail),broken);
-        }
+        c=roadMaterial(v,n,view,light,pixel,asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
     }else if(v.kind==29.){
         c=ironCover(v,n,view,light,pixel,zinc);
     }else if(v.kind==17.){

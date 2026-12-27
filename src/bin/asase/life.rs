@@ -20,6 +20,7 @@ pub use alarm::{Alarms, step_radius};
 use gait::swimmer;
 pub use spine::{POSE_COUNT, Poses};
 use spine::{SEGMENTS, Spine};
+pub use wake::WakeHistory;
 
 // The phase is continuous across the lip. A longer beat occasionally
 // carries one turn out of the hollow and along the submerged pavement.
