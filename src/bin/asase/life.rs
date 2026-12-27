@@ -9,10 +9,12 @@ mod appendage;
 mod carapace;
 mod cuticle;
 mod eyes;
+mod gait;
 mod lobes;
 mod spine;
 mod tail;
 mod wake;
+use gait::swimmer;
 pub use spine::{POSE_COUNT, Poses};
 use spine::{SEGMENTS, Spine};
 pub use wake::wakes;
@@ -20,7 +22,7 @@ pub use wake::wakes;
 // The phase is continuous across the lip. A longer beat occasionally
 // carries one turn out of the hollow and along the submerged pavement.
 fn swim(pool: Hollow, t: f32, i: f32) -> V {
-    let phase = t * (0.277 - 0.041 * i) + i * 4.53 + 0.25;
+    let phase = t * gait::route_rate(i) + i * 4.53 + 0.25;
     let a = phase + 0.092 * (phase * 2.19).sin() - 0.051 * (phase * 3.38).sin();
     let excursion = (0.5 + 0.5 * ((a - PI * 0.5) / 2.).cos()).powi(6);
     let u = (0.51 + 0.054 * (phase * 2.72).sin()) * a.cos();
@@ -52,28 +54,10 @@ const CRAWLERS: [(usize, f32, f32); 8] = [
     (2, -0.12, -0.46),
 ];
 pub const COUNT: usize = SWIMMERS + CRAWLERS.len();
-fn beat_rate(i: f32) -> f32 {
-    6.7 + i * 0.34
-}
-
-fn beat(t: f32, i: f32) -> f32 {
-    t * beat_rate(i) + 0.74 * (1.4 * t + i).sin()
-}
 
 fn velocity(index: usize, t: f32) -> V {
     let at = |s| swim(HOLLOWS[index], s, index as f32);
     (at(t + 0.15) - at(t - 0.15)) / 0.3
-}
-
-fn swimmer(index: usize, t: f32) -> Pose {
-    let i = index as f32;
-    let v = velocity(index, t);
-    Pose {
-        center: four(swim(HOLLOWS[index], t, i), 1. - i * 0.095),
-        attitude: four(v.unit(), 0.),
-        breathing: [beat(t, i), v.len(), i, 0.],
-        ..Pose::default()
-    }
 }
 
 pub fn sample(state: &mut Poses, t: f32) {

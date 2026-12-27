@@ -1,6 +1,6 @@
-//! Reconstruct the last beats analytically so that a snapshot or a pause
+//! Reconstruct the last beats from their phase so that a snapshot or a pause
 //! has exactly the same wake as swimming through that instant.
-use super::{Pose, Poses, SWIMMERS, Spine, TAU, V, beat, beat_rate, swimmer};
+use super::{Pose, Poses, SWIMMERS, Spine, TAU, V, gait, swimmer};
 use crate::abi::{SWIM_WAKES, WAKE_ARCS, Wake};
 
 const _: () = assert!(SWIMMERS == SWIM_WAKES && WAKE_ARCS == 2 * 2 * 2);
@@ -19,15 +19,26 @@ fn response(p: &Pose, rise: f32) -> f32 {
     size * (1. - ease((depth - 0.036) / 0.064))
 }
 
-// The rate modulation in beat() is small enough for a few corrections
-// to recover the time of a particular upstroke to sub-frame precision.
-fn stroke_time(phase: f32, i: f32) -> f32 {
-    let rate = beat_rate(i);
-    let mut t = phase / rate;
-    for _ in 0..4 {
-        t += (phase - beat(t, i)) / rate;
+// Phase increases even while hovering. Bisect to adjacent floats so
+// the same stroke always has the same world origin on subsequent frames.
+fn stroke_time(index: usize, now: f32, u: f32, phase: f32) -> Option<f32> {
+    let mut lo = now - LIFETIME;
+    let mut hi = now;
+    if gait::wave_phase(index, lo, u) >= phase {
+        return None;
     }
-    t
+    for _ in 0..32 {
+        let mid = 0.5 * (lo + hi);
+        if mid == lo || mid == hi {
+            break;
+        }
+        if gait::wave_phase(index, mid, u) < phase {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(hi)
 }
 
 fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
@@ -49,10 +60,13 @@ fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
         // The front and rear lobes rise in sequence. Match the travelling
         // phase in deform(), including the small left/right offset.
         for (along, span) in [(0.052, 0.074), (-0.059, 0.055)] {
-            let lag = 7.8 * (0.125 - along) * 3.3 - 0.36 * side + 0.55;
-            let last = ((p.breathing[0] - lag) / TAU).floor() * TAU + lag;
+            let u = (0.125 - along) * 3.3;
+            let lag = 0.55 - 0.36 * side;
+            let last = ((p.breathing[0] - p.gaze[0] * u - lag) / TAU).floor() * TAU + lag;
             for phase in [last, last - TAU] {
-                let time = stroke_time(phase, index as f32);
+                let Some(time) = stroke_time(index, now, u, phase) else {
+                    continue;
+                };
                 let age = now - time;
                 if age <= 0. || age >= LIFETIME {
                     continue;
@@ -75,7 +89,8 @@ fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
                 let drive = (past.breathing[1] / 0.36).min(1.);
                 let ray = (outward - heading * (0.18 + 0.36 * drive)).unit();
                 let fade = ease(age / 0.12) * (1. - ease((age - 0.38) / (LIFETIME - 0.38)));
-                let amplitude = coupling * (0.022 + 0.026 * drive) * fade / (1. + 0.73 * age);
+                let amplitude =
+                    coupling * 0.051 * gait::effort(&past, u, side) * fade / (1. + 0.73 * age);
                 let radius = 0.35 * age;
                 out.arcs[count] = [root.0, root.2, radius, amplitude];
                 out.rays[count] = [ray.0, ray.2, (83. - 96. * along) / size, age];
@@ -122,6 +137,20 @@ mod tests {
                 "swimmer {index}: {shallow} {lingering} {still}"
             );
         }
+    }
+
+    #[test]
+    fn coasting_keeps_the_bow_wave_but_quiets_the_side_arcs() {
+        let sample = |t| {
+            let p = swimmer(0, t);
+            let w = wake(0, &p, &Spine::new(0, t, &p), t);
+            let strength = w.arcs.iter().map(|a| a[3]).sum::<f32>();
+            (w.body[2], strength)
+        };
+        let (bow, active) = sample(7.);
+        let (gliding, faint) = sample(9.25);
+        assert!(gliding > 0.02 && gliding > 0.8 * bow);
+        assert!(faint < active * 0.5, "{faint} vs {active}");
     }
 
     #[test]

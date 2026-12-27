@@ -43,19 +43,22 @@ impl Spine {
         // Look along the trajectory ahead of the centre and back along
         // its wake. Limit delay at low speed so a tight turn cannot fold
         // the animal in half. This also works on a seek or paused frame.
-        let delay = root.center[3] / root.breathing[1].hypot(0.135);
+        let route = root.attitude[3];
+        let delay = root.center[3] / root.gaze[3].hypot(0.135);
+        let settle = root.gaze[2];
 
         let directions: [V; SEGMENTS] = std::array::from_fn(|j| {
             let x = station(j);
-            let tangent = velocity(index, time + x * delay);
+            let tangent = velocity(index, route + x * delay);
             let turn = tangent.dot(side).atan2(tangent.dot(flat));
             let trailing = (FIRST - x) / SPAN;
-            let recoil = 0.052 * trailing * (root.breathing[0] - 4.1 * trailing).sin();
-            let yaw = 0.73 * (turn / 0.73).tanh() + recoil;
+            let power = super::gait::effort(root, trailing, 0.);
+            let recoil = 0.052 * power * trailing * (root.breathing[0] - 4.1 * trailing).sin();
+            let yaw = (1. - 0.85 * settle) * 0.73 * (turn / 0.73).tanh() + recoil;
             let slope = tangent.1.atan2(tangent.0.hypot(tangent.2));
             // A climbing head levels out at the shelf while the rear
             // segments are still rising. Leave room for the fan below.
-            let elevation = 0.78 * slope;
+            let elevation = 0.78 * slope * (1. - settle) + root.breathing[2];
             let (s, c) = elevation.sin_cos();
             (flat * yaw.cos() + side * yaw.sin()) * c + V::UP * s
         });
@@ -108,8 +111,18 @@ mod tests {
     use crate::Mesh;
     use crate::life::{geometry, swimmer};
 
-    fn at(t: f32) -> Spine {
-        Spine::new(0, t, &swimmer(0, t))
+    // Locate the same bends in the route regardless of the swimming pace.
+    fn at_route(route: f32) -> Spine {
+        let (mut lo, mut hi) = (0., 2. * route + 10.);
+        for _ in 0..24 {
+            let mid = 0.5 * (lo + hi);
+            if swimmer(0, mid).attitude[3] < route {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Spine::new(0, hi, &swimmer(0, hi))
     }
 
     #[test]
@@ -156,7 +169,7 @@ mod tests {
     #[test]
     fn head_leads_into_the_turn_dive_and_climb() {
         let directions = |t| {
-            let spine = at(t);
+            let spine = at_route(t);
             (spine.axis(0.12).1, spine.axis(-0.19).1)
         };
         let (head, tail) = directions(4.4);

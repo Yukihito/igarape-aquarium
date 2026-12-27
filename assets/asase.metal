@@ -119,10 +119,16 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             // The fan flexes as one surface. Fade the phase difference
             // through its centre so the median blade never tears in two.
             bool tail=a.material==7. || a.material==33.;
-            float phase=t-7.8*u+0.36*(tail ? clamp(p.z*23.,-1.,1.) : sign(p.z));
-            float lift=sin(phase)+.22*sin(2.*phase);
+            float lateral=tail ? clamp(p.z*23.,-1.,1.) : sign(p.z);
+            float phase=t-pose.gaze.x*u+.36*lateral;
+            // Same travelling envelope and inside/outside bias as gait.rs.
+            uint j=min(uint(3.*u),2u);
+            float power=mix(pose.pelvic[j],pose.pelvic[j+1],3.*u-float(j));
+            float turn=lateral*pose.gaze.y;
+            power*=1.-.24*turn-.12*abs(turn);
+            float lift=power*(sin(phase)+.22*sin(2.*phase));
             float motion=a.material==4. ? 0. : a.motion;
-            float flap=motion*(.014+.029*pose.breathing.y);
+            float flap=motion*.0215;
             if(a.material==31.){
                 // Both the body seam (0) and membrane seam (1) stay closed.
                 // Lift shortens and thickens the fleshy part of the lobe.
@@ -132,8 +138,15 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
                 n.z+=sign(p.z)*.24*(2.*r-1.)*swell*lift;
             }
             p.y+=flap*lift;
-            p.z*=1.-motion*.12*max(0.,cos(phase));
-            if(tail) n.x+=motion*.44*lift;
+            p.z*=1.-motion*.12*power*max(0.,cos(phase));
+            if(tail) {
+                // Bank the whole fan into a turn, holding the insertion fixed.
+                float bank=pose.gaze.y*(motion/.24);
+                p.y+=.125*bank*p.z;
+                p.z+=.009*bank;
+                n.z-=.125*bank*n.y;
+                n.x+=motion*.44*lift;
+            }
             else n.z-=sign(p.z)*motion*.46*lift;
             // Asase uses jawGill for the two adjacent trunk frames and
             // their blend. The head and tail continue the end frames.

@@ -40,7 +40,7 @@ pub struct Hollow {
     pub width: f32,
     pub length: f32,
     pub shelf: f32,
-    depth: f32,
+    pub(crate) depth: f32,
 }
 
 pub const HOLLOWS: [Hollow; 3] = [

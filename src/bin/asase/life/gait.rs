@@ -1,0 +1,197 @@
+//! A seekable swimming cycle. Route time measures progress along the
+//! submerged path. The flap train has its own clock, even at near rest.
+use super::{HOLLOWS, PI, Pose, V, four, swim, velocity};
+
+fn ease(x: f32) -> f32 {
+    let u = x.clamp(0., 1.);
+    u * u * (3. - 2. * u)
+}
+
+// Integral of smoothstep over [-width, width], with unit slope afterwards.
+fn ramp(x: f32, width: f32) -> f32 {
+    let u = ((x + width) / (2. * width)).clamp(0., 1.);
+    width * u.powi(3) * (2. - u) + (x - width).max(0.)
+}
+
+pub(super) fn route_rate(i: f32) -> f32 {
+    0.277 - 0.041 * i
+}
+
+struct Stroke {
+    route: f32,
+    pace: f32,
+    settle: f32,
+    pitch: f32,
+    phase: f32,
+    span: f32,
+    effort: f32,
+}
+
+fn stroke(index: usize, t: f32) -> Stroke {
+    let i = index as f32;
+    // Once per long circuit pass just above the sand opposite the lip.
+    // Integrating the slowdown keeps forward drift positive, and leaves
+    // the path continuous across circuit boundaries in both directions.
+    let rate = route_rate(i);
+    let sand = ([1.5, 3.5, 3.5][index] * PI - i * 4.53 - 0.25) / rate;
+    let pause = [5.4, 6.2, 4.8][index];
+    let period = 4. * PI / rate + pause;
+    let dt = t - sand - pause * 0.5;
+    let lap = (dt / period).round();
+    // Vary the stopping point within the sheltered stretch of sand.
+    let local = dt - lap * period - 0.52 * (lap * (2.37 + 0.57 * i)).sin();
+    let half = pause * 0.5 / 0.95;
+    let enter = local + half;
+    let leave = local - half;
+    let lost = if leave >= 1.2 {
+        (lap + 1.) * pause
+    } else {
+        lap * pause + 0.95 * (ramp(enter, 1.2) - ramp(leave, 1.2))
+    };
+    let quiet = |lead| ease((enter + lead + 1.2) / 2.4) * ease((1.2 - leave - lead) / 2.4);
+    let settle = ease((enter + 2.1) / 3.1) * ease((2.1 - leave) / 3.1);
+    let base = t - lost;
+
+    // A few stronger strokes precede the fastest part of each run.
+    // Cut propulsion while still moving, then coast as speed falls.
+    let drift = 0.42 * base + i;
+    let tempo = 0.99 + 0.057 * i;
+    let rhythm = tempo * base + 0.46 * drift.sin() + 2.1 * i;
+    let route = base + 0.29 * rhythm.sin();
+    let pace =
+        (1. - 0.95 * quiet(0.)) * (1. + 0.29 * rhythm.cos() * (tempo + 0.46 * 0.42 * drift.cos()));
+    let glide = ease(((rhythm - 1.65).cos() - 0.30) / 0.54);
+    let drive = (0.78 + 0.19 * (rhythm + 0.85).cos()) * (1. - 0.95 * glide);
+
+    // A small corrective pulse while hovering. Start the departing
+    // stroke at the front before the centre of mass accelerates.
+    let trim = 0.066 + 0.143 * ease(((2.28 * t + i).sin() - 0.45) / 0.55);
+    let rest = quiet(0.68);
+    // Dip on approach, level off, then lift the head as the first
+    // strong stroke reaches the trunk. Small trim corrections lag the flap.
+    let pitch = 0.30 * settle * (1. - settle) * local.signum()
+        + 0.014 * settle * (2.28 * t + i - 0.7).sin();
+    let launch = ease((leave + 2.) / 1.4) * ease((1.5 - leave) / 1.5);
+    let effort = drive.max(0.94 * launch) * (1. - rest) + trim * rest;
+    let phase = 2.55 * t + (3.62 + 0.31 * i) * base + 0.88 * (rhythm + 0.75).sin();
+    let span = 7.65 + 0.54 * (rhythm - 0.7).sin() + 0.36 * (0.73 * t + i).sin();
+    Stroke {
+        route,
+        pace,
+        settle,
+        pitch,
+        phase,
+        span,
+        effort,
+    }
+}
+
+pub(super) fn wave_phase(index: usize, t: f32, u: f32) -> f32 {
+    let s = stroke(index, t);
+    s.phase - s.span * u
+}
+
+// Four stations along the mantle, interpolated just as in deform().
+// The last wave continues aft after the front lobes have relaxed.
+pub(super) fn effort(p: &Pose, u: f32, side: f32) -> f32 {
+    let x = u * 3.;
+    let j = (x as usize).min(2);
+    let a = p.pelvic[j];
+    let power = a + (p.pelvic[j + 1] - a) * (x - j as f32);
+    let turn = side * p.gaze[1];
+    power * (1. - 0.24 * turn - 0.12 * turn.abs())
+}
+
+pub(super) fn swimmer(index: usize, t: f32) -> Pose {
+    let pool = HOLLOWS[index];
+    let i = index as f32;
+    let s = stroke(index, t);
+    let mut center = swim(pool, s.route, i);
+    let low = -pool.depth + 0.065 + 0.002 * (2.28 * t + i).sin();
+    center.1 += (low - center.1) * s.settle;
+
+    let v = velocity(index, s.route);
+    let side = v.cross(V::UP).unit();
+    let turn = velocity(index, s.route + 0.39).unit() - velocity(index, s.route - 0.27).unit();
+    let rudder = (turn.dot(side) * 1.85 * s.pace).tanh();
+    let forward = V(v.0, v.1 * (1. - s.settle) + s.pitch * v.len(), v.2).unit();
+    let power = std::array::from_fn(|j| {
+        let drive = if j == 0 {
+            s.effort
+        } else {
+            stroke(index, t - 0.36 * j as f32).effort
+        };
+        drive.max(0.65 * rudder.abs())
+    });
+    // Root lanes shared with Metal. Keep both route and actual speed:
+    // the spine follows path curvature even when the bow wave subsides.
+    Pose {
+        center: four(center, 1. - i * 0.095),
+        attitude: four(forward, s.route),
+        breathing: [s.phase, v.len() * s.pace, s.pitch, 0.],
+        pelvic: power,
+        gaze: [s.span, rudder, s.settle, v.len()],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::street::height;
+
+    #[test]
+    fn final_stroke_travels_aft_while_the_body_coasts() {
+        let start = swimmer(0, 1.);
+        let coast = swimmer(0, 2.);
+        let resume = swimmer(0, 2.8);
+        assert!(start.pelvic[0] < 0.2 && start.pelvic[3] > 0.7);
+        assert!(coast.pelvic.iter().all(|power| *power < 0.2));
+        assert!(coast.breathing[1] > 0.15 && coast.breathing[1] < start.breathing[1]);
+        assert!(resume.pelvic[0] > 0.55 && resume.pelvic[3] < 0.2);
+    }
+
+    #[test]
+    fn shelter_above_sand_then_lead_with_the_front_lobes() {
+        for id in 0..HOLLOWS.len() {
+            let mut duration = 0.;
+            for tick in 0..800 {
+                let t = tick as f32 * 0.05;
+                let p = swimmer(id, t);
+                if p.gaze[2] > 0.97 && p.breathing[1] < 0.012 {
+                    let [x, y, z, _] = p.center;
+                    assert!((0.04..0.09).contains(&(y - height(x, z))));
+                    assert!(p.pelvic[3] < 0.4);
+                    duration += 0.05;
+                } else if duration > 0. {
+                    let depart = swimmer(id, t + 0.55);
+                    assert!(depart.pelvic[0] > depart.pelvic[3] + 0.3);
+                    assert!(swimmer(id, t + 2.).breathing[1] > 0.04);
+                    break;
+                }
+            }
+            assert!((3.0..8.0).contains(&duration), "swimmer {id}: {duration}");
+        }
+    }
+
+    #[test]
+    fn rudder_banks_toward_the_weaker_flaps() {
+        let p = swimmer(0, 5.);
+        let inside = p.gaze[1].signum();
+        assert!(p.gaze[1].abs() > 0.7);
+        assert!(effort(&p, 0.5, -inside) > 1.4 * effort(&p, 0.5, inside));
+    }
+
+    #[test]
+    fn progress_and_local_wave_phase_never_reverse_on_a_circuit() {
+        for id in 0..HOLLOWS.len() {
+            let mut prev = stroke(id, 0.);
+            for k in 1..=3000 {
+                let s = stroke(id, k as f32 * 0.05);
+                assert!(s.route > prev.route && s.route - prev.route < 0.07);
+                assert!(s.phase > prev.phase);
+                assert!(s.phase - s.span > prev.phase - prev.span);
+                prev = s;
+            }
+        }
+    }
+}
