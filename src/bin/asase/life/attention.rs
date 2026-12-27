@@ -10,9 +10,13 @@ pub(super) struct Look {
     pub flinch: f32,
     pub veer: f32,
     pub grounded: f32,
+    pub reach: f32,
+    pub grasp: f32,
+    pub draw: f32,
+    pub prey: super::hunt::Prey,
 }
 
-fn bearing(p: &Pose, point: V) -> V {
+pub(super) fn bearing(p: &Pose, point: V) -> V {
     let [x, y, z, size] = p.center;
     let [a, _, b, _] = p.attitude;
     let f = V(a, 0., b).unit();

@@ -111,7 +111,28 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
         float3 up=float3(0,1,0);
         float t=pose.breathing.x;
         float3 offset=0.;
-        if(pose.breathing.w>0.5){
+        if(a.material==37.){
+            uint i=uint(a.motion);
+            float4 swimmer=i==0 ? pose.center : i==1 ? pose.attitude : pose.breathing;
+            float yaw=pose.pelvic[i],pitch=pose.gaze[i];
+            along=float3(cos(yaw)*cos(pitch),sin(pitch),sin(yaw)*cos(pitch));
+            // Keep a stable basis even as the animal dives into the bed.
+            up=float3(-cos(yaw)*sin(pitch),cos(pitch),-sin(yaw)*sin(pitch));
+            float feed=swimmer.w;
+            pose.center=float4(swimmer.xyz,feed<0. ? 0. : 1.);
+            float size=1.-.095*i;
+            float length=.034*size;
+            float tail=saturate(.5-p.x/length);
+            float flick=sin(24.*f.eyeTime.w-5.6*tail+1.8*i);
+            p.z+=.0039*flick*tail*tail;
+            p.y+=.0008*sin(34.*f.eyeTime.w-tail*7.)*tail;
+            n.x+=.40*tail*flick*n.z;
+            // Feed head first. Collapse only the part already inside the
+            // aperture, leaving the exposed tail wriggling at full length.
+            float remaining=tail-max(0.,feed);
+            p.x=length*(.5-max(0.,remaining));
+            p.yz*=mix(1.,smoothstep(-.01,.20,remaining),smoothstep(0.,.1,feed));
+        }else if(pose.breathing.w>0.5){
             up=pose.pelvic.xyz;
             if(a.material==8.) {
                 float phase=t+p.x*320.+sign(p.z)*1.5;
@@ -1454,6 +1475,12 @@ float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
 }
 
+float3 swimmerColor(Surface v,float3 n,float3 view,float3 light){
+    float soft=.68+.32*saturate(dot(n,light));
+    float rim=pow(saturate(1.-abs(dot(view,n))),3.);
+    return v.tint*soft+float3(.086,.115,.097)*rim+.082*pow(saturate(dot(n,normalize(view+light))),18.);
+}
+
 // Only the road material is time independent at a fixed viewpoint.
 // The animated shadow, focused light, water and lens still run every frame.
 float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
@@ -1629,6 +1656,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
     }else if(v.kind==4. || v.kind==5. || v.kind==7. || (v.kind>=30. && v.kind<=36.)){
         c=radiodontColor(v,n,view,light,pigmentMap,true,alpha,shadeAmount);
+    }else if(v.kind==37.){
+        c=swimmerColor(v,n,view,light);
     }else{
         // Trilobites
         float2 uv=v.local.xz+float2(.31,.73)*v.local.y;

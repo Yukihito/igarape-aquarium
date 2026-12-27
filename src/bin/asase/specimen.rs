@@ -73,6 +73,12 @@ impl Camera {
                 self.center = V(-0.165, 0., 0.);
                 self.zoom = 2.65;
             }
+            7 => {
+                self.right = V(1., 0., 0.);
+                self.up = V(0., 0.27, 0.96).unit();
+                self.center = V(0.163, -0.014, 0.036);
+                self.zoom = 2.92;
+            }
             4..=6 => {
                 self.right = V(-1., 0., 0.);
                 self.up = match id {
@@ -113,6 +119,10 @@ impl Camera {
         let dir = self.right.cross(self.up);
         let mut nearest = f32::NEG_INFINITY;
         for tri in mesh.indices.chunks_exact(3) {
+            // The swimming prey is absent from the static mount.
+            if mesh.vertices[tri[0] as usize].animal != 0. {
+                continue;
+            }
             let a = mesh.vertices[tri[0] as usize].p;
             let u = mesh.vertices[tri[1] as usize].p - a;
             let v = mesh.vertices[tri[2] as usize].p - a;
@@ -143,16 +153,28 @@ struct Viewer {
     poses: life::Poses,
     time: Option<f32>,
     playing: bool,
+    feeding: bool,
     light: u32,
     ivory: bool,
 }
+const FEED_START: f32 = 25.35;
+const FEED_END: f32 = 27.64;
+
 impl Viewer {
+    fn advance(&mut self, seconds: f32) {
+        let t = self.time.get_or_insert(0.);
+        *t += seconds;
+        if self.feeding && *t >= FEED_END {
+            *t = FEED_START + (*t - FEED_END);
+        }
+    }
+
     fn frame(&mut self, dt: f32, aspect: f32) -> Frame {
-        if let Some(t) = &mut self.time {
-            if self.playing {
-                *t += dt.clamp(0., 0.08);
-            }
-            life::Alarms::default().sample(&mut self.poses, *t);
+        if self.playing {
+            self.advance(dt.clamp(0., 0.08) * if self.feeding { 0.35 } else { 1. });
+        }
+        if let Some(t) = self.time {
+            life::Alarms::default().sample(&mut self.poses, t);
         }
         let cam = &self.camera;
         let h = cam.half_height(aspect);
@@ -212,6 +234,7 @@ unsafe extern "C" fn specimen_event(
         10 => {
             *cam = Camera::default();
             viewer.time = None;
+            viewer.feeding = false;
             viewer.playing = false;
             viewer.light = 0;
             viewer.ivory = false;
@@ -228,9 +251,15 @@ unsafe extern "C" fn specimen_event(
             };
             cam.zoom = (cam.zoom * 2.).min(48.);
         }
+        16 => {
+            cam.preset(7);
+            viewer.time = Some(FEED_START);
+            viewer.playing = true;
+            viewer.feeding = true;
+        }
         15 => {
             viewer.playing = false;
-            *viewer.time.get_or_insert(0.) += 1. / 60.;
+            viewer.advance(1. / 60.);
         }
         _ => {}
     }
@@ -260,7 +289,7 @@ fn run() -> Option<i32> {
             "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
             "--view" => viewer
                 .camera
-                .preset(args.next()?.parse().ok().filter(|v| (1..=6).contains(v))?),
+                .preset(args.next()?.parse().ok().filter(|v| (1..=7).contains(v))?),
             "--time" => {
                 viewer.time = Some(
                     args.next()?
@@ -303,7 +332,7 @@ fn main() -> ExitCode {
         Some(_) => ExitCode::FAILURE,
         None => {
             eprintln!(
-                "specimen [--snapshot FILE.png] [--view 1..6] [--time SECONDS] [--ivory] [--backlight]"
+                "specimen [--snapshot FILE.png] [--view 1..7] [--time SECONDS] [--ivory] [--backlight]"
             );
             ExitCode::from(2)
         }
@@ -351,6 +380,23 @@ mod tests {
     }
 
     #[test]
+    fn feeding_replays_slowly_and_can_step_through_the_loop() {
+        let mut viewer = Viewer::default();
+        let event = |v: &mut Viewer, action| unsafe { specimen_event(v, action, 0., 0., 0., 1.6) };
+        assert!(event(&mut viewer, 16));
+        viewer.frame(0.04, 1.6);
+        assert!((viewer.time.unwrap() - FEED_START - 0.014).abs() < 1e-5);
+        viewer.time = Some(FEED_END - 0.01);
+        assert!(!event(&mut viewer, 15));
+        let t = viewer.time.unwrap();
+        assert!((FEED_START..FEED_START + 0.01).contains(&t));
+        viewer.frame(0.05, 1.6);
+        assert_eq!(viewer.time, Some(t));
+        event(&mut viewer, 10);
+        assert!(!viewer.feeding && viewer.time.is_none());
+    }
+
+    #[test]
     fn anchored_zoom_and_free_rotation() {
         let mut c = Camera::default();
         for i in 0..10000 {
@@ -367,7 +413,11 @@ mod tests {
         let mut mesh = Mesh::default();
         let opaque = life::specimen(&mut mesh);
         assert!(opaque > 0 && opaque < mesh.indices.len());
-        assert!(mesh.vertices.iter().all(|v| v.animal == 0.));
+        assert!(mesh.vertices.iter().all(|v| if v.material == 37. {
+            v.animal == (life::POSE_COUNT - 1) as f32 && v.motion == 0.
+        } else {
+            v.animal == 0.
+        }));
         let mut c = Camera::default();
         c.preset(4);
         let p = c.pick(&mesh, c.center);

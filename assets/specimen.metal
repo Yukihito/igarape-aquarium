@@ -9,7 +9,7 @@ fragment float4 specimenBackdrop(Screen s [[stage_in]],constant AquaFrame& f [[b
 
 Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses){
     if(f.forward.w==0.){
-        return {float4(0),float3(a.position),float3(a.normal),float3(a.tint),float3(a.position),
+        return {float4(0),a.material==37. ? float3(0) : float3(a.position),float3(a.normal),float3(a.tint),float3(a.position),
             materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
     }
     Surface v=deform(a,poses,f);
@@ -50,7 +50,7 @@ fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[
         visible+=shadow.sample_compare(pcf,uv+float2(i,j)/float(shadow.get_width()),q.z-.00068);
     }
     float shadeAmount=1.-visible/9.,alpha=1.;
-    float3 c=radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
+    float3 c=v.kind==37. ? swimmerColor(v,n,view,light) : radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
     float rim=pow(1.-saturate(dot(n,view)),3.)*saturate(.42+.58*dot(n,f.rightAspect.xyz));
     c=c*(1.08-.32*shadeAmount)+float3(.075,.105,.134)*rim;
     return float4(c,alpha);

@@ -95,6 +95,10 @@ impl Spine {
         Self(frames)
     }
 
+    pub(super) fn hooks(&self) -> [V; 2] {
+        super::appendage::hooks(&self.0[SEGMENTS - 1])
+    }
+
     // Same blend as Metal, for the surface wake and clearance checks.
     pub(super) fn axis(&self, x: f32) -> (V, V) {
         let (i, t) = binding(x);
@@ -114,8 +118,9 @@ impl Spine {
 pub struct Poses {
     pub animals: [Pose; COUNT],
     pub(super) joints: [Spine; SWIMMERS],
+    pub(super) prey: Pose,
 }
-pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS;
+pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS + 1;
 const _: () =
     assert!(size_of::<Poses>() == POSE_COUNT * size_of::<Pose>() && size_of::<Poses>() <= 4096);
 

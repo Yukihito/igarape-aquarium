@@ -73,7 +73,17 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
         let idle = 0.029 * (1.79 * clock - 1.2 * distal + side * 0.52).sin()
             + 0.018 * (3.04 * clock + side * 1.45 - 0.82 * distal).sin();
         let normal = 0.167 * close - 0.226 * reach;
-        let flex = idle + normal + (0.202 - normal) * carry.look.flinch;
+        // Open before accelerating. The tips start curling first, with
+        // the near arm a fraction ahead, then the shaft draws inward.
+        let open = carry.look.reach;
+        let curl = ease((carry.look.grasp - 0.18 * (1. - distal) + 0.032 * near) / 0.80);
+        let extended = normal + (-0.22 - normal) * open;
+        // Keep the hook closed while flexion moves proximally to
+        // bring the prey's head to the oral cone.
+        let draw = carry.look.draw;
+        let bend = 0.29 + 0.28 * draw * (1. - 1.5 * distal);
+        let hunting = extended + (bend - extended) * curl;
+        let flex = idle + hunting + (0.202 - hunting) * carry.look.flinch;
         let b = section(side, i + 2, 0.);
         // The pivot lies ~80% of the way up from the ventral edge.
         let pivot = b.p - b.ventral * (0.6 * b.h);
@@ -82,13 +92,16 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
             // A little abduction at the shaft; no side swing at the tip.
             hinge = Rotation::about(
                 -V::UP,
-                side * (0.95
+                side * (0.95 + 1.6 * open - 0.8 * curl
+                    + 4.8 * draw
                     + 1.15 * reach
                     + 2.65 * close
                     + 1.8 * attention
                     + 0.38 * (1.6 * clock).sin()),
             )
             .compose(hinge);
+            // Roll the two combs slightly apart as they fold underneath.
+            hinge = Rotation::about(V(1., 0., 0.), -side * 7. * draw).compose(hinge);
         }
         let next = rotation.compose(hinge);
         offset = offset + rotation.apply(pivot) - next.apply(pivot);
@@ -120,6 +133,24 @@ pub(in crate::life) fn sample(
         frame.attitude[3] = b.0;
         frame.gaze = [a.1, a.2, b.1, b.2];
     }
+}
+
+// Apply the same terminal transforms as appendagePose in asase.metal.
+pub(in crate::life) fn hooks(frame: &Pose) -> [V; 2] {
+    [-1., 1.].map(|side| {
+        let (q, offset) = if side > 0. {
+            (
+                frame.pelvic,
+                V(frame.attitude[3], frame.gaze[2], frame.gaze[3]),
+            )
+        } else {
+            (
+                frame.breathing,
+                V(frame.center[3], frame.gaze[0], frame.gaze[1]),
+            )
+        };
+        Rotation(V(q[0], q[1], q[2]), q[3]).apply(section(side, 14, 1.).p) + offset
+    })
 }
 
 #[cfg(test)]
@@ -213,11 +244,11 @@ mod tests {
             }
             let mut verts = Vec::with_capacity(m.vertices.len());
             for t in [
-                0., 1.4, 1.8, 2.25, 2.58, 6.2, 8., 12.3, 13.5, 22.8, 24.7, 35., 35.7, 36.4, 38.,
-                46., 478.08, 607.56, 1039.56,
+                0., 1.4, 1.8, 2.25, 2.58, 6.2, 8., 12.3, 13.5, 22.8, 24.7, 25.8, 26.2, 26.40,
+                26.70, 26.84, 27.0, 27.2, 35., 35.7, 36.4, 38., 46., 478.08, 607.56, 1039.56,
             ] {
                 let mut frames = [Pose::default(); 13];
-                let (root, look) = crate::life::attention::sample(0, t);
+                let (root, look) = crate::life::Alarms::default().pose(0, t);
                 sample(&mut frames, 0, t, &root, look);
                 verts.clear();
                 verts.extend(m.vertices.iter().map(|v| deform(v, &frames)));

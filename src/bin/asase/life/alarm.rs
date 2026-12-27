@@ -1,11 +1,6 @@
 //! A short defensive response to a pressure front. The latency, thresholds
 //! and motion are animation choices, not measured radiodont behaviour.
-use super::{
-    Pose, SWIMMERS, V,
-    attention::{self, Look},
-    gait::ease,
-    wake,
-};
+use super::{Pose, SWIMMERS, V, attention::Look, gait::ease, wake};
 use crate::street::flooded;
 
 pub fn step_radius(age: f32) -> f32 {
@@ -20,6 +15,8 @@ struct Flinch {
 
 #[derive(Clone, Copy, Default)]
 struct Flight {
+    // A second disturbance must not undo a previously interrupted hunt.
+    previous: Option<f32>,
     start: f32,
     prior: f32,
     gain: f32,
@@ -74,13 +71,15 @@ impl Flight {
     fn pose(self, id: usize, t: f32) -> (Pose, Look) {
         let age = t - self.start;
         let (shift, pace) = self.progress(t);
+        let flight = (self.gain > 0.).then_some(self.start + self.prior);
+        let observe = |calm| super::hunt::observe(id, t, shift, calm, [flight, self.previous]);
         if self.gain == 0. || !(0.0..RETURN).contains(&age) {
-            return attention::observe(id, t, shift, 1.);
+            return observe(1.);
         }
         // Drop the old target before changing clocks. Don't turn back
         // towards it while accelerating past it.
         let alert = ease(age / 0.24) * ease((RETURN - age) / 0.92);
-        let (mut p, mut look) = attention::observe(id, t, shift, 1. - alert);
+        let (mut p, mut look) = observe(1. - alert);
         p.breathing[0] += self.phase_delta(id, t);
         p.breathing[1] *= pace;
         // Start the differential stroke before the trunk bends. Steer
@@ -141,7 +140,7 @@ impl Alarms {
                     break;
                 }
                 let t = time + delay;
-                let (p, _) = attention::observe(id, t, prior, 1.);
+                let (p, _) = old.pose(id, t);
                 let [x, y, z, size] = p.center;
                 let [a, _, b, _] = p.attitude;
                 let forward = V(a, 0., b).unit();
@@ -190,6 +189,11 @@ impl Alarms {
                     let gain = 0.52 + 0.62 * power;
                     let turn = sign * (0.52 + 0.48 * power);
                     self.flights[id] = Flight {
+                        previous: if time >= old.start && old.gain > 0. {
+                            Some(old.start + old.prior)
+                        } else {
+                            old.previous
+                        },
                         start,
                         prior,
                         gain,

@@ -5,7 +5,7 @@ use super::{Mesh, Skin, TAU, V, cuticle::RIM};
 use crate::abi::Vertex;
 
 mod flex;
-pub(super) use flex::sample;
+pub(super) use flex::{hooks, sample};
 
 // Material 4 uses uv for the proximal podomere (P1 = 0) and the
 // contribution of its distal neighbour. Only blend across the folds.

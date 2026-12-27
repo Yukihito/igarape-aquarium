@@ -12,6 +12,7 @@ mod carapace;
 mod cuticle;
 mod eyes;
 mod gait;
+mod hunt;
 mod lobes;
 mod rest;
 mod spine;
@@ -86,6 +87,8 @@ impl Alarms {
             let (root, look) = self.pose(index, t);
             *pose = root;
             state.joints[index] = Spine::new(index, self.clock(index, t), pose, look);
+            look.prey
+                .pack(index, pose, &state.joints[index], &mut state.prey);
         }
         for i in 0..CRAWLERS.len() {
             let (V(x, _, z), theta) = crawler_path(i, t);
@@ -204,6 +207,9 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {
     }
     for id in SWIMMERS..SWIMMERS + crawlers {
         trilobite(m, id);
+    }
+    for id in 0..swimmers {
+        hunt::geometry(m, id);
     }
     let opaque = m.indices.len();
     for id in 0..swimmers {

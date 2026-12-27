@@ -4,7 +4,7 @@
 
 extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *);
 extern bool specimen_event(void *, uint32_t, float, float, float, float);
-enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step };
+enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed };
 static const MTLPixelFormat screen=MTLPixelFormatBGRA8Unorm;
 static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 
@@ -197,11 +197,11 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     tools.layer.borderWidth=1;
     tools.layer.cornerRadius=14;
     tools.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    NSArray *titles=@[@"全身",@"頭部",@"尾扇",@"背面",@"側面",@"腹面",@"照明",@"背景",@"再生",@"リセット"];
+    NSArray *titles=@[@"全身",@"頭部",@"尾扇",@"背面",@"側面",@"腹面",@"照明",@"背景",@"再生",@"リセット",@"捕食"];
     NSArray *tips=@[@"1　全身を斜めから見る",@"2　複眼と前部付属肢に寄る",@"3　尾扇に寄る",
         @"4　真上から見る",@"5　真横から見る",@"6　真下から見る",@"L　照明を切り替える（斜め・横・正面・逆光）",
-        @"B　背景の明暗を切り替える",@"Space　遊泳の再生と一時停止　／　.　コマ送り",@"R　静止した標本と初期の表示に戻す"];
-    for(NSInteger n=1;n<=10;n++){
+        @"B　背景の明暗を切り替える",@"Space　遊泳の再生と一時停止　／　.　コマ送り",@"R　静止した標本と初期の表示に戻す",@"7　捕食を腹側からスローで繰り返す"];
+    for(NSInteger n=1;n<=11;n++){
         if(n==4 || n==7 || n==9){
             NSBox *line=[NSBox new];
             line.boxType=NSBoxSeparator;
@@ -210,12 +210,12 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
             [tools addArrangedSubview:line];
         }
         NSButton *b=[NSButton buttonWithTitle:titles[n-1] target:self action:@selector(choose:)];
-        b.tag=n;b.toolTip=tips[n-1];
+        b.tag=n==11 ? Feed : n;b.toolTip=tips[n-1];
         b.bordered=NO;
         b.bezelStyle=NSBezelStyleRegularSquare;
         b.font=[NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
         b.contentTintColor=n==Play ? [NSColor colorWithRed:.55 green:.88 blue:.84 alpha:1] : NSColor.whiteColor;
-        [b.widthAnchor constraintEqualToConstant:n>=Play ? 72 : 52].active=YES;
+        [b.widthAnchor constraintEqualToConstant:n==Play || n==Reset ? 72 : 52].active=YES;
         [b.heightAnchor constraintEqualToConstant:30].active=YES;
         [tools addArrangedSubview:b];
         if(n==Play)playButton=b;
@@ -294,7 +294,8 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     NSUInteger index=[keys indexOfObject:key];
     if(index!=NSNotFound){
         if(!event.isARepeat)[self sendAction:(int)index+1 x:0 y:0 z:0];
-    }else if([key isEqual:@"."])[self sendAction:Step x:0 y:0 z:0];
+    }else if([key isEqual:@"7"])[self sendAction:Feed x:0 y:0 z:0];
+    else if([key isEqual:@"."])[self sendAction:Step x:0 y:0 z:0];
     else if([key isEqual:@"="] || [key isEqual:@"+"] || [key isEqual:@"-"])
         [self sendAction:Zoom x:0 y:0 z:[key isEqual:@"-"] ? -.14 : .14];
     else if([key isEqual:@"q"] || [key isEqual:@"e"])

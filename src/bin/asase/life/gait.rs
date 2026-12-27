@@ -34,6 +34,12 @@ pub(super) struct Pause {
     after: f32,
 }
 
+const PAUSES: [f32; 3] = [5.4, 6.2, 4.8];
+
+pub(super) fn period(index: usize) -> f32 {
+    4. * PI / route_rate(index as f32) + PAUSES[index]
+}
+
 pub(super) fn pause(index: usize, t: f32) -> Pause {
     let i = index as f32;
     // Once per long circuit pass just above the sand opposite the lip.
@@ -41,8 +47,8 @@ pub(super) fn pause(index: usize, t: f32) -> Pause {
     // the path continuous across circuit boundaries in both directions.
     let rate = route_rate(i);
     let sand = ([1.5, 3.5, 3.5][index] * PI - i * 4.53 - 0.25) / rate;
-    let pause = [5.4, 6.2, 4.8][index];
-    let period = 4. * PI / rate + pause;
+    let pause = PAUSES[index];
+    let period = period(index);
     let dt = t - sand - pause * 0.5;
     let lap = (dt / period).round();
     // Vary the stopping point within the sheltered stretch of sand.
