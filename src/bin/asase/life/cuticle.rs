@@ -3,6 +3,8 @@
 // keep the cuticle continuous, with folds rather than separate hard plates.
 use super::{Mesh, SEGMENTS, TAU, V, part, spine};
 
+mod oral;
+
 // Distance from the anterior fold in units of one segment, radial relief.
 // Broad crown, narrow posterior lip and a short, recessed flexible join.
 const PROFILE: [(f32, f32); 10] = [
@@ -112,9 +114,9 @@ fn surface(i: usize, angle: f32) -> (V, f32, f32) {
     let p = V(x + sweep, y - 0.0015 * rim, z + 0.0042 * s * rim);
     if i < HEAD {
         let (p, value) = super::carapace::seat(p);
-        (p, u, value)
+        (oral::support(p), u, value)
     } else {
-        (p, u, 1.)
+        (oral::support(p), u, 1.)
     }
 }
 
@@ -214,6 +216,7 @@ pub(super) fn socket(mesh: &Mesh, base: usize, side: f32) -> [crate::abi::Vertex
 }
 
 pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
+    let base = mesh.vertices.len();
     let skin = part(id, 30, tint);
     let vertex = |i: usize, a: f32| {
         let (p, u, value) = surface(i, a);
@@ -258,9 +261,10 @@ pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
             left.uv[0] += t * (right.uv[0] - left.uv[0]);
             left
         },
-        outside_socket,
+        |i, j| outside_socket(i, j) && !oral::opening(i, j),
     );
     mesh.grid(LAST - HEAD, SIDES, |i, j| vertex(i + HEAD, angle(j)));
+    oral::cone(mesh, base, id, tint);
 }
 
 #[cfg(test)]
@@ -285,7 +289,8 @@ mod tests {
     fn folded_skin_closes_at_the_seam_and_nose() {
         let mut mesh = Mesh::default();
         body(&mut mesh, 0, V::default());
-        let (head, trunk) = mesh.vertices.split_at((HEAD + 1) * (SIDES * DETAIL + 1));
+        let (head, rest) = mesh.vertices.split_at((HEAD + 1) * (SIDES * DETAIL + 1));
+        let trunk = &rest[..(LAST - HEAD + 1) * (SIDES + 1)];
         for (patch, stride, nose) in [(head, HEAD + 1, true), (trunk, LAST - HEAD + 1, false)] {
             assert!(patch[..stride] == patch[patch.len() - stride..]);
             for row in patch.chunks_exact(stride) {

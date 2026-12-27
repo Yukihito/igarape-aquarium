@@ -1166,6 +1166,11 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,normalize(light+view)));
     if(v.kind==34. || v.kind==35.){
         c=headShield(v,shellPigment(v,pigmentMap),n,view,light);
+    }else if(v.kind==36.){
+        float plate=v.uv.x, visibility=v.uv.y;
+        c+=shellPigment(v,pigmentMap)*visibility*(1.-.55*plate);
+        c*=.69+.47*diffuse;
+        c+=visibility*(.26*pow(spec,48.)+.082*pow(1.-abs(dot(view,n)),2.));
     }else if(v.kind==30. || v.kind==4.){
         float3 pigment=shellPigment(v,pigmentMap);
         float facing=abs(dot(view,n));
@@ -1337,7 +1342,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c*=.75+.25*smoothstep(0.,.016,p.y);
     }else if(v.kind==9.){
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
-    }else if(v.kind==4. || v.kind==5. || v.kind==7. || (v.kind>=30. && v.kind<=35.)){
+    }else if(v.kind==4. || v.kind==5. || v.kind==7. || (v.kind>=30. && v.kind<=36.)){
         c=radiodontColor(v,n,view,light,pigmentMap,true,alpha,shadeAmount);
     }else{
         // Trilobites
