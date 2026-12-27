@@ -6,18 +6,19 @@ use super::{Mesh, SEGMENTS, TAU, V, part, spine};
 mod oral;
 
 // Distance from the anterior fold in units of one segment, radial relief.
-// Broad crown, narrow posterior lip and a short, recessed flexible join.
+// Round both sides of the crease. The high point lies over the
+// swimming muscles, well forward of the posterior fold.
 const PROFILE: [(f32, f32); 10] = [
-    (0., -0.087),
-    (0.043, -0.040),
-    (0.14, -0.014),
-    (0.35, -0.005),
-    (0.62, 0.006),
-    (0.79, 0.012),
-    (0.87, 0.035),
-    (0.914, 0.038),
-    (0.946, 0.013),
-    (0.977, -0.063),
+    (0., -0.043),
+    (0.054, -0.027),
+    (0.13, -0.009),
+    (0.25, 0.004),
+    (0.44, 0.015),
+    (0.62, 0.020),
+    (0.74, 0.016),
+    (0.835, 0.007),
+    (0.913, -0.012),
+    (0.966, -0.036),
 ];
 // Refine only the head. The original 16 stations still locate H1–H3.
 const DETAIL: usize = 3;
@@ -103,7 +104,12 @@ fn surface(i: usize, angle: f32) -> (V, f32, f32) {
     // Sweep the lateral ends back towards each flap. The two shoulders
     // stand slightly proud of the midline and fade into the ventral skin.
     let sweep = w * trunk * (0.0044 * shoulder - 0.0095 * s * s - 0.0024 * c.powi(12)) * dorsal;
-    let relief = relief * (0.18 + dorsal * (0.25 + 0.50 * shoulder + 0.49 * s * s));
+    // Shallow along the axial strip, fuller over the paired muscles.
+    // Taper the relief at the ends of the swimming series.
+    let muscle = (1. - ((u - 4.8) / 9.).powi(2)).max(0.);
+    let relief =
+        relief * (0.17 + dorsal * (0.13 + 0.47 * shoulder + 0.46 * s * s)) * (0.76 + 0.24 * muscle);
+
     let height = if c > 0. { back } else { belly };
     let y = height * c * (1. + relief + 0.095 * shoulder * dorsal * trunk);
     let z = radius * s * (1. + 0.69 * relief);
@@ -322,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn each_flap_has_its_own_crown_and_recessed_rear_fold() {
+    fn broad_muscle_crowns_fall_away_into_both_folds() {
         for j in 0..SEGMENTS {
             let front = HEAD + j * PROFILE.len();
             let rear = front + PROFILE.len();
@@ -331,8 +337,26 @@ mod tests {
                 let (b, v) = ring(rear, angle);
                 assert_eq!((u, v), (j as f32, (j + 1) as f32));
                 assert!(a.0 > spine::station(j) && b.0 < spine::station(j));
-                let lip = ring(rear - 3, angle).0;
-                assert!(lip.1 > b.1);
+                // Remove the axial taper before comparing heights.
+                // In particular the first segment rises away from the neck.
+                let step = spine::station(0) - spine::station(1);
+                let height = |i| {
+                    let (p, u) = ring(i, angle);
+                    let x = spine::station(0) + step * (0.5 - u);
+                    p.1 / (section(x).1 * angle.cos())
+                };
+                let crown = height(front + 5);
+                for crease in [front, rear] {
+                    let depth = crown - height(crease);
+                    // The shoulders also taper into the neck and tail.
+                    let limit = if crease == HEAD || crease == LAST {
+                        0.12
+                    } else {
+                        0.065
+                    };
+                    assert!((0.008..limit).contains(&depth), "joint {j}, relief {depth}");
+                }
+                assert!(height(rear - 2) < crown);
             }
         }
     }

@@ -6,6 +6,7 @@ struct Surface {
     float2 uv;
     float kind [[flat]];
     half4 restNormalId;
+    half compression;
 };
 // Clip only the reflection pass at the waterline. Metal consumes this
 // distance during rasterization, before the Surface fragment inputs.
@@ -15,6 +16,7 @@ struct MirrorSurface {
     float2 uv;
     float kind [[flat]];
     half4 restNormalId;
+    half compression;
     float cut [[clip_distance]] [1];
 };
 struct Screen {
@@ -62,9 +64,33 @@ LimbPose appendagePose(float3 p,float3 n,constant AquaPose *frames,uint bone) {
     return {p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p)+shift,
             n+2.*cross(q.xyz,cross(q.xyz,n)+q.w*n)};
 }
+// A curved centreline shortens the skin on the inside of the bend.
+// Project the change of tangent onto this point's radial offset. The
+// 20.67 mm joint spacing is shared with life/spine.rs. Keep the lobe
+// seams (below the axis), collar and fan exactly on their rigid frames.
+float flexCuticle(thread float3& p,thread float3& n,float u,float3 bend,float3 tangent){
+    float3 side=normalize(cross(tangent,float3(0,1,0)));
+    float3 radial=side*p.z+cross(side,tangent)*p.y;
+    float shortening=dot(bend,radial)*(12./.248);
+    float mask=smoothstep(.0,.007,p.y)*smoothstep(.38,.92,u)*(1.-smoothstep(12.08,12.62,u));
+    float strain=mask*clamp(shortening*7.,-1.,1.);
+    // Lift the trough on the taut side. On the inner arc, gather its
+    // margins into a low roll. Apply the same slope to the axial normal.
+    float q=u-round(u);
+    float groove=exp(-85.*q*q);
+    float roll=exp(-21.*q*q);
+    float pinch=max(0.,strain);
+    float trough=.00049*pinch+.00054*min(0.,strain);
+    float swell=.00029*pinch;
+    float h=swell*roll-trough*groove;
+    p.yz+=normalize(p.yz)*h;
+    n.x+=q*(170.*trough*groove-42.*swell*roll)*(12./.248);
+    return strain;
+}
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
     float3 local=p;
+    float compression=0.;
     if(a.animal>=0.){
         AquaPose pose=poses[uint(a.animal)];
         float3 along=pose.attitude.xyz;
@@ -116,6 +142,10 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
                 n=lo.n;
             }
             float3 tangent=trunkTangent(a,poses);
+            if(a.material==30. && a.uv.x>0. && a.uv.x<13. && p.y>0.){
+                float3 bend=poses[joint].attitude.xyz-poses[joint+1].attitude.xyz;
+                compression=flexCuticle(p,n,a.uv.x,bend,normalize(tangent));
+            }
             offset=mix(poses[joint].center.xyz,poses[joint+1].center.xyz,blend)+p.x*tangent;
             along=normalize(tangent);
             p.x=0.;
@@ -146,7 +176,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     if(a.material==2.)local=float3(float2(a.uv),a.motion);
     if(a.material==15. || a.material==0.)local.x=a.motion;
     if(a.material==19. || a.material==11. || a.material==12. || a.material==29.)local.y=a.motion;
-    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material,half4(float4(float3(a.normal),a.animal))};
+    return {float4(0),p,n,float3(a.tint),local,float2(a.uv),a.material,half4(float4(float3(a.normal),a.animal)),half(compression)};
 }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -166,7 +196,7 @@ vertex MirrorSurface mirrorVertex(uint id [[vertex_id]],device const AquaVertex*
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
     Surface o=deform(mesh[id],poses,f);
     o.clip=project(o.world*float3(1,-1,1),f);
-    return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,o.restNormalId,{o.world.y}};
+    return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,o.restNormalId,o.compression,{o.world.y}};
 }
 vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
@@ -987,7 +1017,8 @@ float3 shellPigment(Surface v,texture2d<float> tile){
     float3 variation=pigmentLayer(tile,v.local/.45,w,row);
     if(v.kind!=7. && v.kind!=32. && v.kind!=31. && v.kind!=33.){
         // A second, finer population of flecks, at a different angle.
-        variation+=.60*pigmentLayer(tile,v.local.zxy/.139,w.zxy,.08-row);
+        float fine=v.kind==30. ? mix(.60,.41,smoothstep(-.4,.5,v.uv.x)) : .60;
+        variation+=fine*pigmentLayer(tile,v.local.zxy/.139,w.zxy,.08-row);
     }
     // Re-centre the amber pigment around the original pale, sandy grey.
     float value=dot(variation,float3(.26,.60,.14));
@@ -1109,30 +1140,42 @@ float3 headShield(Surface v,float3 pigment,float3 n,float3 view,float3 light){
 
 // The longitudinal coordinate advances once per flap pair. Across the
 // back a pair of finely striated fields narrows towards each lateral end.
-float3 cuticle(Surface v,float3 pigment,float diffuse,float spec,float facing){
+float3 cuticle(Surface v,float3 pigment,float incidence,float spec,float facing){
     float u=v.uv.x;
     float side=abs(v.uv.y);
     float t=fract(u);
     float dorsal=smoothstep(-.008,.010,v.local.y);
     float trunk=smoothstep(-.08,0.,u)*(1.-smoothstep(13.,13.09,u));
     float resolved=1.-smoothstep(.15,.60,fwidth(u));
-    float fold=(1.-smoothstep(.008,.103,min(t,1.-t)))*(.32+.68*dorsal);
-    float lip=smoothstep(.75,.89,t)*(1.-smoothstep(.92,.98,t));
+    float dist=min(t,1.-t);
+    float strain=float(v.compression);
+    float fold=(1.-smoothstep(.012,.155,dist))*(.32+.68*dorsal)*(1.+.74*strain);
     float field=smoothstep(.018,.21,side)*(1.-smoothstep(.74,.99,side));
     field*=dorsal*smoothstep(.04,.32,t)*(1.-smoothstep(.66,.89,t));
     float blade=asin(min(side,1.))*12.5+t*(.73+side*2.45)+.65*pigment.g;
     float fine=1.-smoothstep(.14,.54,fwidth(blade));
     float strands=cos(6.2831853*blade)*fine;
-    float3 c=v.tint+pigment;
+    // Approximate a shallow scattering layer under a wet surface. Soften
+    // the pigment and wrap the light farther around the thin sides. Keep
+    // the face, rigid shields and spines on their own optical response.
     float paired=smoothstep(.11,.42,side)*(1.-smoothstep(.63,.96,side))*dorsal;
+    float thin=smoothstep(.55,.99,side);
+    float soft=smoothstep(-.40,.36,u);
+    float wrap=soft*(.31+.20*thin);
+    float diffuse=saturate((incidence+wrap)/(1.+wrap));
+    float3 c=v.tint+pigment*(1.-soft*(.12+.10*thin));
     float density=saturate(.73-pigment.g);
     float detail=trunk*resolved;
-    c-=detail*paired*density*float3(.145,.110,.064);
-    c+=detail*(field*(float3(.044,.048,.037)+.068*strands)+lip*float3(.116,.106,.089));
-    c*=1.-detail*fold*(.14+.20*paired)*density;
+    c-=detail*paired*density*float3(.112,.084,.045);
+    c+=detail*field*(float3(.035,.034,.025)+.052*strands);
+    c*=1.-detail*fold*(.142+.135*paired)*density;
     c*=.69+.47*diffuse;
-    float gloss=.26+.25*pigment.g+detail*(.19*lip-.21*fold-.07*field);
-    return c+gloss*pow(spec,48.)+.082*pow(1.-facing,2.);
+    float grazing=1.-facing;
+    float through=soft*(.20+.80*thin)*saturate(.36-incidence)*grazing;
+    c+=through*float3(.081,.052,.021);
+    float gloss=.26+.25*pigment.g-detail*(.105*fold+.045*field);
+    float sheen=mix(pow(spec,48.),.42*pow(spec,14.)+.23*pow(spec,75.),soft);
+    return c+gloss*sheen+mix(.082,.055,soft)*grazing*grazing;
 }
 
 // Fibres run across the thick root and continue into the translucent
@@ -1159,10 +1202,30 @@ float3 swimmingLobe(Surface v,float3 pigment,float diffuse,float spec,thread flo
     return base;
 }
 
+// Smaller creases buckle only during compression. Use the gradient
+// on the deformed surface so the ridges catch the light as the animal
+// turns. Coordinates are locked to the cuticle, including in reflections.
+float3 gatheredSkin(Surface v,float3 n){
+    float u=v.uv.x, side=v.uv.y;
+    float q=u-round(u);
+    float phase=u*7.25+.17*sin(side*19.+u*1.63)+.078*sin(side*36.-u*3.6);
+    float fade=1.-smoothstep(.17,.52,fwidth(phase));
+    float band=1.-smoothstep(.08,.34,abs(q));
+    float crease=cos(6.2831853*phase);
+    float h=.00019*band*(crease-.28*crease*crease);
+    float3 dx=dfdx(v.world),dy=dfdy(v.world);
+    float3 x=cross(dy,n),y=cross(n,dx);
+    float det=dot(dx,x);
+    float3 gradient=(dfdx(h)*x+dfdy(h)*y)*sign(det)/max(1.e-12,abs(det));
+    float buckle=smoothstep(.045,.67,float(v.compression));
+    return normalize(n-gradient*rsqrt(1.+2.*dot(gradient,gradient))*(buckle*fade));
+}
+
 // Shared by the street and the specimen viewer, before atmospheric effects.
 float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<float> pigmentMap,
         bool submerged,thread float& alpha,thread float& shadeAmount){
     float3 c=v.tint;
+    if(v.kind==30.)n=gatheredSkin(v,n);
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,normalize(light+view)));
     if(v.kind==34. || v.kind==35.){
         c=headShield(v,shellPigment(v,pigmentMap),n,view,light);
@@ -1175,7 +1238,7 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
         float3 pigment=shellPigment(v,pigmentMap);
         float facing=abs(dot(view,n));
         if(v.kind==30.){
-            c=cuticle(v,pigment,diffuse,spec,facing);
+            c=cuticle(v,pigment,dot(n,light),spec,facing);
         }else{
             c=(c+pigment)*(.69+.47*diffuse);
             c+=.19*pow(spec,32.)+.083*pow(1.-facing,2.);
