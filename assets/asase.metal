@@ -1479,6 +1479,9 @@ float4 finishFrame(float3 c,uint2 pixel,constant AquaFrame& f){
     return float4(saturate(c),1.);
 }
 
+// Scale depth blur in both the street and its reflection, independently
+// of the eye's small, time-varying focus drift.
+constant float depthBlurStrength=.85;
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
                       constant AquaWake *wakes [[buffer(3)]],
@@ -1512,7 +1515,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         // The reflected street lies beyond the focal plane of the
         // puddle. Soften its virtual image independently of the bottom.
         float reflectionMix=.25*focusMix;
-        if(focusDistance>0.)reflectionMix+=.67*smoothstep(-8.7,-.1,mirrored.a);
+        if(focusDistance>0.)reflectionMix+=depthBlurStrength*.67*smoothstep(-8.7,-.1,mirrored.a);
         float3 reflectedDetail=focusDetail(mirror,uv,mirrored.rgb,reflectionMix);
         float3 env=mix(sky,reflectedDetail,smoothstep(-8.7,-.1,mirrored.a));
         float2 bend=float2(dot(grad,f.rightAspect.xz),dot(grad,f.upTan.xz));
@@ -1584,7 +1587,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     // Keep a forgiving sharp zone around the whole animal and its shadow.
     float error=1.-focusDistance*(z+depthBias)/depthScale;
     float aperture=min(3.95,.00365*world.get_height()*sqrt(.49/f.upTan.w));
-    float radius=aperture*smoothstep(.12,1.,abs(error));
+    float radius=depthBlurStrength*aperture*smoothstep(.12,1.,abs(error));
     return float4(c,copysign(radius,error));
 }
 
