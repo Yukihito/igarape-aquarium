@@ -927,6 +927,35 @@ float3 crownLeaf(Surface v,float3 n,float3 view,float3 light,float shadeAmount){
         +(through+.067*sheen)*(1.-shadeAmount);
 }
 
+// The longitudinal coordinate advances once per flap pair. Across the
+// back a pair of finely striated fields narrows towards each lateral end.
+float3 cuticle(Surface v,float2 uv,float fleck,float mottling,float diffuse,float spec,float facing){
+    float u=v.uv.x;
+    float side=abs(v.uv.y);
+    float t=fract(u);
+    float dorsal=smoothstep(-.008,.010,v.local.y);
+    float trunk=smoothstep(-.08,0.,u)*(1.-smoothstep(13.,13.09,u));
+    float resolved=1.-smoothstep(.15,.60,fwidth(u));
+    float fold=(1.-smoothstep(.008,.103,min(t,1.-t)))*(.32+.68*dorsal);
+    float lip=smoothstep(.75,.89,t)*(1.-smoothstep(.92,.98,t));
+    float field=smoothstep(.018,.21,side)*(1.-smoothstep(.74,.99,side));
+    field*=dorsal*smoothstep(.04,.32,t)*(1.-smoothstep(.66,.89,t));
+    float blade=side*15.+t*(.73+side*2.45)+.12*noise(uv*250.);
+    float fine=1.-smoothstep(.14,.54,fwidth(blade));
+    float strands=cos(6.2831853*blade)*fine;
+    float grain=noise(uv*510.)-.5;
+    float3 c=v.tint+fleck+.54*mottling+.15*grain;
+    float paired=smoothstep(.11,.42,side)*(1.-smoothstep(.63,.96,side))*dorsal;
+    float pigment=.46+.54*noise(uv*139.);
+    float detail=trunk*resolved;
+    c-=detail*paired*pigment*float3(.145,.110,.064);
+    c+=detail*(field*(float3(.044,.048,.037)+.089*strands)+lip*float3(.116,.106,.089));
+    c*=1.-detail*fold*(.14+.20*paired)*pigment;
+    c*=.69+.47*diffuse;
+    float gloss=.26+.14*grain+detail*(.19*lip-.21*fold-.07*field);
+    return c+gloss*pow(spec,48.)+.082*pow(1.-facing,2.);
+}
+
 // Integral of one bar per period, covering a quarter of the interval.
 float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
@@ -1063,7 +1092,9 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         float fleck=chips(uv*117.,max(.018,pixel*60.));
         float band=sin(uv.x*306.+fbm(uv*70.)*3.+abs(uv.y)*67.);
         float mottling=fbm(uv*58.)-.5;
-        if(v.kind==5.){
+        if(v.kind==30.){
+            c=cuticle(v,uv,fleck,mottling,diffuse,spec,abs(dot(view,n)));
+        }else if(v.kind==5.){
             c*=.72+.28*diffuse;
             c+=.74*pow(spec,96.)+.085*pow(1.-saturate(dot(view,n)),3.);
         }else if(v.kind==7.){

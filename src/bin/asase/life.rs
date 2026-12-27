@@ -5,6 +5,7 @@ use super::{
 };
 use std::f32::consts::{PI, TAU};
 
+mod cuticle;
 mod spine;
 mod wake;
 pub use spine::{POSE_COUNT, Poses};
@@ -112,19 +113,7 @@ fn body_shape(x: f32) -> f32 {
 }
 fn radiodont(m: &mut Mesh, id: usize) {
     let shell = part(id, 4, V(0.555, 0.49, 0.37));
-    m.patch(96, 36, |u, v| {
-        let x = -0.169 + 0.312 * u;
-        let (s, c) = (TAU * v).sin_cos();
-        let ribs = 1. - 0.042 * (0.5 + 0.5 * (TAU * (x + 0.005 * c) * 48.).cos()).powi(4);
-        let w = body_shape(x) * ribs;
-        let n = V(
-            0.006 * (body_shape(x - 0.001) - body_shape(x + 0.001)) / 0.001,
-            c,
-            s * 0.68,
-        )
-        .unit();
-        shell.v(V(x, c * 0.024 * w, s * 0.036 * w), n, u, v, 0.)
-    });
+    cuticle::body(m, id, shell.tint);
     let eye = part(id, 5, V(0.115, 0.103, 0.085));
     for s in [-1., 1.] {
         let center = V(0.123, 0.013, 0.047 * s);
