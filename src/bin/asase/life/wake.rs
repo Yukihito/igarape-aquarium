@@ -1,6 +1,6 @@
 //! Reconstruct the last beats from their phase so that a snapshot or a pause
 //! has exactly the same wake as swimming through that instant.
-use super::{Pose, Poses, SWIMMERS, Spine, TAU, V, gait, swimmer};
+use super::{Pose, Poses, SWIMMERS, Spine, TAU, V, attention, gait};
 use crate::abi::{SWIM_WAKES, WAKE_ARCS, Wake};
 use gait::Steering;
 
@@ -72,13 +72,13 @@ fn wake(index: usize, p: &Pose, spine: &Spine, now: f32) -> Wake {
                 if age <= 0. || age >= LIFETIME {
                     continue;
                 }
-                let past = swimmer(index, time);
+                let (past, look) = attention::sample(index, time);
                 // Even a fully vertical segment cannot reach the active
                 // wave layer from this depth.
                 if -past.center[1] > size * (0.10 + along.abs()) {
                     continue;
                 }
-                let (point, dir) = Spine::new(index, time, &past).axis(along);
+                let (point, dir) = Spine::trunk(index, &past, look).axis(along);
                 let bank = Steering::from_pose(&past).bank();
                 let coupling = response(&past, point.1 - side * span * bank.sin());
                 if coupling == 0. {
@@ -113,6 +113,7 @@ pub fn wakes(poses: &Poses, t: f32) -> [Wake; SWIM_WAKES] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::life::swimmer;
 
     #[test]
     fn all_swimmers_leave_arcs_then_the_water_settles() {
@@ -120,8 +121,8 @@ mod tests {
             let (mut shallow, mut lingering, mut still) = (false, false, false);
             for sample in 0..1800 {
                 let t = sample as f32 * 0.05;
-                let pose = swimmer(index, t);
-                let w = wake(index, &pose, &Spine::new(index, t, &pose), t);
+                let (pose, look) = attention::sample(index, t);
+                let w = wake(index, &pose, &Spine::new(index, t, &pose, look), t);
                 let count = w.axis[3] as usize;
                 assert!(count <= WAKE_ARCS);
                 shallow |= pose.center[1] > -0.05 && w.body[2] > 0.005 && count >= 4;
@@ -145,7 +146,7 @@ mod tests {
     fn coasting_keeps_the_bow_wave_but_quiets_the_side_arcs() {
         let sample = |t| {
             let p = swimmer(0, t);
-            let w = wake(0, &p, &Spine::new(0, t, &p), t);
+            let w = wake(0, &p, &Spine::new(0, t, &p, Default::default()), t);
             let strength = w.arcs.iter().map(|a| a[3]).sum::<f32>();
             (w.body[2], strength)
         };
@@ -159,7 +160,7 @@ mod tests {
     fn recent_arcs_follow_the_loaded_side_during_the_tight_turn() {
         let t = 4.95;
         let p = swimmer(0, t);
-        let w = wake(0, &p, &Spine::new(0, t, &p), t);
+        let w = wake(0, &p, &Spine::new(0, t, &p, Default::default()), t);
         let mut inner = 0.;
         let mut outer = 0.;
         for (arc, ray) in w.arcs.iter().zip(w.rays).take(w.axis[3] as usize) {
@@ -182,7 +183,7 @@ mod tests {
     fn a_turn_leaves_previous_strokes_in_world_space() {
         let at = |t| {
             let p = swimmer(0, t);
-            wake(0, &p, &Spine::new(0, t, &p), t)
+            wake(0, &p, &Spine::new(0, t, &p, Default::default()), t)
         };
         let a = at(4.55);
         let b = at(4.75);

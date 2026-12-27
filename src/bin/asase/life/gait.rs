@@ -2,7 +2,7 @@
 //! submerged path. The flap train has its own clock, even at near rest.
 use super::{HOLLOWS, PI, Pose, V, four, swim, velocity};
 
-fn ease(x: f32) -> f32 {
+pub(super) fn ease(x: f32) -> f32 {
     let u = x.clamp(0., 1.);
     u * u * (3. - 2. * u)
 }
@@ -145,7 +145,7 @@ pub(super) fn effort(p: &Pose, u: f32, side: f32) -> f32 {
     let a = p.pelvic[j];
     let power = a + (p.pelvic[j + 1] - a) * (x - j as f32);
     let steering = Steering::from_pose(p);
-    let turn = side * steering.command(u);
+    let turn = side * (steering.command(u) + p.breathing[3]);
     let outer = ease((-turn - 0.12) / 0.67);
     let inner = ease((turn - 0.12) / 0.65);
     // Release the inner bank early on exit, braking yaw before the

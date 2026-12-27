@@ -6,6 +6,7 @@ use super::{
 use std::f32::consts::{PI, TAU};
 
 mod appendage;
+mod attention;
 mod carapace;
 mod cuticle;
 mod eyes;
@@ -60,19 +61,26 @@ fn velocity(index: usize, t: f32) -> V {
     (at(t + 0.15) - at(t - 0.15)) / 0.3
 }
 
+// Ground-plane motion shared by the visible crawler and its observer.
+fn crawler_path(i: usize, t: f32) -> (V, f32) {
+    let (r, u, v) = CRAWLERS[i];
+    let pool = HOLLOWS[r];
+    let a = t * 0.146 + i as f32 * 2.47;
+    let theta = a + 0.34 * (2.9 * a).sin();
+    let (s, c) = theta.sin_cos();
+    (V(pool.x + u + 0.077 * c, 0., pool.z + v + 0.069 * s), theta)
+}
+
 pub fn sample(state: &mut Poses, t: f32) {
     let poses = &mut state.animals;
     for (index, pose) in poses[..SWIMMERS].iter_mut().enumerate() {
-        *pose = swimmer(index, t);
-        state.joints[index] = Spine::new(index, t, pose);
+        let (root, look) = attention::sample(index, t);
+        *pose = root;
+        state.joints[index] = Spine::new(index, t, pose, look);
     }
-    for (i, &(r, u, v)) in CRAWLERS.iter().enumerate() {
-        let pool = HOLLOWS[r];
-        let a = t * 0.146 + i as f32 * 2.47;
-        let theta = a + 0.34 * (2.9 * a).sin();
+    for i in 0..CRAWLERS.len() {
+        let (V(x, _, z), theta) = crawler_path(i, t);
         let (s, c) = theta.sin_cos();
-        let x = pool.x + u + 0.077 * c;
-        let z = pool.z + v + 0.069 * s;
         let n = V(
             height(x - 0.01, z) - height(x + 0.01, z),
             0.02,

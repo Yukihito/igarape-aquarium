@@ -125,7 +125,9 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             // Same travelling envelope and inside/outside bias as gait.rs.
             uint j=min(uint(3.*u),2u);
             float power=mix(pose.pelvic[j],pose.pelvic[j+1],3.*u-float(j));
-            float turn=lateral*steer;
+            // Swimmer w is a brief trim stroke in [-.38,.38].
+            // Crawlers use the separate marker 1 above.
+            float turn=lateral*(steer+pose.breathing.w);
             float outer=smoothstep(.12,.79,-turn);
             float inner=smoothstep(.12,.77,turn);
             float recovery=smoothstep(.04,.38,lateral*(pose.gaze.y-pose.gaze.w));

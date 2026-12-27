@@ -36,7 +36,14 @@ fn xyz([x, y, z, _]: [f32; 4]) -> V {
 pub(super) struct Spine([Pose; SEGMENTS]);
 
 impl Spine {
-    pub(super) fn new(index: usize, time: f32, root: &Pose) -> Self {
+    pub(super) fn new(index: usize, time: f32, root: &Pose, look: super::attention::Look) -> Self {
+        let mut spine = Self::trunk(index, root, look);
+        super::appendage::sample(&mut spine.0, index, time, root, look);
+        spine
+    }
+
+    // A historical wake needs only the axis, never the jaw transforms.
+    pub(super) fn trunk(index: usize, root: &Pose, look: super::attention::Look) -> Self {
         let forward = xyz(root.attitude);
         let side = forward.cross(V::UP).unit();
         let flat = V::UP.cross(side);
@@ -54,11 +61,13 @@ impl Spine {
             let trailing = (FIRST - x) / SPAN;
             let power = super::gait::effort(root, trailing, 0.);
             let recoil = 0.052 * power * trailing * (root.breathing[0] - 4.1 * trailing).sin();
-            let yaw = (1. - 0.85 * settle) * 0.73 * (turn / 0.73).tanh() + recoil;
+            let front = (1. - trailing).powi(2);
+            let yaw =
+                look.yaw * front + (1. - 0.85 * settle) * 0.73 * (turn / 0.73).tanh() + recoil;
             let slope = tangent.1.atan2(tangent.0.hypot(tangent.2));
             // A climbing head levels out at the shelf while the rear
             // segments are still rising. Leave room for the fan below.
-            let elevation = 0.78 * slope * (1. - settle) + root.breathing[2];
+            let elevation = -look.dip * front + 0.78 * slope * (1. - settle) + root.breathing[2];
             let (s, c) = elevation.sin_cos();
             (flat * yaw.cos() + side * yaw.sin()) * c + V::UP * s
         });
@@ -72,12 +81,11 @@ impl Spine {
             let hinge = (station(j) + station(parent)) * 0.5;
             origins[j] = origins[parent] + (directions[parent] - directions[j]) * hinge;
         }
-        let mut frames = std::array::from_fn(|j| Pose {
+        let frames = std::array::from_fn(|j| Pose {
             center: four(origins[j], 0.),
             attitude: four(directions[j], 0.),
             ..Pose::default()
         });
-        super::appendage::sample(&mut frames, index, time);
         Self(frames)
     }
 
@@ -122,7 +130,7 @@ mod tests {
                 hi = mid;
             }
         }
-        Spine::new(0, hi, &swimmer(0, hi))
+        Spine::new(0, hi, &swimmer(0, hi), Default::default())
     }
 
     #[test]
@@ -152,7 +160,8 @@ mod tests {
         for id in 0..SWIMMERS {
             for step in 0..1200 {
                 let t = step as f32 * 0.1;
-                let spine = Spine::new(id, t, &swimmer(id, t));
+                let (root, look) = crate::life::attention::sample(id, t);
+                let spine = Spine::new(id, t, &root, look);
                 assert!(spine.axis(0.).0.len() < 1e-6);
                 let mut length = 0.;
                 for j in 1..SEGMENTS {

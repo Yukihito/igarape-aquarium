@@ -3,7 +3,13 @@
 // P13–14 (unknown). Preserve the hook in the reference mesh. These are
 // excursion budgets, not absolute angles to add to that curved pose.
 use super::{V, section};
-use crate::abi::Pose;
+use crate::{
+    abi::Pose,
+    life::{
+        attention::Look,
+        gait::{ease, swimmer},
+    },
+};
 
 const TRAVEL: [f32; 13] = [
     14., 22., 20., 18., 16., 22., 18., 19., 12., 18., 12., 20., 0.,
@@ -30,33 +36,43 @@ impl Rotation {
     }
 }
 
-// Timing is inferred. Mostly carry the appendages half tucked. Reach
-// gradually, close faster and relax. A small delay propagates distally.
-// Sampling absolute time keeps replay, single-stepping and shadows in sync.
-fn pulse(t: f32, start: f32, peak: f32, end: f32) -> f32 {
-    let x = if t < peak {
-        (t - start) / (peak - start)
-    } else {
-        (end - t) / (end - peak)
-    };
-    let x = x.clamp(0., 1.);
-    x * x * (3. - 2. * x)
+// Swimming posture is inferred. Streamline ahead of a run, tuck at
+// low speed and let the near shaft open first on a brief inspection.
+// The distal joints follow the base. There is no periodic grasp cycle.
+struct Carry {
+    extend: [f32; 2],
+    tuck: f32,
+    look: Look,
 }
 
-fn chain(id: usize, time: f32, side: f32) -> [(Rotation, V); 13] {
+impl Carry {
+    fn new(id: usize, time: f32, now: &Pose, look: Look) -> Self {
+        let extend = [0.45, 0.21].map(|lead| {
+            let next = swimmer(id, time + lead);
+            let run = ease((next.breathing[1] - 0.105) / 0.205);
+            let launch = ease((next.pelvic[0] - now.pelvic[3] - 0.10) / 0.6);
+            run + (1. - run) * 0.84 * launch
+        });
+        let tuck = 0.28 + 0.72 * ease((0.12 - now.breathing[1]) / 0.10);
+        Self { extend, tuck, look }
+    }
+}
+
+fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] {
     let clock = time * (1. + id as f32 * 0.057) + id as f32 * 3.93;
-    let phase = clock + 0.34 * (0.68 * clock).sin() + 0.21 * (1.17 * clock).sin();
-    let lead = side * 0.045 * (1.37 * clock + 0.7).sin();
+    let near = side * carry.look.side;
     let mut rotation = Rotation(V::default(), 1.);
     let mut offset = V::default();
     std::array::from_fn(|i| {
         let distal = i as f32 / 12.;
-        let t = (phase + lead - 0.17 * distal).rem_euclid(10.8);
-        let reach = pulse(t, 0.36, 1.76, 2.36) + 0.61 * pulse(t, 5.9, 6.85, 7.65);
-        let close = pulse(t, 1.98, 2.61, 4.18) + 0.46 * pulse(t, 7.09, 7.94, 9.18);
-        let idle = 0.033 * (1.79 * clock - 1.2 * distal + side * 0.52).sin()
-            + 0.021 * (3.04 * clock + side * 1.45 - 0.82 * distal).sin();
-        let flex = idle + 0.185 * close - 0.235 * reach;
+        let attention = ease((carry.look.interest - 0.16 * distal + 0.16 * near - 0.16) / 0.66);
+        let [base, tip] = carry.extend;
+        let extend = base + (tip - base) * distal;
+        let reach = extend + ((0.68 + 0.27 * near) - extend) * attention;
+        let close = carry.tuck * (1. - extend) * (1. - attention);
+        let idle = 0.029 * (1.79 * clock - 1.2 * distal + side * 0.52).sin()
+            + 0.018 * (3.04 * clock + side * 1.45 - 0.82 * distal).sin();
+        let flex = idle + 0.167 * close - 0.226 * reach;
         let b = section(side, i + 2, 0.);
         // The pivot lies ~80% of the way up from the ventral edge.
         let pivot = b.p - b.ventral * (0.6 * b.h);
@@ -65,7 +81,11 @@ fn chain(id: usize, time: f32, side: f32) -> [(Rotation, V); 13] {
             // A little abduction at the shaft; no side swing at the tip.
             hinge = Rotation::about(
                 -V::UP,
-                side * (0.9 + 2.0 * reach + 2.6 * close + 0.46 * (1.6 * clock).sin()),
+                side * (0.95
+                    + 1.15 * reach
+                    + 2.65 * close
+                    + 1.8 * attention
+                    + 0.38 * (1.6 * clock).sin()),
             )
             .compose(hinge);
         }
@@ -80,9 +100,16 @@ fn chain(id: usize, time: f32, side: f32) -> [(Rotation, V); 13] {
 // 14 floats fit both unit quaternions and translations for one pair of
 // podomeres, keeping the whole Metal constant buffer below 4096 bytes.
 // See appendagePose in asase.metal. P1 stays fixed to the head.
-pub(in crate::life) fn sample(frames: &mut [Pose; 13], id: usize, time: f32) {
-    let left = chain(id, time, -1.);
-    let right = chain(id, time, 1.);
+pub(in crate::life) fn sample(
+    frames: &mut [Pose; 13],
+    id: usize,
+    time: f32,
+    root: &Pose,
+    look: Look,
+) {
+    let carry = Carry::new(id, time, root, look);
+    let left = chain(id, time, -1., &carry);
+    let right = chain(id, time, 1., &carry);
     for (i, frame) in frames.iter_mut().enumerate() {
         let (l, a) = left[i];
         let (r, b) = right[i];
@@ -133,9 +160,11 @@ mod tests {
             let tip = section(side, 14, 1.).p;
             let mut far = f32::NEG_INFINITY;
             let mut near = f32::INFINITY;
-            for k in 0..660 {
+            for k in 0..1440 {
                 let mut parent = (Rotation(V::default(), 1.), V::default());
-                let poses = chain(0, k as f32 / 60., side);
+                let time = k as f32 / 60.;
+                let (root, look) = crate::life::attention::sample(0, time);
+                let poses = chain(0, time, side, &Carry::new(0, time, &root, look));
                 for (i, (q, offset)) in poses.into_iter().enumerate() {
                     let b = section(side, i + 2, 0.);
                     let pivot = b.p - b.ventral * (0.6 * b.h);
@@ -154,6 +183,20 @@ mod tests {
     }
 
     #[test]
+    fn reach_precedes_departure_and_favours_the_seen_side() {
+        let x = |time, side| {
+            let (root, look) = crate::life::attention::sample(0, time);
+            let (r, d) = chain(0, time, side, &Carry::new(0, time, &root, look))[12];
+            (r.apply(section(side, 14, 1.).p) + d).0
+        };
+        for side in [-1., 1.] {
+            assert!(x(0., side) > x(18., side) + 0.015);
+            assert!(x(21.3, side) > x(18., side) + 0.01);
+        }
+        assert!(x(35.7, 1.) > x(35.7, -1.) + 0.004);
+    }
+
+    #[test]
     fn moving_shell_stays_attached_and_clear_of_opposite_teeth() {
         let mut head = Mesh::default();
         let skin = part(0, 4, V::UP);
@@ -169,11 +212,12 @@ mod tests {
             }
             let mut verts = Vec::with_capacity(m.vertices.len());
             for t in [
-                0., 1.4, 1.8, 2.25, 2.58, 6.2, 8., 12.3, 13.5, 22.8, 24.7, 35., 46., 478.08,
-                607.56, 1039.56,
+                0., 1.4, 1.8, 2.25, 2.58, 6.2, 8., 12.3, 13.5, 22.8, 24.7, 35., 35.7, 36.4, 38.,
+                46., 478.08, 607.56, 1039.56,
             ] {
                 let mut frames = [Pose::default(); 13];
-                sample(&mut frames, 0, t);
+                let (root, look) = crate::life::attention::sample(0, t);
+                sample(&mut frames, 0, t, &root, look);
                 verts.clear();
                 verts.extend(m.vertices.iter().map(|v| deform(v, &frames)));
                 for (i, v) in rim.iter().enumerate() {
