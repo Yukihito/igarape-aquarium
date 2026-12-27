@@ -126,11 +126,34 @@ pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS + 1;
 const _: () =
     assert!(size_of::<Poses>() == POSE_COUNT * size_of::<Pose>() && size_of::<Poses>() <= 4096);
 
+impl Poses {
+    // Sample the live, bent underside. The receiver supplies its own
+    // height, including the lip of the hollow and individual stones.
+    #[allow(dead_code)] // The specimen viewer has no floor.
+    pub fn shadows(&self) -> [crate::abi::SwimmerShadow; SWIMMERS] {
+        std::array::from_fn(|i| {
+            let center = self.animals[i].center;
+            let bank = super::gait::Steering::from_pose(&self.animals[i]).bank();
+            let belly = [0.121, 0.063, 0., -0.065, -0.138].map(|x| {
+                let (p, axis) = self.joints[i].axis(x);
+                let side = axis.cross(V::UP).unit();
+                let down = axis.cross(side) * bank.cos() - side * bank.sin();
+                let V(radius, _, depth) = super::cuticle::section(x);
+                four(
+                    xyz(center) + (p + down * depth) * center[3],
+                    radius * center[3],
+                )
+            });
+            crate::abi::SwimmerShadow { center, belly }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Mesh;
-    use crate::life::{geometry, swimmer};
+    use crate::life::{cuticle, geometry, swimmer};
 
     // Locate the same bends in the route regardless of the swimming pace.
     fn at_route(route: f32) -> Spine {
@@ -144,6 +167,34 @@ mod tests {
             }
         }
         Spine::new(0, hi, &swimmer(0, hi), Default::default())
+    }
+
+    #[test]
+    fn contact_follows_the_underside_through_settling_and_liftoff() {
+        let mut poses = Poses::default();
+        let mut clearance = |time| {
+            crate::life::sample(&mut poses, time);
+            let shadows = poses.shadows();
+            for (body, root) in shadows.iter().zip(poses.animals) {
+                assert_eq!(body.center, root.center);
+                let size = root.center[3];
+                assert!((body.belly[2][3] - cuticle::section(0.).0 * size).abs() < 1e-6);
+                assert!(body.belly[4][3] < body.belly[2][3] * 0.5);
+                for [x, y, z, w] in body.belly {
+                    assert!(x.is_finite() && y.is_finite() && z.is_finite() && w > 0.);
+                }
+            }
+            shadows[0]
+                .belly
+                .map(|[x, y, z, _]| y - crate::street::height(x, z))
+        };
+        assert!(clearance(12.)[2] > 0.05);
+        let resting = clearance(18.5);
+        assert!((0.0..0.01).contains(&resting[2]));
+        assert!(resting[4] > resting[2] + 0.01);
+        let rising = clearance(19.5);
+        assert!(rising[0] > resting[0] && rising[2] > resting[2]);
+        assert!(clearance(21.5)[2] > rising[2] + 0.01);
     }
 
     #[test]

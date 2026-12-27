@@ -27,6 +27,11 @@ fn native_compiler_rejects_layout_drift() {
             "feelers[AquaFeelerNodes][AquaFeelers]",
             "AquaShrimpRig",
         ),
+        (
+            "belly[AquaBellyStations]",
+            "belly[AquaBellyStations+1]",
+            "AquaSwimmerShadow",
+        ),
         ("arcs[AquaWakeArcs]", "arcs[AquaWakeArcs+1]", "AquaWake"),
         (
             "origin, axis, floor, load",

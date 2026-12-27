@@ -45,6 +45,9 @@ fn write_layout_checks(out: &std::path::Path) {
     compare!(abi::WAKE_ARCS, "AquaWakeArcs");
     check!(Wake, body => body, axis => axis, arcs => arcs, rays => rays);
     header.push_str("AQUA_CHECK(sizeof(AquaWake) * AquaSwimWakes <= 4096);\n");
+    compare!(abi::BELLY_STATIONS, "AquaBellyStations");
+    check!(SwimmerShadow, center => center, belly => belly);
+    header.push_str("AQUA_CHECK(sizeof(AquaSwimmerShadow) * AquaSwimWakes <= 4096);\n");
     compare!(abi::SILT_CAPACITY, "AquaSiltCapacity");
     check!(Plume, origin => origin, axis => axis, floor => floor, load => load);
     header.push_str("AQUA_CHECK(sizeof(AquaPlume) * AquaSiltCapacity <= 4096);\n");

@@ -95,6 +95,14 @@ pub struct Wake {
     pub rays: [[f32; 4]; WAKE_ARCS], // direction XZ, wavenumber, age
 }
 
+pub const BELLY_STATIONS: usize = 5;
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SwimmerShadow {
+    pub center: [f32; 4], // origin XYZ and scale of the local light map
+    pub belly: [[f32; 4]; BELLY_STATIONS], // underside XYZ and half breadth
+}
+
 // Fixed upper bound for one Metal setVertexBytes upload.
 pub const SILT_SAMPLES: usize = 20;
 pub const SILT_CAPACITY: usize = SWIM_WAKES * SILT_SAMPLES;

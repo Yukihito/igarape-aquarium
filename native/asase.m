@@ -8,12 +8,12 @@ extern bool shore_effect_enabled(const void *,uint32_t);
 extern float shore_focus_mix(const void *);
 extern float shore_focus_distance(const void *);
 extern size_t shore_sediment(void *, AquaPlume *);
-extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *);
+extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *, AquaSwimmerShadow *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, BakeRoad, LitRoad, Sediment, Stages };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Membranes, BakeRoad, LitRoad, Sediment, Stages };
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -216,7 +216,7 @@ static const float SkyInterval=2.;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read,_sunWrite;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi,_cuticle;
-    id<MTLTexture> _shadow,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
+    id<MTLTexture> _shadow,_membranes,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_adapt;
     id<MTLTexture> _slope,_curvature,_waterline;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
@@ -298,6 +298,9 @@ static const float SkyInterval=2.;
     _vertices=[_device newBufferWithBytes:v length:n*sizeof(*v) options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:indices length:_ends[3]*sizeof(*indices) options:MTLResourceStorageModeShared];
     _shadow=[self texture:depth w:2048 h:2048 samples:1];
+    // One small sun-space tile per swimmer, independent of camera zoom.
+    _membranes=[self texture:MTLPixelFormatRG16Float w:384*AquaSwimWakes h:384 samples:1];
+    if(!_membranes)return NO;
     _aa=[_device supportsTextureSampleCount:2]?2:4;
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
@@ -360,9 +363,9 @@ static const float SkyInterval=2.;
     }
     _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"worldVertex",@"worldVertex",@"siltVertex"];
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"membraneVertex",@"worldVertex",@"worldVertex",@"siltVertex"];
     NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",
-                   @"shafts",@"water",@"develop",@"bakeRoad",@"litRoad",@"siltFragment"];
+                   @"shafts",@"water",@"develop",@"membraneDepth",@"bakeRoad",@"litRoad",@"siltFragment"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
@@ -371,6 +374,14 @@ static const float SkyInterval=2.;
         if(k!=Sun)p.fragmentFunction=[lib newFunctionWithName:fs[k]];
         if(k!=Sun && k!=LeafSun){
             p.colorAttachments[0].pixelFormat=(k==Water || k==Develop)?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
+        }
+        if(k==Membranes){
+            MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
+            a.pixelFormat=_membranes.pixelFormat;
+            // Optical depths add in either draw order, including folded blades.
+            a.blendingEnabled=YES;
+            a.sourceRGBBlendFactor=MTLBlendFactorOne;
+            a.destinationRGBBlendFactor=MTLBlendFactorOne;
         }
         if(k==Wings || k==Sediment){
             MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
@@ -507,7 +518,8 @@ static const float SkyInterval=2.;
     AquaFrame frame;
     AquaWaves waves;
     AquaWake wakes[AquaSwimWakes];
-    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves,wakes);
+    AquaSwimmerShadow swimmers[AquaSwimWakes];
+    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves,wakes,swimmers);
     // Move the sun's projection by whole texels. Otherwise a stationary
     // branch is rasterized at a different subpixel phase with every step.
     float pitch=2.f*frame.lightRight[3]/_shadow.width;
@@ -531,6 +543,18 @@ static const float SkyInterval=2.;
         [wind endEncoding];
     }
     BOOL cached=[self roadReady:cmd frame:&frame poses:poses];
+    MTLRenderPassDescriptor *film=[MTLRenderPassDescriptor renderPassDescriptor];
+    film.colorAttachments[0].texture=_membranes;
+    film.colorAttachments[0].loadAction=MTLLoadActionClear;
+    film.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> lobes=[cmd renderCommandEncoderWithDescriptor:film];
+    if(!lobes)return nil;
+    [lobes setRenderPipelineState:_pipes[Membranes]];
+    [lobes setVertexBuffer:_vertices offset:0 atIndex:0];
+    [lobes setVertexBytes:&frame length:sizeof(frame) atIndex:1];
+    [lobes setVertexBytes:poses length:_poseBytes atIndex:2];
+    [self mesh:lobes from:_ends[2] to:_ends[3]];
+    [lobes endEncoding];
     for(int k=Sun;k<=World;k++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=k==Sun?_shadow:k==Mirror?_mirrorZ:_worldZ;
@@ -561,6 +585,8 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_curvature atIndex:14];
             [e setFragmentTexture:_waterline atIndex:15];
             [e setFragmentTexture:_shadow atIndex:0];
+            [e setFragmentTexture:_membranes atIndex:21];
+            [e setFragmentBytes:swimmers length:sizeof(swimmers) atIndex:2];
             [e setFragmentTexture:_danchi atIndex:1];
             [e setFragmentTexture:_albedo[Concrete] atIndex:4];
             [e setFragmentTexture:_detail[Concrete] atIndex:5];

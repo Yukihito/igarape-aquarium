@@ -46,6 +46,11 @@ typedef struct {
     AquaFloat4 arcs[AquaWakeArcs], rays[AquaWakeArcs];
 } AquaWake;
 
+enum { AquaBellyStations = 5 };
+typedef struct {
+    AquaFloat4 center, belly[AquaBellyStations];
+} AquaSwimmerShadow;
+
 enum { AquaSiltCapacity = 60, AquaMotesPerSite = 48 };
 typedef struct {
     AquaFloat4 origin, axis, floor, load;
