@@ -7,8 +7,13 @@ const SIDES: usize = 48;
 // stalk. The last few rows of cuticle cup the base of the visual field.
 const PROFILE: &[(f32, f32)] = &[
     (-20., 7.9),
-    (-12., 8.9),
-    (-8., 7.9),
+    (-12., 9.10),
+    (-9.5, 9.32),
+    (-8.4, 9.01),
+    (-7.7, 8.26),
+    (-7.25, 7.83),
+    (-6.8, 7.86),
+    (-6.25, 7.62),
     (-5., 6.8),
     (-3.5, 6.48),
     (-2.2, 6.6),
@@ -39,7 +44,10 @@ fn point(row: usize, a: f32) -> V {
     let (s, c) = a.sin_cos();
     // The lower and rear edges of the cuff reach farther over the eye.
     let sweep = (1. - (d / 11.).powi(2)).max(0.).powi(2);
-    let x = d - sweep * (1.75 * s + 1.1 * c - 0.75 * s * c);
+    // Let the socket follow the front edge of the cheek, receding
+    // on the dorsal side where the head curves away from the stalk.
+    let socket = ((-d - 3.) / 4.).clamp(0., 1.) * ((d + 20.) / 11.).clamp(0., 1.);
+    let x = d + socket * (0.85 * c - 1.42 * s) - sweep * (1.75 * s + 1.1 * c - 0.75 * s * c);
     V(r * c, 0.91 * r * s, x)
 }
 

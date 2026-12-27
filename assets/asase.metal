@@ -95,7 +95,8 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             float3 tangent=trunkTangent(a,poses);
             offset=mix(poses[joint].center.xyz,poses[joint+1].center.xyz,blend)+p.x*tangent;
             along=normalize(tangent);
-            if(p.x>.135 && a.material!=5.)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.135,.175,p.x);
+            // Keep the head shields rigid while the paired appendages sweep.
+            if(p.x>.135 && a.material==4.)p.z+=sign(p.z)*.003*sin(0.76*t)*smoothstep(.135,.175,p.x);
             p.x=0.;
         }
         float3 side=normalize(cross(along,up));
@@ -1045,6 +1046,47 @@ float3 compoundEye(Surface v,float3 n,float3 view,float3 light,float3 pigment){
     return mix(skin,lens,smoothstep(-aa,aa,d));
 }
 
+// The softly granulated field merges into a smoother, reinforced margin.
+// Keep the relief in the rest frame and filter it before taking slopes.
+float3 headShield(Surface v,float3 pigment,float3 n,float3 view,float3 light){
+    bool dorsal=v.kind==34.;
+    float2 q=v.uv;
+    float r=length(q);
+    float lip=smoothstep(.86,.922,r)*(1.-smoothstep(.954,.995,r));
+    float field=1.-smoothstep(.77,.91,r);
+    float2 mm=dorsal ? q*float2(17.,19.) : float2(-1000.*v.local.y,31.*q.y);
+    float pixel=max(length(dfdx(mm)),length(dfdy(mm)));
+    float fine=1.-smoothstep(.10,.32,pixel);
+    float resolved=1.-smoothstep(.27,.73,pixel);
+    float3 textureNoise=noise3(mm*.72+float(v.restNormalId.w)*7.2);
+    float2 uv=mm+.18*textureNoise.xy;
+    float grain=noise(uv*2.06)-.5;
+    float speckle=.74*(noise(uv*3.54)-.5);
+    // Short, interrupted creases that turn with the outer part of the plate.
+    float bend=q.x+.37*q.y*q.y+.10*q.y+.022*textureNoise.z;
+    float lines=sin(51.*bend+2.*sin(13.*bend+.83*q.y));
+    float crease=pow(saturate(lines),5.)*smoothstep(.29,.64,r)
+                 *smoothstep(.34,.68,noise(q*4.8+2.));
+    // Differentiate each height band before applying its pixel filter.
+    float2 height=field*float2(.046*grain-.043*crease,.046*speckle);
+    float2 weights=float2(resolved,fine);
+    float3 dx=1000.*dfdx(v.world),dy=1000.*dfdy(v.world);
+    float3 a=cross(dy,n),b=cross(n,dx);
+    float det=dot(dx,a);
+    float3 slope=a*dot(dfdx(height),weights)+b*dot(dfdy(height),weights);
+    slope*=sign(det)/max(abs(det),1.e-6);
+    n=normalize(n-slope);
+    float3 color=v.tint+pigment*.90;
+    color+=field*(.091*dot(float2(grain,speckle),weights)-.051*crease*resolved-float3(.014,.029,.038));
+    color+=lip*float3(.074,.061,.038)*(.58+.67*textureNoise.z);
+    color*=1.-.12*smoothstep(.70,.86,r)*(1.-lip);
+    color*=.69+.47*saturate(dot(n,light));
+    float spec=saturate(dot(n,normalize(view+light)));
+    color+=(.15+.17*lip)*pow(spec,34.+45.*lip);
+    color+=.064*pow(1.-saturate(dot(n,view)),2.);
+    return color*(1.-.38*smoothstep(.968,1.,r));
+}
+
 // The longitudinal coordinate advances once per flap pair. Across the
 // back a pair of finely striated fields narrows towards each lateral end.
 float3 cuticle(Surface v,float3 pigment,float diffuse,float spec,float facing){
@@ -1229,6 +1271,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c*=.75+.25*smoothstep(0.,.016,p.y);
     }else if(v.kind==9.){
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
+    }else if(v.kind==34. || v.kind==35.){
+        c=headShield(v,shellPigment(v,pigmentMap),n,view,light);
     }else if(v.kind==30. || v.kind==4.){
         float3 pigment=shellPigment(v,pigmentMap);
         float facing=abs(dot(view,n));

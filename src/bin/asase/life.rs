@@ -5,6 +5,7 @@ use super::{
 };
 use std::f32::consts::{PI, TAU};
 
+mod carapace;
 mod cuticle;
 mod eyes;
 mod lobes;
@@ -112,6 +113,7 @@ fn part(id: usize, mat: u8, tint: V) -> Skin {
 fn radiodont(m: &mut Mesh, id: usize) {
     let shell = part(id, 4, V(0.555, 0.49, 0.37));
     cuticle::body(m, id, shell.tint);
+    carapace::build(m, id, shell.tint);
     for s in [-1., 1.] {
         eyes::build(m, id, s);
         // Jointed sweep of the paired frontal appendages and inward spines.
@@ -123,13 +125,17 @@ fn radiodont(m: &mut Mesh, id: usize) {
                 s * (0.018 + 0.013 * (f * 3.9).sin()),
             )
         };
-        for j in 0..14 {
+        for j in 1..14 {
             let f = j as f32 / 14.;
             let a = point(f);
             let b = point(f + 1. / 14.);
             let radius = 0.007 * (1. - 0.87 * f);
-            rod(m, shell, a, b, radius, radius * 0.82, 14);
-            m.ellipsoid(a, V(1., 1., 1.) * radius * 0.91, shell, 10);
+            if j == 1 {
+                carapace::basal_joint(m, shell, a, b, radius);
+            } else {
+                rod(m, shell, a, b, radius, radius * 0.82, 14);
+                m.ellipsoid(a, V(1., 1., 1.) * radius * 0.91, shell, 10);
+            }
             if j > 1 {
                 let tip = a + V(-(0.004 + 0.01 * f), -0.012, -0.009 * s) * (1. - 0.64 * f);
                 rod(m, shell, a, tip, radius * 0.37, 0.00013, 7);
