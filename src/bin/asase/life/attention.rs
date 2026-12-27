@@ -10,6 +10,8 @@ pub(super) struct Look {
     pub flinch: f32,
     pub veer: f32,
     pub grounded: f32,
+    pub launch: super::rest::Launch,
+    pub fleeing: bool,
     pub reach: f32,
     pub grasp: f32,
     pub draw: [f32; 2],

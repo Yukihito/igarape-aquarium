@@ -233,9 +233,9 @@ mod tests {
                 assert!(outer > 0.);
                 for row in 0..=BLADE_ROWS {
                     let v = lobe.blade(u, row as f32 / BLADE_ROWS as f32);
-                    // Bound both the loaded return stroke and the tucked
-                    // inner rim in deform(), even if their maxima coincide.
-                    let inward = (1. - 0.12 * 1.10 * v.motion) * (1. - 0.14 * v.motion.powi(2));
+                    // The first recovery from sand cups the rim more
+                    // than an ordinary return stroke (0.12 * 1.10).
+                    let inward = (1. - 0.19 * v.motion) * (1. - 0.14 * v.motion.powi(2));
                     assert!(
                         v.p.2 * inward > outer,
                         "segment {segment}, col {col}, row {row}"

@@ -92,6 +92,11 @@ impl Alarms {
             state.joints[index] = Spine::new(index, self.clock(index, t), pose, look);
             look.prey
                 .pack(index, pose, &state.joints[index], &mut state.prey);
+            // Pitch and settling have already been baked into the spine.
+            // Reuse those two lanes for the launch in Metal, leaving the
+            // unwrapped swimming clock intact for wake reconstruction.
+            pose.breathing[2] = look.launch.age;
+            pose.gaze[2] = look.launch.weight;
         }
         for i in 0..CRAWLERS.len() {
             let (V(x, _, z), theta) = crawler_path(i, t);

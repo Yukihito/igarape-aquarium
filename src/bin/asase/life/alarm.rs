@@ -80,6 +80,7 @@ impl Flight {
         // towards it while accelerating past it.
         let alert = ease(age / 0.24) * ease((RETURN - age) / 0.92);
         let (mut p, mut look) = observe(1. - alert);
+        look.fleeing = true;
         p.breathing[0] += self.phase_delta(id, t);
         p.breathing[1] *= pace;
         // Start the differential stroke before the trunk bends. Steer

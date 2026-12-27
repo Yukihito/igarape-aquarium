@@ -82,6 +82,43 @@ fn bed(id: usize, middle: f32) -> Option<(V, V)> {
     Some((V(x, y, z), f))
 }
 
+// A deliberate start off the bed. Lift and cup the blades, then press
+// water down and aft. A smaller second stroke carries the animal into
+// the existing cruise cycle. Times are relative to the leading pair.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Launch {
+    pub age: f32,
+    pub weight: f32,
+}
+
+impl Launch {
+    // Match the free rim in deform(). Delay the rear bank, including
+    // the start of its recovery, so the impulse travels down the body.
+    pub fn rim(self, u: f32, side: f32, cruise: f32) -> f32 {
+        let t = self.age - 0.52 * u - 0.012 * side;
+        let ramp = |start, end| ease((t - start) / (end - start));
+        let first = ramp(0., 0.30);
+        let end = ramp(1.22, 1.51);
+        let rim = 1.14 * first - 1.47 * ramp(0.30, 0.56) + 1.22 * ramp(0.56, 0.94)
+            - 1.51 * ramp(0.94, 1.22)
+            + 0.62 * end;
+        cruise * (1. - self.weight * (first - end)) + self.weight * rim
+    }
+
+    // The anterior blades bear the load first. Let the nose rise a few
+    // millimetres before the trailing bank catches up.
+    pub fn pitch(self) -> f32 {
+        let lead = |t| ease((t - 0.43) / 0.39) * ease((1.19 - t) / 0.46);
+        self.weight * (0.057 * lead(self.age) + 0.033 * lead(self.age - 0.64))
+    }
+
+    fn rise(self) -> f32 {
+        // Integrate the two pushes with a short lag after the forward
+        // blades start pressing. The second impulse overlaps the glide.
+        0.66 * ease((self.age - 0.49) / 0.77) + 0.34 * ease((self.age - 1.10) / 0.78)
+    }
+}
+
 pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Pose, look: &mut Look) {
     // Vary thrust most in straight swimming. Keep the launch and strong
     // steering strokes, and leave the travelling wave clock intact.
@@ -91,7 +128,7 @@ pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Pose, look
     }
     let pause = gait::pause(id, t);
     let age = t - pause.middle;
-    if age.abs() >= pause.half || calm == 0. {
+    if age <= -pause.half || age >= pause.half + 1.25 || calm == 0. {
         return;
     }
     let enter = pause.middle - pause.half;
@@ -107,11 +144,24 @@ pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Pose, look
     // time hovering. Keep the patrol clock continuous on departure.
     let early = 0.62 * (1. - ease((need - traits(id).rest_threshold) / 0.15));
     let leave = pause.half - age - early;
-    let release = ease((leave - 0.48) / 1.34);
+    let launch = Launch {
+        age: 2.32 - leave,
+        weight: calm,
+    };
+    let release = 1. - launch.rise();
+    if (0.0..2.08).contains(&launch.age) {
+        look.launch = launch;
+    }
     let down = descend * release * calm;
     let [x, y, z, _] = p.center;
     let [a, b, c, _] = p.attitude;
-    let center = V(x, y, z).lerp(anchor, down);
+    let mut center = V(x, y, z).lerp(anchor, down);
+    // Advance into the glide as the belly clears. Let the route catch
+    // up over the next few centimetres rather than snapping back to it.
+    let travel = (center - anchor).dot(forward).max(0.);
+    let lead = 0.016 * p.center[3] * launch.rise() * calm;
+    center = center
+        + forward * (lead * (1. - ease(travel / 0.065)) * ease((pause.half + 1.25 - age) / 1.1));
     let axis = V(a, b, c).lerp(forward, down).unit();
     p.center[..3].copy_from_slice(&[center.0, center.1, center.2]);
     p.attitude[..3].copy_from_slice(&[axis.0, axis.1, axis.2]);
@@ -120,13 +170,12 @@ pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Pose, look
     look.grounded = down;
     look.interest *= 1. - down;
     look.yaw *= 1. - down;
-    // Let the very last beat pass, and start the next stroke at the
-    // front before the belly lifts. A faint ripple remains at the rim.
+    // The travelling launch strokes replace this low-amplitude ripple
+    // at the rim until the ordinary swimming rhythm has resumed.
     for (j, power) in p.pelvic.iter_mut().enumerate() {
         let delay = j as f32 * 0.14;
         let quiet = ease((age + pause.half - delay) / 1.15) * ease((leave + delay - 0.91) / 1.24);
-        let lift = ease((2.16 - leave - delay) / 0.48) * ease((leave + delay - 0.65) / 1.03);
-        *power += ((0.022 - *power) * quiet + 0.21 * lift) * calm;
+        *power += (0.022 - *power) * quiet * calm;
     }
 }
 
@@ -147,9 +196,16 @@ mod tests {
         assert!(spine.axis(0.17).0.1 > 0.016);
         let (push, look) = sample(0, middle + 0.40);
         assert!(look.grounded > 0.90);
-        assert!(push.pelvic[0] > push.pelvic[3] + 0.08);
+        assert!(look.launch.rim(0.24, 1., 0.) > look.launch.rim(0.72, 1., 0.) + 0.35);
+        assert!(push.center[1] - still.center[1] < 0.004);
         let (rising, look) = sample(0, middle + 1.65);
         assert!(look.grounded < 0.1 && rising.center[1] > still.center[1] + 0.025);
+        let dx = V(
+            rising.center[0] - still.center[0],
+            0.,
+            rising.center[2] - still.center[2],
+        );
+        assert!(dx.dot(V(still.attitude[0], 0., still.attitude[2])) > 0.012);
         assert!(activity(0, middle + 1.) > activity(0, middle - 3.));
         assert_eq!(sample(0, middle).0.center, still.center);
     }

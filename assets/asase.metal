@@ -242,8 +242,24 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
                 p.y+=sign(n.y)*.0011*lift*swell*saturate(abs(p.z)*24.);
                 n.z+=sign(p.z)*.24*(2.*r-1.)*swell*lift;
             }
+            float cup=.12*power*max(0.,cos(phase));
+            if(pose.gaze.z>0. && (a.material==31. || a.material==32.)){
+                // Sand start, matching rest::Launch::rim. Fold the rim
+                // on recovery and spread it out on the pressure stroke.
+                float age=pose.breathing.z-.52*u-.012*lateral;
+                float first=smoothstep(0.,.30,age);
+                float press=smoothstep(.30,.56,age);
+                float reload=smoothstep(.56,.94,age);
+                float second=smoothstep(.94,1.22,age);
+                float end=smoothstep(1.22,1.51,age);
+                float weight=pose.gaze.z;
+                float rim=1.14*first-1.47*press+1.22*reload-1.51*second+.62*end;
+                float blend=weight*(first-end);
+                lift=lift*(1.-blend)+weight*rim;
+                cup=cup*(1.-blend)+weight*(.19*(first-press)+.145*(reload-second));
+            }
             p.y+=flap*lift;
-            p.z*=1.-motion*.12*power*max(0.,cos(phase));
+            p.z*=1.-motion*cup;
             if(tail) {
                 // Bank the whole fan into a turn, holding the insertion fixed.
                 float fan=pose.gaze.y*(motion/.24);

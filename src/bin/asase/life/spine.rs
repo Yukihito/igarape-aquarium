@@ -54,6 +54,7 @@ impl Spine {
         let delay = root.center[3] / velocity(index, route).len().hypot(0.135);
         let settle = root.gaze[2];
 
+        let launch_pitch = look.launch.pitch();
         let directions: [V; SEGMENTS] = std::array::from_fn(|j| {
             let x = station(j);
             let tangent = velocity(index, route + x * delay);
@@ -74,7 +75,8 @@ impl Spine {
             // clear of the sand. Preserve a little residual fin recoil.
             let lifted =
                 0.19 * super::gait::ease(x / 0.096) - 0.08 * super::gait::ease((-x - 0.025) / 0.12);
-            let (s, c) = (elevation + (lifted - elevation) * look.grounded).sin_cos();
+            let angle = elevation + (lifted - elevation) * look.grounded;
+            let (s, c) = (angle + launch_pitch * super::gait::ease(x / 0.05)).sin_cos();
             (flat * yaw.cos() + side * yaw.sin()) * c + V::UP * s
         });
 
