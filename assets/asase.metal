@@ -1758,6 +1758,18 @@ bool trilobitePart(Surface v){
     return v.kind==6. || v.kind==8. || (v.kind==5. && v.restNormalId.w>=half(AquaSwimWakes));
 }
 
+// A solid pattern through the shell. Each height slice has its own lattice
+// offset, so the steep front of the head sees as much detail as the crown.
+float shellNoise(float3 p){
+    float2 offset=float2(113.,79.);
+    float2 q=p.xy+floor(p.z)*offset;
+    float t=fract(p.z);
+    float value=mix(noise(q),noise(q+offset),t*t*(3.-2.*t));
+    // Match the contrast of the original two-dimensional grain after
+    // interpolation along the third axis.
+    return .5+1.16*(value-.5);
+}
+
 float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<float> tile){
     float3 mm=v.local*1000.;
     float pixel=max(length(dfdx(mm)),length(dfdy(mm)));
@@ -1785,13 +1797,17 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     }
     // Mineralised cuticle: clustered olive-brown pigment, an irregular
     // field of raised granules and a thinner, paler bevel on each sclerite.
-    float2 p=mm.xz+mm.y*float2(.29,-.24)+float2(7.,5.)*id;
-    float clouds=fbm(p*.164)-.5;
-    float flecks=chips(p*.77,max(.018,pixel*.52));
-    float2 grain=p*3.6;
+    // Rotate the lattice off the anatomical axes without changing scale.
+    float3 p=(2.*(mm.x+mm.y+mm.z)/3.-mm)+float3(7.,5.,3.)*id;
+    float3 q=p*.164;
+    float clouds=.56*shellNoise(q)+.27*shellNoise(q.yzx*2.13+7.1)+.17*shellNoise(q.zxy*4.57)-.5;
+    float spot=shellNoise(p*.77);
+    float flecks=(smoothstep(.76,.98,spot)-smoothstep(.76,.98,1.-spot))
+                 *.19*(1.-smoothstep(.36,1.18,pixel));
+    float3 grain=p*3.6;
     float relief=1.-smoothstep(.046,.32,pixel);
-    float bumps=smoothstep(.49,.92,noise(grain));
-    float pores=noise(grain*3.25);
+    float bumps=smoothstep(.49,.92,shellNoise(grain));
+    float pores=shellNoise(grain*3.25);
     float3 fine=pigmentLayer(tile,mm.zxy/23.8,w.zxy,.53-.103*id);
     float gray=dot(texture+.55*fine,float3(.24,.63,.13));
     float height=.034*bumps+.016*pores+.072*fine.g;
@@ -1806,7 +1822,7 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float shoulder=abs(mm.z)+2.2*clouds;
     float mantle=smoothstep(6.,9.,shoulder)*(1.-smoothstep(10.,13.,shoulder));
     float trace=smoothstep(12.1,13.1,shoulder)*(1.-smoothstep(13.1,14.6,shoulder));
-    float freckles=smoothstep(.67,.87,noise(1.8*p+clouds))*(1.-smoothstep(.14,.55,pixel));
+    float freckles=smoothstep(.67,.87,shellNoise(1.8*p+clouds))*(1.-smoothstep(.14,.55,pixel));
     float dorsal=smoothstep(5.,9.,mm.y);
     c+=float3(.97,.92,.74)*(.48*gray+.128*clouds+.153*flecks);
     c+=float3(.085,.065,.033)*dorsal*(.47-.78*mantle+.53*trace);
