@@ -4,8 +4,19 @@ use std::f32::consts::PI;
 // Each shield has a rolled perimeter, a return on the underside and a
 // shallow concavity over the legs. Positions agree exactly on all four edges.
 fn plate(m: &mut Mesh, skin: Skin, cols: usize, rows: usize, shape: impl Fn(f32, f32) -> (V, f32)) {
+    plate_with_openings(m, skin, cols, rows, |u, v, _| shape(u, v), |_, _| false);
+}
+
+fn plate_with_openings(
+    m: &mut Mesh,
+    skin: Skin,
+    cols: usize,
+    rows: usize,
+    shape: impl Fn(f32, f32, bool) -> (V, f32),
+    opening: impl Fn(usize, usize) -> bool,
+) {
     let point = |u: f32, v: f32, ventral: bool| {
-        let (mut p, mut value) = shape(u, v);
+        let (mut p, mut value) = shape(u, v, ventral);
         let edge = 1. - ease(u.min(1. - u) * 35.) * ease(v.min(1. - v) * 14.);
         if ventral {
             let inside = (p.1 - 6.3).max(0.);
@@ -16,29 +27,35 @@ fn plate(m: &mut Mesh, skin: Skin, cols: usize, rows: usize, shape: impl Fn(f32,
     };
     for ventral in [false, true] {
         // Keep the same boundary samples on both faces.
-        m.patch(cols, rows, |u, v| {
-            let d = 0.45 / cols as f32;
-            let e = 0.45 / rows as f32;
-            let (p, tone) = point(u, v, ventral);
-            let a = point((u + d).min(1.), v, ventral).0 - point((u - d).max(0.), v, ventral).0;
-            let b = point(u, (v + e).min(1.), ventral).0 - point(u, (v - e).max(0.), ventral).0;
-            let mut n = a.unit().cross(b.unit()).unit();
-            if (n.1 < 0.) != ventral {
-                n = -n;
-            }
-            if n.len() < 0.1 {
-                n = V::UP;
-            }
-            let mut vert = skin.v(p * 0.001, n, u, v, 0.);
-            vert.tint = skin.tint * tone;
-            vert
-        });
+        m.grid_where(
+            cols,
+            rows,
+            |i, j| {
+                let (u, v) = (i as f32 / cols as f32, j as f32 / rows as f32);
+                let d = 0.45 / cols as f32;
+                let e = 0.45 / rows as f32;
+                let (p, tone) = point(u, v, ventral);
+                let a = point((u + d).min(1.), v, ventral).0 - point((u - d).max(0.), v, ventral).0;
+                let b = point(u, (v + e).min(1.), ventral).0 - point(u, (v - e).max(0.), ventral).0;
+                let mut n = a.unit().cross(b.unit()).unit();
+                if (n.1 < 0.) != ventral {
+                    n = -n;
+                }
+                if n.len() < 0.1 {
+                    n = V::UP;
+                }
+                let mut vert = skin.v(p * 0.001, n, u, v, 0.);
+                vert.tint = skin.tint * tone;
+                vert
+            },
+            |i, j| ventral || !opening(i, j),
+        );
     }
 }
 
 // The glabella is nearly parallel-sided with short oblique lateral furrows.
 // A palpebral ridge runs off each anterior shoulder towards a crescent eye.
-fn head(u: f32, v: f32) -> (V, f32) {
+fn shield(u: f32, v: f32) -> (V, f32) {
     let a = 2. * u - 1.;
     let w = a.abs();
     let z = 24.1 * a;
@@ -50,9 +67,11 @@ fn head(u: f32, v: f32) -> (V, f32) {
     let lobe = r - 7.28 - 0.45 * bell((x - 32.) / 4.) + 0.09 * (x - 33.).max(0.).powi(2);
     let ridge = bell((x - (33.9 - 0.58 * (r - 7.) - 0.087 * (r - 7.).powi(2))) / 0.85)
         * ease((r - 6.) / 2.)
-        * ease((14. - r) / 2.);
-    let eye = bell((x - 26.7) / 4.7) * bell((r - 12.5) / 2.4);
-    let seam = bell((r - 11. - 0.036 * (x - 26.).powi(2) - 0.20 * (26. - x).max(0.)) / 0.25);
+        * ease((12.95 - r) / 2.85);
+    let eye = bell((x - 26.7) / 4.7) * bell((r - 12.5) / 2.8);
+    // The facial suture continues from the two ends of the palpebral rim.
+    let dx = (x - 26.65).abs() - HALF_EYE;
+    let seam = ease(dx / 1.2) * bell((r - 12.35 - dx * if x > 26.65 { 0.20 } else { 0.67 }) / 0.24);
     let cheek = 5.55 * dome * ease(edge / 6.).sqrt();
     let axial = ease((1.35 - lobe) / 3.1) * ease((40.5 - x) / 4.6);
     let neck = bell((x - 17.95 + 0.026 * r * r) / 0.63) * ease((10. - r) / 2.);
@@ -75,7 +94,7 @@ fn head(u: f32, v: f32) -> (V, f32) {
         - 1.19 * furrow
         - 1.37 * neck
         + 1.24 * ridge
-        + 1.24 * eye
+        + 0.42 * eye
         - 0.31 * seam
         - 0.95 * back
         + 0.89 * occipital * bell(r / 1.28)
@@ -90,40 +109,125 @@ fn head(u: f32, v: f32) -> (V, f32) {
     (V(x, y, z), value)
 }
 
-fn eye(m: &mut Mesh, skin: Skin, s: f32, d: usize) {
-    // One surface rolls down into the cheek on both sides. Separate
-    // materials meet at the exact same two rims of the visual band.
-    let arc = |u: f32, t: f32| {
-        let (sn, cs) = ((u - 0.5) * 2.83).sin_cos();
-        let lip = 0.11 * bell((t - 0.68) / 0.12) + 0.12 * bell((t - 2.14) / 0.13);
-        let (h, k) = t.sin_cos();
-        V(
-            26.65 + sn * (2.48 + 1.87 * h),
-            10.06 + (3.21 + lip) * k - 0.81 * sn * sn - 3.52 * sn.powi(4) - 1.56 * (-t).max(0.),
-            s * (10.74 + cs * (1.51 + (2.28 + lip) * h)),
-        )
-    };
-    for (lo, hi, band) in [
-        (-1.12, 0.74, false),
-        (0.74, 2.04, true),
-        (2.04, 2.64, false),
-    ] {
-        let body = if band {
-            part(skin.animal as usize, 5, V(0.127, 0.104, 0.083))
+// The visual field replaces cells of the dorsal shield. Each section runs
+// from the fixed cheek over the palpebral lobe, down the lenses and across
+// the raised socle onto the free cheek. Values are in millimetres, followed
+// by a tint multiplier. The vertical profile is a reconstruction.
+const PROFILE: [(f32, f32, f32); 25] = [
+    (8.837, 0., 1.),
+    (9.42, 0.06, 1.),
+    (9.95, 0.14, 1.),
+    (10.49, 0.23, 1.),
+    (10.98, 0.40, 0.94),
+    (11.39, 0.64, 0.94),
+    (11.92, 1.28, 1.),
+    (12.45, 1.96, 1.05),
+    (12.94, 2.22, 1.07),
+    (13.33, 2.38, 1.09),
+    (13.57, 2.37, 1.13),
+    (13.69, 2.22, 0.52),
+    (13.83, 2.06, 1.),
+    (13.98, 1.82, 1.),
+    (14.10, 1.53, 1.),
+    (14.17, 1.24, 1.),
+    (14.21, 0.99, 1.),
+    (14.22, 0.83, 0.48),
+    (14.36, 0.86, 0.92),
+    (14.51, 0.87, 1.15),
+    (14.68, 0.67, 1.01),
+    (14.86, 0.14, 0.80),
+    (15.31, -0.11, 0.88),
+    (16.66, -0.02, 1.),
+    (18.477, 0., 1.),
+];
+// Grid units at the lower resolution. Both meshes have whole cells at
+// each material boundary, including the two narrow tips of each eye.
+const HALF_EYE: f32 = 3.21;
+const HALF_COLS: usize = 60;
+const ROWS: usize = 72;
+const LENS: std::ops::Range<usize> = 33..39;
+const LENGTH: std::ops::Range<usize> = 28..52;
+
+fn head(u: f32, v: f32, ventral: bool) -> (V, f32) {
+    let a = 2. * u - 1.;
+    let row = HALF_COLS as f32 * a.abs();
+    let t = (ROWS as f32 * v - 40.) / 12.;
+    if ventral || !(22.0..46.0).contains(&row) || t.abs() >= 2. {
+        return shield(u, v);
+    }
+    let i = (row - 22.) as usize;
+    let f = row - 22. - i as f32;
+    let (r, h, c) = PROFILE[i];
+    let (rr, hh, cc) = PROFILE[i + 1];
+    let along = ease((2. - t.abs()) / 0.92);
+    let inner = ease((row - 22.) / 11.);
+    let outer = ease((46. - row) / 7.);
+    // In plan view the field bows outwards. Pinch the section at both
+    // ends so the two lips meet the continuation of the facial suture.
+    let arch = t.clamp(-1., 1.);
+    let end = arch.powi(4);
+    let curve = arch * arch * (1.04 + 0.38 * arch * arch);
+    let wrap = 0.83 * end;
+    let width = r + (rr - r) * f;
+    let rolled = width + (13.91 - width) * wrap * ease((row - 27.) / 6.) * ease((44. - row) / 5.);
+    let offset = curve * inner * outer;
+    let radius = rolled - offset;
+    let w = a.abs() + (radius / 24.1 - a.abs()) * along;
+    // Keep the upper and lower edge of a lens column at the same x.
+    let span = 26.4 * (1. - w.powf(2.32)).sqrt() + 0.46;
+    let x = 26.65 + HALF_EYE * t;
+    let center = ease((row - 22.) / 7.) * ease((46. - row) / 6.) * along;
+    let (mut p, mut tone) = shield(
+        (1. + w * a.signum()) * 0.5,
+        v + center * ((x - 14.15) / span - v),
+    );
+    let taper = (1. - 0.34 * arch * arch - 0.59 * end * end) * ease((1.36 - t.abs()) / 0.36);
+    let rise = h + (hh - h) * f;
+    let seat = ease((row - 24.) / 7.) * ease((44. - row) / 4.);
+    p.1 += rise * taper + 0.67 * seat * (along - taper);
+    tone *= 1. + (c + (cc - c) * f - 1.) * taper;
+    (p, tone)
+}
+
+fn cephalon(m: &mut Mesh, skin: Skin, d: usize) {
+    let start = m.vertices.len();
+    let cols = 2 * HALF_COLS * d;
+    let rows = ROWS * d;
+    plate_with_openings(m, skin, cols, rows, head, |i, j| {
+        let row = if i < cols / 2 {
+            cols / 2 - 1 - i
         } else {
-            skin
+            i - cols / 2
         };
-        m.patch(d, if band { 10 } else { 12 }, |u, v| {
-            let t = lo * (1. - v) + hi * v;
-            let du = arc(u + 0.002, t) - arc(u - 0.002, t);
-            let dv = arc(u, t + 0.002) - arc(u, t - 0.002);
-            let n = dv.unit().cross(du.unit()).unit() * s;
-            let mut q = body.v(arc(u, t) * 0.001, n, u, v, 0.);
-            if !band {
-                q.tint = q.tint
-                    * (1.05 + 0.13 * bell((t - 0.62) / 0.12) - 0.28 * bell((t - 2.22) / 0.14));
-            }
-            q
+        LENS.contains(&(row / d)) && LENGTH.contains(&(j / d))
+    });
+    // Duplicate only for the change of material and facet coordinates.
+    // Positions and normals on the two lips are identical to the cheek.
+    let lens = part(skin.animal as usize, 5, V(0.127, 0.104, 0.083));
+    let width = LENS.len() * d;
+    let length = LENGTH.len() * d;
+    for left in [true, false] {
+        let col = if left {
+            cols / 2 - LENS.end * d
+        } else {
+            cols / 2 + LENS.start * d
+        };
+        let samples: Vec<_> = (LENGTH.start * d..=LENGTH.end * d)
+            .flat_map(|j| {
+                let at = start + j * (cols + 1) + col;
+                m.vertices[at..=at + width].iter().map(|q| (q.p, q.n))
+            })
+            .collect();
+        m.grid(width, length, |i, j| {
+            let (p, n) = samples[j * (width + 1) + i];
+            let t = 2. * j as f32 / length as f32 - 1.;
+            let v = if left { width - i } else { i } as f32 / width as f32;
+            // The facet rows follow the arc and narrow towards each end.
+            let u = 0.5 + 0.435 * t + 0.065 * t.powi(3);
+            let h = 0.5 + (v - 0.5) * (1. - 0.31 * t * t - 0.56 * t.powi(8));
+            let mut eye = lens.v(p, n, u, h, 0.);
+            eye.tint = eye.tint * (0.73 + 0.27 * (PI * v).sin());
+            eye
         });
     }
 }
@@ -212,12 +316,64 @@ fn tail(u: f32, v: f32) -> (V, f32) {
 
 pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     let d = if fine { 2 } else { 1 };
-    plate(m, skin, 72 * d, 42 * d, head);
+    cephalon(m, skin, d);
     for j in 0..7 {
         plate(m, skin, 56 * d, 10 * d, |u, v| thorax(u, v, j));
     }
     plate(m, skin, 100 * d, 55 * d, tail);
-    for s in [-1., 1.] {
-        eye(m, skin, s, 18 * d);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn each_visual_field_fills_its_opening_exactly() {
+        use std::collections::HashMap;
+        for d in [1, 2] {
+            let mut m = Mesh::default();
+            cephalon(&mut m, part(3, 6, V::UP), d);
+            // Count visible edges by position, independent of material/UV.
+            let mut edges = HashMap::new();
+            let key = |i: u32| {
+                let p = m.vertices[i as usize].p;
+                [p.0.to_bits(), p.1.to_bits(), p.2.to_bits()]
+            };
+            for tri in m.indices.chunks_exact(3) {
+                let lens = m.vertices[tri[0] as usize].material == 5.;
+                for i in 0..3 {
+                    let a = key(tri[i]);
+                    let b = key(tri[(i + 1) % 3]);
+                    let counts = edges.entry((a.min(b), a.max(b))).or_insert([0, 0]);
+                    counts[lens as usize] += 1;
+                }
+            }
+            let mut perimeter = 0;
+            for [shell, eye] in edges.into_values().filter(|e| e[1] > 0) {
+                assert_eq!(shell + eye, 2);
+                perimeter += shell;
+            }
+            assert_eq!(perimeter, 4 * d * (LENS.len() + LENGTH.len()));
+        }
+    }
+
+    #[test]
+    fn cheeks_do_not_fold_across_the_visual_surface() {
+        for d in [1, 2] {
+            let mut m = Mesh::default();
+            cephalon(&mut m, part(3, 6, V::UP), d);
+            let stride = 2 * HALF_COLS * d + 1;
+            for j in 16 * d..64 * d {
+                for i in 22 * d..46 * d {
+                    let at = j * stride + HALF_COLS * d + i;
+                    let p = |k: usize| m.vertices[at + k].p * 1000.;
+                    for (a, b, c) in [(p(0), p(1), p(stride)), (p(1), p(stride + 1), p(stride))] {
+                        assert!(
+                            (b - a).cross(c - a).1 > 0.,
+                            "fold at d={d} i={i} j={j}: {a:?} {b:?} {c:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

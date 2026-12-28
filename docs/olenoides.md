@@ -5,6 +5,7 @@
 ## 化石から採った特徴
 
 - **背側**　半円形の頭盾、頭鞍の溝、複眼へ伸びる稜線、7 節の胸部、後ろへ細くなる軸と縁に 5 対の棘を持つ尾盾。体の前後にはそれぞれ触角と尾肢が伸びる。胸部は節ごとに縁を重ね、尾盾は一続きの面に肋を起こした。[ロイヤル・オンタリオ博物館の標本・復元図](https://burgess-shale.rom.on.ca/fossils/olenoides-serratus/)
+- **複眼の付け根**　頭鞍から後ろに弧を描く細い稜線と、外へ張り出す小さな目はオレノイデスの記載による。目の断面は、三葉虫の複眼の一型（holochroal eye）に見られる上側の張り出し（palpebral lobe）、個眼の並ぶ面、その下で頬から立ち上がる台座（eye socle）の順で復元した。張り出しの厚み、台座の高さ、個眼の数は本種の実測値ではない。[オレノイデスの標本解説](https://burgess-shale.rom.on.ca/fossils/olenoides-serratus/)・[Clarkson ほかによる複眼の断面と構造の解説](https://arago.elte.hu/sites/default/files/TrilobiteEye_ASD.pdf#page=4)
 - **脚の配置**　頭部については触角の後ろに 4 対を認める再検討に従った。胸部 7 対、尾盾の下 5 対と合わせた 16 対が今回のモデルの構成。後方ほど短くして尾盾に収めた。[頭部の付属肢の再検討](https://onlinelibrary.wiley.com/doi/10.1111/pala.12723)
 - **腹側**　脚の基部から内側に食物を扱う棘、外側に歩脚と薄い葉が並ぶ鰓を造形した。鰓は *Triarthrus eatoni* の保存例も参考にした。口の位置と上唇まわりはモロッコの別種の立体化石を参考にした推定で、摂食運動は含まない。[鰓の構造](https://pubmed.ncbi.nlm.nih.gov/33789898/)・[火山灰に保存された三葉虫の口部](https://pubmed.ncbi.nlm.nih.gov/38935712/)
 

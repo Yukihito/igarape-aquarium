@@ -1781,10 +1781,10 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float facing=saturate(abs(dot(view,n)));
     if(v.kind==5.){
         // The small crescent visual surface faces outwards under its brow.
-        float4 lens=eyeFacet(v.uv*float2(68.,23.));
+        float4 lens=eyeFacet(v.uv*float2(49.,11.));
         float detail=1.-smoothstep(.038,.17,pixel);
         float glint=saturate(dot(n,halfDir)+detail*.38*lens.z);
-        float3 iris=v.tint*(.75+.54*saturate(dot(n,light))+detail*(.57*lens.x+.45*lens.y));
+        float3 iris=v.tint*(.75+.54*saturate(dot(n,light))+detail*(.48*lens.x+.46*lens.y));
         return iris+.28*pow(glint,54.)+.082*pow(1.-facing,3.)+.055*texture;
     }
     float3 c=v.tint;
