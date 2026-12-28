@@ -111,12 +111,14 @@ type PressureHistory = [Option<(i32, [f32; 2])>; SAMPLES];
 #[derive(Default)]
 pub struct Touch {
     pub(super) stones: Stones,
+    pub(in crate::life) crawl: [crate::life::olenoides::Bed; crate::life::CRAWLERS.len()],
     history: [PressureHistory; SWIMMERS],
 }
 
 impl Touch {
     pub fn new(stones: Stones) -> Self {
         Self {
+            crawl: std::array::from_fn(|i| crate::life::olenoides::Bed::new(i, &stones)),
             stones,
             ..Self::default()
         }

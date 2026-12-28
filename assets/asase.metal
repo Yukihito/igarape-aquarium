@@ -171,13 +171,38 @@ void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,
 float4 preySlot(AquaPose prey,uint i){
     return i==0 ? prey.center : i==1 ? prey.attitude : prey.breathing;
 }
-void trilobiteLeg(thread float3& p,float t){
-    float phase=t+p.x*320.+sign(p.z)*1.5;
-    p.x+=.003*sin(phase);
-    p.y+=.0018*max(0.,cos(phase));
+// Material 8 carries a slot in uv.x and weight along the branch in uv.y.
+// The two passes and the stationary mount sample identical joint targets.
+void trilobitePose(thread float3& p,AquaVertex a,AquaPose pose,constant AquaFeet& feet){
+    uint slot=uint(a.uv.x);
+    float u=a.uv.y;
+    float t=pose.breathing.y;
+    if(slot<AquaTips){
+        float4 toe=feet.tips[uint(a.animal)-AquaSwimWakes][slot];
+        float hinge=4.*u*(1.-u);
+        float3 delta=toe.xyz*u;
+        // Fold at the knee on the recovery stroke. Retain full travel
+        // at the claw and none at the body, including while climbing.
+        delta.y+=hinge*(.61*toe.w-.17*toe.y);
+        delta.z+=sign(p.z)*hinge*(.31*toe.y-.72*toe.w);
+        p+=.001*delta;
+    }else if(slot<2*AquaTips){
+        float beat=sin(4.8*t-.51*float(slot/2)+sign(p.z)*.32);
+        p.y+=.00037*beat*u*(.31+a.motion*.69);
+    }else{
+        uint j=slot-2*AquaTips;
+        float side=sign(p.z),front=j<2?1.:-1.;
+        float clock=t*(j<2?1.91:1.24)+float(j)*3.89;
+        float probe=smoothstep(.16,.92,sin(clock*.67+1.3));
+        float sway=sin(clock-2.31*u)+.43*sin(2.74*clock-4.9*u);
+        float reach=u*u*(j<2?.0082:.0045)*(.48+.52*probe);
+        p.z+=side*reach*sway;
+        p.x-=front*reach*sway*(j<2?.46:.31);
+        p.y+=.001*u*(pose.gaze[j]+u*(.62+.97*cos(clock*1.27-3.8*u)+1.98*probe));
+    }
 }
 
-Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
+Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,constant AquaFeet *feet=nullptr){
     float3 p=a.position,n=a.normal;
     float3 local=p;
     float compression=0.;
@@ -200,7 +225,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,float(i),feed);
         }else if(pose.breathing.w>0.5){
             up=pose.pelvic.xyz;
-            if(a.material==8.)trilobiteLeg(p,t);
+            if(a.material==8. && feet)trilobitePose(p,a,pose,*feet);
         } else {
             // A travelling wave beginning at the front lobes. The return
             // stroke folds each trailing edge in towards the body.
@@ -345,11 +370,11 @@ float lobePath(float span,float incidence){
 }
 bool freeBlade(float material){ return material==7. || material==32.; }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
-                        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
+                        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]) {
     AquaVertex a=mesh[id];
     // Keep Pikaia in the depth map even though it shares the blended draw.
     if(freeBlade(a.material))return float4(0,0,-1,1);
-    return float4(shadowPosition(deform(a,poses,f).world,f),1.);
+    return float4(shadowPosition(deform(a,poses,f,&feet).world,f),1.);
 }
 
 // Same sun shear as shadowPosition, relative to the swimmer, in model metres.
@@ -452,8 +477,8 @@ float4 submergedClip(float3 p,constant AquaFrame& f){
     return project(p,f);
 }
 vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
-                           constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
-    Surface o=deform(mesh[id],poses,f);
+                           constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]) {
+    Surface o=deform(mesh[id],poses,f,&feet);
     o.clip=submergedClip(o.world,f);
     return o;
 }
@@ -1729,16 +1754,72 @@ float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
 }
 
-float3 trilobiteColor(Surface v,float3 n,float3 view,float diffuse,float spec,float pixel){
+bool trilobitePart(Surface v){
+    return v.kind==6. || v.kind==8. || (v.kind==5. && v.restNormalId.w>=half(AquaSwimWakes));
+}
+
+float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<float> tile){
+    float3 mm=v.local*1000.;
+    float pixel=max(length(dfdx(mm)),length(dfdy(mm)));
+    float3 w=float3(v.restNormalId.xyz);
+    w*=w; w*=w; w/=max(.00001,w.x+w.y+w.z);
+    float id=float(v.restNormalId.w)-float(AquaSwimWakes);
+    float3 texture=pigmentLayer(tile,mm/77.,w,.193*id);
+    float3 halfDir=normalize(view+light);
+    float facing=saturate(abs(dot(view,n)));
+    if(v.kind==5.){
+        // The small crescent visual surface faces outwards under its brow.
+        float4 lens=eyeFacet(v.uv*float2(68.,23.));
+        float detail=1.-smoothstep(.038,.17,pixel);
+        float glint=saturate(dot(n,halfDir)+detail*.38*lens.z);
+        float3 iris=v.tint*(.75+.54*saturate(dot(n,light))+detail*(.57*lens.x+.45*lens.y));
+        return iris+.28*pow(glint,54.)+.082*pow(1.-facing,3.)+.055*texture;
+    }
     float3 c=v.tint;
-    float2 uv=v.local.xz+float2(.31,.73)*v.local.y;
-    float fleck=chips(uv*117.,max(.018,pixel*60.));
-    float band=sin(uv.x*306.+fbm(uv*70.)*3.+abs(uv.y)*67.);
-    float mottling=fbm(uv*58.)-.5;
-    c+=.45*(fleck+.62*mottling+.071*band+.17*(noise(uv*510.)-.5));
-    c*=.69+.47*diffuse;
-    c+=.19*pow(spec,32.)+.083*pow(1.-abs(dot(view,n)),2.);
-    return c;
+    if(v.kind==8.){
+        float membrane=step(32.,v.uv.x)*(1.-step(64.,v.uv.x));
+        c+=.38*texture;
+        c*=.54+.40*saturate(dot(n,light))+.18*(1.-facing);
+        c+=float3(.16,.113,.060)*(.36+.64*membrane)*saturate(-dot(n,light));
+        return c+.104*pow(saturate(dot(n,halfDir)),31.);
+    }
+    // Mineralised cuticle: clustered olive-brown pigment, an irregular
+    // field of raised granules and a thinner, paler bevel on each sclerite.
+    float2 p=mm.xz+mm.y*float2(.29,-.24)+float2(7.,5.)*id;
+    float clouds=fbm(p*.164)-.5;
+    float flecks=chips(p*.77,max(.018,pixel*.52));
+    float2 grain=p*3.6;
+    float relief=1.-smoothstep(.046,.32,pixel);
+    float bumps=smoothstep(.49,.92,noise(grain));
+    float pores=noise(grain*3.25);
+    float3 fine=pigmentLayer(tile,mm.zxy/23.8,w.zxy,.53-.103*id);
+    float gray=dot(texture+.55*fine,float3(.24,.63,.13));
+    float height=.034*bumps+.016*pores+.072*fine.g;
+    float3 dx=dfdx(v.world)*1000.,dy=dfdy(v.world)*1000.;
+    float3 rx=cross(dy,n),ry=cross(n,dx);
+    float det=dot(dx,rx);
+    float3 slope=(rx*dfdx(height)+ry*dfdy(height))*sign(det)/max(1.e-9,abs(det));
+    n=normalize(n-relief*clamp(slope,-.48,.48));
+    float edge=smoothstep(17.,24.,abs(mm.z));
+    // A saddle of darker chromatophores follows the axial furrows.
+    // Irregular pale freckles accumulate along the convex outer ridges.
+    float shoulder=abs(mm.z)+2.2*clouds;
+    float mantle=smoothstep(6.,9.,shoulder)*(1.-smoothstep(10.,13.,shoulder));
+    float trace=smoothstep(12.1,13.1,shoulder)*(1.-smoothstep(13.1,14.6,shoulder));
+    float freckles=smoothstep(.67,.87,noise(1.8*p+clouds))*(1.-smoothstep(.14,.55,pixel));
+    float dorsal=smoothstep(5.,9.,mm.y);
+    c+=float3(.97,.92,.74)*(.48*gray+.128*clouds+.153*flecks);
+    c+=float3(.085,.065,.033)*dorsal*(.47-.78*mantle+.53*trace);
+    c+=float3(.13,.117,.079)*freckles*(.42+.56*edge+.55*trace);
+    c-=float3(.022,.019,.008)*mantle*dorsal;
+    c+=.112*texture+float3(.073,.057,.032)*edge;
+    c+=relief*(.039*(bumps-.36)+.046*(pores-.50));
+    float sun=saturate(dot(n,light));
+    float shine=saturate(dot(n,halfDir));
+    float fresnel=pow(1.-facing,3.);
+    float gloss=.14+.13*clamp(.5+gray+clouds,0.,1.);
+    return max(float3(.024),c)*(.58+.51*sun)+gloss*pow(shine,38.)+.035*pow(shine,8.)
+        +float3(.09,.101,.106)*fresnel;
 }
 
 // 37 carries the axial distance and either signed cross-section height
@@ -1974,16 +2055,16 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c*=.75+.25*smoothstep(0.,.016,p.y);
     }else if(v.kind==9.){
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
+    }else if(trilobitePart(v)){
+        c=trilobiteColor(v,n,view,light,pigmentMap);
     }else if(v.kind==4. || v.kind==5. || v.kind==7. || (v.kind>=30. && v.kind<=36.)){
         c=radiodontColor(v,n,view,light,pigmentMap,true,alpha,shadeAmount);
     }else if(v.kind==37.){
         c=pikaiaColor(v,n,view,light,alpha);
-    }else{
-        c=trilobiteColor(v,n,view,diffuse,spec,pixel);
     }
     if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
     bool bed=v.kind==0. || v.kind==10. || v.kind==18.;
-    bool crawler=v.kind==6. || v.kind==8. || (v.kind==5. && v.restNormalId.w>=half(AquaSwimWakes));
+    bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==37.))
         c*=swimmerLighting(p,f,swimmers,film,bed,shadeAmount);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==0.?0.72:v.kind==3.?.43:.65));

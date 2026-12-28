@@ -7,7 +7,7 @@ fragment float4 specimenBackdrop(Screen s [[stage_in]],constant AquaFrame& f [[b
     return float4(mix(ink,paper,f.focus.x),1.);
 }
 
-Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses){
+Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses,constant AquaFeet& feet){
     // Only the animated Anomalocaris mount also shows its prey.
     // Collapse unselected triangles in both the colour and shadow passes.
     bool animated=f.forward.w!=0.;
@@ -16,7 +16,7 @@ Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses
         float3 p=a.position,n=a.normal;
         if(a.animal!=f.focus.z)p=0.;
         else if(animated && a.material==37.)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
-        else if(animated && a.material==8.)trilobiteLeg(p,f.focus.w);
+        else if(animated && a.material==8.)trilobitePose(p,a,poses[uint(a.animal)],feet);
         return {float4(0),p*f.focus.y,n,float3(a.tint),float3(a.position),materialUV(a),
                 a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
     }
@@ -34,13 +34,13 @@ float3 specimenLightPosition(float3 p,constant AquaFrame& f){
     return float3(dot(p,f.lightRight.xyz)/.245,dot(p,f.lightUp.xyz)/.245,.5-dot(p,f.light.xyz)*1.8);
 }
 vertex float4 specimenShadow(uint i [[vertex_id]],device const AquaVertex *mesh [[buffer(0)]],
-        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]){
-    Surface v=specimenPose(mesh[i],f,poses);
+        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]){
+    Surface v=specimenPose(mesh[i],f,poses,feet);
     return float4(specimenLightPosition(v.world,f),1.);
 }
 vertex Surface specimenVertex(uint i [[vertex_id]],device const AquaVertex *mesh [[buffer(0)]],
-        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]){
-    Surface v=specimenPose(mesh[i],f,poses);
+        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]){
+    Surface v=specimenPose(mesh[i],f,poses,feet);
     float3 d=v.world-f.eyeTime.xyz;
     v.clip=float4(dot(d,f.rightAspect.xyz)/f.rightAspect.w,dot(d,f.upTan.xyz)/f.upTan.w,
         .5-dot(v.world,f.forward.xyz)*1.8,1.);
@@ -59,9 +59,8 @@ fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[
     }
     float shadeAmount=1.-visible/9.,alpha=1.;
     float3 c;
-    if(v.kind==6. || v.kind==8.){
-        float pixel=max(.00006,length(fwidth(v.world.xz))*.64/f.focus.y);
-        c=trilobiteColor(v,n,view,saturate(dot(n,light)),saturate(dot(n,normalize(light+view))),pixel);
+    if(trilobitePart(v)){
+        c=trilobiteColor(v,n,view,light,pigment);
     }else if(v.kind==37.)c=pikaiaColor(v,n,view,light,alpha);
     else c=radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
     float rim=pow(1.-saturate(dot(n,view)),3.)*saturate(.42+.58*dot(n,f.rightAspect.xyz));

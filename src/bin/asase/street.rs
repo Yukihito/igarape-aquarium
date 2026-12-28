@@ -313,6 +313,8 @@ fn rubble(m: &mut Mesh) {
             pebble(m, x, z, r, color, tilt, rng.range(0., TAU));
         }
     }
+    // A low chip on the flooded shelf, across the first trilobite's route.
+    pebble(m, -3.126, 0.662, 0.0125, V(0.39, 0.38, 0.34), 0.26, 0.8);
     // An exposed chip on the otherwise bare central patch of sand.
     pebble(m, -3.033, -0.776, 0.012, V(0.44, 0.40, 0.33), -0.18, 0.52);
 }

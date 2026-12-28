@@ -66,7 +66,7 @@ impl Species {
         match self {
             Self::Anomalocaris => 1.,
             Self::Pikaia => 12.,
-            Self::Trilobite => 3.7,
+            Self::Trilobite => 2.72,
         }
     }
 }
@@ -126,10 +126,10 @@ impl Camera {
             Species::Trilobite => {
                 // The origin is at the bed. Orbit through the shell instead.
                 let (center, zoom, yaw, elevation) = match id {
-                    1 => (V(0.007, 0.007, 0.), 1.07, 0.26, 0.80),
-                    2 => (V(0.034, 0.007, 0.), 1.74, 0.47, 0.51),
-                    3 => (V(-0.029, 0.005, 0.), 2.15, -0.37, 0.56),
-                    _ => (V(0.007, 0.007, 0.), 1.12, 0., 0.),
+                    1 => (V(0., 0.007, 0.), 1.02, 0.26, 0.80),
+                    2 => (V(0.027, 0.008, 0.), 2.08, 0.47, 0.51),
+                    3 => (V(-0.027, 0.006, 0.), 2.23, -0.37, 0.56),
+                    _ => (V(0., 0.007, 0.), 1.04, 0., 0.),
                 };
                 if id <= 3 {
                     self.right = V(-1., 0., 0.);
@@ -249,6 +249,10 @@ impl Viewer {
             && self.species == Species::Anomalocaris
         {
             life::Alarms::default().sample(&mut self.poses, t);
+        } else if let Some(t) = self.time
+            && self.species == Species::Trilobite
+        {
+            life::mounted(&mut self.poses, t);
         }
         let cam = &self.camera;
         let h = cam.half_height(aspect);
@@ -273,11 +277,7 @@ impl Viewer {
                 self.ivory as u8 as f32,
                 self.species.scale(),
                 self.species.animal(),
-                if self.species == Species::Trilobite {
-                    self.time.map_or(0., life::specimen_stride)
-                } else {
-                    0.
-                },
+                0.,
             ],
         }
     }
@@ -295,9 +295,13 @@ unsafe extern "C" fn specimen_frame(
     dt: f32,
     aspect: f32,
     out: *mut Frame,
+    feet: *mut abi::Feet,
 ) -> *const Pose {
     let viewer = unsafe { &mut *state };
-    unsafe { out.write(viewer.frame(dt, aspect)) };
+    unsafe {
+        out.write(viewer.frame(dt, aspect));
+        feet.write(viewer.poses.feet);
+    }
     std::ptr::from_ref(&viewer.poses).cast()
 }
 #[unsafe(no_mangle)]
@@ -431,7 +435,7 @@ fn run() -> Option<i32> {
             opaque,
             viewer.mesh.indices.len(),
             &texture,
-            size_of::<life::Poses>(),
+            life::POSE_COUNT * size_of::<Pose>(),
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
         )
     })
@@ -562,12 +566,14 @@ mod tests {
         let mut poses = life::Poses::default();
         life::sample(&mut poses, 0.05);
         assert_eq!(f.focus[2], species.animal());
-        assert_eq!(f.focus[3], poses.animals[life::SWIMMERS].breathing[0]);
+        let phase = viewer.poses.animals[life::SWIMMERS].breathing[0];
+        assert_eq!(phase, poses.animals[life::SWIMMERS].breathing[0]);
         assert!(!action(&mut viewer, 15));
-        assert!(viewer.frame(0., 1.6).focus[3] > f.focus[3]);
+        viewer.frame(0., 1.6);
+        assert!(viewer.poses.animals[life::SWIMMERS].breathing[0] > phase);
         action(&mut viewer, 10);
         assert_eq!(viewer.species, species);
-        assert_eq!(viewer.frame(0., 1.6).focus[3], 0.);
+        assert_eq!(viewer.frame(0., 1.6).forward[3], 0.);
         assert!(action(&mut viewer, 16));
         assert_eq!(viewer.species, Species::Anomalocaris);
     }

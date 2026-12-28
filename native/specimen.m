@@ -2,7 +2,7 @@
 #import <MetalKit/MetalKit.h>
 #import "scene.h"
 
-extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *);
+extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *, AquaFeet *);
 extern uint32_t specimen_species(const void *);
 extern bool specimen_event(void *, uint32_t, float, float, float, float);
 enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species };
@@ -101,7 +101,8 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     }
     AquaFrame frame;
     CFTimeInterval now=CACurrentMediaTime();
-    const AquaPose *poses=specimen_frame(state,previous ? now-previous : 0.,(float)w/h,&frame);
+    AquaFeet feet;
+    const AquaPose *poses=specimen_frame(state,previous ? now-previous : 0.,(float)w/h,&frame,&feet);
     previous=now;
     id<MTLCommandBuffer> cmd=[queue commandBuffer];
     for(int pass=0;pass<2;pass++){
@@ -120,6 +121,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         [e setVertexBuffer:vertices offset:0 atIndex:0];
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:poses length:poseBytes atIndex:2];
+        [e setVertexBytes:&feet length:sizeof(feet) atIndex:4];
         if(pass){
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             [e setRenderPipelineState:backdrop];
@@ -181,11 +183,11 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     NSUInteger i=specimen_species(state);
     species.selectedSegment=i;
     nameLabel.stringValue=[species labelForSegment:i];
-    latin.stringValue=@[@"Anomalocaris canadensis",@"Pikaia gracilens",@"Trilobita"][i];
+    latin.stringValue=@[@"Anomalocaris canadensis",@"Pikaia gracilens",@"Olenoides serratus"][i];
     panel.title=[@"標本室 — " stringByAppendingString:nameLabel.stringValue];
     tailButton.title=i==0 ? @"尾扇" : @"尾部";
     tailButton.toolTip=i==0 ? @"3　尾扇に寄る" : @"3　尾部に寄る";
-    headButton.toolTip=@[@"2　複眼と前部付属肢に寄る",@"2　頭部と鰓に寄る",@"2　頭部と触角に寄る"][i];
+    headButton.toolTip=@[@"2　複眼と前部付属肢に寄る",@"2　頭部と鰓に寄る",@"2　頭部と複眼に寄る"][i];
 }
 - (void)makeControls {
     species=[NSSegmentedControl segmentedControlWithLabels:@[@"アノマロカリス",@"ピカイア",@"三葉虫"]

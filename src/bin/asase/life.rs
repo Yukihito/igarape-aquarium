@@ -1,7 +1,7 @@
 use super::{
     Mesh, Pose, V, four,
     mesh::Skin,
-    street::{HOLLOWS, Hollow, height, rod},
+    street::{HOLLOWS, Hollow, height},
 };
 use std::f32::consts::{PI, TAU};
 
@@ -15,6 +15,9 @@ mod eyes;
 mod gait;
 mod hunt;
 mod lobes;
+mod olenoides;
+#[allow(unused_imports)]
+pub use olenoides::mounted;
 mod pikaia;
 mod rest;
 mod sediment;
@@ -71,21 +74,20 @@ fn velocity(index: usize, t: f32) -> V {
 
 // Ground-plane motion shared by the visible crawler and its observer.
 fn crawler_path(i: usize, t: f32) -> (V, f32) {
-    let (r, u, v) = CRAWLERS[i];
-    let pool = HOLLOWS[r];
     let a = t * 0.146 + i as f32 * 2.47;
     let theta = a + 0.34 * (2.9 * a).sin();
+    (crawler_at(i, theta), theta)
+}
+const TRACK_X: f32 = 0.077;
+const TRACK_Z: f32 = 0.069;
+fn crawler_center(i: usize) -> V {
+    let (r, u, v) = CRAWLERS[i];
+    let pool = HOLLOWS[r];
+    V(pool.x + u, 0., pool.z + v)
+}
+fn crawler_at(i: usize, theta: f32) -> V {
     let (s, c) = theta.sin_cos();
-    (V(pool.x + u + 0.077 * c, 0., pool.z + v + 0.069 * s), theta)
-}
-
-fn stride(theta: f32) -> f32 {
-    theta * 49.
-}
-
-#[allow(dead_code)]
-pub fn specimen_stride(t: f32) -> f32 {
-    stride(crawler_path(0, t).1)
+    crawler_center(i) + V(TRACK_X * c, 0., TRACK_Z * s)
 }
 
 #[cfg(test)]
@@ -117,21 +119,7 @@ impl Alarms {
             pose.gaze[2] = look.launch.weight;
         }
         for i in 0..CRAWLERS.len() {
-            let (V(x, _, z), theta) = crawler_path(i, t);
-            let (s, c) = theta.sin_cos();
-            let n = V(
-                height(x - 0.01, z) - height(x + 0.01, z),
-                0.02,
-                height(x, z - 0.01) - height(x, z + 0.01),
-            )
-            .unit();
-            poses[SWIMMERS + i] = Pose {
-                center: four(V(x, height(x, z) + 0.002, z), 1. - (i % 3) as f32 * 0.12),
-                attitude: four(V(-s, 0., c), 0.),
-                pelvic: four(n, 0.),
-                breathing: [stride(theta), 0., i as f32, 1.],
-                ..Pose::default()
-            };
+            olenoides::place(state, i, t, touch.as_ref().map(|bed| &bed.crawl[i]));
         }
     }
 }
@@ -153,73 +141,16 @@ fn radiodont(m: &mut Mesh, id: usize) {
         appendage::build(m, shell, s, &socket);
     }
 }
-fn trilobite(m: &mut Mesh, id: usize) {
-    let shell = part(id, 6, V(0.355, 0.326, 0.285));
-    let axial = part(id, 6, V(0.44, 0.395, 0.33));
-    m.ellipsoid(V(0., 0.004, 0.), V(0.041, 0.004, 0.022), shell, 24);
-    m.ellipsoid(V(0.025, 0.006, 0.), V(0.018, 0.01, 0.024), shell, 24);
-    for side in [-1., 1.] {
-        m.ellipsoid(
-            V(0.029, 0.014, side * 0.009),
-            V(0.0029, 0.002, 0.002),
-            part(id, 5, V(0.09, 0.08, 0.08)),
-            10,
-        );
-        rod(
-            m,
-            shell,
-            V(0.022, 0.007, side * 0.02),
-            V(0.003, 0.004, side * 0.026),
-            0.004,
-            0.0001,
-            8,
-        );
-        rod(
-            m,
-            shell,
-            V(0.038, 0.005, side * 0.005),
-            V(0.062, 0.003, side * 0.019),
-            0.0006,
-            0.0001,
-            6,
-        );
-    }
-    for j in 0..12 {
-        let f = j as f32 / 11.;
-        let x = 0.015 - 0.053 * f;
-        let scale = (1. - 0.91 * f * f).sqrt();
-        m.ellipsoid(
-            V(x, 0.008 * scale, 0.),
-            V(0.0038, 0.009 * scale, 0.0075 * scale),
-            axial,
-            16,
-        );
-        for s in [-1., 1.] {
-            m.patch(12, 9, |u, v| {
-                let (a, b) = (TAU * u).sin_cos();
-                let p = V(
-                    x - 0.008 * v * v + 0.003 * a,
-                    (0.01 - 0.006 * v * v + 0.003 * b) * scale,
-                    s * (0.004 + 0.019 * v) * scale,
-                );
-                shell.v(p, V(a, b, s * v * 0.56).unit(), u, v, 0.)
-            });
-            let joint = V(x, 0.004, s * 0.014 * scale);
-            let end = V(x - 0.012, 0., s * 0.026 * scale);
-            rod(m, part(id, 8, shell.tint), joint, end, 0.0012, 0.00023, 5);
-        }
-    }
-}
 pub fn geometry(m: &mut Mesh) -> usize {
-    build_geometry(m, SWIMMERS, COUNT - SWIMMERS)
+    build_geometry(m, SWIMMERS, COUNT - SWIMMERS, false)
 }
 
 #[allow(dead_code)]
 pub fn specimen(m: &mut Mesh) -> usize {
-    build_geometry(m, 1, 1)
+    build_geometry(m, 1, 1, true)
 }
 
-fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {
+fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize, exhibit: bool) -> usize {
     for id in 0..swimmers {
         let start = m.vertices.len();
         radiodont(m, id);
@@ -236,7 +167,7 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {
         lobes::muscles(m, id);
     }
     for id in SWIMMERS..SWIMMERS + crawlers {
-        trilobite(m, id);
+        olenoides::build(m, id, exhibit);
     }
     for id in 0..swimmers {
         pikaia::organs(m, id);

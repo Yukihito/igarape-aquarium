@@ -143,18 +143,21 @@ impl Spine {
     }
 }
 
-// A single Metal constant buffer: tracked animals first, then the frames
-// referenced by the vertices. The host copies this block once per frame.
+// The prefix through prey is the Metal pose palette. The foot targets
+// follow it in Rust but have their own constant buffer (vertex slot 4).
 #[derive(Default)]
 #[repr(C)]
 pub struct Poses {
     pub animals: [Pose; COUNT],
     pub(super) joints: [Spine; SWIMMERS],
     pub(super) prey: Pose,
+    pub feet: crate::abi::Feet,
 }
 pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS + 1;
-const _: () =
-    assert!(size_of::<Poses>() == POSE_COUNT * size_of::<Pose>() && size_of::<Poses>() <= 4096);
+const _: () = assert!(
+    std::mem::offset_of!(Poses, feet) == POSE_COUNT * size_of::<Pose>()
+        && POSE_COUNT * size_of::<Pose>() <= 4096
+);
 
 impl Poses {
     // Sample the live, bent underside. The receiver supplies its own

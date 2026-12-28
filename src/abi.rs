@@ -83,6 +83,15 @@ pub struct ShrimpRig {
     pub feelers: [[[f32; 4]; FEELER_NODES]; FEELERS],
 }
 
+// Displacements (millimetres) and return stroke weight of each planted foot.
+pub const CRAWLERS: usize = 8;
+pub const TIPS: usize = 32;
+#[repr(C, align(16))]
+#[derive(Default, Clone, Copy)]
+pub struct Feet {
+    pub tips: [[[f32; 4]; TIPS]; CRAWLERS],
+}
+
 // Asase only. Two groups of lobes on each side, two beats of history.
 pub const SWIM_WAKES: usize = 3;
 pub const WAKE_ARCS: usize = 8;

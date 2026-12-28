@@ -8,7 +8,7 @@ extern bool shore_effect_enabled(const void *,uint32_t);
 extern float shore_focus_mix(const void *);
 extern float shore_focus_distance(const void *);
 extern size_t shore_sediment(void *, AquaPlume *);
-extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *, AquaSwimmerShadow *);
+extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *, AquaSwimmerShadow *, AquaFeet *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
@@ -519,7 +519,8 @@ static const float SkyInterval=2.;
     AquaWaves waves;
     AquaWake wakes[AquaSwimWakes];
     AquaSwimmerShadow swimmers[AquaSwimWakes];
-    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves,wakes,swimmers);
+    AquaFeet feet;
+    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves,wakes,swimmers,&feet);
     // Move the sun's projection by whole texels. Otherwise a stationary
     // branch is rasterized at a different subpixel phase with every step.
     float pitch=2.f*frame.lightRight[3]/_shadow.width;
@@ -578,6 +579,7 @@ static const float SkyInterval=2.;
         [e setVertexBuffer:_vertices offset:0 atIndex:0];
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:poses length:_poseBytes atIndex:2];
+        if(k!=Mirror)[e setVertexBytes:&feet length:sizeof(feet) atIndex:4];
         if(k!=Sun){
             [e setFragmentTexture:_albedo[Bark] atIndex:16];
             [e setFragmentTexture:_detail[Bark] atIndex:17];

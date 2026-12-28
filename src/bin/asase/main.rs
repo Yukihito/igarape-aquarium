@@ -438,10 +438,12 @@ unsafe extern "C" fn shore_frame(
     waves: *mut abi::Waves,
     wakes: *mut [abi::Wake; abi::SWIM_WAKES],
     shadows: *mut [abi::SwimmerShadow; abi::SWIM_WAKES],
+    feet: *mut abi::Feet,
 ) -> *const Pose {
     let state = unsafe { &mut *state };
     let frame = state.advance(dt, aspect);
     unsafe {
+        feet.write(state.poses.feet);
         shadows.write(state.poses.shadows());
         wakes.write(
             state

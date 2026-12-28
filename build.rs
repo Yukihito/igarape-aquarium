@@ -41,6 +41,10 @@ fn write_layout_checks(out: &std::path::Path) {
         light => light, light_right => lightRight, light_up => lightUp, focus => focus);
     check!(Pose, center => center, attitude => attitude, breathing => breathing, pelvic => pelvic, gaze => gaze);
     check!(ShrimpRig, walking => walking, feeding => feeding, feelers => feelers);
+    compare!(abi::CRAWLERS, "AquaCrawlers");
+    compare!(abi::TIPS, "AquaTips");
+    check!(Feet, tips => tips);
+    header.push_str("AQUA_CHECK(sizeof(AquaFeet) <= 4096);\n");
     compare!(abi::SWIM_WAKES, "AquaSwimWakes");
     compare!(abi::WAKE_ARCS, "AquaWakeArcs");
     check!(Wake, body => body, axis => axis, arcs => arcs, rays => rays);
