@@ -79,6 +79,15 @@ fn crawler_path(i: usize, t: f32) -> (V, f32) {
     (V(pool.x + u + 0.077 * c, 0., pool.z + v + 0.069 * s), theta)
 }
 
+fn stride(theta: f32) -> f32 {
+    theta * 49.
+}
+
+#[allow(dead_code)]
+pub fn specimen_stride(t: f32) -> f32 {
+    stride(crawler_path(0, t).1)
+}
+
 #[cfg(test)]
 pub fn sample(state: &mut Poses, t: f32) {
     Alarms::default().sample(state, t);
@@ -120,7 +129,7 @@ impl Alarms {
                 center: four(V(x, height(x, z) + 0.002, z), 1. - (i % 3) as f32 * 0.12),
                 attitude: four(V(-s, 0., c), 0.),
                 pelvic: four(n, 0.),
-                breathing: [theta * 49., 0., i as f32, 1.],
+                breathing: [stride(theta), 0., i as f32, 1.],
                 ..Pose::default()
             };
         }
@@ -207,7 +216,7 @@ pub fn geometry(m: &mut Mesh) -> usize {
 
 #[allow(dead_code)]
 pub fn specimen(m: &mut Mesh) -> usize {
-    build_geometry(m, 1, 0)
+    build_geometry(m, 1, 1)
 }
 
 fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize) -> usize {

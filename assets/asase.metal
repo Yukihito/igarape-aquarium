@@ -171,6 +171,12 @@ void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,
 float4 preySlot(AquaPose prey,uint i){
     return i==0 ? prey.center : i==1 ? prey.attitude : prey.breathing;
 }
+void trilobiteLeg(thread float3& p,float t){
+    float phase=t+p.x*320.+sign(p.z)*1.5;
+    p.x+=.003*sin(phase);
+    p.y+=.0018*max(0.,cos(phase));
+}
+
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
     float3 p=a.position,n=a.normal;
     float3 local=p;
@@ -194,11 +200,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f){
             pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,float(i),feed);
         }else if(pose.breathing.w>0.5){
             up=pose.pelvic.xyz;
-            if(a.material==8.) {
-                float phase=t+p.x*320.+sign(p.z)*1.5;
-                p.x+=.003*sin(phase);
-                p.y+=.0018*max(0.,cos(phase));
-            }
+            if(a.material==8.)trilobiteLeg(p,t);
         } else {
             // A travelling wave beginning at the front lobes. The return
             // stroke folds each trailing edge in towards the body.
@@ -1727,6 +1729,18 @@ float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
 }
 
+float3 trilobiteColor(Surface v,float3 n,float3 view,float diffuse,float spec,float pixel){
+    float3 c=v.tint;
+    float2 uv=v.local.xz+float2(.31,.73)*v.local.y;
+    float fleck=chips(uv*117.,max(.018,pixel*60.));
+    float band=sin(uv.x*306.+fbm(uv*70.)*3.+abs(uv.y)*67.);
+    float mottling=fbm(uv*58.)-.5;
+    c+=.45*(fleck+.62*mottling+.071*band+.17*(noise(uv*510.)-.5));
+    c*=.69+.47*diffuse;
+    c+=.19*pow(spec,32.)+.083*pow(1.-abs(dot(view,n)),2.);
+    return c;
+}
+
 // 37 carries the axial distance and either signed cross-section height
 // (-1..1) or a tract identifier. Only the internal tracts write depth.
 float3 pikaiaColor(Surface v,float3 n,float3 view,float3 light,thread float& alpha){
@@ -1965,14 +1979,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==37.){
         c=pikaiaColor(v,n,view,light,alpha);
     }else{
-        // Trilobites
-        float2 uv=v.local.xz+float2(.31,.73)*v.local.y;
-        float fleck=chips(uv*117.,max(.018,pixel*60.));
-        float band=sin(uv.x*306.+fbm(uv*70.)*3.+abs(uv.y)*67.);
-        float mottling=fbm(uv*58.)-.5;
-        c+=.45*(fleck+.62*mottling+.071*band+.17*(noise(uv*510.)-.5));
-        c*=.69+.47*diffuse;
-        c+=.19*pow(spec,32.)+.083*pow(1.-abs(dot(view,n)),2.);
+        c=trilobiteColor(v,n,view,diffuse,spec,pixel);
     }
     if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
     bool bed=v.kind==0. || v.kind==10. || v.kind==18.;

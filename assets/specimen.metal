@@ -8,16 +8,17 @@ fragment float4 specimenBackdrop(Screen s [[stage_in]],constant AquaFrame& f [[b
 }
 
 Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses){
-    if(f.focus.y>0.){
+    // Only the animated Anomalocaris mount also shows its prey.
+    // Collapse unselected triangles in both the colour and shadow passes.
+    bool animated=f.forward.w!=0.;
+    bool hunt=animated && f.focus.z==0. && (a.animal==0. || a.material==37.);
+    if(!hunt){
         float3 p=a.position,n=a.normal;
-        if(a.material!=37.)p=0.;
-        else if(f.forward.w!=0.)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
+        if(a.animal!=f.focus.z)p=0.;
+        else if(animated && a.material==37.)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
+        else if(animated && a.material==8.)trilobiteLeg(p,f.focus.w);
         return {float4(0),p*f.focus.y,n,float3(a.tint),float3(a.position),materialUV(a),
                 a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
-    }
-    if(f.forward.w==0.){
-        return {float4(0),a.material==37. ? float3(0) : float3(a.position),float3(a.normal),float3(a.tint),float3(a.position),
-            materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
     }
     Surface v=deform(a,poses,f);
     // Cancel travel and heading while keeping the flex of the spine.
@@ -57,7 +58,12 @@ fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[
         visible+=shadow.sample_compare(pcf,uv+float2(i,j)/float(shadow.get_width()),q.z-.00068);
     }
     float shadeAmount=1.-visible/9.,alpha=1.;
-    float3 c=v.kind==37. ? pikaiaColor(v,n,view,light,alpha) : radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
+    float3 c;
+    if(v.kind==6. || v.kind==8.){
+        float pixel=max(.00006,length(fwidth(v.world.xz))*.64/f.focus.y);
+        c=trilobiteColor(v,n,view,saturate(dot(n,light)),saturate(dot(n,normalize(light+view))),pixel);
+    }else if(v.kind==37.)c=pikaiaColor(v,n,view,light,alpha);
+    else c=radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
     float rim=pow(1.-saturate(dot(n,view)),3.)*saturate(.42+.58*dot(n,f.rightAspect.xyz));
     c=c*(1.08-.32*shadeAmount)+float3(.075,.105,.134)*rim;
     return float4(c,alpha);

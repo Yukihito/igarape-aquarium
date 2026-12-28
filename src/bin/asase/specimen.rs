@@ -42,8 +42,35 @@ fn four(p: V, w: f32) -> [f32; 4] {
     [p.0, p.1, p.2, w]
 }
 
-// Keep the same orbit, zoom and shadow-map units on the smaller mount.
-const PIKAIA_SCALE: f32 = 12.;
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum Species {
+    #[default]
+    Anomalocaris,
+    Pikaia,
+    Trilobite,
+}
+
+impl Species {
+    // Use the same pose slots for CPU picking and both Metal passes.
+    fn animal(self) -> f32 {
+        match self {
+            Self::Anomalocaris => 0.,
+            Self::Pikaia => (life::POSE_COUNT - 1) as f32,
+            Self::Trilobite => life::SWIMMERS as f32,
+        }
+    }
+
+    // Keep the orbit and shadow map in comparable units for all three mounts.
+    fn scale(self) -> f32 {
+        match self {
+            Self::Anomalocaris => 1.,
+            Self::Pikaia => 12.,
+            Self::Trilobite => 3.7,
+        }
+    }
+}
+
 struct Camera {
     center: V,
     right: V,
@@ -92,10 +119,28 @@ impl Camera {
             _ => {}
         }
     }
-    fn mount(&mut self, id: u32, pikaia: bool) {
+    fn mount(&mut self, id: u32, species: Species) {
         self.preset(id);
-        if !pikaia {
-            return;
+        match species {
+            Species::Anomalocaris => return,
+            Species::Trilobite => {
+                // The origin is at the bed. Orbit through the shell instead.
+                let (center, zoom, yaw, elevation) = match id {
+                    1 => (V(0.007, 0.007, 0.), 1.07, 0.26, 0.80),
+                    2 => (V(0.034, 0.007, 0.), 1.74, 0.47, 0.51),
+                    3 => (V(-0.029, 0.005, 0.), 2.15, -0.37, 0.56),
+                    _ => (V(0.007, 0.007, 0.), 1.12, 0., 0.),
+                };
+                if id <= 3 {
+                    self.right = V(-1., 0., 0.);
+                    self.up = V::UP;
+                    self.rotate(-yaw, -elevation, 0.);
+                }
+                self.center = center * species.scale();
+                self.zoom = zoom;
+                return;
+            }
+            Species::Pikaia => {}
         }
         self.center = V::default();
         if id <= 3 {
@@ -140,13 +185,13 @@ impl Camera {
     }
     // Pick the nearest surface along an orthographic ray. This changes
     // the depth of the pivot too, so a chosen eye stays put on rotation.
-    fn pick(&self, mesh: &Mesh, point: V, pikaia: bool) -> V {
-        let scale = if pikaia { PIKAIA_SCALE } else { 1. };
+    fn pick(&self, mesh: &Mesh, point: V, species: Species) -> V {
+        let scale = species.scale();
         let p = point / scale;
         let dir = self.right.cross(self.up);
         let mut nearest = f32::NEG_INFINITY;
         for tri in mesh.indices.chunks_exact(3) {
-            if (mesh.vertices[tri[0] as usize].material == 37.) != pikaia {
+            if mesh.vertices[tri[0] as usize].animal != species.animal() {
                 continue;
             }
             let a = mesh.vertices[tri[0] as usize].p;
@@ -180,7 +225,7 @@ struct Viewer {
     time: Option<f32>,
     playing: bool,
     feeding: bool,
-    pikaia: bool,
+    species: Species,
     light: u32,
     ivory: bool,
 }
@@ -201,7 +246,7 @@ impl Viewer {
             self.advance(dt.clamp(0., 0.08) * if self.feeding { 0.35 } else { 1. });
         }
         if let Some(t) = self.time
-            && !self.pikaia
+            && self.species == Species::Anomalocaris
         {
             life::Alarms::default().sample(&mut self.poses, t);
         }
@@ -226,15 +271,24 @@ impl Viewer {
             light_up: four(light.cross(lr), 0.),
             focus: [
                 self.ivory as u8 as f32,
-                if self.pikaia { PIKAIA_SCALE } else { 0. },
-                0.,
-                0.,
+                self.species.scale(),
+                self.species.animal(),
+                if self.species == Species::Trilobite {
+                    self.time.map_or(0., life::specimen_stride)
+                } else {
+                    0.
+                },
             ],
         }
     }
 }
 
-// The AppKit bridge calls both callbacks synchronously on the main thread.
+// The AppKit bridge calls these callbacks synchronously on the main thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn specimen_species(state: *const Viewer) -> u32 {
+    unsafe { (*state).species as u32 }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn specimen_frame(
     state: *mut Viewer,
@@ -258,7 +312,7 @@ unsafe extern "C" fn specimen_event(
     let viewer = unsafe { &mut *state };
     let cam = &mut viewer.camera;
     match action {
-        1..=6 => cam.mount(action, viewer.pikaia),
+        1..=6 => cam.mount(action, viewer.species),
         7 => viewer.light = (viewer.light + 1) % 4,
         8 => viewer.ivory = !viewer.ivory,
         9 => {
@@ -266,7 +320,7 @@ unsafe extern "C" fn specimen_event(
             viewer.playing = !viewer.playing;
         }
         10 => {
-            cam.mount(1, viewer.pikaia);
+            cam.mount(1, viewer.species);
             viewer.time = None;
             viewer.feeding = false;
             viewer.playing = false;
@@ -279,21 +333,26 @@ unsafe extern "C" fn specimen_event(
         14 => {
             let p = cam.plane(x, y, aspect);
             cam.center = if viewer.time.is_none() {
-                cam.pick(&viewer.mesh, p, viewer.pikaia)
+                cam.pick(&viewer.mesh, p, viewer.species)
             } else {
                 p
             };
             cam.zoom = (cam.zoom * 2.).min(48.);
         }
         17 => {
-            viewer.pikaia = !viewer.pikaia;
+            viewer.species = match x as u32 {
+                0 => Species::Anomalocaris,
+                1 => Species::Pikaia,
+                2 => Species::Trilobite,
+                _ => return viewer.playing,
+            };
             viewer.feeding = false;
             viewer.playing = false;
             viewer.time = None;
-            cam.mount(1, viewer.pikaia);
+            cam.mount(1, viewer.species);
         }
         16 => {
-            viewer.pikaia = false;
+            viewer.species = Species::Anomalocaris;
             cam.preset(7);
             viewer.time = Some(FEED_START);
             viewer.playing = true;
@@ -320,7 +379,6 @@ unsafe extern "C" {
         texture: *const abi::Png,
         pose_bytes: usize,
         png: *const c_char,
-        pikaia: bool,
     ) -> i32;
 }
 fn run() -> Option<i32> {
@@ -332,7 +390,12 @@ fn run() -> Option<i32> {
         match arg.as_str() {
             "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
             "--view" => view = args.next()?.parse().ok().filter(|v| (1..=7).contains(v))?,
-            "--pikaia" => viewer.pikaia = true,
+            "--pikaia" if viewer.species == Species::Anomalocaris => {
+                viewer.species = Species::Pikaia
+            }
+            "--trilobite" if viewer.species == Species::Anomalocaris => {
+                viewer.species = Species::Trilobite
+            }
             "--time" => {
                 viewer.time = Some(
                     args.next()?
@@ -346,10 +409,10 @@ fn run() -> Option<i32> {
             _ => return None,
         }
     }
-    if viewer.pikaia && view == 7 {
+    if viewer.species != Species::Anomalocaris && view == 7 {
         return None;
     }
-    viewer.camera.mount(view, viewer.pikaia);
+    viewer.camera.mount(view, viewer.species);
     let opaque = life::specimen(&mut viewer.mesh);
     let shader = CString::new(SHADER).unwrap();
     let texture = abi::Png {
@@ -370,7 +433,6 @@ fn run() -> Option<i32> {
             &texture,
             size_of::<life::Poses>(),
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
-            viewer.pikaia,
         )
     })
 }
@@ -380,7 +442,7 @@ fn main() -> ExitCode {
         Some(_) => ExitCode::FAILURE,
         None => {
             eprintln!(
-                "specimen [--snapshot FILE.png] [--view 1..7] [--pikaia] [--time SECONDS] [--ivory] [--backlight]"
+                "specimen [--snapshot FILE.png] [--view 1..7] [--pikaia | --trilobite] [--time SECONDS] [--ivory] [--backlight]"
             );
             ExitCode::from(2)
         }
@@ -450,19 +512,64 @@ mod tests {
         life::specimen(&mut viewer.mesh);
         let action = |v: &mut Viewer, key| unsafe { specimen_event(v, key, 0., 0., 0., 1.6) };
         action(&mut viewer, 16);
-        assert!(!action(&mut viewer, 17));
-        assert!(viewer.pikaia && !viewer.feeding && viewer.time.is_none());
+        assert!(!unsafe { specimen_event(&mut viewer, 17, 1., 0., 0., 1.6) });
+        assert!(viewer.species == Species::Pikaia && !viewer.feeding && viewer.time.is_none());
         action(&mut viewer, 5);
-        let point = viewer.camera.pick(&viewer.mesh, V::default(), true);
+        let point = viewer
+            .camera
+            .pick(&viewer.mesh, V::default(), Species::Pikaia);
         assert!(point.2 < -0.006 && point.2 > -0.014);
         assert!(action(&mut viewer, 9));
         let f = viewer.frame(0.02, 1.6);
-        assert_eq!((f.focus[1], f.eye_time[3]), (PIKAIA_SCALE, 0.02));
+        assert_eq!((f.focus[1], f.eye_time[3]), (Species::Pikaia.scale(), 0.02));
         assert!(!action(&mut viewer, 10));
-        assert!(viewer.pikaia && viewer.time.is_none());
+        assert!(viewer.species == Species::Pikaia && viewer.time.is_none());
         assert!(action(&mut viewer, 16));
-        assert!(viewer.feeding && !viewer.pikaia);
-        assert_eq!(viewer.frame(0., 1.6).focus[1], 0.);
+        assert!(viewer.feeding && viewer.species == Species::Anomalocaris);
+        assert_eq!(viewer.frame(0., 1.6).focus[2], 0.);
+    }
+
+    #[test]
+    fn trilobite_picking_and_stationary_walk_use_the_first_crawler() {
+        let mut viewer = Viewer::default();
+        life::specimen(&mut viewer.mesh);
+        let action = |v: &mut Viewer, key| unsafe { specimen_event(v, key, 0., 0., 0., 1.6) };
+        action(&mut viewer, 16);
+        assert!(!unsafe { specimen_event(&mut viewer, 17, 2., 0., 0., 1.6) });
+        assert_eq!(unsafe { specimen_species(&viewer) }, 2);
+        assert!(!viewer.feeding && viewer.time.is_none());
+        let species = Species::Trilobite;
+        for id in [1, 4, 5, 6] {
+            action(&mut viewer, id);
+            let cam = &viewer.camera;
+            let h = cam.half_height(1.6);
+            for v in viewer
+                .mesh
+                .vertices
+                .iter()
+                .filter(|v| v.animal == species.animal())
+            {
+                let d = v.p * species.scale() - cam.center;
+                assert!(d.dot(cam.right).abs() < h * 1.6 && d.dot(cam.up).abs() < h);
+            }
+        }
+        action(&mut viewer, 4);
+        action(&mut viewer, 14);
+        let height = viewer.camera.center.1 / species.scale();
+        assert!((0.012..0.018).contains(&height));
+        action(&mut viewer, 9);
+        let f = viewer.frame(0.05, 1.6);
+        let mut poses = life::Poses::default();
+        life::sample(&mut poses, 0.05);
+        assert_eq!(f.focus[2], species.animal());
+        assert_eq!(f.focus[3], poses.animals[life::SWIMMERS].breathing[0]);
+        assert!(!action(&mut viewer, 15));
+        assert!(viewer.frame(0., 1.6).focus[3] > f.focus[3]);
+        action(&mut viewer, 10);
+        assert_eq!(viewer.species, species);
+        assert_eq!(viewer.frame(0., 1.6).focus[3], 0.);
+        assert!(action(&mut viewer, 16));
+        assert_eq!(viewer.species, Species::Anomalocaris);
     }
 
     #[test]
@@ -478,19 +585,21 @@ mod tests {
         }
     }
     #[test]
-    fn single_animal_and_surface_pivot() {
+    fn mounted_animals_and_surface_pivot() {
         let mut mesh = Mesh::default();
         let opaque = life::specimen(&mut mesh);
         assert!(opaque > 0 && opaque < mesh.indices.len());
         assert!(mesh.vertices.iter().all(|v| if v.material == 37. {
             v.animal == (life::POSE_COUNT - 1) as f32 && v.motion == 0.
+        } else if v.animal == Species::Trilobite.animal() {
+            matches!(v.material, 5. | 6. | 8.)
         } else {
             v.animal == 0.
         }));
         let mut c = Camera::default();
         c.preset(4);
-        let p = c.pick(&mesh, c.center, false);
+        let p = c.pick(&mesh, c.center, Species::Anomalocaris);
         assert!(p.1 > 0. && p.1 < 0.06);
-        assert!((c.pick(&mesh, p + V::UP * 0.15, false) - p).len() < 1e-6);
+        assert!((c.pick(&mesh, p + V::UP * 0.15, Species::Anomalocaris) - p).len() < 1e-6);
     }
 }

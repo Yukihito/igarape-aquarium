@@ -3,6 +3,7 @@
 #import "scene.h"
 
 extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *);
+extern uint32_t specimen_species(const void *);
 extern bool specimen_event(void *, uint32_t, float, float, float, float);
 enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species };
 static const MTLPixelFormat screen=MTLPixelFormatBGRA8Unorm;
@@ -25,7 +26,6 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     BOOL ivory;
     NSPoint last;
 }
-@property BOOL showingPikaia;
 @end
 
 @implementation SpecimenView
@@ -177,18 +177,18 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     hint.textColor=[NSColor colorWithWhite:ivory ? .24 : .82 alpha:1];
     panel.appearance=[NSAppearance appearanceNamed:ivory ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
 }
-- (void)displayPikaia:(BOOL)small {
-    self.showingPikaia=small;
-    species.selectedSegment=small ? 1 : 0;
-    nameLabel.stringValue=small ? @"ピカイア" : @"アノマロカリス";
-    latin.stringValue=small ? @"Pikaia gracilens" : @"Anomalocaris canadensis";
+- (void)displaySpecies {
+    NSUInteger i=specimen_species(state);
+    species.selectedSegment=i;
+    nameLabel.stringValue=[species labelForSegment:i];
+    latin.stringValue=@[@"Anomalocaris canadensis",@"Pikaia gracilens",@"Trilobita"][i];
     panel.title=[@"標本室 — " stringByAppendingString:nameLabel.stringValue];
-    tailButton.title=small ? @"尾部" : @"尾扇";
-    tailButton.toolTip=small ? @"3　尾部に寄る" : @"3　尾扇に寄る";
-    headButton.toolTip=small ? @"2　頭部と鰓に寄る" : @"2　複眼と前部付属肢に寄る";
+    tailButton.title=i==0 ? @"尾扇" : @"尾部";
+    tailButton.toolTip=i==0 ? @"3　尾扇に寄る" : @"3　尾部に寄る";
+    headButton.toolTip=@[@"2　複眼と前部付属肢に寄る",@"2　頭部と鰓に寄る",@"2　頭部と触角に寄る"][i];
 }
 - (void)makeControls {
-    species=[NSSegmentedControl segmentedControlWithLabels:@[@"アノマロカリス",@"ピカイア"]
+    species=[NSSegmentedControl segmentedControlWithLabels:@[@"アノマロカリス",@"ピカイア",@"三葉虫"]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(changeSpecies:)];
     species.toolTip=@"8　標本を切り替える";
     nameLabel=[NSTextField labelWithString:@"アノマロカリス"];
@@ -215,7 +215,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     NSArray *titles=@[@"全身",@"頭部",@"尾扇",@"背面",@"側面",@"腹面",@"照明",@"背景",@"再生",@"リセット",@"捕食"];
     NSArray *tips=@[@"1　全身を斜めから見る",@"2　複眼と前部付属肢に寄る",@"3　尾扇に寄る",
         @"4　真上から見る",@"5　真横から見る",@"6　真下から見る",@"L　照明を切り替える（斜め・横・正面・逆光）",
-        @"B　背景の明暗を切り替える",@"Space　遊泳の再生と一時停止　／　.　コマ送り",@"R　静止した標本と初期の表示に戻す",@"7　捕食を腹側からスローで繰り返す"];
+        @"B　背景の明暗を切り替える",@"Space　動きの再生と一時停止　／　.　コマ送り",@"R　静止した標本と初期の表示に戻す",@"7　アノマロカリスの捕食を腹側からスローで繰り返す"];
     for(NSInteger n=1;n<=11;n++){
         if(n==4 || n==7 || n==9){
             NSBox *line=[NSBox new];
@@ -275,7 +275,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     panel.minSize=NSMakeSize(760,520);
     panel.contentView=self;
     [self makeControls];
-    [self displayPikaia:self.showingPikaia];
+    [self displaySpecies];
     self.delegate=self;
     [panel center];
     [panel makeKeyAndOrderFront:nil];
@@ -288,7 +288,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 - (void)sendAction:(int)action x:(float)x y:(float)y z:(float)z {
     if(self.bounds.size.height<=0)return;
     BOOL playing=specimen_event(state,action,x,y,z,self.bounds.size.width/self.bounds.size.height);
-    if(action==Feed || action==Species)[self displayPikaia:action==Species && !self.showingPikaia];
+    if(action==Feed || action==Species)[self displaySpecies];
     if(action==Reset || action==Paper){
         ivory=(action==Paper && !ivory);
         [self appearanceForPaper];
@@ -302,8 +302,8 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     [self setNeedsDisplay:YES];
 }
 - (void)changeSpecies:(NSSegmentedControl *)sender {
-    if(sender.selectedSegment!=self.showingPikaia){
-        [self sendAction:Species x:0 y:0 z:0];
+    if(sender.selectedSegment>=0 && sender.selectedSegment!=specimen_species(state)){
+        [self sendAction:Species x:sender.selectedSegment y:0 z:0];
     }
     [panel makeFirstResponder:self];
 }
@@ -322,7 +322,9 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     if(index!=NSNotFound){
         if(!event.isARepeat)[self sendAction:(int)index+1 x:0 y:0 z:0];
     }else if([key isEqual:@"7"] || [key isEqual:@"8"]){
-        if(!event.isARepeat)[self sendAction:[key isEqual:@"7"] ? Feed : Species x:0 y:0 z:0];
+        if(event.isARepeat)return;
+        if([key isEqual:@"7"])[self sendAction:Feed x:0 y:0 z:0];
+        else [self sendAction:Species x:(species.selectedSegment+1)%species.segmentCount y:0 z:0];
     }
     else if([key isEqual:@"."])[self sendAction:Step x:0 y:0 z:0];
     else if([key isEqual:@"="] || [key isEqual:@"+"] || [key isEqual:@"-"])
@@ -369,7 +371,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 @end
 
 int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len,
-        const uint32_t *ix,size_t split,size_t count,const AquaPng *png,size_t bytes,const char *path,bool pikaia){
+        const uint32_t *ix,size_t split,size_t count,const AquaPng *png,size_t bytes,const char *path){
     @autoreleasepool {
         [NSApplication sharedApplication];
         id<MTLDevice> device=MTLCreateSystemDefaultDevice();
@@ -378,7 +380,6 @@ int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len
             [[SpecimenView alloc] initWithFrame:NSMakeRect(0,0,1160,760) device:device];
         if(![view prepare:context shader:shader vertices:v bytes:len indices:ix opaque:split
             count:count texture:png poses:bytes])return 1;
-        view.showingPikaia=pikaia;
         if(path)return [view save:@(path)] ? 0 : 1;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSApp.delegate=view;
