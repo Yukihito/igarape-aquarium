@@ -4,6 +4,7 @@
 use super::{Mesh, Pose, Skin, TAU, V, four, gait::ease, part};
 mod limbs;
 mod shell;
+mod thorax;
 mod walk;
 pub use walk::mounted;
 pub(super) use walk::{Bed, place};

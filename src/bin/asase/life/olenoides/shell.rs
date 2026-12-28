@@ -1,10 +1,30 @@
-use super::{Mesh, Skin, V, bell, ease, part};
+use super::{Mesh, Skin, V, bell, ease, part, thorax};
 use std::f32::consts::PI;
 
 // Each shield has a rolled perimeter, a return on the underside and a
 // shallow concavity over the legs. Positions agree exactly on all four edges.
 fn plate(m: &mut Mesh, skin: Skin, cols: usize, rows: usize, shape: impl Fn(f32, f32) -> (V, f32)) {
-    plate_with_openings(m, skin, cols, rows, |u, v, _| shape(u, v), |_, _| false);
+    plate_with_openings(
+        m,
+        skin,
+        cols,
+        rows,
+        |u, v, ventral| {
+            let surface = shape(u, v);
+            if ventral {
+                underside(u, v, surface)
+            } else {
+                surface
+            }
+        },
+        |_, _| false,
+    );
+}
+
+fn underside(u: f32, v: f32, (mut p, value): (V, f32)) -> (V, f32) {
+    let inset = ease(u.min(1. - u) * 35.) * ease(v.min(1. - v) * 14.);
+    p.1 -= inset * (0.66 + 0.68 * (p.1 - 6.3).max(0.));
+    (p, value * (0.85 - 0.21 * inset))
 }
 
 fn plate_with_openings(
@@ -12,19 +32,9 @@ fn plate_with_openings(
     skin: Skin,
     cols: usize,
     rows: usize,
-    shape: impl Fn(f32, f32, bool) -> (V, f32),
+    point: impl Fn(f32, f32, bool) -> (V, f32),
     opening: impl Fn(usize, usize) -> bool,
 ) {
-    let point = |u: f32, v: f32, ventral: bool| {
-        let (mut p, mut value) = shape(u, v, ventral);
-        let edge = 1. - ease(u.min(1. - u) * 35.) * ease(v.min(1. - v) * 14.);
-        if ventral {
-            let inside = (p.1 - 6.3).max(0.);
-            p.1 -= (1. - edge) * (0.66 + 0.68 * inside);
-            value *= 0.64 + 0.21 * edge;
-        }
-        (p, value)
-    };
     for ventral in [false, true] {
         // Keep the same boundary samples on both faces.
         m.grid_where(
@@ -97,7 +107,7 @@ fn shield(u: f32, v: f32) -> (V, f32) {
         + 0.42 * eye
         - 0.31 * seam
         - 0.95 * back
-        + 0.89 * occipital * bell(r / 1.28)
+        + 0.65 * occipital * bell(r / 1.28)
         - 1.88 * w.powi(12) * (1. - v);
     let value = 0.95 + 0.14 * axial + 0.13 * border + 0.105 * ridge
         - 0.22 * groove
@@ -106,7 +116,19 @@ fn shield(u: f32, v: f32) -> (V, f32) {
         - 0.16 * seam
         - 0.21 * back
         - 0.21 * neck;
-    (V(x, y, z), value)
+    if v >= 0.069 || r >= 21. {
+        return (V(x, y, z), value);
+    }
+    let seat = thorax::seam(0, r);
+    let collar = (1. - ease(v / 0.069)) * ease((21. - r) / 4.);
+    (
+        V(
+            x + (seat.x - (14.15 - 13.3 * w.powi(14))) * collar,
+            y + (seat.y + 0.74 - y) * collar,
+            z,
+        ),
+        value * (1. - 0.20 * collar),
+    )
 }
 
 // The visual field replaces cells of the dorsal shield. Each section runs
@@ -152,7 +174,21 @@ fn head(u: f32, v: f32, ventral: bool) -> (V, f32) {
     let a = 2. * u - 1.;
     let row = HALF_COLS as f32 * a.abs();
     let t = (ROWS as f32 * v - 40.) / 12.;
-    if ventral || !(22.0..46.0).contains(&row) || t.abs() >= 2. {
+    if ventral {
+        let surface = shield(u, v);
+        let (mut p, tone) = underside(u, v, surface);
+        // A shallow recess in the back of the head receives the first
+        // half-ring. Fade back to the hollow underside ahead of its lip.
+        if v < 0.14 && p.2.abs() < 19. {
+            let seat = thorax::seam(0, p.2.abs());
+            let contact =
+                (1. - ease((p.0 - seat.x - seat.lap - 0.18) / 1.35)) * ease((19. - p.2.abs()) / 2.);
+            let bottom = (seat.y + 0.30).min(surface.0.1 - 0.16);
+            p.1 += contact * (bottom - p.1).max(0.);
+        }
+        return (p, tone);
+    }
+    if !(22.0..46.0).contains(&row) || t.abs() >= 2. {
         return shield(u, v);
     }
     let i = (row - 22.) as usize;
@@ -232,42 +268,6 @@ fn cephalon(m: &mut Mesh, skin: Skin, d: usize) {
     }
 }
 
-fn thorax(u: f32, v: f32, j: usize) -> (V, f32) {
-    let a = u * 2. - 1.;
-    let w = a.abs();
-    let f = j as f32 / 6.;
-    let width = 23.65 + 1.25 * (PI * f).sin() - 2.1 * f * f;
-    let r = w * width;
-    let hinge = 7.48 - 0.61 * f;
-    let z = r * a.signum();
-    let wing = ease((r - hinge + 1.) / 2.);
-    let out = ((r - hinge) / (width - hinge)).max(0.);
-    let tip = ease((out - 0.68) / 0.32);
-    let arc = (0.55 + 2.36 * f) * out * out + tip * (4.68 + 1.90 * f);
-    let mid = 12.28 - 4.03 * j as f32;
-    let t = v * 2. - 1.;
-    let x = mid
-        + 0.58 * (1. - wing) * (1. - (r / hinge).min(1.).powi(2))
-        + t * (2.33 - 0.07 * wing) * (1. - 0.985 * tip.powi(3))
-        - arc;
-    let ring = (1. - (r / hinge).min(1.).powi(3)).sqrt();
-    let roll = (1. - t * t).max(0.).sqrt();
-    let slot = bell((v - 0.55 + 0.30 * out) / 0.115) * wing * (1. - tip);
-    let sulcus = bell((r - hinge) / 0.68);
-    let tubercle = bell((v - 0.36) / 0.23) * bell(r / 1.32);
-    let y = 10.1 - 0.48 * f
-        + (3.21 - 0.44 * f) * ring
-        + roll * (1.34 + 0.54 * ring) * (1. - tip)
-        + 0.83 * tubercle
-        - 0.98 * slot
-        - sulcus * 0.68
-        - 4.65 * ease((out - 0.21) / 0.78)
-        - 0.57 * tip;
-    let tone = 0.72 + 0.31 * roll + 0.086 * ring + 0.12 * tip - 0.175 * slot - 0.18 * sulcus
-        + 0.08 * tubercle;
-    (V(x, y, z), tone)
-}
-
 // Pygidial pleural furrows diverge as they sweep around the posterior
 // margin. They end on a single shield, not on another row of free joints.
 fn tail(u: f32, v: f32) -> (V, f32) {
@@ -297,6 +297,13 @@ fn tail(u: f32, v: f32) -> (V, f32) {
         + 0.56 * rim;
     let tone = 0.77 + 0.29 * (stem * ridges + (1. - stem) * pleura) + 0.10 * stem + 0.10 * rim
         - 0.17 * groove;
+    // The anterior edge alone slides under the last free segment.
+    let seat = thorax::seam(thorax::COUNT, r);
+    let join = ease((21.1 - r) / 3.3);
+    let x = x + (seat.x + seat.lap + 13.64) * join * (1. - ease(v / 0.72));
+    let collar = join * (1. - ease((d - seat.lap - 0.27) / 2.04));
+    let y = y + (seat.y - 0.08 + 0.18 * bell((d - seat.lap) / 0.65) - y) * collar;
+    let tone = tone * (1. - 0.45 * collar);
     // The five pairs of spines are continuous extensions of the rim.
     let mut tooth = 0.;
     for j in 0..5 {
@@ -317,9 +324,7 @@ fn tail(u: f32, v: f32) -> (V, f32) {
 pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     let d = if fine { 2 } else { 1 };
     cephalon(m, skin, d);
-    for j in 0..7 {
-        plate(m, skin, 56 * d, 10 * d, |u, v| thorax(u, v, j));
-    }
+    thorax::build(m, skin, d);
     plate(m, skin, 100 * d, 55 * d, tail);
 }
 

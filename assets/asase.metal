@@ -1805,7 +1805,10 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float flecks=(smoothstep(.76,.98,spot)-smoothstep(.76,.98,1.-spot))
                  *.19*(1.-smoothstep(.36,1.18,pixel));
     float3 grain=p*3.6;
-    float relief=1.-smoothstep(.046,.32,pixel);
+    // The sliding half-ring is recessed and less granular than the
+    // exposed plate. The mesh reserves negative V for this contact band.
+    float slide=saturate(-v.uv.y);
+    float relief=(1.-smoothstep(.046,.32,pixel))*(1.-.78*slide);
     float bumps=smoothstep(.49,.92,shellNoise(grain));
     float pores=shellNoise(grain*3.25);
     float3 fine=pigmentLayer(tile,mm.zxy/23.8,w.zxy,.53-.103*id);
@@ -1830,6 +1833,7 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     c-=float3(.022,.019,.008)*mantle*dorsal;
     c+=.112*texture+float3(.073,.057,.032)*edge;
     c+=relief*(.039*(bumps-.36)+.046*(pores-.50));
+    c=mix(c,v.tint*float3(.83,.81,.76)+.12*gray,.71*slide);
     float sun=saturate(dot(n,light));
     float shine=saturate(dot(n,halfDir));
     float fresnel=pow(1.-facing,3.);
