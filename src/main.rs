@@ -11,6 +11,7 @@ mod mesh;
 mod observation;
 mod population;
 mod shrimp;
+mod tracking;
 mod waves;
 
 use abi::{Draw, Frame, Scene, Selection};

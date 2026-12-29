@@ -3,6 +3,7 @@
 use crate::{
     math::{V, shortest},
     mesh::Mesh,
+    tracking::Spring,
 };
 
 // Static silhouettes at rest. Sampling a few rays through this coarse map
@@ -113,9 +114,7 @@ pub struct Subject {
 #[derive(Clone, Copy, Default)]
 pub struct Follow {
     pub time: f64,
-    target: V,
-    anchor: V,
-    velocity: V,
+    spring: Spring,
     hold: f32,
     heading: f32,
     orbit_offset: f32,
@@ -130,8 +129,7 @@ impl Follow {
         Self {
             time,
             heading: subject.heading,
-            target: subject.look,
-            anchor: subject.look,
+            spring: Spring::new(subject.look),
             ..Self::default()
         }
     }
@@ -159,14 +157,8 @@ impl Follow {
     }
 
     pub fn look(&self, subject: &Subject) -> V {
-        // Ease into a framing limit during a dash. Keep the spring itself
-        // free of clamps so it can decelerate smoothly when the fish stops.
-        let lag = self.anchor - subject.look;
         let limit = (0.135 - 0.025 * self.peck_hold()) * subject.distance;
-        let ratio2 = lag.dot(lag) / (limit * limit);
-        // Smooth maximum of 1 and |lag| / limit. The eighth power
-        // leaves small movements almost entirely to the spring.
-        subject.look + lag / (1. + ratio2.powi(4)).powf(0.125)
+        self.spring.look(subject.look, limit)
     }
 
     fn peck_hold(&self) -> f32 {
@@ -176,8 +168,8 @@ impl Follow {
     // A manual zoom slides the aim point from the body to the cheek.
     // Apply just that displacement immediately, even with the clock stopped.
     pub fn reframe(&mut self, target: V) {
-        self.anchor = target + (self.anchor - self.target);
-        self.target = target;
+        self.spring.anchor = target + (self.spring.anchor - self.spring.target);
+        self.spring.target = target;
     }
 
     pub fn yaw(&self, requested: f32) -> f32 {
@@ -201,26 +193,15 @@ impl Follow {
             return self;
         }
         self.time = time;
-        // A critically damped spring in world space lets the animal move
-        // first. Integrate the spring analytically, also for partial ticks.
         // Ease the response during a peck so the food stays in frame.
         self.hold = if subject.pecking {
             0.48
         } else {
             (self.hold - dt).max(0.)
         };
-        // Aim at the midpoint of this interval to avoid giving the
-        // end-of-tick pose a full tick's head start. Tighten gradually
-        // before a fast swimmer reaches the framing limit.
-        let aim = self.target.lerp(subject.look, 0.5);
-        self.target = subject.look;
-        let error = self.anchor - aim;
-        let offset2 = error.dot(error) / subject.distance.powi(2);
-        let rate = (4.6 - 1.6 * self.peck_hold() + 430. * offset2).min(19.);
-        let step = (self.velocity + error * rate) * dt;
-        let decay = (-rate * dt).exp();
-        self.anchor = aim + (error + step) * decay;
-        self.velocity = (self.velocity - step * rate) * decay;
+        let response = 4.6 - 1.6 * self.peck_hold();
+        self.spring
+            .advance(subject.look, dt, subject.distance, response, 0.);
 
         // Only shrimp gently steer the camera. For fish the initial
         // broadside is a world-space bearing, even during a U-turn.
@@ -312,7 +293,7 @@ mod tests {
             assert!(remaining <= last + 1e-6);
             last = remaining;
         }
-        assert!(last < 1e-4 && follow.velocity.len() < 1e-4);
+        assert!(last < 1e-4 && follow.spring.velocity.len() < 1e-4);
     }
 
     #[test]

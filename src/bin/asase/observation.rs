@@ -3,6 +3,7 @@ use super::{
     Camera, State, V, abi, life,
     math::shortest,
     street,
+    tracking::Spring,
     walk::{self, Walk},
 };
 
@@ -107,6 +108,7 @@ pub(super) struct Observation {
     pub(super) back: Option<ReturnPoint>,
     last: Option<View>,
     travel: Option<Travel>,
+    swimmer: Option<Spring>,
 }
 
 impl Observation {
@@ -115,11 +117,25 @@ impl Observation {
     }
 
     fn begin(&mut self) {
+        self.swimmer = None;
         self.travel = self.last.map(|from| Travel { from, elapsed: 0. });
     }
 
     pub fn cancel(&mut self) {
+        self.swimmer = None;
         self.travel = None;
+    }
+
+    pub fn swim(&mut self, p: V, dt: f32, distance: f32, aspect: f32) -> V {
+        let spring = self.swimmer.get_or_insert_with(|| Spring::new(p));
+        if dt > 0. {
+            spring.advance(p, dt, distance, 4.6, (-dt / 0.8).exp());
+        }
+        // A swimmer including its appendages can already fill the short
+        // side of the shot at macro distances. Leave the head some room.
+        let span = distance * aspect.min(1.);
+        let limit = (Camera::TAN_HALF_FOV * span - 0.19).clamp(0.045 * span, 0.135 * span);
+        spring.look(p, limit)
     }
 
     pub fn frame(&mut self, mut view: View, dt: f32) -> View {
@@ -204,7 +220,7 @@ impl State {
         self.camera.follow = Some(id);
         self.camera.yaw = view.yaw();
         self.camera.pitch = view.pitch().clamp(0.70, 1.55);
-        self.camera.track(&self.poses.animals);
+        self.camera.acquire(&self.poses.animals);
         self.change_controls();
     }
 
@@ -241,6 +257,46 @@ mod tests {
         s.event(8, 0., 128.);
         s.advance(0.4, 1.6);
         s
+    }
+
+    #[test]
+    fn swimmer_moves_first_and_the_camera_coasts_to_a_stop() {
+        for (distance, aspect) in [(0.71, 1.6), (0.28, 1.6), (0.71, 0.65)] {
+            let mut observation = Observation::default();
+            let mut step = |x| observation.swim(V(x, 0., 0.), 1. / 60., distance, aspect).0;
+            assert_eq!(step(0.), 0.);
+            assert!(step(0.005) < 0.001);
+            let mut prev = 0.;
+            for i in 2..=180 {
+                let x = i.min(60) as f32 * 0.005;
+                let center = step(x);
+                assert!(center >= prev - 1e-6 && center <= x + 1e-6);
+                assert!(x - center < 0.136 * distance * aspect.min(1.));
+                if i == 60 {
+                    assert!(x - center > 0.04 * distance * aspect.min(1.));
+                }
+                prev = center;
+            }
+            assert!((prev - 0.3).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn pausing_keeps_the_offset_and_switching_animals_discards_it() {
+        let mut s = State::default();
+        s.event(1, 0., 0.);
+        for _ in 0..60 {
+            s.advance(1. / 60., 1.6);
+        }
+        let [x, _, z, _] = s.poses.animals[0].center;
+        assert!((s.camera.target.0 - x).hypot(s.camera.target.2 - z) > 0.01);
+        s.event(5, 0., 0.);
+        let frame = s.advance(0., 1.6);
+        assert_eq!(frame, s.advance(0.25, 1.6));
+        s.event(7, 0., 0.);
+        let cut = s.advance(0., 1.6);
+        let [x, _, z, _] = s.poses.animals[1].center;
+        assert_eq!([cut.light_right[0], cut.light_right[2]], [x, z]);
     }
 
     #[test]

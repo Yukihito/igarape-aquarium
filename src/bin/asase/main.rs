@@ -11,6 +11,8 @@ mod math;
 mod mesh;
 mod observation;
 mod street;
+#[path = "../../tracking.rs"]
+mod tracking;
 mod walk;
 
 use abi::{Frame, Pose, Vertex};
@@ -83,6 +85,8 @@ impl Default for Camera {
 }
 
 impl Camera {
+    const TAN_HALF_FOV: f32 = 0.346;
+
     fn axes(&self) -> (V, V, V) {
         let (s, c) = self.yaw.sin_cos();
         let (h, v) = self.pitch.sin_cos();
@@ -138,11 +142,16 @@ impl Camera {
             _ => Self::default(),
         };
     }
-    fn track(&mut self, poses: &[Pose]) {
+    fn acquire(&mut self, poses: &[Pose]) {
         if let Some(i) = self.follow {
-            let p = poses[i].center;
-            self.target = V(p[0], p[1] * 0.72, p[2]);
+            let [x, y, z, _] = poses[i].center;
+            self.center_on(V(x, y, z));
         }
+    }
+    fn center_on(&mut self, anchor: V) {
+        // Approximate depth for orbit placement. The final aim is refracted
+        // from the actual eye position once the orbit is known.
+        self.target = V(anchor.0, anchor.1 * 0.72, anchor.2);
     }
 }
 // Both sticks use a circular dead zone, so very small corrections are
@@ -254,7 +263,20 @@ impl State {
             let cam = &mut self.camera;
             cam.yaw += turn.0 * 1.85;
             cam.pitch = (cam.pitch - turn.2 * 1.25).clamp(0.348, 1.55);
-            cam.track(&self.poses.animals);
+            // Focus stays on the animal even while it moves ahead of the
+            // centre of the frame. Only automatic translation has inertia.
+            let subject = cam.follow.map(|i| {
+                let [x, y, z, _] = self.poses.animals[i].center;
+                let p = V(x, y, z);
+                let anchor = if i < life::SWIMMERS {
+                    let elapsed = if self.frozen { 0. } else { dt };
+                    self.observation.swim(p, elapsed, cam.distance, aspect)
+                } else {
+                    p
+                };
+                cam.center_on(anchor);
+                (p, anchor)
+            });
             let speed = dt * (cam.distance * 0.64).min(2.2);
             if input != V::default() {
                 cam.move_by(speed * input.0, speed * input.2);
@@ -271,11 +293,13 @@ impl State {
             eye.1 = eye.1.max(0.083);
             // Match the apparent depth in worldVertex, especially as the animal
             // descends while viewed at a grazing angle.
-            let mut aim = cam.target;
-            if let Some(i) = cam.follow {
-                aim.1 = self.poses.animals[i].center[1];
-                aim = observation::apparent(eye, aim);
-            }
+            let (focus, aim) = match subject {
+                Some((p, anchor)) if cam.follow.is_some() => (
+                    observation::apparent(eye, p),
+                    observation::apparent(eye, anchor),
+                ),
+                _ => (cam.target, cam.target),
+            };
             let forward = (aim - eye).unit();
             // Keep the focal plane on the apparent, refracted position, even
             // when a transparent fin lets us see the bottom at screen centre.
@@ -283,10 +307,10 @@ impl State {
                 eye,
                 right,
                 forward,
-                tan: 0.346,
+                tan: Camera::TAN_HALF_FOV,
                 center: cam.target,
                 distance: d,
-                focus: (aim - eye).len(),
+                focus: (focus - eye).dot(forward),
                 aspect,
             }
         };
@@ -382,7 +406,7 @@ impl State {
                 self.walk = None;
                 self.keys = 0;
                 cam.preset(action);
-                cam.track(&self.poses.animals);
+                cam.acquire(&self.poses.animals);
             }
             5 => self.frozen = !self.frozen,
             26 => self.grain_off = !self.grain_off,
@@ -399,7 +423,7 @@ impl State {
                         (life::SWIMMERS, life::COUNT - life::SWIMMERS)
                     };
                     cam.follow = Some(lo + (i - lo + if action == 6 { n - 1 } else { 1 }) % n);
-                    cam.track(&self.poses.animals);
+                    cam.acquire(&self.poses.animals);
                 }
             }
             8 => {
@@ -709,6 +733,7 @@ mod tests {
         assert!(enabled(&s));
         for preset in [1, 2] {
             s.event(preset, 0., 0.);
+            let mut max_offset = 0_f32;
             for _ in 0..90 {
                 let frame = s.advance(1. / 30., 1.5);
                 let [x, y, z, _] = frame.eye_time;
@@ -716,8 +741,16 @@ mod tests {
                 let [a, b, c, _] = s.poses.animals[s.camera.follow.unwrap()].center;
                 let mu = (V(x, y, z) - V(a, b, c)).unit().1;
                 let apparent = V(a, b * mu / (0.7778 + mu * mu).sqrt(), c);
-                let focus = V(x, y, z) + V(u, v, w) * s.focus_distance;
-                assert!((focus - apparent).len() < 1e-5);
+                let offset = apparent - V(x, y, z) - V(u, v, w) * s.focus_distance;
+                // The plane passes through the swimmer even when its image
+                // no longer coincides with the optical axis.
+                assert!(offset.dot(V(u, v, w)).abs() < 1e-5);
+                max_offset = max_offset.max(offset.len());
+            }
+            if preset == 1 {
+                assert!(max_offset > 0.02 && max_offset < 0.10);
+            } else {
+                assert!(max_offset < 1e-5);
             }
         }
         s.event(5, 0., 0.);
@@ -924,7 +957,8 @@ mod tests {
             s.advance(1. / 60., 1.);
         }
         assert!(s.poses.animals[0].center[0] - here[0] > 0.08);
-        assert_eq!(s.camera.target.0, s.poses.animals[0].center[0]);
+        let [x, _, z, _] = s.poses.animals[0].center;
+        assert!((x - s.camera.target.0).hypot(z - s.camera.target.2) < 0.10);
     }
 
     #[test]
