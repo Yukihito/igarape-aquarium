@@ -1821,51 +1821,66 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
         c+=float3(.16,.113,.060)*(.36+.64*membrane)*saturate(-dot(n,light));
         return c+.104*pow(saturate(dot(n,halfDir)),31.);
     }
-    // Mineralised cuticle: clustered olive-brown pigment, an irregular
-    // field of raised granules and a thinner, paler bevel on each sclerite.
-    // Rotate the lattice off the anatomical axes without changing scale.
+    // Only the shields and free plates carry the mineralised surface.
+    // See plate_u in olenoides.rs. Keep the ventral lining, coxae and
+    // mouth subdued even when they are visible between flexing plates.
+    if(v.uv.x<1.5){
+        float sun=saturate(dot(n,light));
+        return (c+.29*texture)*(.57+.46*sun)+.060*pow(saturate(dot(n,halfDir)),18.);
+    }
+
+    // Pigment below the surface. Vary the hue more than the brightness
+    // and keep the large markings independent of the reflective layer.
     float3 p=(2.*(mm.x+mm.y+mm.z)/3.-mm)+float3(7.,5.,3.)*id;
     float3 q=p*.164;
-    float clouds=.56*shellNoise(q)+.27*shellNoise(q.yzx*2.13+7.1)+.17*shellNoise(q.zxy*4.57)-.5;
-    float spot=shellNoise(p*.77);
-    float flecks=(smoothstep(.76,.98,spot)-smoothstep(.76,.98,1.-spot))
-                 *.19*(1.-smoothstep(.36,1.18,pixel));
-    float3 grain=p*3.6;
-    // The sliding half-ring is recessed and less granular than the
-    // exposed plate. The mesh reserves negative V for this contact band.
-    float slide=saturate(-v.uv.y);
-    float relief=(1.-smoothstep(.046,.32,pixel))*(1.-.78*slide);
-    float bumps=smoothstep(.49,.92,shellNoise(grain));
-    float pores=shellNoise(grain*3.25);
+    float clouds=.65*shellNoise(q)+.35*shellNoise(q.yzx*2.13+7.1)-.5;
     float3 fine=pigmentLayer(tile,mm.zxy/23.8,w.zxy,.53-.103*id);
-    float gray=dot(texture+.55*fine,float3(.24,.63,.13));
-    float height=.034*bumps+.016*pores+.072*fine.g;
+    float gray=dot(texture+.38*fine,float3(.24,.63,.13));
+    float slide=saturate(-v.uv.y);
+    float inset=max(0.,v.uv.x-2.);
+    float rim=1.-smoothstep(.04,2.35,inset);
+    float edge=smoothstep(16.,23.,abs(mm.z));
+    float shoulder=abs(mm.z)+1.75*clouds;
+    float mantle=smoothstep(6.,9.,shoulder)*(1.-smoothstep(10.,13.,shoulder));
+    float trace=smoothstep(12.1,13.1,shoulder)*(1.-smoothstep(13.1,14.6,shoulder));
+    float dorsal=smoothstep(5.,9.,mm.y);
+    float freckles=smoothstep(.68,.91,shellNoise(1.8*p+clouds))*(1.-smoothstep(.14,.55,pixel));
+    c+=float3(.30,.27,.20)*gray+.063*texture+float3(.096,.080,.051)*clouds;
+    c+=float3(.078,.060,.029)*dorsal*(.41-.86*mantle+.49*trace);
+    c+=float3(.091,.081,.053)*freckles*(.38+.58*edge+.49*trace);
+    c+=float3(.048,.039,.024)*edge+float3(.044,.036,.026)*rim;
+    c=mix(c,v.tint*float3(.83,.81,.76)+.08*gray,.71*slide);
+
+    // Variably granulate cuticle and short, fine ridges along the free
+    // margins. Fade the individual scales of relief before they alias.
+    float3 grain=p*4.8;
+    float density=shellNoise(.69*p);
+    float pores=shellNoise(grain.zxy*2.14);
+    float granules=smoothstep(.59-.24*density,.96,shellNoise(grain)+.18*(pores-.5));
+    float resolved=1.-smoothstep(.055,.20,pixel);
+    float relief=resolved*(1.-.84*slide);
+    float phase=3.15*inset+.28*density+.12*clouds;
+    float ridges=rim*smoothstep(.22,.63,density)*(1.-smoothstep(.19,.52,fwidth(phase)));
+    float height=.016*granules+.005*pores+.022*fine.g;
+    float ridge=.006*sin(6.2831853*phase);
+    float2 gradient=float2(dfdx(height),dfdy(height))+ridges*float2(dfdx(ridge),dfdy(ridge));
+    // Recover the same slope in the puddle and on the enlarged mount.
     float3 dx=dfdx(v.world)*1000.,dy=dfdy(v.world)*1000.;
     float3 rx=cross(dy,n),ry=cross(n,dx);
     float det=dot(dx,rx);
-    float3 slope=(rx*dfdx(height)+ry*dfdy(height))*sign(det)/max(1.e-9,abs(det));
-    n=normalize(n-relief*clamp(slope,-.48,.48));
-    float edge=smoothstep(17.,24.,abs(mm.z));
-    // A saddle of darker chromatophores follows the axial furrows.
-    // Irregular pale freckles accumulate along the convex outer ridges.
-    float shoulder=abs(mm.z)+2.2*clouds;
-    float mantle=smoothstep(6.,9.,shoulder)*(1.-smoothstep(10.,13.,shoulder));
-    float trace=smoothstep(12.1,13.1,shoulder)*(1.-smoothstep(13.1,14.6,shoulder));
-    float freckles=smoothstep(.67,.87,shellNoise(1.8*p+clouds))*(1.-smoothstep(.14,.55,pixel));
-    float dorsal=smoothstep(5.,9.,mm.y);
-    c+=float3(.97,.92,.74)*(.48*gray+.128*clouds+.153*flecks);
-    c+=float3(.085,.065,.033)*dorsal*(.47-.78*mantle+.53*trace);
-    c+=float3(.13,.117,.079)*freckles*(.42+.56*edge+.55*trace);
-    c-=float3(.022,.019,.008)*mantle*dorsal;
-    c+=.112*texture+float3(.073,.057,.032)*edge;
-    c+=relief*(.039*(bumps-.36)+.046*(pores-.50));
-    c=mix(c,v.tint*float3(.83,.81,.76)+.12*gray,.71*slide);
-    float sun=saturate(dot(n,light));
-    float shine=saturate(dot(n,halfDir));
-    float fresnel=pow(1.-facing,3.);
-    float gloss=.14+.13*clamp(.5+gray+clouds,0.,1.);
-    return max(float3(.024),c)*(.58+.51*sun)+gloss*pow(shine,38.)+.035*pow(shine,8.)
-        +float3(.09,.101,.106)*fresnel;
+    float scale=max(length(dx),length(dy))/max(1.e-5,pixel);
+    float3 slope=(rx*gradient.x+ry*gradient.y)*sign(det)*scale/max(1.e-9,abs(det));
+    float3 micro=normalize(n-relief*clamp(slope,-.20,.20));
+    c+=relief*(.020*(granules-.25)+.022*(pores-.50));
+
+    // Broad satin reflection on the plates, a narrower sheen confined
+    // to the smoother contact surfaces. The calcified core stays opaque.
+    float sun=saturate(dot(micro,light));
+    float shine=saturate(dot(micro,halfDir));
+    float grazing=pow(1.-facing,3.);
+    float coat=(.096+.035*slide)*pow(shine,17.)+.049*pow(shine,56.+32.*slide);
+    return max(float3(.024),c)*(.580+.53*sun)
+        +float3(.923,.978,1.)*coat+float3(.074,.087,.093)*grazing;
 }
 
 // 37 carries the axial distance and either signed cross-section height

@@ -193,7 +193,13 @@ fn tergite(m: &mut Mesh, skin: Skin, j: usize, d: usize) {
         // Negative V marks the smoother, recessed articulating surface.
         let t = row as f32 / d as f32;
         let polish = ease((t - 13.) / 2.) * ease((21. - t) / 1.5);
-        let mut v = skin.v(p * 0.001, n, i as f32 / cols as f32, -polish, 0.);
+        let mut v = skin.v(
+            p * 0.001,
+            n,
+            super::plate_u(width(j) - p.2.abs()),
+            -polish,
+            0.,
+        );
         v.tint = skin.tint * tone;
         v
     });
@@ -202,8 +208,13 @@ fn tergite(m: &mut Mesh, skin: Skin, j: usize, d: usize) {
     for (end, s) in [(start, -1.), (start + cols as u32, 1.)] {
         let p = section(j, s * width(j))[0].0;
         let tip = m.vertices.len() as u32;
-        m.vertices
-            .push(skin.v(p * 0.001, V(-1., -0.26, s).unit(), 0., 0., 0.));
+        m.vertices.push(skin.v(
+            p * 0.001,
+            V(-1., -0.26, s).unit(),
+            super::plate_u(0.),
+            0.,
+            0.,
+        ));
         for i in 0..rows as u32 {
             let a = end + i * stride;
             let b = a + stride;

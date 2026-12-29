@@ -54,7 +54,12 @@ fn plate_with_openings(
                 if n.len() < 0.1 {
                     n = V::UP;
                 }
-                let mut vert = skin.v(p * 0.001, n, u, v, 0.);
+                // Project the local grid spacing across the free edges.
+                // The v=0 edge mates with the thorax and has no rim band.
+                let area = a.cross(b).len();
+                let side = u.min(1. - u) * area / (2. * d * b.len().max(1e-6));
+                let end = (1. - v) * area / (2. * e * a.len().max(1e-6));
+                let mut vert = skin.v(p * 0.001, n, super::plate_u(side.min(end)), v, 0.);
                 vert.tint = skin.tint * tone;
                 vert
             },
@@ -408,6 +413,26 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_plate_supplies_a_rim_and_an_interior_at_both_resolutions() {
+        for fine in [false, true] {
+            let mut mesh = Mesh::default();
+            build(&mut mesh, part(3, 6, V::UP), fine);
+            let mut rim = [false; super::super::TAIL + 1];
+            let mut interior = rim;
+            for v in &mesh.vertices {
+                if v.material != 6. || v.uv[0] <= 1. {
+                    continue;
+                }
+                let plate = v.jaw_gill[0] as usize;
+                assert!((2.0..=6.0).contains(&v.uv[0]));
+                rim[plate] |= v.uv[0] == 2.;
+                interior[plate] |= v.uv[0] == 6.;
+            }
+            assert!(rim.into_iter().all(|v| v) && interior.into_iter().all(|v| v));
+        }
+    }
+
     #[test]
     fn tail_has_five_spine_pairs_without_folded_bases() {
         for detail in [1, 2] {

@@ -39,6 +39,12 @@ fn bell(x: f32) -> f32 {
     (-x * x).exp()
 }
 
+// Material 6 also covers the mouth, lining and leg bases (U <= 1).
+// On a mineralised plate U starts at 2 and measures mm in from the rim.
+fn plate_u(inset: f32) -> f32 {
+    2. + inset.clamp(0., 4.)
+}
+
 // Swept tubes, with a shared frame at every change in taper. The caller
 // supplies radius, tint multiplier and skinning weight along the centreline.
 fn tube(
