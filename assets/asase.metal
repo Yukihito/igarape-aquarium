@@ -780,6 +780,9 @@ float3 stoneFace(float3 p,float3 n,texture2d<float> color){
           +color.sample(stoneSampler,p.xy).rgb*w.z;
 }
 
+float sandLight(float3 n,float3 light){
+    return .64+.56*saturate(dot(n,light));
+}
 float3 fracture(float3 p,float3 n,float3 light,float inset,texture2d<float> asphalt,
                 texture2d<float> silt,texture2d<float> siltDetail){
     float pockets=fbm(p.xz*12.)-.5;
@@ -793,7 +796,7 @@ float3 fracture(float3 p,float3 n,float3 light,float inset,texture2d<float> asph
     bed+=(sand.color.rgb-siltMean)*1.63;
     bed*=mix(1.,sand.detail.a,.72);
     float3 face=grainNormal(n,sand,.80*apron);
-    float3 c=mix(aggregate,bed,apron)*(.64+.56*saturate(dot(face,light)));
+    float3 c=mix(aggregate,bed,apron)*sandLight(face,light);
     return c*(.78+.22*smoothstep(.074,.225,inset+scatter));
 }
 // street::shoreline stores distance to exposed ground in RG8 at 1 cm
@@ -2032,10 +2035,18 @@ float3 trackedSand(float3 c,Surface v,float pixel,float3 light,
         float2 dx=float2(.85,0.);
         float2 slope=float2(tracks.sample(tap,q+dx).x-tracks.sample(tap,q-dx).x,
                             tracks.sample(tap,q+dx.yx).x-tracks.sample(tap,q-dx.yx).x);
+        if(h==0. && all(slope==0.))continue;
         float strength=1.-smoothstep(.00045,.00175,pixel);
         float roughness=.69+.59*noise(v.world.xz*1270.);
-        float relief=dot(-slope,light.xz)*.62+min(h,0.)*.43+max(h,0.)*.28;
-        c*=1.+clamp(relief,-.62,.44)*strength*roughness;
+        // The base already includes grain detail, even in the road cache.
+        // Relight only the change in slope, with a little occlusion in the pit.
+        float3 n=normalize(v.normal);
+        float3 cut=normalize(n-float3(slope.x,0.,slope.y)*(.74*roughness));
+        float resolved=sandLight(cut,light)/sandLight(n,light)-1.+.078*clamp(h,-1.,0.);
+        // Keep the track legible when opposite slopes merge into one pixel.
+        float distant=dot(-slope,light.xz)*.62+min(h,0.)*.43+max(h,0.)*.28;
+        float blend=smoothstep(.00029,.00071,pixel);
+        c*=1.+strength*mix(resolved,clamp(distant,-.62,.44)*roughness,blend);
     }
     return c;
 }
