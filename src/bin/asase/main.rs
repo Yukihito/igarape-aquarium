@@ -2,6 +2,7 @@
 #[allow(dead_code)]
 #[path = "../../abi.rs"]
 mod abi;
+mod capture;
 mod life;
 #[allow(dead_code)]
 #[path = "../../math.rs"]
@@ -10,6 +11,7 @@ mod math;
 #[path = "../../mesh.rs"]
 mod mesh;
 mod observation;
+mod report;
 mod street;
 #[path = "../../tracking.rs"]
 mod tracking;
@@ -198,7 +200,60 @@ struct State {
     ring: [f32; 4],
 }
 
+type Subject = State;
 impl State {
+    fn start_view(&mut self, index: u32) {
+        self.walk = match index {
+            5 => Some(walk::Walk::default()),
+            6 => Some(walk::Walk::sky_view()),
+            7 => Some(walk::Walk::pole_view()),
+            8..=12 | 14..=16 => Some(walk::Walk::verge_view(index)),
+            _ => None,
+        };
+        self.camera.preset(index);
+    }
+
+    const APP: &'static str = "asase";
+    fn valid_start(view: u32, time: Option<f64>) -> bool {
+        view <= 17 && time.is_some()
+    }
+    fn command(name: &str) -> Option<(u32, usize)> {
+        Some(match name {
+            "swimmer" => (1, 0),
+            "crawler" => (2, 0),
+            "pause" => (5, 0),
+            "previous" => (6, 0),
+            "next" => (7, 0),
+            "look" => (8, 2),
+            "zoom" => (9, 1),
+            "keys" => (11, 1),
+            "tap" => (12, 2),
+            "walk" => (13, 0),
+            "crouch" => (14, 0),
+            "stick" => (16, 2),
+            _ => return None,
+        })
+    }
+    fn apply_input(&mut self, capture::Input(action, [x, y, _]): capture::Input, _aspect: f32) {
+        self.event(action, x, y);
+    }
+    fn trace(&mut self) -> capture::Trace<'_> {
+        let subject = match self.camera.follow.filter(|_| self.walk.is_none()) {
+            Some(i) if i < life::SWIMMERS => format!("swimmer-{}", i + 1),
+            Some(i) => format!("crawler-{}", i + 1 - life::SWIMMERS),
+            None => String::new(),
+        };
+        capture::Trace {
+            mode: if self.walk.is_some() { "walk" } else { "orbit" },
+            subject,
+            poses: &self.poses,
+            waves: self.foot_waves(),
+            tap: (self.ring[3] > 0.).then_some(self.ring),
+            escaping: self.alarms.escaping(self.time as f32),
+            tracks: self.alarms.imprints(),
+        }
+    }
+
     // A slight misfocus either side of the sharp plane softens the image.
     // Two slow rhythms and a much smaller fast ripple keep the intervals
     // uneven. Use scene time so pausing and replaying give the same result.
@@ -576,14 +631,21 @@ unsafe extern "C" {
         width: usize,
         height: usize,
         png: *const c_char,
+        recorder: *mut std::ffi::c_void,
     ) -> i32;
 }
 fn run() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
     let mut state = State::default();
     let mut png = None;
+    let mut recorder = capture::from_args(&mut args)?;
     let usage = "asase [--snapshot PATH] [--view 0..17] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
+    if let Some(r) = &recorder {
+        state.start_view(r.tape.view);
+        state.time = r.tape.time.unwrap();
+        png = Some(r.directory.clone());
+    }
     while let Some(s) = args.next() {
         match s.to_str() {
             Some("--no-grain") => state.grain_off = true,
@@ -603,14 +665,7 @@ fn run() -> Result<(), String> {
                     .and_then(|v| v.to_str()?.parse().ok())
                     .filter(|&v| v <= 17)
                     .ok_or(usage)?;
-                state.walk = match index {
-                    5 => Some(walk::Walk::default()),
-                    6 => Some(walk::Walk::sky_view()),
-                    7 => Some(walk::Walk::pole_view()),
-                    8..=12 | 14..=16 => Some(walk::Walk::verge_view(index)),
-                    _ => None,
-                };
-                state.camera.preset(index);
+                state.start_view(index);
             }
             Some("--time") => {
                 state.time = args
@@ -652,8 +707,12 @@ fn run() -> Result<(), String> {
             street::shoreline::WIDTH,
             street::shoreline::HEIGHT,
             png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            capture::context(&mut recorder),
         )
     };
+    if let Some(mut r) = recorder {
+        r.finish().map_err(|e| e.to_string())?;
+    }
     if status == 0 {
         Ok(())
     } else {
@@ -661,6 +720,9 @@ fn run() -> Result<(), String> {
     }
 }
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--report")) {
+        return report::run();
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -672,6 +734,50 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn observed_walk_and_escape_keep_their_interactions() {
+        for (src, last) in [
+            (include_str!("../../../scenes/shore/walk.scene"), 491),
+            (include_str!("../../../scenes/shore/escape.scene"), 125),
+            (include_str!("../../../scenes/shore/tracks.scene"), 89),
+            (include_str!("../../../scenes/shore/entry.scene"), 67),
+        ] {
+            let tape = capture::Tape::parse(src).unwrap();
+            let mut state = State::default();
+            state.start_view(tape.view);
+            state.time = tape.time.unwrap();
+            state.touch = life::Touch::new(street::drift(&mut Mesh::default()));
+            state.alarms = life::Alarms::on_bed(&state.touch);
+            let mut wet = false;
+            let mut escape = None;
+            for i in 0..=last {
+                tape.apply(i, &mut state, 16. / 9.);
+                state.advance(if i == 0 { 0. } else { 1. / 60. }, 16. / 9.);
+                let trace = state.trace();
+                wet |= trace.waves.ring[0] > 0.;
+                if trace.escaping & 1 != 0 {
+                    escape.get_or_insert(i);
+                }
+                match (tape.view, i) {
+                    (5, 385..=447) => assert_eq!(trace.subject, "swimmer-2"),
+                    (5, _) => assert_eq!(trace.mode, "walk"),
+                    (1, 22) => assert!(trace.tap.is_some()),
+                    (13, 89) => {
+                        assert_eq!(trace.subject, "crawler-7");
+                        assert!(!trace.tracks.is_empty());
+                    }
+                    _ => {}
+                }
+            }
+            if tape.view == 5 {
+                assert!(wet)
+            }
+            if tape.view == 1 {
+                assert_eq!(escape, Some(36))
+            }
+        }
+    }
+
     use super::*;
     #[test]
     fn grain_toggle_preserves_the_frozen_frame_and_survives_camera_changes() {

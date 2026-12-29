@@ -1,0 +1,13 @@
+# Walk into the middle pool, look down, inspect the swimmer, then return.
+asase 5 0 282 210
+0 look 147 0
+0 keys 8
+294 mark
+350 mark
+361 keys 0
+361 look 0 128
+384 mark
+385 swimmer
+430 mark
+448 walk
+491 mark

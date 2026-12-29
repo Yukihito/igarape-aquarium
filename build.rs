@@ -125,6 +125,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     write_layout_checks(&out);
     let objects = [
+        out.join("pixels.o"),
         out.join("window.o"),
         out.join("asase.o"),
         out.join("specimen.o"),
@@ -135,9 +136,14 @@ fn main() {
         Ok("x86_64") => "x86_64",
         _ => panic!("unsupported Mac architecture"),
     };
-    for (source, object) in ["native/window.m", "native/asase.m", "native/specimen.m"]
-        .into_iter()
-        .zip(&objects)
+    for (source, object) in [
+        "native/pixels.m",
+        "native/window.m",
+        "native/asase.m",
+        "native/specimen.m",
+    ]
+    .into_iter()
+    .zip(&objects)
     {
         println!("cargo:rerun-if-changed={source}");
         run(Command::new("xcrun")
@@ -163,6 +169,7 @@ fn main() {
         .args(&objects));
     println!("cargo:rerun-if-changed=src/abi.rs");
     println!("cargo:rerun-if-changed=src/math.rs");
+    println!("cargo:rerun-if-changed=native/capture.h");
     println!("cargo:rerun-if-changed=native/gpu.h");
     println!("cargo:rerun-if-changed=native/scene.h");
     println!("cargo:rustc-link-search=native={}", out.display());

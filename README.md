@@ -389,6 +389,10 @@ Cargo の依存パッケージは0件です。ビルドスクリプトはロー�
 
 実行ファイルでは `target/release/igarape --lightweight` で同じ設定を選べます。撮影にも使えます。画像の出力サイズは通常版と同じです。`--msaa` と `--lightweight` は併用できません。
 
+## 浅瀬と標本室の観察・比較
+
+`./observe-shore.sh capture target/shore-before` で、歩行から追跡への切り替えや逃避、三葉虫の足跡など6シーンを再生します。撮影結果は `target/shore-before/index.html` です。[入力の書き方、変更前後の比較と負荷の読み方](docs/shore-observation.md)を参照してください。
+
 ## 観察の記録と再生
 
 次の例はプロジェクトのルートで実行します。シーンは水槽内の時刻と操作を並べたテキストです。映像の保存は不要です。

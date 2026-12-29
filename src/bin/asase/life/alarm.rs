@@ -118,6 +118,19 @@ pub struct Alarms {
 }
 
 impl Alarms {
+    pub(crate) fn escaping(&self, time: f32) -> u32 {
+        self.flights
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (i, flight)| {
+                if flight.gain > 0. && (0.0..RETURN).contains(&(time - flight.start)) {
+                    mask | (1 << i)
+                } else {
+                    mask
+                }
+            })
+    }
+
     pub fn on_bed(touch: &super::Touch) -> Self {
         Self {
             crawlers: std::array::from_fn(|i| super::olenoides::Walker::new(i, &touch.crawl[i])),

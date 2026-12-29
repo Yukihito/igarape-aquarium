@@ -2,6 +2,7 @@
 #[allow(dead_code)]
 #[path = "../../abi.rs"]
 mod abi;
+mod capture;
 #[allow(dead_code, unused_imports)]
 mod life;
 #[allow(dead_code)]
@@ -238,7 +239,52 @@ const ALERT_END: f32 = 12.6;
 const FEED_START: f32 = 25.35;
 const FEED_END: f32 = 27.64;
 
+type Subject = Viewer;
 impl Viewer {
+    const APP: &'static str = "specimen";
+    fn valid_start(view: u32, _: Option<f64>) -> bool {
+        (1..=7).contains(&view)
+    }
+    fn command(name: &str) -> Option<(u32, usize)> {
+        Some(match name {
+            "head" => (2, 0),
+            "tail" => (3, 0),
+            "light" => (7, 0),
+            "paper" => (8, 0),
+            "play" => (9, 0),
+            "rotate" => (11, 3),
+            "pan" => (12, 2),
+            "zoom" => (13, 3),
+            "step" => (15, 0),
+            "feed" => (16, 0),
+            "species" => (17, 1),
+            "crossing" => (18, 0),
+            "guard" => (19, 0),
+            _ => return None,
+        })
+    }
+    fn apply_input(&mut self, capture::Input(action, [x, y, z]): capture::Input, aspect: f32) {
+        // Same dispatch as the viewer. All pointers are valid for this call.
+        unsafe {
+            specimen_event(self, action, x, y, z, aspect);
+        }
+    }
+    fn trace(&mut self) -> capture::Trace<'_> {
+        capture::Trace {
+            mode: if self.playing { "play" } else { "still" },
+            subject: format!("{:?}", self.species),
+            poses: &self.poses,
+            waves: abi::Waves {
+                splashes: [[0.; 4]; abi::SPLASHES],
+                trains: [[0.; 4]; abi::WAVE_COUNT],
+                ring: [0.; 4],
+            },
+            tap: None,
+            escaping: 0,
+            tracks: &[],
+        }
+    }
+
     fn advance(&mut self, seconds: f32) {
         let t = self.time.get_or_insert(0.);
         *t += seconds;
@@ -410,13 +456,22 @@ unsafe extern "C" {
         texture: *const abi::Png,
         pose_bytes: usize,
         png: *const c_char,
+        recorder: *mut std::ffi::c_void,
     ) -> i32;
 }
 fn run() -> Option<i32> {
     let mut viewer = Viewer::default();
     let mut snapshot = None;
     let mut view = 1;
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let mut recorder = capture::from_args(&mut args)
+        .map_err(|e| eprintln!("{e}"))
+        .ok()?;
+    if let Some(r) = &recorder {
+        view = r.tape.view;
+        viewer.time = r.tape.time.map(|v| v as f32);
+        snapshot = Some(r.directory.clone());
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
@@ -470,7 +525,7 @@ fn run() -> Option<i32> {
     };
     // The bridge copies both buffers before any callbacks, and releases
     // the window and stops drawing before returning to Rust.
-    Some(unsafe {
+    let result = unsafe {
         specimen_run(
             (&raw mut viewer).cast(),
             shader.as_ptr(),
@@ -482,8 +537,13 @@ fn run() -> Option<i32> {
             &texture,
             life::POSE_COUNT * size_of::<Pose>(),
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            capture::context(&mut recorder),
         )
-    })
+    };
+    if let Some(mut r) = recorder {
+        r.finish().map_err(|e| eprintln!("{e}")).ok()?;
+    }
+    Some(result)
 }
 fn main() -> ExitCode {
     match run() {
@@ -500,6 +560,33 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn replay_controls_the_mount_and_pose() {
+        for (src, species) in [
+            (
+                include_str!("../../../scenes/shore/head.scene"),
+                Species::Anomalocaris,
+            ),
+            (
+                include_str!("../../../scenes/shore/crossing.scene"),
+                Species::Trilobite,
+            ),
+        ] {
+            let tape = capture::Tape::parse(src).unwrap();
+            let mut viewer = Viewer::default();
+            viewer.camera.mount(tape.view, viewer.species);
+            for i in 0..60 {
+                tape.apply(i, &mut viewer, 1.6);
+                viewer.frame(if i == 0 { 0. } else { 1. / 60. }, 1.6);
+            }
+            assert_eq!(viewer.species, species);
+            assert!(viewer.playing && viewer.time.unwrap() > 0.);
+            if species == Species::Trilobite {
+                assert!(matches!(viewer.mount, Mount::Crossing));
+            }
+        }
+    }
+
     use super::*;
     #[test]
     fn backlight_follows_the_camera_and_cycles_to_default() {

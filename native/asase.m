@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <GameController/GameController.h>
 #import <MetalKit/MetalKit.h>
-#import "scene.h"
+#import "capture.h"
 
 typedef size_t IndexSpan[2];
 extern const IndexSpan *shore_visible(void *, const AquaFrame *, uint32_t, size_t, size_t, size_t *);
@@ -641,7 +641,7 @@ static const float SkyInterval=2.;
     return YES;
 }
 
-- (id<MTLCommandBuffer>)render:(id<MTLTexture>)color delta:(float)dt {
+- (id<MTLCommandBuffer>)render:(id<MTLTexture>)color delta:(float)dt capture:(AquaFrame *)out cached:(bool *)reuse {
     if(![self sizeFor:color])return nil;
     AquaFrame frame;
     AquaWaves waves;
@@ -650,6 +650,7 @@ static const float SkyInterval=2.;
     AquaFeet feet;
     AquaPlates plates;
     const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves,wakes,swimmers,&feet,&plates);
+    if(out)*out=frame;
     // Move the sun's projection by whole texels. Otherwise a stationary
     // branch is rasterized at a different subpixel phase with every step.
     float pitch=2.f*frame.lightRight[3]/_shadow.width;
@@ -682,7 +683,9 @@ static const float SkyInterval=2.;
         [wind dispatchThreadgroups:MTLSizeMake(_slope.width/8,_slope.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
     }
     [wind endEncoding];
+    BOOL ready=_stillFrames>=8;
     BOOL cached=[self roadReady:cmd frame:&frame poses:poses];
+    if(reuse)*reuse=cached && ready;
     MTLRenderPassDescriptor *film=[MTLRenderPassDescriptor renderPassDescriptor];
     film.colorAttachments[0].texture=_membranes;
     film.colorAttachments[0].loadAction=MTLLoadActionClear;
@@ -893,23 +896,21 @@ static const float SkyInterval=2.;
     }
     return cmd;
 }
+- (BOOL)record:(void *)recorder directory:(NSString *)dir {
+    id<MTLTexture> target=[self texture:screen w:2304 h:1296 samples:1];
+    return captureFrames(recorder,_state,dir,target,_aa,_mirrorAA,
+        ^id<MTLCommandBuffer>(float dt,AquaFrame *frame,bool *cached){
+            return [self render:target delta:dt capture:frame cached:cached];
+        });
+}
 - (BOOL)save:(NSString *)path {
     NSUInteger w=1600,h=900;
     id<MTLTexture> target=[self texture:screen w:w h:h samples:1];
-    id<MTLCommandBuffer> cmd=[self render:target delta:0.];
+    id<MTLCommandBuffer> cmd=[self render:target delta:0. capture:NULL cached:NULL];
     if(!cmd)return NO;
     [cmd commit];[cmd waitUntilCompleted];
     if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return NO;}
-    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
-        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
-        bitmapFormat:0 bytesPerRow:w*4 bitsPerPixel:32];
-    uint8_t *data=rep.bitmapData;
-    if(!data)return NO;
-    [target getBytes:data bytesPerRow:w*4 fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
-    for(NSUInteger i=0;i<w*h;i++){
-        uint8_t *p=data+i*4;uint8_t b=p[0];p[0]=p[2];p[2]=b;
-    }
-    return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+    return saveCapture(target,path);
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView *)view {
@@ -923,7 +924,7 @@ static const float SkyInterval=2.;
         if(!drawable)return;
         [(PathView *)view readController];
         double now=CACurrentMediaTime();
-        id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:_last?fmin(now-_last,0.1):0.];
+        id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:_last?fmin(now-_last,0.1):0. capture:NULL cached:NULL];
         _last=now;
         if(!cmd){NSLog(@"浅瀬の描画用バッファを作れませんでした");return;}
         [cmd presentDrawable:drawable];[cmd commit];
@@ -997,13 +998,14 @@ static const float SkyInterval=2.;
 
 int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
               size_t foliage,size_t street,size_t ground,size_t solid,size_t end,size_t poses,
-              const AquaShoreImages *images,const uint8_t *line,size_t width,size_t height,const char *png) {
+              const AquaShoreImages *images,const uint8_t *line,size_t width,size_t height,const char *png,void *recorder) {
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
         shore.state=state;
         size_t bounds[]={street,ground,solid,end,foliage};
         if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses
                    images:images waterline:line width:width height:height])return 1;
+        if(recorder)return [shore record:recorder directory:@(png)]?0:1;
         if(png)return [shore save:@(png)]?0:1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

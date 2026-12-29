@@ -1,6 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <MetalKit/MetalKit.h>
-#import "scene.h"
+#import "capture.h"
 
 extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *, AquaFeet *, AquaPlates *);
 extern uint32_t specimen_species(const void *);
@@ -91,7 +91,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     readDepth=[self.device newDepthStencilStateWithDescriptor:d];
     return queue && vertices && indices && backdrop && cast && solid && film && shadow && writeDepth && readDepth;
 }
-- (id<MTLCommandBuffer>)render:(id<MTLTexture>)target {
+- (id<MTLCommandBuffer>)render:(id<MTLTexture>)target delta:(float)dt capture:(AquaFrame *)out {
     NSUInteger w=target.width,h=target.height;
     if(!w || !h)return nil;
     if(colorMS.width!=w || colorMS.height!=h || !depthMS){
@@ -100,11 +100,10 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         if(!colorMS || !depthMS)return nil;
     }
     AquaFrame frame;
-    CFTimeInterval now=CACurrentMediaTime();
     AquaFeet feet;
     AquaPlates plates;
-    const AquaPose *poses=specimen_frame(state,previous ? now-previous : 0.,(float)w/h,&frame,&feet,&plates);
-    previous=now;
+    const AquaPose *poses=specimen_frame(state,dt,(float)w/h,&frame,&feet,&plates);
+    if(out)*out=frame;
     id<MTLCommandBuffer> cmd=[queue commandBuffer];
     for(int pass=0;pass<2;pass++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -150,28 +149,30 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     @autoreleasepool {
         id<CAMetalDrawable> drawable=view.currentDrawable;
         if(!drawable)return;
-        id<MTLCommandBuffer> cmd=[self render:drawable.texture];
+        CFTimeInterval now=CACurrentMediaTime();
+        float dt=previous ? now-previous : 0.;
+        previous=now;
+        id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:dt capture:NULL];
         [cmd presentDrawable:drawable];
         [cmd commit];
     }
 }
+- (BOOL)record:(void *)recorder directory:(NSString *)dir {
+    id<MTLTexture> target=[self attachment:screen width:1600 height:1000 samples:1];
+    return captureFrames(recorder,state,dir,target,4,0,
+        ^id<MTLCommandBuffer>(float dt,AquaFrame *frame,bool *cached){
+            (void)cached;
+            return [self render:target delta:dt capture:frame];
+        });
+}
 - (BOOL)save:(NSString *)path {
     NSUInteger w=1600,h=1000;
     id<MTLTexture> target=[self attachment:screen width:w height:h samples:1];
-    id<MTLCommandBuffer> cmd=[self render:target];
+    id<MTLCommandBuffer> cmd=[self render:target delta:0. capture:NULL];
     if(!cmd)return NO;
     [cmd commit];[cmd waitUntilCompleted];
     if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return NO;}
-    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
-        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
-        bitmapFormat:0 bytesPerRow:w*4 bitsPerPixel:32];
-    uint8_t *data=rep.bitmapData;
-    if(!data)return NO;
-    [target getBytes:data bytesPerRow:w*4 fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
-    for(NSUInteger i=0;i<w*h;i++){
-        uint8_t *p=data+i*4;uint8_t b=p[0];p[0]=p[2];p[2]=b;
-    }
-    return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+    return saveCapture(target,path);
 }
 
 - (void)appearanceForPaper {
@@ -384,7 +385,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 @end
 
 int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len,
-        const uint32_t *ix,size_t split,size_t count,const AquaPng *png,size_t bytes,const char *path){
+        const uint32_t *ix,size_t split,size_t count,const AquaPng *png,size_t bytes,const char *path,void *recorder){
     @autoreleasepool {
         [NSApplication sharedApplication];
         id<MTLDevice> device=MTLCreateSystemDefaultDevice();
@@ -393,6 +394,7 @@ int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len
             [[SpecimenView alloc] initWithFrame:NSMakeRect(0,0,1160,760) device:device];
         if(![view prepare:context shader:shader vertices:v bytes:len indices:ix opaque:split
             count:count texture:png poses:bytes])return 1;
+        if(recorder)return [view record:recorder directory:@(path)]?0:1;
         if(path)return [view save:@(path)] ? 0 : 1;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSApp.delegate=view;

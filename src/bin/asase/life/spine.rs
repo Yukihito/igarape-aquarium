@@ -161,6 +161,14 @@ const _: () = assert!(
 );
 
 impl Poses {
+    // Same order as the prefix sent to Metal, without reinterpreting bytes.
+    pub(crate) fn palette(&self) -> impl Iterator<Item = &Pose> {
+        self.animals
+            .iter()
+            .chain(self.joints.iter().flat_map(|s| &s.0))
+            .chain([&self.prey])
+    }
+
     // World-space samples along the visible body, with the same bend
     // and scale used by the renderer. A crawler's origin is at its feet.
     pub(crate) fn sight_points(&self, id: usize) -> [V; 3] {

@@ -1,0 +1,52 @@
+// Offline replay for Asase and Specimen. These callbacks run synchronously.
+// The Rust recorder and simulation are separate allocations owned by the caller.
+// The path returned by capture_input is valid until capture_sample.
+#pragma once
+#import <MetalKit/MetalKit.h>
+#import "scene.h"
+
+extern const char *capture_input(void *recorder,void *state,uint32_t tick,float aspect);
+extern bool capture_sample(void *recorder,void *state,uint32_t tick,const AquaFrame *frame,
+                           double cpuMS,double gpuMS,int32_t thermal,bool cached);
+
+static BOOL saveCapture(id<MTLTexture> target,NSString *path) {
+    NSUInteger w=target.width,h=target.height;
+    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
+        bitmapFormat:0 bytesPerRow:w*4 bitsPerPixel:32];
+    uint8_t *data=rep.bitmapData;
+    if(!data)return NO;
+    [target getBytes:data bytesPerRow:w*4 fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
+    for(NSUInteger i=0;i<w*h;i++){
+        uint8_t *p=data+i*4;uint8_t b=p[0];p[0]=p[2];p[2]=b;
+    }
+    return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+
+typedef id<MTLCommandBuffer> (^CaptureDraw)(float dt,AquaFrame *frame,bool *cached);
+static BOOL captureFrames(void *recorder,void *state,NSString *dir,id<MTLTexture> target,
+                          NSUInteger samples,NSUInteger mirrorSamples,CaptureDraw draw) {
+    if(!target)return NO;
+    NSProcessInfo *host=NSProcessInfo.processInfo;
+    NSString *metadata=[NSString stringWithFormat:@"%lux%lu / MSAA %lu / mirror %lu / %@ / %@",
+        target.width,target.height,samples,mirrorSamples,target.device.name,host.operatingSystemVersionString];
+    if(![metadata writeToFile:[dir stringByAppendingPathComponent:@"device.txt"]
+            atomically:YES encoding:NSUTF8StringEncoding error:NULL])return NO;
+    float aspect=(float)target.width/target.height;
+    for(uint32_t i=0;;i++)@autoreleasepool{
+        const char *path=capture_input(recorder,state,i,aspect);
+        if(!path)return YES;
+        AquaFrame frame;
+        bool cached=false;
+        double start=CACurrentMediaTime();
+        id<MTLCommandBuffer> cmd=draw(i?1.f/60.f:0.f,&frame,&cached);
+        double cpu=(CACurrentMediaTime()-start)*1000.;
+        if(!cmd)return NO;
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return NO;}
+        double gpu=(cmd.GPUEndTime-cmd.GPUStartTime)*1000.;
+        if(*path && !saveCapture(target,@(path)))return NO;
+        if(!capture_sample(recorder,state,i,&frame,cpu,gpu,(int32_t)host.thermalState,cached))return NO;
+    }
+}
