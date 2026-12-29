@@ -2,6 +2,7 @@
 mod capture;
 mod observation;
 mod report;
+mod shader;
 mod transfer;
 mod visibility;
 mod walk;
@@ -43,13 +44,10 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     fallen: texture_png(include_bytes!("../../../assets/asase_fallen.png")),
 };
 const SHADER: &str = concat!(
-    include_str!("../../../native/gpu.h"),
-    "\n",
-    include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
-    "\n",
+    shader::animals!(),
     include_str!(concat!(env!("OUT_DIR"), "/shore-materials.metal")),
     include_str!("../../../assets/asase_sky.metal"),
-    include_str!("../../../assets/asase.metal")
+    include_str!("../../../assets/asase.metal"),
 );
 
 #[derive(Clone, Copy)]

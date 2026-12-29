@@ -99,6 +99,9 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(ShoreRanges, foliage_start => foliageStart, pavement_start => pavementStart,
         details_start => detailsStart, animals_start => animalsStart,
         translucent_start => translucentStart, end => end);
+    compare!(abi::ShoreView::Shadow as u32, "AquaViewShadow");
+    compare!(abi::ShoreView::Mirror as u32, "AquaViewMirror");
+    compare!(abi::ShoreView::World as u32, "AquaViewWorld");
     check!(Visible, spans => spans, span_count => spanCount);
     compare!(size_of::<[usize; 2]>(), "sizeof(AquaIndexSpan)");
     header.push_str("AQUA_CHECK(sizeof(((AquaModelDraw *)0)->poses) <= 4096);\n");
@@ -157,13 +160,23 @@ fn main() {
 fn write_shore_materials(out: &std::path::Path) {
     use material::Material;
     use std::fmt::Write;
-    let mut source = String::new();
+    let mut shared = String::new();
+    let mut street = String::new();
     for &mat in Material::ALL {
+        let source = if mat.specimen() {
+            &mut shared
+        } else {
+            &mut street
+        };
         writeln!(source, "constant float Shore{mat:?} = {}.0;", mat as u8).unwrap();
     }
-    for (name, include) in [
-        ("shoreWind", Material::wind as fn(Material) -> bool),
-        ("freeBlade", Material::membrane),
+    for (source, name, include) in [
+        (
+            &mut street,
+            "shoreWind",
+            Material::wind as fn(Material) -> bool,
+        ),
+        (&mut shared, "freeBlade", Material::membrane),
     ] {
         let cases = Material::ALL
             .iter()
@@ -174,7 +187,8 @@ fn write_shore_materials(out: &std::path::Path) {
             .join(" || ");
         writeln!(source, "bool {name}(float k) {{ return {cases}; }}").unwrap();
     }
-    std::fs::write(out.join("shore-materials.metal"), source).unwrap();
+    std::fs::write(out.join("animal-materials.metal"), shared).unwrap();
+    std::fs::write(out.join("shore-materials.metal"), street).unwrap();
 }
 
 fn build_macos(out: &std::path::Path) {
@@ -233,6 +247,7 @@ fn build_macos(out: &std::path::Path) {
     println!("cargo:rerun-if-changed=native/frame.h");
     println!("cargo:rerun-if-changed=native/gpu.h");
     println!("cargo:rerun-if-changed=native/scene.h");
+    println!("cargo:rerun-if-changed=native/shore_passes.h");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=aquaview");
     for framework in ["AppKit", "Foundation", "Metal", "MetalKit", "QuartzCore"] {

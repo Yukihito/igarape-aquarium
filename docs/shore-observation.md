@@ -33,6 +33,19 @@ open target/shore-after/compare.html
 | head | 標本室でアノマロカリスの頭部を回転、再生 | 12 + 48 | 12, 59 |
 | crossing | 標本室で三葉虫に切り替え、小石を越える脚を観察 | 12 + 48 | 12, 59 |
 
+## 浅瀬と標本室のシェーダーを変更するとき
+
+[共通ソース](../src/bin/asase/shader.rs)は頂点の受け渡しとノイズ（`animal_surface.metal`）、変形（`animal_pose.metal`）、生物の材質（`animal_material.metal`）をまとめる。標本室はここに `specimen.metal` だけを加える。空と路上の処理、植生の風揺れは浅瀬側で加える。標本室で新しい材質を使う場合は [Material::specimen](../src/scene/material.rs) に含める。三葉虫の展示台の小石も対象。
+
+[浅瀬の描画パス](../native/shore_passes.h)では、各パイプラインの関数、色、深度、サンプル数、合成方法を `pipelines` に指定する。`scenePasses` が影・鏡面・通常の実行順と、それぞれの可視判定・不透明物・葉の組を決める。列挙値は実行順を表さない。Rust が受け取る可視判定の識別子は `ShoreView` と `AquaView` の間でビルド時に照合する。
+
+標本室で3種とも確認する場合は、基準6シーンにピカイアの単独展示を追加する。変更前後で同じ組み合わせを使う。
+
+```sh
+cargo test --offline --locked --test layout
+./observe-shore.sh capture target/shore-all scenes/shore/*.scene scenes/specimen/pikaia.scene
+```
+
 ## 入力を追加する
 
 ファイル名は半角英数字・ハイフン・下線と `.scene`。先頭行はアプリ名、開始視点、開始秒、助走枚数、計測枚数。標本室で時刻を指定しない静止標本は `-`。浅瀬の視点は 0〜17、標本室は 1〜7。開始秒は 0〜86400、助走は 0〜3600、計測は 1〜3600。フレーム 0 は開始時刻のまま描き、以降は毎回 1/60 秒進める。指定時刻より前の操作は仮定しない。

@@ -202,6 +202,26 @@ pub struct ShoreRanges {
     pub end: usize,
 }
 
+/// Visibility queries cross the C boundary as raw u32, never pipeline indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ShoreView {
+    Shadow = 0,
+    Mirror = 1,
+    World = 2,
+}
+
+impl TryFrom<u32> for ShoreView {
+    type Error = ();
+
+    fn try_from(raw: u32) -> Result<Self, Self::Error> {
+        [Self::Shadow, Self::Mirror, Self::World]
+            .into_iter()
+            .find(|&view| view as u32 == raw)
+            .ok_or(())
+    }
+}
+
 #[repr(C)]
 pub struct Visible {
     pub spans: *const [usize; 2],

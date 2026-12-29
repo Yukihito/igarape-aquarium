@@ -70,6 +70,8 @@ typedef struct {
 typedef size_t AquaIndexSpan[2]; // [start, end) in uint32_t indices
 typedef struct { const AquaIndexSpan *spans; size_t spanCount; } AquaVisible;
 
+typedef enum { AquaViewShadow=0, AquaViewMirror=1, AquaViewWorld=2 } AquaView;
+
 #include "layout.h"
 
 // Synchronous on the main thread. Supply a live exclusive state and a

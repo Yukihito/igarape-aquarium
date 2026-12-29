@@ -2,11 +2,8 @@
 #import <GameController/GameController.h>
 #import <MetalKit/MetalKit.h>
 #import "capture.h"
+#import "shore_passes.h"
 
-static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
-static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
-static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Membranes, Footprints, BakeRoad, LitRoad, LiveRoad, Sediment, Stages };
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -350,9 +347,9 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _indices=[_device newBufferWithBytes:indices length:_ranges.end*sizeof(*indices) options:MTLResourceStorageModeShared];
     _shadow=[self texture:depth w:2048 h:2048 samples:1];
     // One small sun-space tile per swimmer, independent of camera zoom.
-    _membranes=[self texture:MTLPixelFormatRG16Float w:384*AquaSwimWakes h:384 samples:1];
+    _membranes=[self texture:pipelines[Membranes].color w:384*AquaSwimWakes h:384 samples:1];
     _cache=emptyCache;
-    _prints=[self texture:MTLPixelFormatR16Float w:AquaTrackTile*AquaTrackColumns
+    _prints=[self texture:pipelines[Footprints].color w:AquaTrackTile*AquaTrackColumns
                         h:AquaTrackTile*(AquaCrawlers/AquaTrackColumns) samples:1];
     if(!_membranes || !_prints)return NO;
     _aa=[_device supportsTextureSampleCount:2]?2:4;
@@ -429,30 +426,30 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         _dome[i]=[_device newTextureWithDescriptor:map];
         if(!_dome[i])return NO;
     }
-    NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"membraneVertex",@"printVertex",@"worldVertex",@"worldVertex",@"worldVertex",@"siltVertex"];
-    NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",
-                   @"shafts",@"water",@"develop",@"membraneDepth",@"printRelief",@"bakeRoad",@"litRoad",@"liveRoad",@"siltFragment"];
+    const NSUInteger samples[]={
+        [SingleSample]=1, [SceneSamples]=_aa, [MirrorSamples]=_mirrorAA
+    };
     for(int k=0;k<Stages;k++){
+        const ShorePipeline spec=pipelines[k];
+        if(!spec.vertex){NSLog(@"Missing shore pipeline %d",k);return NO;}
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
-        p.vertexFunction=[lib newFunctionWithName:vs[k]];
-        if((k!=Water && k<Shafts) || k>=BakeRoad)p.depthAttachmentPixelFormat=depth;
-        if((k>=World && k<=Sky) || k==LeafWorld || k>=BakeRoad)p.rasterSampleCount=_aa;
-        if(k==Mirror || k==LeafMirror)p.rasterSampleCount=_mirrorAA;
-        if(k!=Sun)p.fragmentFunction=[lib newFunctionWithName:fs[k]];
-        if(k!=Sun && k!=LeafSun){
-            p.colorAttachments[0].pixelFormat=(k==Water || k==Develop)?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
+        p.vertexFunction=[lib newFunctionWithName:@(spec.vertex)];
+        if(spec.fragment)p.fragmentFunction=[lib newFunctionWithName:@(spec.fragment)];
+        if(!p.vertexFunction || (spec.fragment && !p.fragmentFunction)){
+            NSLog(@"Missing Metal function %s",p.vertexFunction?spec.fragment:spec.vertex);
+            return NO;
         }
-        if(k==Membranes || k==Footprints){
-            MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
-            a.pixelFormat=k==Membranes?_membranes.pixelFormat:_prints.pixelFormat;
+        if(spec.depth!=NoDepth)p.depthAttachmentPixelFormat=depth;
+        p.rasterSampleCount=samples[spec.samples];
+        MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
+        a.pixelFormat=spec.color;
+        if(spec.blend==AddColor){
             // Both optical depths and signed changes in sand height add in any order.
             a.blendingEnabled=YES;
             a.sourceRGBBlendFactor=MTLBlendFactorOne;
             a.destinationRGBBlendFactor=MTLBlendFactorOne;
         }
-        if(k==Wings || k==Sediment){
-            MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
+        if(spec.blend==OverRGB){
             a.blendingEnabled=YES;
             a.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
             a.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
@@ -460,7 +457,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             a.writeMask=MTLColorWriteMaskRed|MTLColorWriteMaskGreen|MTLColorWriteMaskBlue;
         }
         _pipes[k]=[_device newRenderPipelineStateWithDescriptor:p error:&error];
-        if(!_pipes[k]){NSLog(@"%@",error);return NO;}
+        if(!_pipes[k]){NSLog(@"%s / %s: %@",spec.vertex,spec.fragment?:"depth",error);return NO;}
     }
     MTLDepthStencilDescriptor *d=[MTLDepthStencilDescriptor new];
     // The camera and its reflection use reversed Z. The orthographic
@@ -515,7 +512,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     if(!_worldZ)return NO;
     _sceneZ=FRAME_STAGE(_status,"sceneZ",[self texture:depth w:w h:h samples:1]);
     if(!_sceneZ)return NO;
-    _shafts=FRAME_STAGE(_status,"shafts",[self texture:MTLPixelFormatRG16Float w:(w+2)/3 h:(h+2)/3 samples:1]);
+    _shafts=FRAME_STAGE(_status,"shafts",[self texture:pipelines[Shafts].color w:(w+2)/3 h:(h+2)/3 samples:1]);
     if(!_shafts)return NO;
     _samples=FRAME_STAGE(_status,"samples",[self texture:hdr w:w h:h samples:_aa]);
     if(!_samples)return NO;
@@ -535,14 +532,24 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [self discardTargets];
     return NO;
 }
+- (void)bind:(ShoreStage)stage encoder:(id<MTLRenderCommandEncoder>)encoder {
+    [encoder setRenderPipelineState:_pipes[stage]];
+    switch(pipelines[stage].depth){
+        case ShadowWrite: [encoder setDepthStencilState:_sunWrite]; break;
+        case SceneWrite: [encoder setDepthStencilState:_write]; break;
+        case SceneRead: [encoder setDepthStencilState:_read]; break;
+        case DepthAttached: // Sky is first on a fresh encoder.
+        case NoDepth: break;
+    }
+}
 - (void)mesh:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)a to:(NSUInteger)b {
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:b-a indexType:MTLIndexTypeUInt32
                    indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*a];
 }
-- (BOOL)draw:(id<MTLRenderCommandEncoder>)e from:(NSUInteger)a to:(NSUInteger)b pass:(uint32_t)pass frame:(const AquaFrame *)frame {
+- (BOOL)draw:(id<MTLRenderCommandEncoder>)e from:(NSUInteger)a to:(NSUInteger)b view:(AquaView)view frame:(const AquaFrame *)frame {
     AquaVisible visible;
     _status.stage="shore_visible";
-    if(!shore_visible(_state,frame,pass,a,b,&visible,sizeof(visible)))return NO;
+    if(!shore_visible(_state,frame,view,a,b,&visible,sizeof(visible)))return NO;
     if(visible.spanCount>(b-a)/3 || (visible.spanCount && !visible.spans))return NO;
     // Consume the entire borrow here. mesh: only records Metal commands.
     size_t cursor=a;
@@ -630,10 +637,9 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLRenderCommandEncoder> e=FRAME_STAGE(_roadStatus,"bakeRoad",[cmd renderCommandEncoderWithDescriptor:pass]);
     frameResult(&_roadStatus,@"浅瀬 路面",_world,e!=nil);
     if(!e)return NO;
-    [e setRenderPipelineState:_pipes[BakeRoad]];
+    [self bind:BakeRoad encoder:e];
     [e setFragmentTexture:_cracks atIndex:24];
     [e setVertexTexture:_wind atIndex:0];
-    [e setDepthStencilState:_write];
     [e setVertexBuffer:_vertices offset:0 atIndex:0];
     [e setVertexBytes:f length:sizeof(*f) atIndex:1];
     [e setVertexBytes:model->poses length:sizeof(model->poses) atIndex:2];
@@ -644,7 +650,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [e setFragmentTexture:_detail[Silt] atIndex:11];
     [e setFragmentTexture:_albedo[Humus] atIndex:12];
     [e setFragmentTexture:_detail[Humus] atIndex:13];
-    BOOL drawn=[self draw:e from:_ranges.pavementStart to:_ranges.detailsStart pass:World frame:f];
+    BOOL drawn=[self draw:e from:_ranges.pavementStart to:_ranges.detailsStart view:AquaViewWorld frame:f];
     [e endEncoding];
     if(!drawn)return NO;
     cache->stillFrames=8;
@@ -676,7 +682,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     if(!e)return NO;
     if(count){
         float now=(float)tick/AquaContactHz;
-        [e setRenderPipelineState:_pipes[Footprints]];
+        [self bind:Footprints encoder:e];
         [e setVertexBuffer:instances offset:0 atIndex:0];
         [e setVertexBytes:&now length:sizeof(now) atIndex:1];
         [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:count];
@@ -749,41 +755,44 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     film.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> lobes=FRAME_STAGE(_status,"membranes",[cmd renderCommandEncoderWithDescriptor:film]);
     if(!lobes)return nil;
-    [lobes setRenderPipelineState:_pipes[Membranes]];
+    [self bind:Membranes encoder:lobes];
     [lobes setVertexBuffer:_vertices offset:0 atIndex:0];
     [lobes setVertexBytes:&frame length:sizeof(frame) atIndex:1];
     [lobes setVertexBytes:draw.model.poses length:sizeof(draw.model.poses) atIndex:2];
     [self mesh:lobes from:_ranges.translucentStart to:_ranges.end];
     [lobes endEncoding];
-    for(int k=Sun;k<=World;k++){
+    for(size_t i=0;i<sizeof(scenePasses)/sizeof(scenePasses[0]);i++){
+        const ShorePass pass=scenePasses[i];
+        const BOOL shadow=pass.view==AquaViewShadow, mirror=pass.view==AquaViewMirror;
+        const BOOL world=pass.view==AquaViewWorld;
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
-        p.depthAttachment.texture=k==Sun?_shadow:k==Mirror?_mirrorZ:_worldZ;
+        p.depthAttachment.texture=shadow?_shadow:mirror?_mirrorZ:_worldZ;
         p.depthAttachment.loadAction=MTLLoadActionClear;
-        p.depthAttachment.clearDepth=k==Sun?1.:0.;
-        p.depthAttachment.storeAction=k==Sun?MTLStoreActionStore:MTLStoreActionDontCare;
-        if(k!=Sun){
-            p.colorAttachments[0].texture=k==Mirror?_mirrorSamples:_samples;
+        p.depthAttachment.clearDepth=shadow?1.:0.;
+        p.depthAttachment.storeAction=shadow?MTLStoreActionStore:MTLStoreActionDontCare;
+        if(!shadow){
+            p.colorAttachments[0].texture=mirror?_mirrorSamples:_samples;
             p.colorAttachments[0].loadAction=MTLLoadActionClear;
-            p.colorAttachments[0].clearColor=k==Mirror?MTLClearColorMake(0.,0.,0.,0.):MTLClearColorMake(0.61,0.8,1.,-9.);
-            p.colorAttachments[0].resolveTexture=k==Mirror?_mirror:_world;
+            p.colorAttachments[0].clearColor=mirror?MTLClearColorMake(0.,0.,0.,0.):MTLClearColorMake(0.61,0.8,1.,-9.);
+            p.colorAttachments[0].resolveTexture=mirror?_mirror:_world;
             p.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
-            if(k==World){
+            if(world){
                 p.depthAttachment.resolveTexture=_sceneZ;
                 p.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMax;
                 p.depthAttachment.storeAction=MTLStoreActionMultisampleResolve;
             }
         }
-        id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,(k==Sun?"shadow":k==Mirror?"reflection":"scene"),[cmd renderCommandEncoderWithDescriptor:p]);
+        id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,pass.label,[cmd renderCommandEncoderWithDescriptor:p]);
         if(!e)return nil;
         [e setVertexTexture:_wind atIndex:0];
         [e setVertexBuffer:_vertices offset:0 atIndex:0];
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:draw.model.poses length:sizeof(draw.model.poses) atIndex:2];
-        if(k!=Mirror){
+        if(!mirror){
             [e setVertexBytes:&draw.model.feet length:sizeof(draw.model.feet) atIndex:4];
             [e setVertexBytes:&draw.model.plates length:sizeof(draw.model.plates) atIndex:5];
         }
-        if(k!=Sun){
+        if(!shadow){
             [e setFragmentTexture:_albedo[Bark] atIndex:16];
             [e setFragmentTexture:_detail[Bark] atIndex:17];
             [e setFragmentTexture:_cuticle atIndex:18];
@@ -795,7 +804,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             [e setFragmentTexture:_membranes atIndex:21];
             [e setFragmentTexture:_prints atIndex:22];
             [e setFragmentBytes:cache->patches length:sizeof(cache->patches) atIndex:3];
-            const uint32_t reflection=k==Mirror;
+            const uint32_t reflection=mirror;
             [e setFragmentBytes:&reflection length:sizeof(reflection) atIndex:4];
             [e setFragmentBytes:draw.shadows length:sizeof(draw.shadows) atIndex:2];
             [e setFragmentTexture:_danchi atIndex:1];
@@ -811,42 +820,40 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             [e setFragmentTexture:_detail[Humus] atIndex:13];
             [self bindSky:e epoch:cache->skyEpoch];
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
-            if(k==World){
-                [e setRenderPipelineState:_pipes[Sky]];
+            if(world){
+                [self bind:Sky encoder:e];
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             }
         }
-        [e setDepthStencilState:k==Sun?_sunWrite:_write];
-        [e setRenderPipelineState:_pipes[k]];
+        [self bind:pass.solid encoder:e];
         // The substrate receives shadows. Only scenery above water reflects.
-        if(![self draw:e from:0 to:_ranges.foliageStart pass:k frame:&frame]){[e endEncoding];return nil;}
-        if(k==Sun && ![self draw:e from:_ranges.detailsStart to:_ranges.end pass:k frame:&frame]){[e endEncoding];return nil;}
-        if(k==World){
-            [e setRenderPipelineState:_pipes[cached?LitRoad:LiveRoad]];
+        if(![self draw:e from:0 to:_ranges.foliageStart view:pass.view frame:&frame]){[e endEncoding];return nil;}
+        if(shadow && ![self draw:e from:_ranges.detailsStart to:_ranges.end view:pass.view frame:&frame]){[e endEncoding];return nil;}
+        if(world){
+            [self bind:cached?LitRoad:LiveRoad encoder:e];
             if(cached)[e setFragmentTexture:_road atIndex:19];
             else [e setFragmentTexture:_cracks atIndex:24];
-            if(![self draw:e from:_ranges.pavementStart to:_ranges.detailsStart pass:k frame:&frame]){[e endEncoding];return nil;}
-            [e setRenderPipelineState:_pipes[World]];
-            if(![self draw:e from:_ranges.detailsStart to:_ranges.translucentStart pass:k frame:&frame]){[e endEncoding];return nil;}
+            if(![self draw:e from:_ranges.pavementStart to:_ranges.detailsStart view:pass.view frame:&frame]){[e endEncoding];return nil;}
+            [self bind:pass.solid encoder:e];
+            if(![self draw:e from:_ranges.detailsStart to:_ranges.translucentStart view:pass.view frame:&frame]){[e endEncoding];return nil;}
         }
         // Keep alpha testing out of the opaque scene, including the depth-only pass.
-        [e setRenderPipelineState:_pipes[LeafSun+k]];
+        [self bind:pass.leaves encoder:e];
         [e setFragmentTexture:_sprigs atIndex:1];
-        if(![self draw:e from:_ranges.foliageStart to:_ranges.pavementStart pass:k frame:&frame]){[e endEncoding];return nil;}
-        if(k==World){
-            [e setDepthStencilState:_read];
+        if(![self draw:e from:_ranges.foliageStart to:_ranges.pavementStart view:pass.view frame:&frame]){[e endEncoding];return nil;}
+        if(world){
             // Behind the transparent lobes. Reuse world depth, lighting
             // and refraction, leaving physical height and depth untouched.
             size_t count=draw.plumeCount;
             if(count){
-                [e setRenderPipelineState:_pipes[Sediment]];
+                [self bind:Sediment encoder:e];
                 [e setFragmentTexture:_cloudNoise atIndex:20];
                 [e setVertexBytes:draw.plumes length:count*sizeof(AquaPlume) atIndex:3];
                 [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4
                     instanceCount:count*4*AquaMotesPerSite];
             }
-            [e setRenderPipelineState:_pipes[Wings]];
-            if(![self draw:e from:_ranges.translucentStart to:_ranges.end pass:k frame:&frame]){[e endEncoding];return nil;}
+            [self bind:Wings encoder:e];
+            if(![self draw:e from:_ranges.translucentStart to:_ranges.end view:pass.view frame:&frame]){[e endEncoding];return nil;}
         }
         [e endEncoding];
     }
@@ -861,7 +868,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     air.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> scatter=FRAME_STAGE(_status,"light shafts",[cmd renderCommandEncoderWithDescriptor:air]);
     if(!scatter)return nil;
-    [scatter setRenderPipelineState:_pipes[Shafts]];
+    [self bind:Shafts encoder:scatter];
     [scatter setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [scatter setFragmentTexture:_shadow atIndex:0];
     [scatter setFragmentTexture:_sceneZ atIndex:1];
@@ -911,7 +918,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,"water",[cmd renderCommandEncoderWithDescriptor:pass]);
     if(!e)return nil;
     [self bindSky:e epoch:cache->skyEpoch];
-    [e setRenderPipelineState:_pipes[dof?WaterLens:Water]];
+    [self bind:dof?WaterLens:Water encoder:e];
     if(dof){
         [e setFragmentBuffer:_focus offset:0 atIndex:6];
     }else{
@@ -944,7 +951,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         pass.colorAttachments[0].texture=color;
         id<MTLRenderCommandEncoder> lensPass=FRAME_STAGE(_status,"lens",[cmd renderCommandEncoderWithDescriptor:pass]);
         if(!lensPass)return nil;
-        [lensPass setRenderPipelineState:_pipes[Develop]];
+        [self bind:Develop encoder:lensPass];
         [lensPass setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
         [lensPass setFragmentTexture:_lensImage atIndex:0];
         [lensPass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];

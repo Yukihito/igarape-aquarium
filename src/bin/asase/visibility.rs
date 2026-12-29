@@ -6,7 +6,7 @@ use super::{
     life::{COUNT, Poses, SWIMMERS},
     transfer,
 };
-use igarape::scene::Material;
+use igarape::{abi::ShoreView, scene::Material};
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -86,8 +86,7 @@ impl Location {
     }
 }
 
-// Match native/asase.m's Sun, Mirror and World passes. Clip against the
-// full render targets, including shadow texel snapping and mirror edges.
+// Clip against full targets, including shadow texel snapping and mirror edges.
 enum View {
     Sun {
         center: V,
@@ -102,8 +101,8 @@ enum View {
 }
 
 impl View {
-    fn new(f: &Frame, pass: u32) -> Self {
-        if pass == 0 {
+    fn new(f: &Frame, pass: ShoreView) -> Self {
+        if pass == ShoreView::Shadow {
             return Self::Sun {
                 center: xyz(f.light_right),
                 shear: xyz(f.light) / f.light[1],
@@ -117,7 +116,7 @@ impl View {
         Self::Camera {
             eye: xyz(f.eye_time),
             planes: [x + r, x - r, y + u, y - u],
-            mirror: pass == 1,
+            mirror: pass == ShoreView::Mirror,
         }
     }
     fn visible(&self, bounds: Bounds) -> bool {
@@ -218,9 +217,11 @@ unsafe extern "C" fn shore_visible(
     out: *mut abi::Visible,
     capacity_bytes: usize,
 ) -> bool {
+    let Ok(pass) = ShoreView::try_from(pass) else {
+        return false;
+    };
     if frame.is_null()
         || !frame.is_aligned()
-        || pass > 2
         || start > end
         || !start.is_multiple_of(3)
         || !end.is_multiple_of(3)
@@ -257,22 +258,33 @@ mod tests {
         };
         let f = frame();
         transfer::rejects_invalid_output(|ptr, n| unsafe {
-            shore_visible(&mut s, &f, 2, 0, 6, ptr, n)
+            shore_visible(&mut s, &f, ShoreView::World as u32, 0, 6, ptr, n)
         });
         let mut result = abi::Visible {
             spans: std::ptr::null(),
             span_count: usize::MAX,
         };
         let bytes = size_of::<abi::Visible>();
-        for (pass, start, end) in [(3, 0, 6), (0, 3, 0), (1, 0, 9), (2, 1, 6), (2, 0, 5)] {
+        let world = ShoreView::World as u32;
+        for (pass, start, end) in [
+            (3, 0, 6),
+            (u32::MAX, 0, 6),
+            (world, 3, 0),
+            (world, 0, 9),
+            (world, 1, 6),
+            (world, 0, 5),
+        ] {
             assert!(!unsafe { shore_visible(&mut s, &f, pass, start, end, &mut result, bytes) });
             assert_eq!(result.span_count, usize::MAX);
         }
         assert_eq!(s.visibility.spans, [[3, 6]]);
-        assert!(unsafe { shore_visible(&mut s, &f, 2, 0, 6, &mut result, bytes) });
-        assert_eq!(result.span_count, 1);
-        assert_eq!(unsafe { *result.spans }, [0, 6]);
-        assert!(unsafe { shore_visible(&mut s, &f, 2, 3, 3, &mut result, bytes) });
+        for view in [ShoreView::Shadow, ShoreView::Mirror, ShoreView::World] {
+            assert_eq!(ShoreView::try_from(view as u32), Ok(view));
+            assert!(unsafe { shore_visible(&mut s, &f, view as u32, 0, 6, &mut result, bytes) });
+            assert_eq!(result.span_count, 1);
+            assert_eq!(unsafe { *result.spans }, [0, 6]);
+        }
+        assert!(unsafe { shore_visible(&mut s, &f, world, 3, 3, &mut result, bytes) });
         assert_eq!(result.span_count, 0);
         assert!(result.spans.is_null());
     }
@@ -296,9 +308,9 @@ mod tests {
             half: V(0.01, 0.01, 0.01),
         };
         let f = frame();
-        let world = View::new(&f, 2);
-        let mirror = View::new(&f, 1);
-        let sun = View::new(&f, 0);
+        let world = View::new(&f, ShoreView::World);
+        let mirror = View::new(&f, ShoreView::Mirror);
+        let sun = View::new(&f, ShoreView::Shadow);
         let submerged = at(V(0., -0.29, -0.4));
         assert!(world.visible(submerged));
         assert!(!mirror.visible(submerged));
@@ -309,8 +321,8 @@ mod tests {
         down.forward = [0., -1., 0., 1.];
         down.up_tan = [0., 0., -1., 0.5];
         let overhead = at(V(0., 3., 0.));
-        assert!(!View::new(&down, 2).visible(overhead));
-        assert!(View::new(&down, 1).visible(overhead));
+        assert!(!View::new(&down, ShoreView::World).visible(overhead));
+        assert!(View::new(&down, ShoreView::Mirror).visible(overhead));
     }
 
     #[test]
@@ -328,16 +340,21 @@ mod tests {
         let end = 3 * BLOCK + 6;
         poses.animals[0].center = [0., 0., 5., 1.];
         assert_eq!(
-            v.collect(View::new(&frame(), 2), &poses, 3, end),
+            v.collect(View::new(&frame(), ShoreView::World), &poses, 3, end),
             &[[3, BLOCK], [2 * BLOCK, end]]
         );
         assert!(
-            v.collect(View::new(&frame(), 2), &poses, BLOCK + 3, BLOCK + 9)
-                .is_empty()
+            v.collect(
+                View::new(&frame(), ShoreView::World),
+                &poses,
+                BLOCK + 3,
+                BLOCK + 9
+            )
+            .is_empty()
         );
         poses.animals[0].center = [0.7, 0., -1., 1.];
         assert_eq!(
-            v.collect(View::new(&frame(), 2), &poses, 3, end),
+            v.collect(View::new(&frame(), ShoreView::World), &poses, 3, end),
             &[[3, end]]
         );
     }

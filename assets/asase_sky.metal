@@ -1,6 +1,3 @@
-float3 random3(float2 cell);
-float noise(float2 p);
-float fbm(float2 p);
 // The street is only 21 m long. Cache sky radiance in world directions
 // instead of repeating the volume integration for every view and reflection.
 // Distances here are in km. The lower cloud deck starts at 1100 m.

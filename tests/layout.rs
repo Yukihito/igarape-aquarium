@@ -10,6 +10,7 @@ fn native_compiler_rejects_layout_drift() {
         .replace("#pragma once", "")
         .replace("#include \"gpu.h\"", include_str!("../native/gpu.h"));
     for (old, new, ty) in [
+        ("AquaViewMirror=1", "AquaViewMirror=9", "AquaViewMirror"),
         ("eyeTime, rightAspect", "rightAspect, eyeTime", "AquaFrame"),
         ("center, attitude", "attitude, center", "AquaPose"),
         ("breathing, pelvic", "pelvic, breathing", "AquaPose"),
@@ -124,4 +125,26 @@ fn native_compiler_rejects_layout_drift() {
             "{diagnostic}"
         );
     }
+}
+
+#[test]
+fn shore_pipelines_match_the_visibility_queries_and_render_targets() {
+    let executable = std::path::Path::new(env!("OUT_DIR")).join("shore-pass-test");
+    let status = Command::new("xcrun")
+        .args([
+            "clang",
+            "-I",
+            "native",
+            "-I",
+            env!("OUT_DIR"),
+            "tests/shore_passes.m",
+            "-framework",
+            "Foundation",
+            "-o",
+        ])
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(executable).status().unwrap().success());
 }

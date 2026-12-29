@@ -23,6 +23,7 @@ fn specimen_triangles_reference_the_shared_pose_palette() {
         for &index in pass {
             let v = &mesh.vertices[index as usize];
             assert!(v.p.dot(v.p).is_finite() && v.n.dot(v.n).is_finite());
+            assert!(Material::decode(v.material).unwrap().specimen());
             if v.animal == -1. {
                 continue; // The stone under the trilobite.
             }

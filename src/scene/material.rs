@@ -64,6 +64,29 @@ materials! {
 }
 
 impl Material {
+    // The small stone under the mounted trilobite is the only scenery
+    // material used by the specimen viewer.
+    pub fn specimen(self) -> bool {
+        use Material::*;
+        matches!(
+            self,
+            Stone
+                | Appendage
+                | Eye
+                | Trilobite
+                | TailBlade
+                | TrilobiteLimb
+                | Cuticle
+                | LobeRoot
+                | LobeBlade
+                | TailRoot
+                | DorsalPlate
+                | SidePlate
+                | Mouth
+                | Pikaia
+        )
+    }
+
     pub fn wind(self) -> bool {
         matches!(
             self,

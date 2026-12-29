@@ -1,6 +1,7 @@
 //! Orthographic inspection of the same mesh, materials and rig as 浅瀬.
 mod capture;
 mod landmarks;
+mod shader;
 mod transfer;
 
 use abi::{Frame, Vertex};
@@ -15,15 +16,8 @@ use std::{
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 
 const SHADER: &str = concat!(
-    include_str!("../../../native/gpu.h"),
-    "\n",
-    include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
-    "\n",
-    include_str!(concat!(env!("OUT_DIR"), "/shore-materials.metal")),
-    include_str!("../../../assets/asase_sky.metal"),
-    include_str!("../../../assets/asase.metal"),
-    "\n",
-    include_str!("../../../assets/specimen.metal")
+    shader::animals!(),
+    include_str!("../../../assets/specimen.metal"),
 );
 const CUTICLE: &[u8] = include_bytes!("../../../assets/asase_cuticle.png");
 const _: () = assert!(
@@ -555,6 +549,31 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspection_shader_only_builds_the_exhibit_passes() {
+        let stages: Vec<_> = SHADER
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                match words.next()? {
+                    "vertex" | "fragment" | "kernel" => words.nth(1)?.split('(').next(),
+                    _ => None,
+                }
+            })
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                "fullScreen",
+                "specimenBackdrop",
+                "specimenShadow",
+                "specimenVertex",
+                "specimenFragment"
+            ]
+        );
+        assert!(!SHADER.contains("shoreWind"));
+    }
 
     #[test]
     fn specimen_transfer_rejects_short_storage_and_keeps_the_previous_pose() {
