@@ -13,6 +13,7 @@ mod observation;
 mod street;
 #[path = "../../tracking.rs"]
 mod tracking;
+mod visibility;
 mod walk;
 
 use abi::{Frame, Pose, Vertex};
@@ -175,6 +176,7 @@ struct Pad {
 #[derive(Default)]
 struct State {
     camera: Camera,
+    visibility: visibility::Visibility,
     walk: Option<walk::Walk>,
     observation: observation::Observation,
     poses: life::Poses,
@@ -630,6 +632,7 @@ fn run() -> Result<(), String> {
     state.alarms = life::Alarms::on_bed(&state.touch);
     let shore = street::shoreline::build(&m);
     let solid_end = life::geometry(&mut m);
+    state.visibility = visibility::Visibility::build(&m);
     let shader = CString::new(SHADER).unwrap();
     let status = unsafe {
         shore_run(

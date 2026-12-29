@@ -658,6 +658,10 @@ float shade(float3 p,float3 n,bool rounded,depth2d<float> map,constant AquaFrame
     float texel=1./float(map.get_width());
     float bias=.00022;
     float incidence=dot(n,f.light.xyz);
+    // The fade at the edge of the map is complete here. The local
+    // self-shading of a rounded post still applies outside the map.
+    if(max(abs(q.x),abs(q.y))>=.996)
+        return rounded ? mix(.86,0.,smoothstep(-.04,.41,incidence)) : 0.;
     if(rounded){
         // In this sheared projection depth is height. Allow for the height
         // change across the filter on the sunlit side of a curved tube.
@@ -718,6 +722,8 @@ float crack(float2 xz,float footprint,float hollow) {
         first=min(first,d);
     }
     float d=(sqrt(second)-sqrt(first))*.55;
+    // The widest possible crack is .0031 * (1 + .93 * .5) metres.
+    if(d>footprint+.00455)return 0.;
     float w=(.0004+.0027*noise(xz*13.))*(1.+.93*hollow);
     return (1.-smoothstep(w*.25,w+footprint,d))*smoothstep(.29,.58,fbm(xz*1.7))*min(1.,w/footprint);
 }
@@ -848,20 +854,24 @@ float3 fracture(float3 p,float3 n,float3 light,float2 cut,float fill,texture2d<f
     Grain sand=groundGrain(p.xz/.74,siltMean,silt,siltDetail);
     float scatter=.093*pockets+.054*(sand.color.a-.5);
     float apron=smoothstep(.028,.138,inset+scatter+.24*fill);
+    float3 bed=mix(float3(.442,.341,.232),float3(.651,.532,.379),
+                   smoothstep(.28,.72,fbm(p.xz*4.8)+.42*pockets));
+    bed+=(sand.color.rgb-siltMean)*1.63;
+    float occlusion=mix(1.,sand.detail.a,.72);
+    float3 face=grainNormal(n,sand,.80*apron);
+    // |scatter| <= .0735. Past 32 cm the apron and the depth fade
+    // are saturated and even the last trace of exposed gravel is gone.
+    if(simd_all(inset>=.32))return bed*occlusion*sandLight(face,light);
     float3 gravel=stoneFace(p/.84,n,asphalt)-roadMean;
     float3 aggregate=float3(.32,.306,.278)+gravel*.94+.19*pockets;
     // A dark binder course above lighter crushed stone. Measure from
     // the local paving, so the layer follows the buckled road surface.
     float depth=cut.y+.032*pockets+.049*gravel.r;
     aggregate*=.82+.30*smoothstep(.034,.070,depth);
-    float3 bed=mix(float3(.442,.341,.232),float3(.651,.532,.379),
-                   smoothstep(.28,.72,fbm(p.xz*4.8)+.42*pockets));
-    bed+=(sand.color.rgb-siltMean)*1.63;
     // Pale crushed fines are mixed with the sand near the loose edge.
     float fines=fill*(1.-smoothstep(.02,.32,inset));
     bed+=fines*(float3(.065,.101,.139)+.32*gravel);
-    bed*=mix(1.,sand.detail.a,.72);
-    float3 face=grainNormal(n,sand,.80*apron);
+    bed*=occlusion;
     float3 c=mix(aggregate,bed,apron)*sandLight(face,light);
     return c*(.82+.18*smoothstep(.035,.21,inset+scatter+.21*fill));
 }
@@ -2069,6 +2079,12 @@ float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
                     texture2d<float> silt,texture2d<float> siltDetail,
                     texture2d<float> humus,texture2d<float> soilDetail){
     float3 p=v.world;
+    // Worn differs from inset by at most .0165 m. Beyond that, a
+    // 12 mm drop completely replaces the asphalt. Skip its fractured
+    // paint, grain and highlights only for whole groups, so neighbouring
+    // pixels still agree on derivatives at the transition.
+    if(simd_all(v.uv.x>.017 && v.uv.y>.012 && p.x<3.48))
+        return fracture(p,n,light,v.uv,v.local.y,asphalt,silt,siltDetail);
     Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
     float3 c=pavement(p,v.local.x,n,view,light,pixel,road,v.uv.x,v.local.z)*v.tint;
     float fill=v.local.y;
@@ -2177,6 +2193,36 @@ float3 trackedSand(float3 c,Surface v,float pixel,float3 light,
     return c;
 }
 
+// Keep the moving camera's pavement out of the much larger, general
+// material shader. Both the live surface and the cached one use this light.
+float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
+                      constant AquaSwimmerShadow *swimmers,texture2d<half> film,
+                      constant float4 *patches,texture2d<half> tracks,
+                      depth2d<float> shadow,texture2d<half> curvature,texture2d<float> line){
+    float3 p=v.world;
+    c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
+    float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
+    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
+    if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
+    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
+    return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+}
+
+fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
+                         constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
+                         depth2d<float> shadow [[texture(0)]],
+                         texture2d<half> curvature [[texture(14)]],texture2d<float> line [[texture(15)]],
+                         texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
+                         texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
+                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]]){
+    float3 view=normalize(f.eyeTime.xyz-v.world);
+    float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
+    float3 c=roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,
+                          asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
+    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line);
+}
+
 // Match the original MSAA coverage even on the broken edge of a hollow.
 fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
                         uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
@@ -2198,17 +2244,11 @@ fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
     }
     float3 c=float3(cached.rgb);
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
-    c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
-    float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
-    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
-    if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
-    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
-    return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line);
 }
 
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
-                        constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
                         constant uint& reflection [[buffer(4)]],
                         depth2d<float> shadow [[texture(0)]],
                         texture2d<float> flats [[texture(1)]],
@@ -2217,7 +2257,6 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> poleDetail [[texture(5)]],
                         texture2d<float> zinc [[texture(6)]],texture2d<float> plates [[texture(7)]],
                         texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
-                        texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]],
                         texture2d<half> curvature [[texture(14)]],
                         texture2d<float> line [[texture(15)]],
@@ -2269,9 +2308,6 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==28.){
         float fibre=noise(v.local.xz*145.+v.local.y*87.)-.5;
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
-    }else if(v.kind==0.){
-        c=roadMaterial(v,n,view,light,pixel,asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
-        c=trackedSand(c,v,pixel,light,patches,tracks);
     }else if(v.kind==29.){
         c=ironCover(v,n,view,light,pixel,zinc);
     }else if(v.kind==17.){
@@ -2342,11 +2378,11 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=pikaiaColor(v,n,view,light,alpha);
     }
     if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
-    bool bed=v.kind==0. || v.kind==9. || v.kind==10. || v.kind==18.;
+    bool bed=v.kind==9. || v.kind==10. || v.kind==18.;
     bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==37.))
         c*=swimmerLighting(p,f,swimmers,film,bed,shadeAmount);
-    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==0.?0.72:v.kind==3.?.43:.65));
+    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==3.?.43:.65));
     c=mix(c,float3(.81,.88,.955),morningHaze(p,f));
     return float4(c,alpha);
 }

@@ -3,6 +3,8 @@
 #import <MetalKit/MetalKit.h>
 #import "scene.h"
 
+typedef size_t IndexSpan[2];
+extern const IndexSpan *shore_visible(void *, const AquaFrame *, uint32_t, size_t, size_t, size_t *);
 extern bool shore_event(void *, uint32_t, float, float);
 extern bool shore_can_resume(const void *);
 extern bool shore_effect_enabled(const void *,uint32_t);
@@ -15,7 +17,7 @@ extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Membranes, Footprints, BakeRoad, LitRoad, Sediment, Stages };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Membranes, Footprints, BakeRoad, LitRoad, LiveRoad, Sediment, Stages };
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -401,9 +403,9 @@ static const float SkyInterval=2.;
     }
     _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"membraneVertex",@"printVertex",@"worldVertex",@"worldVertex",@"siltVertex"];
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"membraneVertex",@"printVertex",@"worldVertex",@"worldVertex",@"worldVertex",@"siltVertex"];
     NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",
-                   @"shafts",@"water",@"develop",@"membraneDepth",@"printRelief",@"bakeRoad",@"litRoad",@"siltFragment"];
+                   @"shafts",@"water",@"develop",@"membraneDepth",@"printRelief",@"bakeRoad",@"litRoad",@"liveRoad",@"siltFragment"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
@@ -482,6 +484,11 @@ static const float SkyInterval=2.;
 - (void)mesh:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)a to:(NSUInteger)b {
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:b-a indexType:MTLIndexTypeUInt32
                    indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*a];
+}
+- (void)draw:(id<MTLRenderCommandEncoder>)e from:(NSUInteger)a to:(NSUInteger)b pass:(uint32_t)pass frame:(const AquaFrame *)frame {
+    size_t count=0;
+    const IndexSpan *spans=shore_visible(_state,frame,pass,a,b,&count);
+    for(size_t i=0;i<count;i++)[self mesh:e from:spans[i][0] to:spans[i][1]];
 }
 // Two complete sky maps are shared by the sky and puddles. Build the
 // third one in strips during the interval before it will first be sampled.
@@ -567,7 +574,7 @@ static const float SkyInterval=2.;
     [e setFragmentTexture:_detail[Silt] atIndex:11];
     [e setFragmentTexture:_albedo[Humus] atIndex:12];
     [e setFragmentTexture:_detail[Humus] atIndex:13];
-    [self mesh:e from:_ends[0] to:_ends[1]];
+    [self draw:e from:_ends[0] to:_ends[1] pass:World frame:f];
     [e endEncoding];
     return YES;
 }
@@ -714,21 +721,19 @@ static const float SkyInterval=2.;
         [e setDepthStencilState:k==Sun?_sunWrite:_write];
         [e setRenderPipelineState:_pipes[k]];
         // The substrate receives shadows. Only scenery above water reflects.
-        [self mesh:e from:0 to:_foliage];
-        if(k==Sun)[self mesh:e from:_ends[1] to:_ends[3]];
+        [self draw:e from:0 to:_foliage pass:k frame:&frame];
+        if(k==Sun)[self draw:e from:_ends[1] to:_ends[3] pass:k frame:&frame];
         if(k==World){
-            if(cached){
-                [e setRenderPipelineState:_pipes[LitRoad]];
-                [e setFragmentTexture:_road atIndex:19];
-                [self mesh:e from:_ends[0] to:_ends[1]];
-                [e setRenderPipelineState:_pipes[World]];
-            }
-            [self mesh:e from:cached?_ends[1]:_ends[0] to:_ends[2]];
+            [e setRenderPipelineState:_pipes[cached?LitRoad:LiveRoad]];
+            if(cached)[e setFragmentTexture:_road atIndex:19];
+            [self draw:e from:_ends[0] to:_ends[1] pass:k frame:&frame];
+            [e setRenderPipelineState:_pipes[World]];
+            [self draw:e from:_ends[1] to:_ends[2] pass:k frame:&frame];
         }
         // Keep alpha testing out of the opaque scene, including the depth-only pass.
         [e setRenderPipelineState:_pipes[LeafSun+k]];
         [e setFragmentTexture:_sprigs atIndex:1];
-        [self mesh:e from:_foliage to:_ends[0]];
+        [self draw:e from:_foliage to:_ends[0] pass:k frame:&frame];
         if(k==World){
             [e setDepthStencilState:_read];
             // Behind the transparent lobes. Reuse world depth, lighting
@@ -743,7 +748,7 @@ static const float SkyInterval=2.;
                     instanceCount:count*4*AquaMotesPerSite];
             }
             [e setRenderPipelineState:_pipes[Wings]];
-            [self mesh:e from:_ends[2] to:_ends[3]];
+            [self draw:e from:_ends[2] to:_ends[3] pass:k frame:&frame];
         }
         [e endEncoding];
     }

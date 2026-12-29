@@ -273,6 +273,7 @@ pub fn drift(m: &mut Mesh) -> Stones {
     let start = m.indices.len();
     rubble(m);
     let mut rng = Rng::new(6278);
+    let mut grit = Vec::new();
     for _ in 0..5300 {
         let x = rng.range(-4.36, 4.36);
         let z = rng.range(-9., 9.);
@@ -287,7 +288,13 @@ pub fn drift(m: &mut Mesh) -> Stones {
         let Some(h) = cover::grit_height(x, z, h) else {
             continue;
         };
-        aggregate::build(m, V(x, h, z), r, Skin::new(18, c), 0., 0.);
+        grit.push((V(x, h, z), r, c));
+    }
+    // Emit neighbouring stones together so the visibility pass can
+    // skip whole patches. Each chip's shape is seeded by its position.
+    grit.sort_by_key(|(p, _, _)| ((p.2 * 2.).floor() as i32, (p.0 * 2.).floor() as i32));
+    for (p, r, c) in grit {
+        aggregate::build(m, p, r, Skin::new(18, c), 0., 0.);
     }
     let stones = Stones::index(m, start);
     // Keep the original six bearings even if the number of wet grains changes.
