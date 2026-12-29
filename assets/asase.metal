@@ -2678,6 +2678,53 @@ float4 finishFrame(float3 c,uint2 pixel,constant AquaFrame& f){
 // Scale depth blur in both the street and its reflection, independently
 // of the eye's small, time-varying focus drift.
 constant float depthBlurStrength=.85;
+// Direct sunlight reflected by a moving surface. The fine ripples are
+// below the resolution of the shared wind field; resolve them only in
+// the narrow angular neighbourhood of the sun.
+float sunGlints(float2 p,float3 dir,float2 slope,float3 reflected,float activity,
+                float openSky,constant AquaFrame& f,texture2d<half> a,
+                texture2d<half> b,depth2d<float> sunMap){
+    float3 sun=f.light.xyz;
+    float3 delta=reflected-sun;
+    float separation=dot(delta,delta);
+    float2 dx=dfdx(p),dy=dfdy(p);
+    if(separation>.04)return 0.;
+
+    // Use the light path at water level, not the shadow on the bed.
+    float3 q=shadowPosition(float3(p.x,0.,p.y),f);
+    constexpr sampler test(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float lit=sunMap.sample_compare(test,q.xy*float2(.5,-.5)+.5,q.z-.00022);
+    float edge=smoothstep(.9,.99,max(abs(q.x),abs(q.y)));
+    float light=mix(lit,openSky,edge)*daylightDome(sun,f,a,b).a;
+    if(light<=.001)return 0.;
+
+    // Gravity-capillary dispersion in metres (14–27 mm). Short oblique
+    // crests run through the longer wind packets and travelling wakes.
+    constexpr float4 kx=float4(214.,307.,181.,402.);
+    constexpr float4 kz=float4(-91.,46.,-326.,195.);
+    const float4 k=sqrt(kx*kx+kz*kz);
+    const float4 omega=sqrt(k*(9.81+.000073*k*k));
+    float4 phase=kx*p.x+kz*p.y-omega*f.eyeTime.w+float4(.7,4.3,1.6,5.2);
+    float4 stepX=kx*dx.x+kz*dx.y,stepY=kx*dy.x+kz*dy.y;
+    float4 gain=1.-smoothstep(1.25,3.14,max(abs(stepX),abs(stepY)));
+    float4 weight=activity*float4(.014,.012,.011,.008)*gain/k;
+    // Approximate a short exposure. Fast moving glints should leave a
+    // faint streak instead of jumping between unrelated bright pixels.
+    float sum=0.;
+    #pragma unroll
+    for(int i=-1;i<=1;++i){
+        float4 wave=weight*sin(phase+omega*(float(i)*.004));
+        float2 facet=slope+float2(dot(kx,wave),dot(kz,wave));
+        float3 difference=reflect(dir,normalize(float3(facet.x,1.,facet.y)))-sun;
+        float d2=dot(difference,difference);
+        // Small solar image softened by the lens, with a fainter halo.
+        float core=1.55*exp(-d2*23500.);
+        float spill=.185*exp(-d2*1750.);
+        sum+=(core+spill)*(i==0?.46:.27);
+    }
+    return light*(sum+.042*exp(-separation*230.));
+}
+
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                       constant AquaWaves& steps [[buffer(2)]],
                       constant AquaWake *wakes [[buffer(3)]],
@@ -2688,7 +2735,8 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]],
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
                       texture2d<half> glow [[texture(6)]],texture2d<half> slope [[texture(7)]],
-                      texture2d<float> line [[texture(8)]]) {
+                      texture2d<float> line [[texture(8)]],
+                      depth2d<float> sunMap [[texture(9)]]) {
     constexpr sampler samp(filter::linear,address::clamp_to_edge);
     float4 scene=world.sample(samp,in.uv);
     float3 c=scene.rgb;
@@ -2706,7 +2754,9 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float3 virtualRay=reflected*float3(1,-1,1);
         float2 offset=float2(dot(virtualRay,f.rightAspect.xyz),dot(virtualRay,f.upTan.xyz));
         float2 uv=.5+offset*scale/max(.1,dot(virtualRay,f.forward.xyz));
-        float3 sky=skyLight(reflected,f,a,b);
+        // Keep the sky halo, but evaluate the solar disc just once,
+        // on the short ripples that split its image.
+        float3 sky=skyLight(reflected,f,a,b,false);
         // The mirror is half resolution, so a tap spans twice the distance.
         // The reflected street lies beyond the focal plane of the
         // puddle. Soften its virtual image independently of the bottom.
@@ -2728,12 +2778,8 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float3 submerged=mix(attenuated,float3(.49,.625,.65),saturate(-scene.a*.88));
         float3 color=mix(submerged,env,.086+.73*fresnel);
         color+=max(env-.94,0.)*(.105+.35*fresnel);
-        float d=length(reflected-f.light.xyz);
-        float glitter=exp(-d*d*5800.)*1.12+.082*exp(-d*d*202.);
-        float rough=saturate(wind.w+12.*length(wake.xy));
-        float2 facet=grad+mix(.009,.081,rough)*(float2(noise(p*181.),noise(p*213.+4.))-.5);
-        float sparkle=length(reflect(dir,normalize(float3(facet.x,1.,facet.y)))-f.light.xyz);
-        glitter+=1.15*exp(-sparkle*sparkle*1480.);
+        float activity=saturate(wind.w+12.*length(wake.xy));
+        float glitter=sunGlints(p,dir,grad,reflected,activity,1.-detail.a,f,a,b,sunMap);
         color+=float3(1.,.96,.89)*glitter;
         c=mix(c,color,coverage);
     }else{

@@ -153,10 +153,11 @@ float4 daylightDome(float3 d,constant AquaFrame& f,texture2d<half> a,texture2d<h
     float2 flow=breeze*(f.focus.y/1.24);
     return mix(domeSample(a,d,-flow*t),domeSample(b,d,flow*(1.-t)),t);
 }
-float3 skyLight(float3 d,constant AquaFrame& f,texture2d<half> a,texture2d<half> b){
+float3 skyLight(float3 d,constant AquaFrame& f,texture2d<half> a,texture2d<half> b,bool disc=true){
     d.y=max(.001,d.y);
     float4 c=daylightDome(d,f,a,b);
     float delta=max(0.,1.-dot(d,f.light.xyz));
-    float glare=.018/(.018+delta*14.)+2.3*exp(-delta*42000.);
+    float glare=.018/(.018+delta*14.);
+    if(disc)glare+=2.3*exp(-delta*42000.);
     return c.rgb/.72+float3(1.1,.81,.49)*glare*c.a;
 }

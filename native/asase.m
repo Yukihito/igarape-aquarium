@@ -790,6 +790,7 @@ static const float SkyInterval=2.;
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [e setFragmentTexture:_slope atIndex:7];
     [e setFragmentTexture:_waterline atIndex:8];
+    [e setFragmentTexture:_shadow atIndex:9];
     [e setFragmentTexture:_world atIndex:0];
     [e setFragmentTexture:_mirror atIndex:1];
     [e setFragmentTexture:_shafts atIndex:4];
