@@ -428,6 +428,9 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
             38.,
             if reference {
                 &[
+                    // The two trajectories first differed on a completed
+                    // swallow here, long before the filmed grain (#102).
+                    "24.25,bite,Cardinal,2,12,9,",
                     "36.5,peck,Cardinal,2,10,4,",
                     "36.875,peck,Cardinal,2,10,4,",
                     "37.25,peck,Cardinal,2,10,4,",
@@ -497,16 +500,24 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         ),
     ] {
         let mut s = session(source);
-        let mut bites = Vec::new();
+        let mut contacts = Vec::new();
         for tick in 0..=(end * RATE) as u64 {
             let time = tick as f64 / RATE;
             s.seek(time);
-            for &(species, individual, slot) in &s.state.aquarium.food().bites {
-                bites.push(format!(
-                    "{time},bite,{species:?},{},{}",
+            let food = s.state.aquarium.food();
+            let mut record = |event: &str, species: Species, individual: usize, slot: usize| {
+                contacts.push(format!(
+                    "{time},{event},{species:?},{},{},{}",
                     individual + 1,
-                    slot + 1
+                    slot + 1,
+                    food.visible_count()
                 ));
+            };
+            for peck in &food.pecks {
+                record("peck", peck.kind, peck.fish, peck.id);
+            }
+            for &(species, individual, slot) in &food.bites {
+                record("bite", species, individual, slot);
             }
         }
         s.seek(end);
@@ -517,10 +528,10 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
         let csv = String::from_utf8(buf).unwrap();
         let recorded: Vec<_> = csv
             .lines()
-            .filter(|line| line.contains(",bite,"))
-            .map(|line| line.split(',').take(5).collect::<Vec<_>>().join(","))
+            .filter(|line| line.contains(",bite,") || line.contains(",peck,"))
+            .map(|line| line.split(',').take(6).collect::<Vec<_>>().join(","))
             .collect();
-        assert_eq!(recorded, bites);
+        assert_eq!(recorded, contacts);
         for event in events {
             assert!(csv.contains(event), "{event}");
         }
@@ -532,6 +543,68 @@ fn fixture_traces_include_individuals_and_do_not_change_the_camera() {
             }
         }
     }
+}
+
+// This contract is independent of which school wins a particular grain.
+// Check the displayed step, not just the one-tick-ahead simulation counters.
+#[test]
+fn sand_contacts_match_the_visible_chips_and_replay_after_a_seek() {
+    use crate::{aquarium::RATE, math::V};
+    let source = include_str!("../../scenes/sand.scene");
+    let mut s = session(source);
+    s.seek(16.);
+    let total = s.state.aquarium.food().visible_count();
+    let first = s.state.poses.len() - food::SLOTS;
+    let mut swallowed = [false; food::SLOTS];
+    let mut settled_pecks = [0; food::SLOTS];
+    let mut finished_after_pecks = false;
+    for tick in (16. * RATE) as u64..=(38. * RATE) as u64 {
+        let time = tick as f64 / RATE;
+        s.seek(time);
+        let tank = &s.state.aquarium;
+        let food = tank.food();
+        let grains = &s.state.poses[first..];
+        assert_eq!(food.count + food.eaten.iter().sum::<usize>(), total);
+        assert_eq!(
+            grains.iter().filter(|g| g.center[3] > 0.).count(),
+            food.visible_count()
+        );
+        let mut touched = [false; food::SLOTS];
+        for p in &food.pecks {
+            assert!(!touched[p.id] && !swallowed[p.id]);
+            touched[p.id] = true;
+            if food.grain(p.id).is_some_and(|g| g.settled) {
+                settled_pecks[p.id] += 1;
+            }
+            let fish = s.state.poses[tank.group(p.kind).start + p.fish];
+            let (_, lips) = p.kind.face_targets(fish);
+            let grain = grains[p.id];
+            let [x, y, z, r] = grain.breathing;
+            assert!(grain.center[3] > 0. && r > 0.);
+            assert!(
+                (V(x, y, z) - lips).len() <= r,
+                "chip away from lips at {time}"
+            );
+        }
+        for &(kind, _, slot) in &food.bites {
+            assert!(!touched[slot] && !swallowed[slot]);
+            swallowed[slot] = true;
+            assert_eq!(grains[slot].center[3], 0.);
+            finished_after_pecks |= kind != Species::Angel && settled_pecks[slot] >= 2;
+        }
+    }
+    assert!(
+        finished_after_pecks,
+        "no tetra finished a repeatedly pecked grain on the bed"
+    );
+    let mut direct = session(source);
+    direct.seek(38.);
+    assert_same(&direct, &s);
+    // Rewind across the feed. The ordinary trace path must reconstruct the
+    // exact final pose, camera, and food state used for the screenshot.
+    s.seek(15.875);
+    s.write_trace(&mut std::io::sink(), 38.).unwrap();
+    assert_same(&direct, &s);
 }
 
 #[test]

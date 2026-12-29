@@ -125,6 +125,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     write_layout_checks(&out);
     let objects = [
+        out.join("angles.o"),
         out.join("pixels.o"),
         out.join("window.o"),
         out.join("asase.o"),
@@ -137,6 +138,7 @@ fn main() {
         _ => panic!("unsupported Mac architecture"),
     };
     for (source, object) in [
+        "native/angles.c",
         "native/pixels.m",
         "native/window.m",
         "native/asase.m",

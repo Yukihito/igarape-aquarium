@@ -2,6 +2,7 @@
 //! surface are the free edges of the gill covers and the oral opening.
 use super::{Pose, Species, flank};
 use crate::{
+    aquarium::angles::sin_cos,
     math::V,
     mesh::{Mesh, Skin, Vertex},
 };
@@ -232,8 +233,8 @@ impl Head {
 }
 
 fn face_point(centre: V, yaw: f32, pitch: f32, scale: f32, x: f32, y: f32) -> V {
-    let (s, c) = yaw.sin_cos();
-    let (up, flat) = pitch.sin_cos();
+    let (s, c) = sin_cos(yaw);
+    let (up, flat) = sin_cos(pitch);
     let horizontal = x * flat - y * up;
     centre + V(horizontal * c, x * up + y * flat, horizontal * s) * scale
 }
@@ -305,8 +306,8 @@ impl Species {
         let lips = self.lips(V(x, y, z), yaw, pitch, scale, fish.breathing[0]);
         let [gx, gy, gz, r] = grain.center;
         // Draw the near edge to the open mouth before occluding the morsel.
-        let (s, c) = yaw.sin_cos();
-        let (up, flat) = pitch.sin_cos();
+        let (s, c) = sin_cos(yaw);
+        let (up, flat) = sin_cos(pitch);
         let forward = V(c * flat, up, s * flat);
         let remaining = smooth(1., if self == Species::Angel { 0.70 } else { 0.79 }, blend);
         let at_lips = lips + forward * (0.66 * r * remaining - 0.012 * scale * (1. - remaining));

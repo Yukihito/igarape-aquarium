@@ -11,9 +11,10 @@ use super::{
 #[cfg(test)]
 use crate::habitat::sand_height;
 use crate::{
+    aquarium::angles::{shortest, sin_cos},
     food::{Eater, Food, Grain},
     habitat::{Floor, bed},
-    math::{V, shortest},
+    math::V,
     mesh::Pose,
 };
 use std::f32::consts::PI;
@@ -62,7 +63,7 @@ fn hip(i: usize) -> V {
 
 fn ground_foot(floor: &Floor, i: usize, centre: V, yaw: f32, scale: f32) -> V {
     let h = hip(i);
-    let (s, c) = yaw.sin_cos();
+    let (s, c) = sin_cos(yaw);
     let x = h.0 - 0.015 - 0.061 * (i % 3) as f32;
     let z = h.2.signum() * 0.228;
     let xw = centre.0 + scale * (x * c - z * s);
@@ -97,9 +98,9 @@ fn stance(floor: &Floor, p: V, forward: V, scale: f32) -> Stance {
 }
 
 pub(super) fn world_vector(p: V, pose: &Pose) -> V {
-    let (r, k) = pose.breathing[0].sin_cos();
-    let (s, c) = pose.attitude[1].sin_cos();
-    let (y, h) = pose.attitude[0].sin_cos();
+    let (r, k) = sin_cos(pose.breathing[0]);
+    let (s, c) = sin_cos(pose.attitude[1]);
+    let (y, h) = sin_cos(pose.attitude[0]);
     let up = p.1 * k - p.2 * r;
     let side = p.1 * r + p.2 * k;
     let x = p.0 * c - up * s;
@@ -205,8 +206,10 @@ impl Walker {
     fn new(patch: &ShrimpProfile, floor: &Floor) -> Self {
         let angle = patch.phase;
         let position = Self::waypoint(patch, angle);
-        let yaw = (-0.28 * angle.sin()).atan2(0.54 * angle.cos());
-        let support = stance(floor, position, V(yaw.cos(), 0., yaw.sin()), patch.scale);
+        let (s, c) = sin_cos(angle);
+        let yaw = (-0.28 * s).atan2(0.54 * c);
+        let (s, c) = sin_cos(yaw);
+        let support = stance(floor, position, V(c, 0., s), patch.scale);
         let toes = std::array::from_fn(|i| ground_foot(floor, i, position, yaw, patch.scale));
         let search = Search::new(patch.pattern);
         let sample = Sample {
@@ -312,11 +315,8 @@ impl Walker {
         }
     }
     fn waypoint(patch: &ShrimpProfile, angle: f32) -> V {
-        V(
-            patch.x + 0.54 * angle.sin(),
-            0.,
-            patch.z + 0.28 * angle.cos(),
-        )
+        let (s, c) = sin_cos(angle);
+        V(patch.x + 0.54 * s, 0., patch.z + 0.28 * c)
     }
 
     // An entire grazing circuit must fit beside low branches and rocks.
@@ -360,7 +360,8 @@ impl Walker {
         let power = smooth(t / 0.18) * smooth((1. - t) / 0.24);
         let yaw = trip.start.pose.attitude[0]
             + shortest(delta.2.atan2(delta.0) - trip.start.pose.attitude[0]) * smooth(t / 0.25);
-        let forward = V(yaw.cos(), 0., yaw.sin());
+        let (s, c) = sin_cos(yaw);
+        let forward = V(c, 0., s);
         let carry = 1. - smooth(t / 0.20);
         let settle = smooth((t - 0.76) / 0.24);
         let landing = stance(floor, trip.end, forward, scale);
@@ -549,7 +550,7 @@ impl Walker {
             target_speed,
             dt * scale * if target_speed > self.speed { 0.75 } else { 1.3 },
         );
-        let (s, c) = self.yaw.sin_cos();
+        let (s, c) = sin_cos(self.yaw);
         let forward = V(c, 0., s);
         let next = self.position + forward * (self.speed * dt);
         if passage.can_walk(self.position, next, carrying) {

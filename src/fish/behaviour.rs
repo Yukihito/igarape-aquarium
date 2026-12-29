@@ -3,13 +3,16 @@ use super::{
     angel::Passage,
     gaze::{Attention, Gaze},
 };
-use crate::math::{Rng, V, shortest};
 use crate::{
+    aquarium::{
+        DT,
+        angles::{shortest, sin_cos},
+    },
     food::{Bite, Eater, Food, Grain, Mouth},
     habitat::{Relief, bed},
+    math::{Rng, V},
 };
 
-use crate::aquarium::DT;
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -72,8 +75,8 @@ impl Body {
     }
 
     pub(super) fn forward(self) -> V {
-        let (s, c) = self.yaw.sin_cos();
-        let (up, flat) = self.pitch.sin_cos();
+        let (s, c) = sin_cos(self.yaw);
+        let (up, flat) = sin_cos(self.pitch);
         V(c * flat, up, s * flat)
     }
     pub(super) fn mouth(&self, kind: Species, scale: f32) -> Mouth {
@@ -326,13 +329,8 @@ impl Agent {
                 let angle =
                     self.body.yaw + rng.range(0.85, 2.15) * if rng.f() < 0.5 { -1. } else { 1. };
                 let reach = rng.range(1.35, 2.4) + self.boldness * 0.45;
-                self.goal = open_water(
-                    p + V(
-                        reach * angle.cos(),
-                        rng.range(-0.95, 0.78),
-                        reach * angle.sin(),
-                    ),
-                );
+                let (s, c) = sin_cos(angle);
+                self.goal = open_water(p + V(reach * c, rng.range(-0.95, 0.78), reach * s));
             }
             Activity::Explore
                 if self.curiosity < 0.14 || self.isolation > 3.0 + 2.2 * self.boldness =>

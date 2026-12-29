@@ -1,5 +1,7 @@
 //! One fixed-step clock for the tank. Inputs modify the current state, and
 //! sampling looks one tick ahead to interpolate the displayed instant.
+pub(crate) mod angles;
+
 use crate::{
     fish::{Angels, Shoal, Species, Tetras},
     food::Food,

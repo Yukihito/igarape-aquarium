@@ -1,5 +1,6 @@
 //! A grain remains in the same slot from the surface to the sand or a mouth.
 use crate::{
+    aquarium::angles::sin_cos,
     fish::Species,
     math::{Rng, V},
     mesh::{Mesh, Pose, Skin},
@@ -159,8 +160,8 @@ impl Grain {
     }
 
     fn local_vector(&self, v: V) -> V {
-        let (s, c) = self.phase.sin_cos();
-        let (u, h) = self.tilt().sin_cos();
+        let (s, c) = sin_cos(self.phase);
+        let (u, h) = sin_cos(self.tilt());
         let x = v.0 * c + v.2 * s;
         V(x * h + v.1 * u, v.1 * h - x * u, v.2 * c - v.0 * s)
     }
