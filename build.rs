@@ -83,7 +83,7 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(Png, data => data, len => len);
     check!(ShoreImages, concrete => concrete, zinc => zinc, plates => plates,
         asphalt => asphalt, silt => silt, humus => humus, bark => bark, sprigs => sprigs,
-        danchi => danchi, cuticle => cuticle);
+        danchi => danchi, cuticle => cuticle, fallen => fallen);
     check!(Draw,
         frame => frame, waves => waves, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
     writeln!(

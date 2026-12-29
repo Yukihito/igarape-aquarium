@@ -4,6 +4,7 @@ use std::f32::consts::{PI, TAU};
 mod aggregate;
 mod cover;
 mod estate;
+mod litter;
 mod poles;
 mod route;
 mod stones;
@@ -355,37 +356,7 @@ pub fn drift(m: &mut Mesh) -> Stones {
         aggregate::build(m, V(x, h, z), r, Skin::new(18, c), 0., 0.);
     }
     let stones = Stones::index(m, start);
-    for (x, z) in [
-        (-3.16, 0.92),
-        (-3.12, -0.41),
-        (-3.86, 0.26),
-        (0.71, 1.8),
-        (2., -5.),
-        (1.5, -4.62),
-    ] {
-        let angle = rng.range(0., TAU);
-        let along = V(angle.cos(), 0., angle.sin());
-        let side = along.cross(V::UP);
-        let size = rng.range(0.043, 0.083);
-        let leaf = Skin::new(9, V(0.55, 0.48, 0.135) * rng.range(0.72, 1.22));
-        let base = road(x, z);
-        m.patch(8, 12, |u, v| {
-            let w = (PI * v).sin().max(0.).powf(0.82) * (0.8 + 0.2 * v);
-            let p = base + along * (v * size) + side * ((u - 0.5) * size * w * 0.44);
-            let h = height(p.0, p.2) + 0.002 + 0.006 * (u - 0.5).abs() * w;
-            leaf.v(V(p.0, h, p.2), (V::UP - side * (u - 0.5)).unit(), u, v, 0.)
-        });
-        let stem = base + V::UP * 0.002;
-        rod(
-            m,
-            leaf,
-            stem,
-            stem - along * 0.013 + V::UP * 0.002,
-            0.00065,
-            0.00042,
-            5,
-        );
-    }
+    litter::build(m, &stones, &mut rng);
     stones
 }
 

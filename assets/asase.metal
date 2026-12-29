@@ -399,7 +399,11 @@ vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[bu
     AquaVertex a=mesh[id];
     // Keep Pikaia in the depth map even though it shares the blended draw.
     if(freeBlade(a.material))return float4(0,0,-1,1);
-    return float4(shadowPosition(deform(a,poses,f,&feet,&plates).world,f),1.);
+    float3 q=shadowPosition(deform(a,poses,f,&feet,&plates).world,f);
+    // The street's 2.4 mm receiver bias can swallow the entire shadow
+    // under a wet leaf. Recover 1.6 mm without displacing it laterally.
+    if(a.material==9.)q.z-=.091*.0016;
+    return float4(q,1.);
 }
 
 // Same sun shear as shadowPosition, relative to the swimmer, in model metres.
@@ -2108,7 +2112,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> line [[texture(15)]],
                         texture2d<float> barkColor [[texture(16)]],
                         texture2d<float> barkDetail [[texture(17)]],
-                        texture2d<float> pigmentMap [[texture(18)]]) {
+                        texture2d<float> pigmentMap [[texture(18)]],
+                        texture2d<float> fallen [[texture(23)]]) {
     float3 p=v.world;
     // Only the direct view needs physical height. In the mirror, opaque
     // samples resolve against transparent black to give premultiplied RGB.
@@ -2211,7 +2216,13 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=.044*glint;
         c*=.71+.29*smoothstep(.43,.81,v.uv.y);
     }else if(v.kind==9.){
-        c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
+        // The serrated outline and the fold along the midrib are
+        // part of the mesh, so the atlas needs no alpha test.
+        float3 lamina=fallen.sample(leafSampler,v.uv).rgb;
+        float3 wet=max(lamina,float3(.22,.162,.064));
+        float through=.085*saturate(dot(-n,light));
+        c*=wet*(.62+.49*diffuse+.056*n.y+through);
+        c+=float3(.06,.068,.07)*pow(spec,35.);
     }else if(trilobitePart(v)){
         c=trilobiteColor(v,n,view,light,pigmentMap);
     }else if(v.kind==4. || v.kind==5. || v.kind==7. || (v.kind>=30. && v.kind<=36.)){
@@ -2220,7 +2231,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=pikaiaColor(v,n,view,light,alpha);
     }
     if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
-    bool bed=v.kind==0. || v.kind==10. || v.kind==18.;
+    bool bed=v.kind==0. || v.kind==9. || v.kind==10. || v.kind==18.;
     bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==37.))
         c*=swimmerLighting(p,f,swimmers,film,bed,shadeAmount);

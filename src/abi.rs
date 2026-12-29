@@ -21,6 +21,7 @@ pub struct ShoreImages {
     pub sprigs: Png,
     pub danchi: Png,
     pub cuticle: Png,
+    pub fallen: Png,
 }
 
 #[repr(C, align(16))]

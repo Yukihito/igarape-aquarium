@@ -44,6 +44,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     danchi: texture_png(include_bytes!("../../../assets/asase_danchi.png")),
     sprigs: texture_png(include_bytes!("../../../assets/asase_sprigs.png")),
     cuticle: texture_png(include_bytes!("../../../assets/asase_cuticle.png")),
+    fallen: texture_png(include_bytes!("../../../assets/asase_fallen.png")),
 };
 const SHADER: &str = concat!(
     include_str!("../../../native/gpu.h"),
@@ -109,6 +110,14 @@ impl Camera {
                 yaw: 0.,
                 pitch: 1.45,
                 ..Self::default()
+            },
+            // A waterlogged leaf draped over the chip beside the fourth crawler.
+            17 => Self {
+                target: V(0.695, -0.20, 1.745),
+                pitch: 1.23,
+                yaw: 0.73,
+                distance: 0.31,
+                follow: None,
             },
             3 => Self {
                 target: V(-0.4, 0., 0.),
@@ -510,7 +519,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..16] [--time SECONDS] \
+    let usage = "asase [--snapshot PATH] [--view 0..17] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     while let Some(s) = args.next() {
         match s.to_str() {
@@ -529,7 +538,7 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 16)
+                    .filter(|&v| v <= 17)
                     .ok_or(usage)?;
                 state.walk = match index {
                     5 => Some(walk::Walk::default()),
