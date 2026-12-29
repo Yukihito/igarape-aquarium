@@ -162,7 +162,7 @@ const _: () = assert!(
 
 impl Poses {
     // Same order as the prefix sent to Metal, without reinterpreting bytes.
-    pub(crate) fn palette(&self) -> impl Iterator<Item = &Pose> {
+    pub fn palette(&self) -> impl Iterator<Item = &Pose> {
         self.animals
             .iter()
             .chain(self.joints.iter().flat_map(|s| &s.0))
@@ -171,7 +171,7 @@ impl Poses {
 
     // World-space samples along the visible body, with the same bend
     // and scale used by the renderer. A crawler's origin is at its feet.
-    pub(crate) fn sight_points(&self, id: usize) -> [V; 3] {
+    pub fn sight_points(&self, id: usize) -> [V; 3] {
         let pose = self.animals[id];
         let origin = xyz(pose.center);
         let size = pose.center[3];
@@ -186,7 +186,6 @@ impl Poses {
 
     // Sample the live, bent underside. The receiver supplies its own
     // height, including the lip of the hollow and individual stones.
-    #[allow(dead_code)] // The specimen viewer has no floor.
     pub fn shadows(&self) -> [crate::abi::SwimmerShadow; SWIMMERS] {
         std::array::from_fn(|i| {
             let center = self.animals[i].center;

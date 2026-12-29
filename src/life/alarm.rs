@@ -118,7 +118,7 @@ pub struct Alarms {
 }
 
 impl Alarms {
-    pub(crate) fn escaping(&self, time: f32) -> u32 {
+    pub fn escaping(&self, time: f32) -> u32 {
         self.flights
             .iter()
             .enumerate()

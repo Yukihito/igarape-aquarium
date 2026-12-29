@@ -1,4 +1,4 @@
-mod abi;
+use igarape::{abi, math, mesh, tracking};
 mod aquarium;
 mod benchmark;
 mod camera;
@@ -6,12 +6,9 @@ mod exterior;
 mod fish;
 mod food;
 mod habitat;
-mod math;
-mod mesh;
 mod observation;
 mod population;
 mod shrimp;
-mod tracking;
 mod waves;
 
 use abi::{Draw, Frame, Scene, Selection};

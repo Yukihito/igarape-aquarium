@@ -1,20 +1,8 @@
 //! Orthographic inspection of the same mesh, materials and rig as 浅瀬.
-#[allow(dead_code)]
-#[path = "../../abi.rs"]
-mod abi;
 mod capture;
-#[allow(dead_code, unused_imports)]
-mod life;
-#[allow(dead_code)]
-#[path = "../../math.rs"]
-mod math;
-#[allow(dead_code, unused_imports)]
-#[path = "../../mesh.rs"]
-mod mesh;
-#[allow(dead_code)]
-mod street;
 
 use abi::{Frame, Pose, Vertex};
+use igarape::{abi, four, life, math, mesh};
 use life::Mount;
 use math::V;
 use mesh::Mesh;
@@ -39,10 +27,6 @@ const _: () = assert!(
     matches!(CUTICLE, [137, 80, 78, 71, 13, 10, 26, 10, ..]),
     "Run git lfs pull"
 );
-
-fn four(p: V, w: f32) -> [f32; 4] {
-    [p.0, p.1, p.2, w]
-}
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -696,7 +680,7 @@ mod tests {
         action(&mut viewer, 9);
         let f = viewer.frame(0.05, 1.6);
         let mut poses = life::Poses::default();
-        life::sample(&mut poses, 0.05);
+        life::Alarms::default().sample(&mut poses, 0.05);
         assert_eq!(f.focus[2], species.animal());
         let phase = viewer.poses.animals[life::SWIMMERS].breathing[0];
         assert_eq!(phase, poses.animals[life::SWIMMERS].breathing[0]);

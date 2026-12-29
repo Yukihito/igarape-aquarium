@@ -1,4 +1,6 @@
 //! Mutate only the receiver, without linking or executing incompatible code.
+#![cfg(target_os = "macos")]
+
 use std::io::Write;
 use std::process::{Command, Stdio};
 

@@ -16,7 +16,6 @@ mod gait;
 mod hunt;
 mod lobes;
 mod olenoides;
-#[allow(unused_imports)]
 pub use olenoides::{Mount, mounted};
 mod passage;
 mod pikaia;
@@ -81,7 +80,7 @@ fn crawler_path(i: usize, t: f32) -> (V, f32) {
 }
 const TRACK_X: f32 = 0.077;
 const TRACK_Z: f32 = 0.069;
-pub(super) fn crawler_center(i: usize) -> V {
+pub fn crawler_center(i: usize) -> V {
     let (r, u, v) = CRAWLERS[i];
     let pool = HOLLOWS[r];
     V(pool.x + u, 0., pool.z + v)
@@ -97,7 +96,6 @@ pub fn sample(state: &mut Poses, t: f32) {
 }
 
 impl Alarms {
-    #[allow(dead_code)] // The specimen viewer has no substrate.
     pub fn sample(&self, state: &mut Poses, t: f32) {
         self.sample_on_bed(state, t, None);
     }
@@ -152,7 +150,6 @@ pub fn geometry(m: &mut Mesh) -> usize {
     build_geometry(m, SWIMMERS, COUNT - SWIMMERS, false)
 }
 
-#[allow(dead_code)]
 pub fn specimen(m: &mut Mesh) -> usize {
     build_geometry(m, 1, 1, true)
 }

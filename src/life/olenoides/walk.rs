@@ -382,7 +382,6 @@ pub enum Mount {
 }
 
 // Preserve the relief and stones of the actual first route for inspection.
-#[allow(dead_code)]
 pub fn mounted(poses: &mut Poses, t: f32, mount: Mount) {
     static ROUTE: std::sync::OnceLock<Bed> = std::sync::OnceLock::new();
     let flat = Bed::default();

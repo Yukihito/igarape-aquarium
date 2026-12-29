@@ -1,24 +1,12 @@
 //! 朝の浅瀬 — metres, Y up, water surface at zero.
-#[allow(dead_code)]
-#[path = "../../abi.rs"]
-mod abi;
 mod capture;
-mod life;
-#[allow(dead_code)]
-#[path = "../../math.rs"]
-mod math;
-#[allow(dead_code, unused_imports)]
-#[path = "../../mesh.rs"]
-mod mesh;
 mod observation;
 mod report;
-mod street;
-#[path = "../../tracking.rs"]
-mod tracking;
 mod visibility;
 mod walk;
 
 use abi::{Frame, Pose, Vertex};
+use igarape::{abi, four, life, math, mesh, street, tracking};
 use math::V;
 use mesh::Mesh;
 use observation::View;
@@ -61,10 +49,6 @@ const SHADER: &str = concat!(
     include_str!("../../../assets/asase_sky.metal"),
     include_str!("../../../assets/asase.metal")
 );
-
-fn four(p: V, w: f32) -> [f32; 4] {
-    [p.0, p.1, p.2, w]
-}
 
 #[derive(Clone, Copy)]
 struct Camera {
@@ -612,7 +596,7 @@ unsafe extern "C" fn shore_frame(
     }
     std::ptr::from_ref(&state.poses).cast()
 }
-#[link(name = "GameController", kind = "framework")]
+#[cfg_attr(target_os = "macos", link(name = "GameController", kind = "framework"))]
 unsafe extern "C" {
     fn shore_run(
         state: *mut std::ffi::c_void,

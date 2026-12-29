@@ -121,9 +121,22 @@ fn run(cmd: &mut Command) {
 }
 
 fn main() {
-    assert_eq!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos"));
+    // The library alone needs neither generated headers nor Apple tools.
+    println!("cargo:rerun-if-changed=build.rs");
+    if env::var_os("CARGO_FEATURE_MACOS_APPS").is_none() {
+        return;
+    }
+    println!("cargo:rerun-if-changed=src/abi.rs");
+    println!("cargo:rerun-if-changed=src/math.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     write_layout_checks(&out);
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    build_macos(&out);
+}
+
+fn build_macos(out: &std::path::Path) {
     let objects = [
         out.join("angles.o"),
         out.join("pixels.o"),
@@ -167,7 +180,7 @@ fn main() {
                 "-Werror=return-type",
                 "-I",
             ])
-            .arg(&out)
+            .arg(out)
             .args(["-c", source, "-o"])
             .arg(object));
     }
@@ -175,8 +188,6 @@ fn main() {
         .args(["libtool", "-static", "-o"])
         .arg(&library)
         .args(&objects));
-    println!("cargo:rerun-if-changed=src/abi.rs");
-    println!("cargo:rerun-if-changed=src/math.rs");
     println!("cargo:rerun-if-changed=native/capture.h");
     println!("cargo:rerun-if-changed=native/frame.h");
     println!("cargo:rerun-if-changed=native/gpu.h");

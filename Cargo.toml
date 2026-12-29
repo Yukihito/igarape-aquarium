@@ -6,9 +6,28 @@ edition = "2024"
 publish = false
 build = "build.rs"
 
+[features]
+default = ["macos-apps"]
+macos-apps = []
+
+[[bin]]
+name = "igarape"
+path = "src/main.rs"
+required-features = ["macos-apps"]
+
+[[bin]]
+name = "asase"
+path = "src/bin/asase/main.rs"
+required-features = ["macos-apps"]
+
 [[bin]]
 name = "specimen"
 path = "src/bin/asase/specimen.rs"
+required-features = ["macos-apps"]
+
+[[test]]
+name = "layout"
+required-features = ["macos-apps"]
 
 [profile.release]
 lto = "thin"
