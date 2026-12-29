@@ -239,12 +239,12 @@ static const float SkyInterval=2.;
 
 @implementation Shore {
     id<MTLCommandQueue> _queue;
-    id<MTLBuffer> _vertices,_indices,_exposure,_focus;
+    id<MTLBuffer> _vertices,_indices,_exposure,_focus,_windPackets;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read,_sunWrite;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi,_cuticle,_fallen;
     id<MTLTexture> _shadow,_membranes,_mirror,_mirrorSamples,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
-    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_bendPlants,_adapt;
+    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_prepareWind,_makeWaves,_bendPlants,_adapt;
     id<MTLTexture> _slope,_curvature,_waterline,_wind;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     int _skyEpoch;
@@ -379,6 +379,11 @@ static const float SkyInterval=2.;
        ![self bakeSurface:images->bark index:Bark pipeline:bake] ||
        ![self bakeSurface:images->humus index:Humus pipeline:bake] ||
        ![self bakeCracks:lib])return NO;
+    _windPackets=[_device newBufferWithLength:sizeof(AquaWindPacket)*AquaGustSlots*AquaPacketsPerGust
+                                      options:MTLResourceStorageModePrivate];
+    if(!_windPackets)return NO;
+    _prepareWind=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"prepareWind"] error:&error];
+    if(!_prepareWind){NSLog(@"%@",error);return NO;}
     _makeWaves=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"waveField"] error:&error];
     if(!_makeWaves){NSLog(@"%@",error);return NO;}
     MTLTextureDescriptor *field=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:hdr width:WaveSize height:WaveSize mipmapped:NO];
@@ -661,6 +666,11 @@ static const float SkyInterval=2.;
     id<MTLComputeCommandEncoder> wind=[cmd computeCommandEncoder];
     if(!wind)return nil;
     [wind setBytes:&frame length:sizeof(frame) atIndex:0];
+    // Even at grazing angles, water outside the cached grid needs the packets.
+    [wind setBuffer:_windPackets offset:0 atIndex:1];
+    [wind setComputePipelineState:_prepareWind];
+    [wind dispatchThreadgroups:MTLSizeMake(1,1,1)
+        threadsPerThreadgroup:MTLSizeMake(AquaGustSlots*AquaPacketsPerGust,1,1)];
     [wind setComputePipelineState:_bendPlants];
     [wind setTexture:_wind atIndex:0];
     [wind dispatchThreadgroups:MTLSizeMake(_wind.width/8,_wind.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
@@ -718,6 +728,7 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_detail[Bark] atIndex:17];
             [e setFragmentTexture:_cuticle atIndex:18];
             [e setFragmentTexture:_fallen atIndex:23];
+            [e setFragmentBuffer:_windPackets offset:0 atIndex:7];
             [e setFragmentTexture:_curvature atIndex:14];
             [e setFragmentTexture:_waterline atIndex:15];
             [e setFragmentTexture:_shadow atIndex:0];
@@ -859,6 +870,7 @@ static const float SkyInterval=2.;
     [e setFragmentBytes:wakes length:sizeof(wakes) atIndex:3];
     [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+    [e setFragmentBuffer:_windPackets offset:0 atIndex:7];
     [e setFragmentTexture:_slope atIndex:7];
     [e setFragmentTexture:_waterline atIndex:8];
     [e setFragmentTexture:_shadow atIndex:9];

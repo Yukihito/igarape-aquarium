@@ -942,10 +942,11 @@ struct WindSurface {
 // Each packet keeps its heading and spacing until it dies. Use a
 // different projection of the same eddies to break up each long crest.
 void wavePacket(thread WindSurface& water,Bank bank,float2 q,float elapsed,float3 eddies,
-                float2 downwind,float angle,float k,float phase,float amplitude){
+                AquaWindPacket packet,float amplitude){
     if(amplitude<=0.)return;
-    float2 dir=downwind*cos(angle)+float2(-downwind.y,downwind.x)*sin(angle);
-    float local=dot(eddies,float3(cos(phase),sin(phase),angle));
+    float2 dir=packet.direction;
+    float k=packet.k,phase=packet.phase;
+    float local=dot(eddies,float3(float2(packet.rotation),packet.angle));
     float a=amplitude*smoothstep(-.46,.37,local)*1.48;
     float crest=k*dot(q,dir)-1.12*sqrt(k)*elapsed+phase;
     water.slope+=dir*(a*sin(crest));
@@ -973,16 +974,18 @@ struct Gust {
     float age,duration,delay,power;
     float2 direction,patch;
 };
+float2 gustShear(float id){return (random3(float2(id,71.)).xy-.5)*.13;}
+float2 gustDirection(float2 shear){return normalize(float2(.41,-.13)+shear);}
 bool gustAt(float2 p,float clock,float id,thread Gust& g){
     float3 seed=random3(float2(id,79.));
-    float2 shear=(random3(float2(id,71.)).xy-.5)*.13;
+    float2 shear=gustShear(id);
     float delay=gustInterval*id+1.6+4.8*seed.x;
     float age=clock-delay-dot(p,shear);
     if(age<-.5 || age>6.)return false;
     float2 patch=p*float2(.56,.86)+float2(7.4,-3.1)*id;
     // Bow the front around sheltered patches.
     age+=.86*(noise(patch)-.5);
-    g={age,1.25+2.15*seed.z,delay,seed.y,normalize(float2(.41,-.13)+shear),patch};
+    g={age,1.25+2.15*seed.z,delay,seed.y,gustDirection(shear),patch};
     return true;
 }
 float gustStrength(Gust g){
@@ -1028,10 +1031,39 @@ kernel void plantWind(uint2 id [[thread_position_in_grid]],constant AquaFrame& f
     field.write(half4(edge*float4(grass/max(1.,length(grass)),twig/max(1.,length(twig)))),id);
 }
 
+// Across the flooded strip the clock differs from the origin by less
+// than one interval. Keep slots -3 through +2 for both the current gust
+// and its predecessor, including the wind grid beyond the waterline.
+float firstGust(float t){
+    return floor(windClock(float2(0.),t)/gustInterval)-float(AquaGustSlots/2);
+}
+
+// Only the envelope, distortion and reflection vary across a wave packet.
+// Share its random heading, frequency and phase across all three paths.
+static_assert(AquaPacketsPerGust==2+2*4,"Two leading trains and two generations of four");
+kernel void prepareWind(uint lane [[thread_position_in_grid]],constant AquaFrame& f [[buffer(0)]],
+                        device AquaWindPacket* packets [[buffer(1)]]){
+    float id=firstGust(f.eyeTime.w)+float(lane/AquaPacketsPerGust);
+    int j=int(lane%AquaPacketsPerGust);
+    // Two leading trains, then two generations of four trailing trains.
+    bool front=j<2;
+    int train=front?j:(j-2)%4;
+    bool fine=train>=2;
+    float2 downwind=gustDirection(gustShear(id));
+    float3 r=random3(float2(id,120+j));
+    float angle=(train%2==0?1.:-1.)*(front?mix(.38,.94,r.x):mix(.08,fine?1.03:.72,r.x));
+    float k=front?mix(69.,112.,r.y):fine?mix(76.,143.,r.y):mix(32.,59.,r.y);
+    float phase=r.z*2.*M_PI_F;
+    float2 dir=downwind*cos(angle)+float2(-downwind.y,downwind.x)*sin(angle);
+    float change=.42+.19*random3(float2(id,141+train)).x;
+    packets[lane]={dir,k,phase,float2(cos(phase),sin(phase)),angle,change};
+}
+
 // Sample the current and preceding time slots so tails can cross a boundary.
 // Within the flooded strip the front delay remains positive and even the
 // longest tail ends before the second boundary. No per-frame random state.
-WindSurface windWaves(float2 p,float t,texture2d<float> line){
+WindSurface windWaves(float2 p,float t,texture2d<float> line,
+                      constant AquaWindPacket* table){
     float clock=windClock(p,t);
     float slot=floor(clock/gustInterval);
     WindSurface water={float2(0.),float2(0.),float3(0.)};
@@ -1054,28 +1086,24 @@ WindSurface windWaves(float2 p,float t,texture2d<float> line){
         // Two oblique trains can cross at the leading edge. Replace them
         // with a broader spread of short, overlapping crests behind it.
         float front=1.-smoothstep(.42,1.18+.35*g.power,age);
+        int index=clamp(int(id-firstGust(t)),0,int(AquaGustSlots)-1);
+        constant AquaWindPacket* packets=table+index*AquaPacketsPerGust;
         #pragma unroll
         for(int j=0;j<2;j++){
-            float3 r=random3(float2(id,120+j));
-            float angle=(j==0?1.:-1.)*mix(.38,.94,r.x);
-            wavePacket(water,bank,q,elapsed,eddies,downwind,angle,mix(69.,112.,r.y),
-                       r.z*2.*M_PI_F,.007*strength*ripple*front);
+            wavePacket(water,bank,q,elapsed,eddies,packets[j],.007*strength*ripple*front);
         }
         #pragma unroll
         for(int j=0;j<4;j++){
             bool fine=j>=2;
             float rise=fine?ripple*(1.-front):swell*(1.-.55*front);
             float life=age/(duration+(fine?.75:2.));
-            float change=.42+.19*random3(float2(id,141+j)).x;
+            float change=packets[2+j].change;
             float blend=smoothstep(change-.21,change+.21,life);
             #pragma unroll
             for(int generation=0;generation<2;generation++){
-                float3 r=random3(float2(id,122+j+4*generation));
                 float fade=generation==0?1.-blend:blend;
-                float angle=(j%2==0?1.:-1.)*mix(.08,fine?1.03:.72,r.x);
-                float k=fine?mix(76.,143.,r.y):mix(32.,59.,r.y);
                 float a=strength*rise*(fine?.006:.010)*fade;
-                wavePacket(water,bank,q,elapsed,eddies,downwind,angle,k,r.z*2.*M_PI_F,a);
+                wavePacket(water,bank,q,elapsed,eddies,packets[2+j+4*generation],a);
             }
         }
     }
@@ -1093,12 +1121,30 @@ float2 gridCenter(constant AquaFrame& f){
     float2 center=f.eyeTime.xz+f.forward.xz*min(3.,f.eyeTime.y/max(.01,-f.forward.y));
     return round(center/step)*step;
 }
+// A column can feed the surface at y=0 or caustics on submerged
+// geometry. Refraction lifts the bottom, so the full physical depth
+// is conservative. Include the cubic footprint and raster coverage.
+bool waveVisible(float2 p,constant AquaFrame& f){
+    // Bound the full water column down to 50 cm (deepest hollow is 32 cm).
+    const float halfDepth=.25;
+    float3 d=float3(p.x,-halfDepth,p.y)-f.eyeTime.xyz;
+    float2 slope=f.upTan.w*float2(f.rightAspect.w,1.);
+    float2 xy=float2(dot(d,f.rightAspect.xyz),dot(d,f.upTan.xyz));
+    float2 span=dot(d,f.forward.xyz)*slope;
+    float2 vertical=float2(f.rightAspect.y,f.upTan.y);
+    float2 fall=f.forward.y*slope;
+    float2 margin=(3.*gridStep(f)+.005)*(1.+slope);
+    return all(xy-span<=margin+halfDepth*abs(vertical-fall)) &&
+           all(-xy-span<=margin+halfDepth*abs(vertical+fall));
+}
 kernel void waveField(uint2 id [[thread_position_in_grid]],constant AquaFrame& f [[buffer(0)]],
+                      constant AquaWindPacket* packets [[buffer(1)]],
                       texture2d<half,access::write> slope [[texture(0)]],
                       texture2d<half,access::write> curvature [[texture(1)]],
                       texture2d<float> line [[texture(2)]]){
     float2 p=gridCenter(f)+(float2(id)-.5*float(slope.get_width()))*gridStep(f);
-    WindSurface w=windWaves(p,f.eyeTime.w,line);
+    if(!waveVisible(p,f))return;
+    WindSurface w=windWaves(p,f.eyeTime.w,line,packets);
     slope.write(half4(float4(w.slope,w.energy)),id);
     curvature.write(half4(float4(w.curvature,max(w.energy.x,w.energy.y))),id);
 }
@@ -1120,7 +1166,8 @@ float4 interpolateWind(float2 texel,texture2d<half> field){
 }
 // The surface reads xy (slope) and w (ripples). The bed reads xyz
 // (curvature) and w (stronger of ripples and swell).
-float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,texture2d<float> line,bool bed){
+float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,texture2d<float> line,
+                  constant AquaWindPacket* packets,bool bed){
     float2 offset=(p-gridCenter(f))/gridStep(f);
     float radius=.5*float(field.get_width());
     float inside=radius-max(abs(offset.x),abs(offset.y));
@@ -1130,14 +1177,15 @@ float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,texture2d
     float4 cached=0.;
     if(blend>0.)cached=interpolateWind(offset+radius,field);
     if(blend>=1.)return cached;
-    WindSurface w=windWaves(p,f.eyeTime.w,line);
+    WindSurface w=windWaves(p,f.eyeTime.w,line,packets);
     float4 exact=bed?float4(w.curvature,max(w.energy.x,w.energy.y)):float4(w.slope,w.energy);
     return mix(exact,cached,blend);
 }
-float caustic(float2 p,constant AquaFrame& f,float pixel,texture2d<half> field,texture2d<float> line){
+float caustic(float2 p,constant AquaFrame& f,float pixel,texture2d<half> field,texture2d<float> line,
+               constant AquaWindPacket* packets){
     float t=f.eyeTime.w;
     if(pixel>=.009)return 0.;
-    float4 wind=windSample(p,f,field,line,true);
+    float4 wind=windSample(p,f,field,line,packets,true);
     float strength=wind.w*(1.-smoothstep(.002,.009,pixel));
     if(strength<=0.)return 0.;
     float3 h=wind.xyz*1.42;
@@ -2231,17 +2279,19 @@ float3 trackedSand(float3 c,Surface v,float pixel,float3 light,
 float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
                       constant AquaSwimmerShadow *swimmers,texture2d<half> film,
                       constant float4 *patches,texture2d<half> tracks,
-                      depth2d<float> shadow,texture2d<half> curvature,texture2d<float> line){
+                      depth2d<float> shadow,texture2d<half> curvature,texture2d<float> line,
+                      constant AquaWindPacket* packets){
     float3 p=v.world;
     c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
     float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
-    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
+    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line,packets)*smoothstep(.004,.064,-p.y);
     if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
     return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
 }
 
 fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                         constant AquaWindPacket* packets [[buffer(7)]],
                          texture2d<float> cracks [[texture(24)]],
                          constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                          constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
@@ -2254,11 +2304,12 @@ fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     float3 c=roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
                           asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
-    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line);
+    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line,packets);
 }
 
 // Match the original MSAA coverage even on the broken edge of a hollow.
 fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
+                        constant AquaWindPacket* packets [[buffer(7)]],
                         uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
@@ -2278,10 +2329,11 @@ fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
     }
     float3 c=float3(cached.rgb);
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
-    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line);
+    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line,packets);
 }
 
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                        constant AquaWindPacket* packets [[buffer(7)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant uint& reflection [[buffer(4)]],
                         depth2d<float> shadow [[texture(0)]],
@@ -2411,7 +2463,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==37.){
         c=pikaiaColor(v,n,view,light,alpha);
     }
-    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
+    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line,packets)*smoothstep(.004,.064,-p.y);
     bool bed=v.kind==9. || v.kind==10. || v.kind==18.;
     bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==37.))
@@ -2918,6 +2970,7 @@ float sunGlints(float2 p,float3 dir,float2 slope,float3 reflected,float activity
 }
 
 fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                      constant AquaWindPacket* packets [[buffer(7)]],
                       constant AquaWaves& steps [[buffer(2)]],
                       constant AquaWake *wakes [[buffer(3)]],
                       constant float2& exposure [[buffer(4)]],
@@ -2938,7 +2991,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float distance=-f.eyeTime.y/dir.y;
         float2 p=f.eyeTime.xz+distance*dir.xz;
         float3 wake=contactWaves(p,f,steps,wakes,line);
-        float4 wind=windSample(p,f,slope,line,false);
+        float4 wind=windSample(p,f,slope,line,packets,false);
         float2 grad=wind.xy+wake.xy;
         float3 normal=normalize(float3(grad.x,1.,grad.y));
         float3 reflected=reflect(dir,normal);

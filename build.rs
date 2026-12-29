@@ -53,6 +53,8 @@ fn write_layout_checks(out: &std::path::Path) {
     compare!(abi::PROBE_NODES, "AquaProbeNodes");
     check!(Plates, frames => frames, probes => probes);
     header.push_str("AQUA_CHECK(sizeof(AquaPlates) <= 4096);\n");
+    // Metal writes these packets directly into a buffer sized by the native host.
+    header.push_str("AQUA_CHECK(sizeof(AquaWindPacket) == 32);\n");
     compare!(abi::SWIM_WAKES, "AquaSwimWakes");
     compare!(abi::WAKE_ARCS, "AquaWakeArcs");
     check!(Wake, body => body, axis => axis, arcs => arcs, rays => rays);
