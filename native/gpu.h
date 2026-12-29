@@ -76,6 +76,8 @@ typedef struct {
 } AquaPlume;
 
 enum { AquaSplashes = 8, AquaWaveCount = 8 };
+// Asase pairs splashes/trains by footfall. Its ring stores the step
+// count, bounding circle centre (x,z) and squared radius in world space.
 typedef struct {
     AquaFloat4 trains[AquaWaveCount]; // k.xz, phase at origin, peak slope
     AquaFloat4 ring; // radial k, angular frequency, group speed, spare

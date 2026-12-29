@@ -2499,9 +2499,11 @@ float3 ring(float2 p,float age){
 }
 // xy is surface slope. Its changing curvature also concentrates or
 // disperses sunlight on the road, visible when looking straight down.
+// Keep the outer support in walk::waves in sync with these cutoffs.
+constant float footLimit=11., heelK=84., bowK=57.;
 float3 footWave(float2 r,float d,float radius,float peak,float k) {
     float x=(d-radius)*k;
-    if(abs(x)>11.)return float3(0.);
+    if(abs(x)>footLimit)return float3(0.);
     float a=peak*exp(-.042*x*x)*smoothstep(0.,.075,d);
     return a*float3(r/max(d,.001)*sin(x),cos(x));
 }
@@ -2525,7 +2527,7 @@ float3 stepWave(float2 p,float4 contact,float4 bow){
     float d=length(r);
     // Only the water carried ahead by the toe forms a fast crest.
     float front=smoothstep(.03,.56,d-contact.z);
-    return footWave(r,d,contact.z,contact.w,84.)+footWave(b,length(b),bow.z,bow.w*front,57.);
+    return footWave(r,d,contact.z,contact.w,heelK)+footWave(b,length(b),bow.z,bow.w*front,bowK);
 }
 // Test each arc against the waterline from its own point of emission.
 // A turn or dive by the animal must not move a wave's shadow.
@@ -2573,6 +2575,14 @@ float3 swimWave(float2 p,constant AquaWake& w,Bank bank,texture2d<float> line,bo
     if(echo)wave.xy=reflect(wave.xy,bank.normal);
     return wave;
 }
+// Jitter displaces a sample by at most sqrt(2)*(.026+.005)/2 metres.
+// Reflection preserves its length. Allow a little extra for rounding.
+bool nearStep(float2 p,float4 contact,float4 bow){
+    constexpr float slack=.023;
+    return abs(length(p-contact.xy)-contact.z)<footLimit/heelK+slack ||
+           abs(length(p-bow.xy)-bow.z)<footLimit/bowK+slack;
+}
+static_assert(AquaSplashes<=32 && AquaSplashes<=AquaWaveCount,"One bit and bow per footfall");
 float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,
                     constant AquaWake *wakes,texture2d<float> line){
     float age=f.eyeTime.w-f.lightUp.z;
@@ -2586,7 +2596,9 @@ float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,
         float2 delta=p-wakes[i].body.xy;
         if(dot(delta,delta)<wakes[i].body.w)animal=i;
     }
-    if(steps.ring.x==0. && !tapped && animal<0)return 0.;
+    float2 delta=p-steps.ring.yz;
+    bool feet=dot(delta,delta)<steps.ring.w;
+    if(!feet && !tapped && animal<0)return 0.;
     Bank bank=bankAt(line,p);
     float2 n=bank.normal;
     // Evaluate the original expanding wave at the mirror point.
@@ -2604,16 +2616,31 @@ float3 contactWaves(float2 p,constant AquaFrame& f,constant AquaWaves& steps,
             touch+=echo*bank.gain*smoothstep(0.,.035,side);
         }
     }
-    if(steps.ring.x>0.){
+    // Even within the bounding circle most points fall between crests.
+    // Test the mirror separately so an echo can outlive the direct wave here.
+    uint directMask=0,echoMask=0;
+    if(feet){
+        for(uint i=0;i<uint(steps.ring.x);i++){
+            float4 contact=steps.splashes[i], bow=steps.trains[i];
+            if(nearStep(p,contact,bow))directMask|=1u<<i;
+            float side=bank.distance+dot(contact.xy-p,n);
+            if(bank.gain>0. && side>0. && nearStep(image,contact,bow))echoMask|=1u<<i;
+        }
+    }
+    if((directMask|echoMask)!=0){
         float2 jitter=float2(noise(p*4.),noise(p*6.+2.))-.5;
         float2 q=p+.026*jitter+.005*(noise(p*19.)-.5);
         float2 mirrorQ=image+reflect(q-p,n);
-        for(uint i=0;i<uint(steps.ring.x);i++){
+        // Visit only the remaining steps, in their original summation order.
+        for(uint bits=directMask|echoMask;bits;bits&=bits-1){
+            uint i=ctz(bits);
             float4 contact=steps.splashes[i], bow=steps.trains[i];
-            float3 direct=stepWave(q,contact,bow);
-            if(any(direct!=0.))wake+=direct*transmission(line,p,contact.xy,bank.distance);
-            float side=bank.distance+dot(contact.xy-p,n);
-            if(bank.gain>0. && side>0.){
+            if(directMask&(1u<<i)){
+                float3 direct=stepWave(q,contact,bow);
+                if(any(direct!=0.))wake+=direct*transmission(line,p,contact.xy,bank.distance);
+            }
+            if(echoMask&(1u<<i)){
+                float side=bank.distance+dot(contact.xy-p,n);
                 float3 echo=stepWave(mirrorQ,contact,bow);
                 echo.xy=reflect(echo.xy,n);
                 wake+=echo*bank.gain*smoothstep(0.,.035,side);

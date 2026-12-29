@@ -201,6 +201,8 @@ pub fn waves(walk: Option<&Walk>, time: f32) -> abi::Waves {
         ring: [0.; 4],
     };
     if let Some(walk) = walk {
+        let mut center = V::default();
+        let mut radius = 0.;
         for ((step, local), bow) in walk
             .steps
             .iter()
@@ -218,9 +220,27 @@ pub fn waves(walk: Option<&Walk>, time: f32) -> abi::Waves {
             // widening arc. At a crouch the displacement is much smaller.
             let push = step.push * (1. - (-4. * age).exp());
             let q = p + push;
-            *bow = [q.0, q.2, 0.10 + 0.88 * age + push.len(), 0.22 * amp];
+            let offset = push.len();
+            *bow = [q.0, q.2, 0.10 + 0.88 * age + offset, 0.22 * amp];
+
+            // Enclose both wave fronts about the contact point. footWave
+            // stops at 11 radians and contactWaves offsets each axis by at
+            // most 15.5 mm. The mirror point of a valid echo is at least
+            // as far from the contact as the water sample itself.
+            let reach = (local[2] + 11. / 84.).max(bow[2] + offset + 11. / 57.) + 0.023;
+            let origin = V(p.0, 0., p.2);
+            let distance = (origin - center).len();
+            if radius == 0. || distance + radius <= reach {
+                center = origin;
+                radius = reach;
+            } else if distance + reach > radius {
+                let expanded = (radius + distance + reach) * 0.5;
+                center = center.lerp(origin, (expanded - radius) / distance);
+                radius = expanded;
+            }
             out.ring[0] += 1.;
         }
+        out.ring = [out.ring[0], center.0, center.2, radius * radius];
     }
     out
 }
@@ -283,7 +303,42 @@ mod tests {
         assert!(first.splashes[0][2] < both.splashes[1][2]);
         assert!(first.splashes[0][3] > both.splashes[1][3]);
         assert_eq!(waves(Some(&w), 3.2).ring[0], 1.);
-        assert_eq!(waves(Some(&w), 3.7).ring[0], 0.);
+        assert_eq!(waves(Some(&w), 3.7).ring, [0.; 4]);
+    }
+
+    #[test]
+    fn step_bounds_include_displaced_crests_through_a_turn() {
+        let mut w = Walk::default();
+        assert_eq!(waves(None, 0.).ring, [0.; 4]);
+        for (i, (point, push)) in [
+            (V(0.2, 0., 2.), V(0.5, 0., 0.)),
+            (V(-0.4, 0., 2.2), V(0., 0., -0.4)),
+            (V(-0.3, 0., 2.9), V(-0.2, 0., -0.5)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.steps[i] = Footfall {
+                point,
+                push,
+                time: 1. - 0.45 * i as f32,
+                strength: 1.,
+            };
+        }
+        for frame in 0..=130 {
+            let waves = waves(Some(&w), 1. + frame as f32 / 60.);
+            let [count, x, z, radius_sq] = waves.ring;
+            if frame == 0 {
+                assert_eq!(count, 3.);
+            }
+            for i in 0..count as usize {
+                for (wave, k) in [(waves.splashes[i], 84.), (waves.trains[i], 57.)] {
+                    let distance = (wave[0] - x).hypot(wave[1] - z);
+                    let jitter = 0.0155 * 2_f32.sqrt();
+                    assert!(distance + wave[2] + 11. / k + jitter < radius_sq.sqrt());
+                }
+            }
+        }
     }
 
     #[test]
