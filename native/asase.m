@@ -217,14 +217,14 @@ static const float SkyInterval=2.;
     id<MTLRenderPipelineState> _pipes[Stages];
     id<MTLDepthStencilState> _write,_read,_sunWrite;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi,_cuticle;
-    id<MTLTexture> _shadow,_membranes,_mirror,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
+    id<MTLTexture> _shadow,_membranes,_mirror,_mirrorSamples,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_adapt;
     id<MTLTexture> _slope,_curvature,_waterline;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     int _skyEpoch;
     uint32_t _rowsReady;
     size_t _ends[4],_poseBytes,_foliage;
-    NSUInteger _aa;
+    NSUInteger _aa,_mirrorAA;
     double _last;
     id<MTLTexture> _road,_prints;
     AquaFloat4 _patches[AquaCrawlers];
@@ -308,6 +308,7 @@ static const float SkyInterval=2.;
                         h:AquaTrackTile*(AquaCrawlers/AquaTrackColumns) samples:1];
     if(!_membranes || !_prints)return NO;
     _aa=[_device supportsTextureSampleCount:2]?2:4;
+    _mirrorAA=[_device supportsTextureSampleCount:4]?4:_aa;
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
     if(!lib){NSLog(@"%@",error);return NO;}
@@ -377,6 +378,7 @@ static const float SkyInterval=2.;
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
         if((k!=Water && k<Shafts) || k>=BakeRoad)p.depthAttachmentPixelFormat=depth;
         if((k>=World && k<=Sky) || k==LeafWorld || k>=BakeRoad)p.rasterSampleCount=_aa;
+        if(k==Mirror || k==LeafMirror)p.rasterSampleCount=_mirrorAA;
         if(k!=Sun)p.fragmentFunction=[lib newFunctionWithName:fs[k]];
         if(k!=Sun && k!=LeafSun){
             p.colorAttachments[0].pixelFormat=(k==Water || k==Develop)?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
@@ -411,11 +413,30 @@ static const float SkyInterval=2.;
     _sunWrite=[_device newDepthStencilStateWithDescriptor:d];
     return _read && _write && _sunWrite && _vertices && _indices && _shadow;
 }
+// Only the resolved reflection survives this pass. Keep its multisample
+// attachments in tile memory on Apple GPUs.
+- (id<MTLTexture>)mirrorTarget:(MTLPixelFormat)format {
+    MTLTextureDescriptor *t=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                       width:_mirror.width height:_mirror.height mipmapped:NO];
+    t.textureType=MTLTextureType2DMultisample;
+    t.sampleCount=_mirrorAA;
+    t.usage=MTLTextureUsageRenderTarget;
+    t.storageMode=[_device supportsFamily:MTLGPUFamilyApple1]?MTLStorageModeMemoryless:MTLStorageModePrivate;
+    return [_device newTextureWithDescriptor:t];
+}
 - (BOOL)sizeFor:(id<MTLTexture>)color {
     NSUInteger w=color.width,h=color.height;
     if(_world.width!=w || _world.height!=h){
-        _mirror=[self texture:hdr w:(w+1)/2 h:(h+1)/2 samples:1];
-        _mirrorZ=[self texture:depth w:(w+1)/2 h:(h+1)/2 samples:1];
+        MTLTextureDescriptor *mirror=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:hdr
+                                        width:(w+1)/2 height:(h+1)/2 mipmapped:YES];
+        // Ripple minification only needs the first few levels.
+        mirror.mipmapLevelCount=MIN(mirror.mipmapLevelCount,4);
+        mirror.storageMode=MTLStorageModePrivate;
+        mirror.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
+        _mirror=[_device newTextureWithDescriptor:mirror];
+        if(!_mirror)return NO;
+        _mirrorSamples=[self mirrorTarget:hdr];
+        _mirrorZ=[self mirrorTarget:depth];
         _worldZ=[self texture:depth w:w h:h samples:_aa];
         _sceneZ=[self texture:depth w:w h:h samples:1];
         _shafts=[self texture:MTLPixelFormatRG16Float w:(w+2)/3 h:(h+2)/3 samples:1];
@@ -425,7 +446,7 @@ static const float SkyInterval=2.;
         _road=nil;
         _stillFrames=0;
     }
-    return _world && _worldZ && _samples && _mirror && _mirrorZ && _sceneZ && _shafts;
+    return _world && _worldZ && _samples && _mirror && _mirrorSamples && _mirrorZ && _sceneZ && _shafts;
 }
 - (void)mesh:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)a to:(NSUInteger)b {
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:b-a indexType:MTLIndexTypeUInt32
@@ -601,12 +622,12 @@ static const float SkyInterval=2.;
         p.depthAttachment.clearDepth=k==Sun?1.:0.;
         p.depthAttachment.storeAction=k==Sun?MTLStoreActionStore:MTLStoreActionDontCare;
         if(k!=Sun){
-            p.colorAttachments[0].texture=k==Mirror?_mirror:_samples;
+            p.colorAttachments[0].texture=k==Mirror?_mirrorSamples:_samples;
             p.colorAttachments[0].loadAction=MTLLoadActionClear;
-            p.colorAttachments[0].clearColor=MTLClearColorMake(0.61,0.8,1.,-9.);
-            p.colorAttachments[0].storeAction=k==Mirror?MTLStoreActionStore:MTLStoreActionMultisampleResolve;
+            p.colorAttachments[0].clearColor=k==Mirror?MTLClearColorMake(0.,0.,0.,0.):MTLClearColorMake(0.61,0.8,1.,-9.);
+            p.colorAttachments[0].resolveTexture=k==Mirror?_mirror:_world;
+            p.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
             if(k==World){
-                p.colorAttachments[0].resolveTexture=_world;
                 p.depthAttachment.resolveTexture=_sceneZ;
                 p.depthAttachment.depthResolveFilter=MTLMultisampleDepthResolveFilterMax;
                 p.depthAttachment.storeAction=MTLStoreActionMultisampleResolve;
@@ -631,6 +652,8 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_membranes atIndex:21];
             [e setFragmentTexture:_prints atIndex:22];
             [e setFragmentBytes:_patches length:sizeof(_patches) atIndex:3];
+            const uint32_t reflection=k==Mirror;
+            [e setFragmentBytes:&reflection length:sizeof(reflection) atIndex:4];
             [e setFragmentBytes:swimmers length:sizeof(swimmers) atIndex:2];
             [e setFragmentTexture:_danchi atIndex:1];
             [e setFragmentTexture:_albedo[Concrete] atIndex:4];
@@ -685,6 +708,12 @@ static const float SkyInterval=2.;
             [self mesh:e from:_ends[2] to:_ends[3]];
         }
         [e endEncoding];
+    }
+    if(_mirror.mipmapLevelCount>1){
+        id<MTLBlitCommandEncoder> mip=[cmd blitCommandEncoder];
+        if(!mip)return nil;
+        [mip generateMipmapsForTexture:_mirror];
+        [mip endEncoding];
     }
     MTLRenderPassDescriptor *air=[MTLRenderPassDescriptor renderPassDescriptor];
     air.colorAttachments[0].texture=_shafts;

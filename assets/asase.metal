@@ -1,5 +1,5 @@
 // 朝の浅瀬. RGB is scene-referred daylight in display-like units. Alpha
-// carries physical height (metres) through the opaque multisample resolve.
+// carries height (metres) in the direct view and coverage in the mirror.
 struct Surface {
     float4 clip [[position]];
     float3 world,normal;
@@ -1306,7 +1306,7 @@ fragment float4 leafMirror(Surface v [[stage_in]],constant AquaFrame& f [[buffer
                    depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
     float4 leaf=atlas.sample(leafSampler,v.uv);
     if(leaf.a<.49)discard_fragment();
-    return float4(foliage(v,leaf,f,shadow),v.world.y);
+    return float4(foliage(v,leaf,f,shadow),1.);
 }
 
 float3 forestFloor(float3 p,float3 n,float3 light,float2 st,float slope,
@@ -2083,6 +2083,7 @@ fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
+                        constant uint& reflection [[buffer(4)]],
                         depth2d<float> shadow [[texture(0)]],
                         texture2d<float> flats [[texture(1)]],
                         texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
@@ -2098,12 +2099,15 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> barkDetail [[texture(17)]],
                         texture2d<float> pigmentMap [[texture(18)]]) {
     float3 p=v.world;
+    // Only the direct view needs physical height. In the mirror, opaque
+    // samples resolve against transparent black to give premultiplied RGB.
+    float alpha=reflection?1.:p.y;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
     if(v.kind==26.){
         // Shaded ground through small gaps in the distant tree line.
         float3 grass=v.tint*(.76+.42*fbm(p.xz*.87)+.22*noise(p.xz*5.));
-        return float4(mix(grass,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+        return float4(mix(grass,float3(.81,.88,.955),morningHaze(p,f)),alpha);
     }
     if(v.kind==1. || v.kind==23. || v.kind==24. || v.kind==25.){
         // These blocks stand beyond the street shadow map. The atlas
@@ -2125,17 +2129,16 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
             wall*=agedPaint(p,n,v.uv);
         }
         float haze=morningHaze(p,f);
-        return float4(mix(wall,float3(.81,.88,.955),haze),p.y);
+        return float4(mix(wall,float3(.81,.88,.955),haze),alpha);
     }
     float3 halfway=normalize(light+view);
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,halfway));
     float3 c=v.tint;
-    float alpha=p.y;
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
     float shadeAmount=shade(p,n,v.kind==2. || v.kind==11.,shadow,f);
     if(v.kind==27.){
         c=crownLeaf(v,n,view,light,shadeAmount);
-        return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+        return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),alpha);
     }else if(v.kind==28.){
         float fibre=noise(p.xz*145.+p.y*87.)-.5;
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
@@ -2544,7 +2547,9 @@ kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float4& history 
         if(scene.a<0.){
             float grazing=saturate(1.+ray(uv,f).y);
             float reflection=.086+.73*grazing*grazing*grazing*grazing;
-            c=mix(c,mirror.sample(s,uv,level(0.)).rgb,reflection*smoothstep(0.,.0015,-scene.a));
+            float4 reflected=mirror.sample(s,uv,level(0.));
+            float3 estimate=reflected.rgb+(1.-reflected.a)*float3(.61,.80,1.);
+            c=mix(c,estimate,reflection*smoothstep(0.,.0015,-scene.a));
         }
         float2 p=uv*2.-1.;
         float weight=1./(1.+2.*dot(p,p));
@@ -2624,16 +2629,27 @@ float2 skylineRefraction(float2 uv,float3 dir,float z,constant AquaFrame& f,
 }
 
 // Four symmetric bilinear taps form a normalized 3x3 binomial filter.
-// Vary only the fraction of fine detail removed, never the sample centre
-// or the height channel used to distinguish water, land and sky.
-float3 focusDetail(texture2d<float> image,float2 uv,float3 center,float amount){
+// In the direct view use only RGB, keeping physical height unfiltered.
+// In reflections, filter coverage and premultiplied colour together.
+float4 focusDetail(texture2d<float> image,float2 uv,float4 center,float amount){
     if(amount<=0.)return center;
     constexpr sampler s(filter::linear,address::clamp_to_edge);
     float2 d=.5/float2(image.get_width(),image.get_height());
     float2 e=float2(d.x,-d.y);
-    float3 sum=image.sample(s,uv+d).rgb+image.sample(s,uv-d).rgb
-              +image.sample(s,uv+e).rgb+image.sample(s,uv-e).rgb;
+    float4 sum=image.sample(s,uv+d)+image.sample(s,uv-d)
+              +image.sample(s,uv+e)+image.sample(s,uv-e);
     return mix(center,.25*sum,amount);
+}
+// Where ripples compress the image, integrate over the screen pixel's
+// projected footprint instead of picking one point on a distant wire.
+float4 reflectionDetail(texture2d<float> image,float2 uv,float focus){
+    constexpr sampler s(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(4));
+    float2 dx=dfdx(uv),dy=dfdy(uv);
+    float4 center=image.sample(s,uv,gradient2d(dx,dy));
+    float2 size=float2(image.get_width(),image.get_height());
+    float span=max(length(dx*size),length(dy*size));
+    if(span>=2.)return center;
+    return focusDetail(image,uv,center,focus*(1.-smoothstep(.85,2.,span)));
 }
 float4 finishFrame(float3 c,uint2 pixel,constant AquaFrame& f){
     if(f.light.w>0.){
@@ -2674,19 +2690,20 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float3 virtualRay=reflected*float3(1,-1,1);
         float2 offset=float2(dot(virtualRay,f.rightAspect.xyz),dot(virtualRay,f.upTan.xyz));
         float2 uv=.5+offset*scale/max(.1,dot(virtualRay,f.forward.xyz));
-        float4 mirrored=mirror.sample(samp,uv);
         float3 sky=skyLight(reflected,f,a,b);
         // The mirror is half resolution, so a tap spans twice the distance.
         // The reflected street lies beyond the focal plane of the
         // puddle. Soften its virtual image independently of the bottom.
         float reflectionMix=.25*focusMix;
-        if(focusDistance>0.)reflectionMix+=depthBlurStrength*.67*smoothstep(-8.7,-.1,mirrored.a);
-        float3 reflectedDetail=focusDetail(mirror,uv,mirrored.rgb,reflectionMix);
-        float3 env=mix(sky,reflectedDetail,smoothstep(-8.7,-.1,mirrored.a));
+        if(focusDistance>0.)reflectionMix+=depthBlurStrength*.67;
+        // Filter coverage and colour together before filling the uncovered
+        // fraction with the sky in the direction of this wave.
+        float4 detail=reflectionDetail(mirror,uv,reflectionMix);
+        float3 env=detail.rgb+(1.-detail.a)*sky;
         float2 bend=float2(dot(grad,f.rightAspect.xz),dot(grad,f.upTan.xz));
         float2 bent=in.uv+bend*scale*scene.a/max(distance,.14)*.57;
         float4 below=world.sample(samp,bent);
-        float3 bottom=focusDetail(world,below.a<0.?bent:in.uv,below.a<0.?below.rgb:c,focusMix);
+        float3 bottom=focusDetail(world,below.a<0.?bent:in.uv,below.a<0.?below:scene,focusMix).rgb;
         bottom*=1.+clamp(wake.z,-.22,.30)*smoothstep(0.,.045,-scene.a);
         float fresnel=pow(1.-saturate(-dot(dir,normal)),4.);
         float coverage=smoothstep(.0,.0015,-scene.a);
@@ -2706,7 +2723,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     }else{
         float2 uv=skylineRefraction(in.uv,dir,z,f,sceneZ);
         if(any(uv!=in.uv))c=world.sample(samp,uv,level(0.)).rgb;
-        c=focusDetail(world,uv,c,focusMix);
+        c=focusDetail(world,uv,float4(c,scene.a),focusMix).rgb;
     }
     float mu=dot(dir,f.light.xyz);
     float bloom=0.;
