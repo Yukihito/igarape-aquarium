@@ -4,6 +4,7 @@
 #import "scene.h"
 
 extern bool shore_event(void *, uint32_t, float, float);
+extern bool shore_can_resume(const void *);
 extern bool shore_effect_enabled(const void *,uint32_t);
 extern float shore_focus_mix(const void *);
 extern float shore_focus_distance(const void *);
@@ -37,21 +38,26 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @implementation PathView {
     uint32_t _keys;
-    BOOL _dragged, _walking, _captured;
+    BOOL _dragged, _walking, _captured, _resumePointer;
     GCExtendedGamepad *_pad;
     uint32_t _held;
 }
 - (BOOL)acceptsFirstResponder {return YES;}
 - (void)hint {
+    if(shore_can_resume(self.shore.state)){
+        self.window.subtitle=_pad?@"Y / B  元の場所に戻る　LB / RB  個体　RT / LT  ズーム":
+            @"F / Esc  元の場所に戻る　ドラッグ  回転　スクロール  ズーム";
+        return;
+    }
     if(_pad && !_captured){
         self.window.subtitle=_walking?
-            @"左  移動　右  見回す　A  しゃがむ／立つ　X  波紋　B  鑑賞に戻る":
+            @"十字キー ←  アノマロカリス　→  三葉虫　A  しゃがむ／立つ　X  波紋　B  鑑賞に戻る":
             @"Y / F  歩く　十字キー  視点　LB / RB  個体　RT / LT  ズーム";
         return;
     }
     self.window.subtitle=!_walking?@"F  歩く":_captured?
-        @"WASD  移動　C  しゃがむ／立つ　R  道の入口　Esc  鑑賞に戻る":
-        @"クリックで見回す　Esc  鑑賞に戻る";
+        @"WASD  移動　C  しゃがむ／立つ　1  アノマロカリス　2  三葉虫　Esc  鑑賞に戻る":
+        @"クリックで見回す　1  アノマロカリス　2  三葉虫　Esc  鑑賞に戻る";
 }
 - (void)releasePointer {
     if(!_captured)return;
@@ -82,6 +88,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 }
 - (void)stopWalking:(NSNotification *)note {
     _held=UINT32_MAX; // Ignore buttons held across a focus change.
+    _resumePointer=NO;
     [self releasePointer];
     [self syncMode:_walking];
 }
@@ -118,9 +125,20 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 }
 - (void)magnifyWithEvent:(NSEvent *)e {shore_event(self.shore.state,9,-e.magnification,0);}
 - (void)command:(uint32_t)action {
+    BOOL wasInspecting=shore_can_resume(self.shore.state);
     BOOL walking=shore_event(self.shore.state,action,0,0);
-    if(walking!=_walking || action==0)[self syncMode:walking];
+    BOOL inspecting=shore_can_resume(self.shore.state);
+    if(walking!=_walking || action==0 || inspecting!=wasInspecting){
+        if(inspecting)_resumePointer=_captured;
+        [self syncMode:walking];
+        if(walking && wasInspecting && action==13 && _resumePointer)[self capturePointer];
+    }else if(walking && (action==1 || action==2)){
+        self.window.subtitle=action==1?@"アノマロカリスを画面中央に合わせてください":@"三葉虫を画面中央に合わせてください";
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(hint) object:nil];
+        [self performSelector:@selector(hint) withObject:nil afterDelay:1.6];
+    }
 }
+- (uint32_t)backAction {return _walking || shore_can_resume(self.shore.state)?13:0;}
 // Poll on the drawing thread so input, view changes and the Rust state
 // always share the same Cocoa run loop. A pad can be attached mid-walk.
 - (void)readController {
@@ -144,11 +162,11 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
     if(!pad)return;
     // Keep a stable bit per physical button even if a press changes mode.
     const struct { BOOL pressed; int action; } bindings[]={
-        {pad.buttonY.pressed,13}, {pad.buttonB.pressed,_walking?13:0},
+        {pad.buttonY.pressed,13}, {pad.buttonB.pressed,self.backAction},
         {pad.buttonA.pressed,_walking?14:-1}, {pad.buttonX.pressed,12},
         {pad.buttonMenu.pressed,5},
         {pad.leftShoulder.pressed,_walking?-1:6}, {pad.rightShoulder.pressed,_walking?-1:7},
-        {pad.dpad.left.pressed,_walking?-1:1}, {pad.dpad.right.pressed,_walking?-1:2},
+        {pad.dpad.left.pressed,1}, {pad.dpad.right.pressed,2},
         {pad.dpad.up.pressed,_walking?-1:3}, {pad.dpad.down.pressed,_walking?0:4}
     };
     uint32_t buttons=0;
@@ -160,9 +178,10 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
         if(!(_held&bit) && action<0)action=bindings[i].action;
     }
     _held=buttons;
-    if(action>=0)[self command:(uint32_t)action];
     void *state=self.shore.state;
+    // Let a mode change see the stick position from this same poll.
     shore_event(state,16,pad.leftThumbstick.xAxis.value,pad.leftThumbstick.yAxis.value);
+    if(action>=0)[self command:(uint32_t)action];
     shore_event(state,17,pad.rightThumbstick.xAxis.value,pad.rightThumbstick.yAxis.value);
     shore_event(state,18,pad.leftTrigger.value,pad.rightTrigger.value);
 }
@@ -175,7 +194,9 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if(item.tag>=26 && item.tag<=30)
         item.state=shore_effect_enabled(self.shore.state,(uint32_t)item.tag)?NSControlStateValueOn:NSControlStateValueOff;
-    if(item.tag==13)item.title=_walking?@"鑑賞に戻る":@"一人称で歩く";
+    if(item.tag==13)item.title=_walking?@"鑑賞に戻る":shore_can_resume(self.shore.state)?@"歩いていた場所に戻る":@"一人称で歩く";
+    if(item.tag==1)item.title=_walking?@"目の前のアノマロカリスを追う":@"アノマロカリスを追う";
+    if(item.tag==2)item.title=_walking?@"目の前の三葉虫を追う":@"三葉虫を追う";
     if(item.tag==0)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
     if(item.tag==14)return _walking;
     return !_walking || (item.tag!=6 && item.tag!=7);
@@ -193,6 +214,9 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
             default:return NO;
         }
     }else return NO;
+    // Movement is continuous. A repeat from the previous mode must not
+    // turn a held walking arrow into a pan that cancels tracking.
+    if(pressed && e.isARepeat)return YES;
     if(pressed)_keys|=1u<<bit;
     else _keys&=~(1u<<bit);
     shore_event(self.shore.state,11,(_keys|(_keys>>4))&15,0);
@@ -200,7 +224,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 }
 - (void)keyDown:(NSEvent *)e {
     if(e.keyCode==53){
-        if(!e.isARepeat)[self command:_walking?13:0];
+        if(!e.isARepeat)[self command:self.backAction];
     }else if(![self direction:e pressed:YES])[super keyDown:e];
 }
 - (void)keyUp:(NSEvent *)e {

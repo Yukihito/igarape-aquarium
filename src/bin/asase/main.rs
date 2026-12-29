@@ -9,12 +9,14 @@ mod math;
 #[allow(dead_code, unused_imports)]
 #[path = "../../mesh.rs"]
 mod mesh;
+mod observation;
 mod street;
 mod walk;
 
 use abi::{Frame, Pose, Vertex};
 use math::V;
 use mesh::Mesh;
+use observation::View;
 use std::{
     ffi::{CString, c_char},
     process::ExitCode,
@@ -165,6 +167,7 @@ struct Pad {
 struct State {
     camera: Camera,
     walk: Option<walk::Walk>,
+    observation: observation::Observation,
     poses: life::Poses,
     alarms: life::Alarms,
     history: life::WakeHistory,
@@ -173,6 +176,7 @@ struct State {
     time: f64,
     keys: u32,
     pad: Pad,
+    wait_for_neutral: bool,
     frozen: bool,
     grain_off: bool,
     spill_off: bool,
@@ -229,22 +233,23 @@ impl State {
         });
         self.alarms
             .sample_on_bed(&mut self.poses, t, Some(&mut self.touch));
-        let (eye, right, forward, tan, center, d) = if let Some((view, stance)) = walking {
+        let view = if let Some((view, stance)) = walking {
             // Walking has no explicit subject. Meter depth around the sightline.
-            self.focus_distance = 0.;
             // Keep a useful shadow footprint looking down, without sending
             // its centre to infinity when the walker looks at the skyline.
             // Keep the shadow texel size independent of head bob and uneven
             // terrain. Crouching to inspect the water still tightens the map.
             let d = (stance / (-view.forward.1).max(0.23)).clamp(0.62, 4.1);
-            (
-                view.eye,
-                view.right,
-                view.forward,
-                view.tan,
-                view.eye + view.forward * d,
-                d,
-            )
+            View {
+                eye: view.eye,
+                right: view.right,
+                forward: view.forward,
+                tan: view.tan,
+                center: view.eye + view.forward * d,
+                distance: d,
+                focus: 0.,
+                aspect,
+            }
         } else {
             let cam = &mut self.camera;
             cam.yaw += turn.0 * 1.85;
@@ -269,16 +274,33 @@ impl State {
             let mut aim = cam.target;
             if let Some(i) = cam.follow {
                 aim.1 = self.poses.animals[i].center[1];
-                let mu = (eye - aim).unit().1;
-                aim.1 *= mu / (0.7778 + mu * mu).sqrt();
+                aim = observation::apparent(eye, aim);
             }
             let forward = (aim - eye).unit();
             // Keep the focal plane on the apparent, refracted position, even
             // when a transparent fin lets us see the bottom at screen centre.
-            self.focus_distance = (aim - eye).len();
-
-            (eye, right, forward, 0.346, cam.target, d)
+            View {
+                eye,
+                right,
+                forward,
+                tan: 0.346,
+                center: cam.target,
+                distance: d,
+                focus: (aim - eye).len(),
+                aspect,
+            }
         };
+        let View {
+            eye,
+            right,
+            forward,
+            tan,
+            center,
+            distance: d,
+            focus,
+            ..
+        } = self.observation.frame(view, dt);
+        self.focus_distance = focus;
         let up = right.cross(forward);
         let sun = V(-0.74, 0.65, 0.06).unit();
         // Keep the bloom pass while any part of its angular footprint can
@@ -312,14 +334,7 @@ impl State {
     fn event(&mut self, action: u32, x: f32, y: f32) {
         let cam = &mut self.camera;
         match action {
-            13 => {
-                self.walk = if self.walk.is_some() {
-                    None
-                } else {
-                    Some(walk::Walk::default())
-                };
-                self.keys = 0;
-            }
+            13 => self.toggle_walk(),
             14 => {
                 if let Some(walk) = &mut self.walk {
                     walk.crouch();
@@ -332,22 +347,38 @@ impl State {
                     walk.stop();
                 }
             }
-            16 => self.pad.movement = stick(x, y, 0.15),
+            16 => {
+                let movement = stick(x, y, 0.15);
+                if movement == V::default() {
+                    self.wait_for_neutral = false;
+                }
+                if !self.wait_for_neutral {
+                    self.pad.movement = movement;
+                }
+            }
             17 => self.pad.look = stick(x, y, 0.14),
             18 => self.pad.zoom = stick(x - y, 0., 0.06).0,
             20 => {
+                self.observation = Default::default();
                 self.walk = Some(walk::Walk::pole_view());
                 self.keys = 0;
             }
             21..=25 => {
+                self.observation = Default::default();
                 self.walk = Some(walk::Walk::verge_view(action - 13));
                 self.keys = 0;
             }
             0 if self.walk.is_some() => {
+                self.observation = Default::default();
                 self.walk = Some(walk::Walk::default());
                 self.keys = 0;
             }
+            1 | 2 if self.walk.is_some() => self.inspect(action),
             0..=4 => {
+                self.observation.cancel();
+                if !matches!(action, 1 | 2) {
+                    self.observation.back = None;
+                }
                 self.walk = None;
                 self.keys = 0;
                 cam.preset(action);
@@ -360,6 +391,7 @@ impl State {
             29 => self.focus_drift_off = !self.focus_drift_off,
             30 => self.dof_off = !self.dof_off,
             6 | 7 if self.walk.is_none() => {
+                self.observation.cancel();
                 if let Some(i) = cam.follow {
                     let (lo, n) = if i < life::SWIMMERS {
                         (0, life::SWIMMERS)
@@ -388,7 +420,7 @@ impl State {
             10 if self.walk.is_none() => cam.move_by(-x * cam.distance, y * cam.distance),
             11 => self.keys = x as u32,
             12 => {
-                let f = self.advance(0., 1.);
+                let f = self.advance(0., self.observation.aspect());
                 let vec = |v: [f32; 4]| V(v[0], v[1], v[2]);
                 let (r, u, d) = (vec(f.right_aspect), vec(f.up_tan), vec(f.forward));
                 let dir = d + (r * x + u * y) * f.up_tan[3];
@@ -404,6 +436,11 @@ impl State {
             _ => {}
         }
     }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_can_resume(state: *const State) -> bool {
+    unsafe { &*state }.observation.back.is_some()
 }
 
 // The Cocoa run loop is synchronous on the main thread. The host copies
@@ -489,7 +526,7 @@ unsafe extern "C" fn shore_frame(
                 .history
                 .sample(&state.alarms, &state.poses, frame.eye_time[3]),
         );
-        waves.write(walk::waves(state.walk.as_ref(), frame.eye_time[3]));
+        waves.write(state.foot_waves());
         out.write(frame);
     }
     std::ptr::from_ref(&state.poses).cast()

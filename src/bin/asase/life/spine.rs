@@ -161,6 +161,21 @@ const _: () = assert!(
 );
 
 impl Poses {
+    // World-space samples along the visible body, with the same bend
+    // and scale used by the renderer. A crawler's origin is at its feet.
+    pub(crate) fn sight_points(&self, id: usize) -> [V; 3] {
+        let pose = self.animals[id];
+        let origin = xyz(pose.center);
+        let size = pose.center[3];
+        if id < SWIMMERS {
+            [0., 0.125, -0.15].map(|x| origin + self.joints[id].axis(x).0 * size)
+        } else {
+            let back = origin + xyz(pose.pelvic) * (0.011 * size);
+            let axis = xyz(pose.attitude) * (0.027 * size);
+            [back, back + axis, back - axis]
+        }
+    }
+
     // Sample the live, bent underside. The receiver supplies its own
     // height, including the lip of the hollow and individual stones.
     #[allow(dead_code)] // The specimen viewer has no floor.
