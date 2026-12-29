@@ -1,0 +1,16 @@
+# Walk up to the middle pool. Tap on both legs of the transition.
+asase 5 0 380 105
+0 look 147 0
+0 keys 8
+361 keys 0
+361 look 0 128
+385 swimmer
+396 pause
+401 mark
+402 tap 0.12 -0.14
+419 mark
+426 walk
+438 mark
+439 tap -0.09 -0.08
+447 pause
+484 mark

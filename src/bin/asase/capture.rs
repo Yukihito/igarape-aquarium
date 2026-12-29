@@ -1,6 +1,6 @@
 //! A short, deterministic input tape. Tick 0 renders the initial state.
 //! Ticks 1.. advance by 1/60 s, including every unmeasured warmup frame.
-use super::{Frame, Subject, life};
+use super::{Command, Frame, Subject, life};
 use std::{
     ffi::{CString, c_char},
     fs::{self, File},
@@ -9,7 +9,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug)]
-pub struct Input(pub u32, pub [f32; 3]);
+pub struct Input(pub Command, pub [f32; 3]);
 
 #[derive(Default)]
 struct Tick {
@@ -32,9 +32,7 @@ fn number(s: &str) -> Option<f32> {
 
 impl Tape {
     pub(super) fn apply(&self, i: usize, state: &mut Subject, aspect: f32) {
-        for &input in &self.ticks[i].inputs {
-            state.apply_input(input, aspect);
-        }
+        state.apply_inputs(&self.ticks[i].inputs, aspect);
     }
     pub fn parse(source: &str) -> Result<Tape, String> {
         let mut lines = source.lines().enumerate().filter_map(|(i, line)| {
@@ -100,7 +98,8 @@ impl Tape {
                 "species" if v[0].fract() != 0. || !(0. ..=2.).contains(&v[0]) => {
                     return Err(invalid());
                 }
-                "stick" | "tap" if v.iter().any(|x| x.abs() > 1.) => return Err(invalid()),
+                "triggers" if v.iter().any(|x| !(0. ..=1.).contains(x)) => return Err(invalid()),
+                "stick" | "aim" | "tap" if v.iter().any(|x| x.abs() > 1.) => return Err(invalid()),
                 _ => {}
             }
             tick.inputs.push(Input(id, v));

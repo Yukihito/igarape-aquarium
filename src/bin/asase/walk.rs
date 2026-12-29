@@ -27,12 +27,11 @@ pub struct Walk {
     sway: f32,
 }
 
-pub struct View<'a> {
+pub struct View {
     pub eye: V,
     pub right: V,
     pub forward: V,
     pub tan: f32,
-    pub landing: Option<(Source<'a>, Footfall)>,
 }
 
 impl Default for Walk {
@@ -142,7 +141,7 @@ impl Walk {
         time: f32,
         frozen: bool,
         water: &'a Waterline,
-    ) -> View<'a> {
+    ) -> Option<(Source<'a>, Footfall)> {
         let (s, c) = self.yaw.sin_cos();
         let right = V(c, 0., s);
         let ahead = V::UP.cross(right);
@@ -192,13 +191,19 @@ impl Walk {
         if dt > 0. {
             self.sway = distance / dt;
         }
+        landing
+    }
+
+    pub fn view(&self) -> View {
+        let (s, c) = self.yaw.sin_cos();
+        let right = V(c, 0., s);
+        let ahead = V::UP.cross(right);
         let weight = self.sway;
         let eye = self.position
             + V::UP * (self.stance() + 0.009 * weight * (2. * self.stride).sin())
             + right * (0.012 * weight * self.stride.sin());
         let (h, v) = self.pitch.sin_cos();
         View {
-            landing,
             eye,
             right,
             forward: ahead * v - V::UP * h,
@@ -296,7 +301,8 @@ mod tests {
         let before = sight(&w);
         w.crouch();
         for _ in 0..100 {
-            let v = w.advance(0.02, V::default(), 0., false, &water);
+            w.advance(0.02, V::default(), 0., false, &water);
+            let v = w.view();
             assert!((sight(&w) - before).abs() < 0.001);
             assert!(v.eye.1 > 0.3);
         }
@@ -366,7 +372,8 @@ mod tests {
         let mut visible = false;
         for i in 1..=600 {
             let t = i as f32 / 60.;
-            let view = w.advance(1. / 60., V(0., 0., 1.), t, false, &water);
+            w.advance(1. / 60., V(0., 0., 1.), t, false, &water);
+            let view = w.view();
             let bottom = view.forward - view.right.cross(view.forward) * view.tan;
             let point = view.eye - bottom * (view.eye.1 / bottom.1);
             let ahead = V::UP.cross(view.right);
@@ -389,7 +396,8 @@ mod tests {
         let mut w = Walk::default();
         let mut wet = false;
         for i in 0..700 {
-            let view = w.advance(0.05, V(0., 0., 1.), i as f32 * 0.05, false, &water);
+            w.advance(0.05, V(0., 0., 1.), i as f32 * 0.05, false, &water);
+            let view = w.view();
             wet |= w.steps[0].strength > 0.;
             assert!(view.eye.1 > 1. && view.eye.0.abs() < 4.4 && view.eye.2.abs() < 11.);
         }

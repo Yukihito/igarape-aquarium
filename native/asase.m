@@ -3,6 +3,7 @@
 #import <MetalKit/MetalKit.h>
 #import "capture.h"
 #import "shore_passes.h"
+#import "shore_actions.h"
 
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
@@ -70,7 +71,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 - (void)syncMode:(BOOL)walking {
     _walking=walking;
     _keys=0;
-    shore_event(self.shore.state,15,0,0);
+    shore_event(self.shore.state,ShoreClearControls,0,0);
     if(!_walking)[self releasePointer];
     [self hint];
 }
@@ -81,7 +82,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
     [self syncMode:_walking];
 }
 - (void)mouseMoved:(NSEvent *)e {
-    if(_captured)shore_event(self.shore.state,8,e.deltaX,e.deltaY);
+    if(_captured)shore_event(self.shore.state,ShoreLook,e.deltaX,e.deltaY);
 }
 - (void)mouseDown:(NSEvent *)e {
     _dragged=NO;
@@ -93,40 +94,40 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 }
 - (void)mouseUp:(NSEvent *)e {
     if(_dragged || self.bounds.size.height<=0)return;
-    if(_captured){shore_event(self.shore.state,12,0,0);return;}
+    if(_captured){shore_event(self.shore.state,ShoreTap,0,0);return;}
     NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];
     NSSize s=self.bounds.size;
-    shore_event(self.shore.state,12,(2*p.x-s.width)/s.height,(2*p.y-s.height)/s.height);
+    shore_event(self.shore.state,ShoreTap,(2*p.x-s.width)/s.height,(2*p.y-s.height)/s.height);
 }
 - (void)rightMouseDragged:(NSEvent *)e {
-    if(_walking){shore_event(self.shore.state,8,e.deltaX,e.deltaY);return;}
+    if(_walking){shore_event(self.shore.state,ShoreLook,e.deltaX,e.deltaY);return;}
     float scale=0.69/MAX(self.bounds.size.height,1.);
-    shore_event(self.shore.state,10,e.deltaX*scale,e.deltaY*scale);
+    shore_event(self.shore.state,ShorePan,e.deltaX*scale,e.deltaY*scale);
 }
 - (void)mouseDragged:(NSEvent *)e {
     _dragged=YES;
     if(e.modifierFlags & NSEventModifierFlagShift)[self rightMouseDragged:e];
-    else shore_event(self.shore.state,8,e.deltaX,e.deltaY);
+    else shore_event(self.shore.state,ShoreLook,e.deltaX,e.deltaY);
 }
 - (void)scrollWheel:(NSEvent *)e {
-    shore_event(self.shore.state,9,-e.scrollingDeltaY*(e.hasPreciseScrollingDeltas?0.005:0.09),0);
+    shore_event(self.shore.state,ShoreZoom,-e.scrollingDeltaY*(e.hasPreciseScrollingDeltas?0.005:0.09),0);
 }
-- (void)magnifyWithEvent:(NSEvent *)e {shore_event(self.shore.state,9,-e.magnification,0);}
-- (void)command:(uint32_t)action {
+- (void)magnifyWithEvent:(NSEvent *)e {shore_event(self.shore.state,ShoreZoom,-e.magnification,0);}
+- (void)command:(ShoreAction)action {
     BOOL wasInspecting=shore_can_resume(self.shore.state);
     BOOL walking=shore_event(self.shore.state,action,0,0);
     BOOL inspecting=shore_can_resume(self.shore.state);
-    if(walking!=_walking || action==0 || inspecting!=wasInspecting){
+    if(walking!=_walking || action==ShoreReset || inspecting!=wasInspecting){
         if(inspecting)_resumePointer=_captured;
         [self syncMode:walking];
-        if(walking && wasInspecting && action==13 && _resumePointer)[self capturePointer];
-    }else if(walking && (action==1 || action==2)){
-        self.window.subtitle=action==1?@"アノマロカリスを画面中央に合わせてください":@"三葉虫を画面中央に合わせてください";
+        if(walking && wasInspecting && action==ShoreWalk && _resumePointer)[self capturePointer];
+    }else if(walking && (action==ShoreSwimmer || action==ShoreCrawler)){
+        self.window.subtitle=action==ShoreSwimmer?@"アノマロカリスを画面中央に合わせてください":@"三葉虫を画面中央に合わせてください";
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(hint) object:nil];
         [self performSelector:@selector(hint) withObject:nil afterDelay:1.6];
     }
 }
-- (uint32_t)backAction {return _walking || shore_can_resume(self.shore.state)?13:0;}
+- (ShoreAction)backAction {return _walking || shore_can_resume(self.shore.state)?ShoreWalk:ShoreReset;}
 // Poll on the drawing thread so input, view changes and the Rust state
 // always share the same Cocoa run loop. A pad can be attached mid-walk.
 - (void)readController {
@@ -144,50 +145,53 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
     if(pad!=_pad){
         _pad=pad;
         _held=0;
-        for(uint32_t axis=16;axis<=18;axis++)shore_event(self.shore.state,axis,0,0);
+        shore_event(self.shore.state,ShoreStick,0,0);
+        shore_event(self.shore.state,ShoreAim,0,0);
+        shore_event(self.shore.state,ShoreTriggers,0,0);
         [self hint];
     }
     if(!pad)return;
     // Keep a stable bit per physical button even if a press changes mode.
-    const struct { BOOL pressed; int action; } bindings[]={
-        {pad.buttonY.pressed,13}, {pad.buttonB.pressed,self.backAction},
-        {pad.buttonA.pressed,_walking?14:-1}, {pad.buttonX.pressed,12},
-        {pad.buttonMenu.pressed,5},
-        {pad.leftShoulder.pressed,_walking?-1:6}, {pad.rightShoulder.pressed,_walking?-1:7},
-        {pad.dpad.left.pressed,1}, {pad.dpad.right.pressed,2},
-        {pad.dpad.up.pressed,_walking?-1:3}, {pad.dpad.down.pressed,_walking?0:4}
+    const struct { BOOL pressed; ShoreAction action; BOOL enabled; } bindings[]={
+        {pad.buttonY.pressed,ShoreWalk,YES}, {pad.buttonB.pressed,self.backAction,YES},
+        {pad.buttonA.pressed,ShoreCrouch,_walking}, {pad.buttonX.pressed,ShoreTap,YES},
+        {pad.buttonMenu.pressed,ShorePause,YES},
+        {pad.leftShoulder.pressed,ShorePrevious,!_walking}, {pad.rightShoulder.pressed,ShoreNext,!_walking},
+        {pad.dpad.left.pressed,ShoreSwimmer,YES}, {pad.dpad.right.pressed,ShoreCrawler,YES},
+        {pad.dpad.up.pressed,ShoreOverview,!_walking}, {pad.dpad.down.pressed,_walking?ShoreReset:ShoreStreet,YES}
     };
     uint32_t buttons=0;
-    int action=-1;
+    const ShoreAction *action=NULL;
     for(size_t i=0;i<sizeof(bindings)/sizeof(bindings[0]);i++){
         if(!bindings[i].pressed)continue;
         uint32_t bit=1u<<i;
         buttons|=bit;
-        if(!(_held&bit) && action<0)action=bindings[i].action;
+        if(!(_held&bit) && !action && bindings[i].enabled)action=&bindings[i].action;
     }
     _held=buttons;
     void *state=self.shore.state;
     // Let a mode change see the stick position from this same poll.
-    shore_event(state,16,pad.leftThumbstick.xAxis.value,pad.leftThumbstick.yAxis.value);
-    if(action>=0)[self command:(uint32_t)action];
-    shore_event(state,17,pad.rightThumbstick.xAxis.value,pad.rightThumbstick.yAxis.value);
-    shore_event(state,18,pad.leftTrigger.value,pad.rightTrigger.value);
+    shore_event(state,ShoreStick,pad.leftThumbstick.xAxis.value,pad.leftThumbstick.yAxis.value);
+    if(action)[self command:*action];
+    shore_event(state,ShoreAim,pad.rightThumbstick.xAxis.value,pad.rightThumbstick.yAxis.value);
+    shore_event(state,ShoreTriggers,pad.leftTrigger.value,pad.rightTrigger.value);
 }
 - (void)choose:(NSMenuItem *)item {
     NSEvent *event=NSApp.currentEvent;
     if(event.type==NSEventTypeKeyDown && event.isARepeat)return;
-    [self command:(uint32_t)item.tag];
-    if(item.tag==13 && _walking)[self capturePointer];
+    [self command:(ShoreAction)item.tag];
+    if(item.tag==ShoreWalk && _walking)[self capturePointer];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if(item.tag>=26 && item.tag<=30)
+    if(item.tag==ShoreGrain || item.tag==ShoreSpill || item.tag==ShoreAdaptation ||
+       item.tag==ShoreFocusDrift || item.tag==ShoreDepthOfField)
         item.state=shore_effect_enabled(self.shore.state,(uint32_t)item.tag)?NSControlStateValueOn:NSControlStateValueOff;
-    if(item.tag==13)item.title=_walking?@"鑑賞に戻る":shore_can_resume(self.shore.state)?@"歩いていた場所に戻る":@"一人称で歩く";
-    if(item.tag==1)item.title=_walking?@"目の前のアノマロカリスを追う":@"アノマロカリスを追う";
-    if(item.tag==2)item.title=_walking?@"目の前の三葉虫を追う":@"三葉虫を追う";
-    if(item.tag==0)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
-    if(item.tag==14)return _walking;
-    return !_walking || (item.tag!=6 && item.tag!=7);
+    if(item.tag==ShoreWalk)item.title=_walking?@"鑑賞に戻る":shore_can_resume(self.shore.state)?@"歩いていた場所に戻る":@"一人称で歩く";
+    if(item.tag==ShoreSwimmer)item.title=_walking?@"目の前のアノマロカリスを追う":@"アノマロカリスを追う";
+    if(item.tag==ShoreCrawler)item.title=_walking?@"目の前の三葉虫を追う":@"三葉虫を追う";
+    if(item.tag==ShoreReset)item.title=_walking?@"道の入口に戻る":@"最初の水辺に戻る";
+    if(item.tag==ShoreCrouch)return _walking;
+    return !_walking || (item.tag!=ShorePrevious && item.tag!=ShoreNext);
 }
 - (BOOL)direction:(NSEvent *)e pressed:(BOOL)pressed {
     // Keep the two sets of keys independent when e.g. W and ↑ overlap.
@@ -207,7 +211,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
     if(pressed && e.isARepeat)return YES;
     if(pressed)_keys|=1u<<bit;
     else _keys&=~(1u<<bit);
-    shore_event(self.shore.state,11,(_keys|(_keys>>4))&15,0);
+    shore_event(self.shore.state,ShoreKeys,(_keys|(_keys>>4))&15,0);
     return YES;
 }
 - (void)keyDown:(NSEvent *)e {
@@ -701,7 +705,10 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLCommandBuffer> cmd=[self encode:color delta:dt capture:out cached:reuse cache:&next];
     frameResult(&_status,@"浅瀬",color,cmd!=nil);
     // All three callers immediately submit a non-nil buffer on this queue.
-    if(cmd)_cache=next;
+    if(cmd){
+        _cache=next;
+        shore_accept_view(_state);
+    }
     return cmd;
 }
 
@@ -710,8 +717,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLCommandBuffer> cmd=FRAME_STAGE(_status,"command",[_queue commandBuffer]);
     if(!cmd)return nil;
     AquaShoreDraw draw;
-    _status.stage="shore_frame";
-    if(!shore_frame(_state,dt,(float)color.width/color.height,&draw,sizeof(draw))
+    _status.stage="shore_tick";
+    if(!shore_tick(_state,dt,(float)color.width/color.height,&draw,sizeof(draw))
        || draw.plumeCount>AquaSiltCapacity)return nil;
     AquaFrame frame=draw.model.frame;
     if(out)*out=frame;
@@ -907,7 +914,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         [blur generateMipmapsForTexture:_bloom];
         [blur endEncoding];
     }
-    BOOL dof=shore_effect_enabled(_state,30);
+    BOOL dof=shore_effect_enabled(_state,ShoreDepthOfField);
     if(dof && !_lensImage){
         _lensImage=FRAME_STAGE(_status,"lensImage",[self texture:hdr w:color.width h:color.height samples:1]);
         if(!_lensImage)return nil;
@@ -927,7 +934,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     }
     float focusMix=shore_focus_mix(_state);
     [e setFragmentBytes:&focusMix length:sizeof(focusMix) atIndex:5];
-    if(shore_effect_enabled(_state,28)){
+    if(shore_effect_enabled(_state,ShoreAdaptation)){
         [e setFragmentBuffer:_exposure offset:0 atIndex:4];
     }else{
         const float neutral[]={0.f,1.f};
@@ -1017,41 +1024,38 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         name:NSApplicationWillResignActiveNotification object:NSApp];
     [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(stopWalking:)
         name:NSWindowWillCloseNotification object:_window];
-    [view syncMode:shore_event(_state,15,0,0)];
+    [view syncMode:shore_event(_state,ShoreClearControls,0,0)];
     NSMenu *bar=[NSMenu new],*app=[[NSMenu alloc]initWithTitle:@"浅瀬"],*camera=[[NSMenu alloc]initWithTitle:@"観察"];
     for(NSMenu *menu in @[app,camera]){
         NSMenuItem *item=[NSMenuItem new];[bar addItem:item];item.submenu=menu;
     }
     [app addItemWithTitle:@"浅瀬を終了" action:@selector(terminate:) keyEquivalent:@"q"];
-    NSArray *titles=@[@"最初の水辺に戻る",@"アノマロカリスを追う",@"三葉虫を追う",@"浅瀬を俯瞰する",@"通学路を見渡す",
-                      @"一時停止・再開",@"前の個体",@"次の個体"];
-    NSArray *keys=@[@"r",@"1",@"2",@"3",@"4",@" ",@"[",@"]"];
-    for(NSUInteger i=0;i<keys.count;i++){
-        NSMenuItem *item=[camera addItemWithTitle:titles[i] action:@selector(choose:) keyEquivalent:keys[i]];
-        item.target=view;item.tag=i;item.keyEquivalentModifierMask=0;
-    }
-    for(NSString *key in @[@"f",@"c"]){
-        BOOL walk=[key isEqual:@"f"];
-        NSMenuItem *item=[camera addItemWithTitle:walk?@"一人称で歩く":@"しゃがむ／立つ" action:@selector(choose:) keyEquivalent:key];
-        item.target=view;item.tag=walk?13:14;item.keyEquivalentModifierMask=0;
-    }
-    NSArray *places=@[@"手前の電柱に寄る",@"木立とカーブを見渡す",@"草むらの水際に寄る",@"切り通しを見上げる",@"木漏れ日を見上げる",@"電線越しに朝日を眺める"];
-    NSArray *shortcuts=@[@"7",@"8",@"9",@"0",@"6",@"5"];
-    for(NSUInteger i=0;i<places.count;i++){
-        NSMenuItem *item=[camera addItemWithTitle:places[i] action:@selector(choose:) keyEquivalent:shortcuts[i]];
-        item.target=view;item.tag=20+i;item.keyEquivalentModifierMask=0;
-    }
+    void (^add)(ShoreAction,NSString *,NSString *)=^(ShoreAction action,NSString *title,NSString *key){
+        NSMenuItem *item=[camera addItemWithTitle:title action:@selector(choose:) keyEquivalent:key];
+        item.target=view;item.tag=action;item.keyEquivalentModifierMask=0;
+    };
+    add(ShoreReset,@"最初の水辺に戻る",@"r");
+    add(ShoreSwimmer,@"アノマロカリスを追う",@"1");
+    add(ShoreCrawler,@"三葉虫を追う",@"2");
+    add(ShoreOverview,@"浅瀬を俯瞰する",@"3");
+    add(ShoreStreet,@"通学路を見渡す",@"4");
+    add(ShorePause,@"一時停止・再開",@" ");
+    add(ShorePrevious,@"前の個体",@"[");
+    add(ShoreNext,@"次の個体",@"]");
+    add(ShoreWalk,@"一人称で歩く",@"f");
+    add(ShoreCrouch,@"しゃがむ／立つ",@"c");
+    add(ShorePole,@"手前の電柱に寄る",@"7");
+    add(ShoreBend,@"木立とカーブを見渡す",@"8");
+    add(ShoreVerge,@"草むらの水際に寄る",@"9");
+    add(ShoreCutting,@"切り通しを見上げる",@"0");
+    add(ShoreSunbeams,@"木漏れ日を見上げる",@"6");
+    add(ShoreSunrise,@"電線越しに朝日を眺める",@"5");
     [camera addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *grain=[camera addItemWithTitle:@"フィルムグレイン" action:@selector(choose:) keyEquivalent:@"g"];
-    grain.target=view;grain.tag=26;grain.keyEquivalentModifierMask=0;
-    NSMenuItem *spill=[camera addItemWithTitle:@"空の光のにじみ" action:@selector(choose:) keyEquivalent:@"b"];
-    spill.target=view;spill.tag=27;spill.keyEquivalentModifierMask=0;
-    NSMenuItem *adapt=[camera addItemWithTitle:@"明暗順応" action:@selector(choose:) keyEquivalent:@"e"];
-    adapt.target=view;adapt.tag=28;adapt.keyEquivalentModifierMask=0;
-    NSMenuItem *focus=[camera addItemWithTitle:@"ピントの微細な変動" action:@selector(choose:) keyEquivalent:@"p"];
-    focus.target=view;focus.tag=29;focus.keyEquivalentModifierMask=0;
-    NSMenuItem *dof=[camera addItemWithTitle:@"被写界深度" action:@selector(choose:) keyEquivalent:@"o"];
-    dof.target=view;dof.tag=30;dof.keyEquivalentModifierMask=0;
+    add(ShoreGrain,@"フィルムグレイン",@"g");
+    add(ShoreSpill,@"空の光のにじみ",@"b");
+    add(ShoreAdaptation,@"明暗順応",@"e");
+    add(ShoreFocusDrift,@"ピントの微細な変動",@"p");
+    add(ShoreDepthOfField,@"被写界深度",@"o");
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];

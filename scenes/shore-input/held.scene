@@ -1,0 +1,15 @@
+# A pad poll delivers movement, tap and release between two frames.
+asase 1 17.3 4 56
+3 mark
+4 stick 0.7 0
+4 tap 0 0
+4 stick 0 0
+6 pause
+7 keys 8
+7 tap 0.08 -0.04
+7 keys 0
+10 look 35 12
+10 tap -0.14 0.03
+12 mark
+19 pause
+59 mark

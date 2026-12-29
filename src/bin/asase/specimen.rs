@@ -221,6 +221,7 @@ const FEED_START: f32 = 25.35;
 const FEED_END: f32 = 27.64;
 
 type Subject = Viewer;
+type Command = u32;
 impl Viewer {
     const APP: &'static str = "specimen";
     fn valid_start(view: u32, _: Option<f64>) -> bool {
@@ -244,10 +245,12 @@ impl Viewer {
             _ => return None,
         })
     }
-    fn apply_input(&mut self, capture::Input(action, [x, y, z]): capture::Input, aspect: f32) {
-        // Same dispatch as the viewer. All pointers are valid for this call.
-        unsafe {
-            specimen_event(self, action, x, y, z, aspect);
+    fn apply_inputs(&mut self, inputs: &[capture::Input], aspect: f32) {
+        for &capture::Input(action, [x, y, z]) in inputs {
+            // Same dispatch as the viewer. All pointers are valid for this call.
+            unsafe {
+                specimen_event(self, action, x, y, z, aspect);
+            }
         }
     }
     fn trace(&mut self) -> capture::Trace<'_> {

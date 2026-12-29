@@ -1,6 +1,6 @@
 //! Follow an animal discovered on foot, then return to the same spot.
 use super::{
-    Camera, State, V, abi, life,
+    Action, Camera, State, V, abi, life,
     math::shortest,
     street,
     tracking::Spring,
@@ -29,6 +29,13 @@ pub(super) struct View {
 }
 
 impl View {
+    // Mouse coordinates and replay inputs are in half screen heights.
+    pub(super) fn water_point(self, x: f32, y: f32) -> Option<V> {
+        let up = self.right.cross(self.forward);
+        let ray = self.forward + (self.right * x + up * y) * self.tan;
+        (ray.1 < -0.01).then(|| self.eye - ray * (self.eye.1 / ray.1))
+    }
+
     fn yaw(self) -> f32 {
         self.right.2.atan2(self.right.0)
     }
@@ -69,8 +76,8 @@ impl View {
         Some(score)
     }
 
-    fn pick(self, poses: &life::Poses, key: u32) -> Option<usize> {
-        let candidates = if key == 1 {
+    fn pick(self, poses: &life::Poses, key: Action) -> Option<usize> {
+        let candidates = if key == Action::Swimmer {
             0..life::SWIMMERS
         } else {
             life::SWIMMERS..life::COUNT
@@ -112,8 +119,17 @@ pub(super) struct Observation {
 }
 
 impl Observation {
-    pub fn aspect(&self) -> f32 {
-        self.last.map_or(1., |view| view.aspect)
+    pub fn displayed(&self) -> Option<View> {
+        self.last
+    }
+
+    pub fn accept(&mut self, view: View) {
+        self.last = Some(view);
+    }
+
+    pub fn reset(&mut self) {
+        self.cancel();
+        self.back = None;
     }
 
     fn begin(&mut self) {
@@ -138,7 +154,7 @@ impl Observation {
         spring.look(p, limit)
     }
 
-    pub fn frame(&mut self, mut view: View, dt: f32) -> View {
+    pub fn transition(&mut self, mut view: View, dt: f32) -> View {
         if let Some(trip) = &mut self.travel {
             let from = trip.from;
             trip.elapsed += dt;
@@ -178,7 +194,6 @@ impl Observation {
                 view.forward = V::UP.cross(view.right) * pitch.cos() - V::UP * pitch.sin();
             }
         }
-        self.last = Some(view);
         view
     }
 }
@@ -200,7 +215,7 @@ impl State {
         self.keys = 0;
     }
 
-    pub(super) fn inspect(&mut self, key: u32) {
+    pub(super) fn inspect(&mut self, key: Action) {
         let Some(view) = self.observation.last else {
             return;
         };
@@ -216,7 +231,7 @@ impl State {
             camera: self.camera,
         });
         self.observation.begin();
-        self.camera.preset(key);
+        self.camera.preset(key.preset());
         self.camera.follow = Some(id);
         self.camera.yaw = view.yaw();
         self.camera.pitch = view.pitch().clamp(0.70, 1.55);
@@ -231,10 +246,10 @@ impl State {
             self.observation.begin();
             self.change_controls();
         } else if self.walk.is_some() {
-            self.observation = Observation::default();
+            self.observation.reset();
             self.walk = None;
         } else {
-            self.observation = Observation::default();
+            self.observation.reset();
             self.walk = Some(Walk::default());
         }
         self.keys = 0;
@@ -247,14 +262,14 @@ mod tests {
 
     fn approach() -> State {
         let mut s = State::default();
-        s.event(13, 0., 0.);
-        s.event(8, 147., 0.);
-        s.event(11, 8., 0.);
+        s.event(Action::Walk, 0., 0.);
+        s.event(Action::Look, 147., 0.);
+        s.event(Action::Keys, 8., 0.);
         for _ in 0..360 {
             s.advance(1. / 60., 1.6);
         }
-        s.event(11, 0., 0.);
-        s.event(8, 0., 128.);
+        s.event(Action::Keys, 0., 0.);
+        s.event(Action::Look, 0., 128.);
         s.advance(0.4, 1.6);
         s
     }
@@ -284,16 +299,16 @@ mod tests {
     #[test]
     fn pausing_keeps_the_offset_and_switching_animals_discards_it() {
         let mut s = State::default();
-        s.event(1, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
         for _ in 0..60 {
             s.advance(1. / 60., 1.6);
         }
         let [x, _, z, _] = s.poses.animals[0].center;
         assert!((s.camera.target.0 - x).hypot(s.camera.target.2 - z) > 0.01);
-        s.event(5, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let frame = s.advance(0., 1.6);
         assert_eq!(frame, s.advance(0.25, 1.6));
-        s.event(7, 0., 0.);
+        s.event(Action::Next, 0., 0.);
         let cut = s.advance(0., 1.6);
         let [x, _, z, _] = s.poses.animals[1].center;
         assert_eq!([cut.light_right[0], cut.light_right[2]], [x, z]);
@@ -336,7 +351,7 @@ mod tests {
         let before = s.advance(0., 1.6);
         let waves = s.foot_waves();
         assert!(waves.ring[0] > 0.);
-        s.event(1, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
         assert_eq!(s.camera.follow, Some(1));
         assert_eq!(s.advance(0., 1.6), before);
         assert_eq!(s.foot_waves(), waves);
@@ -352,7 +367,7 @@ mod tests {
         assert_eq!(prev.forward[3], 0.71);
         s.advance(2., 1.6);
         assert_eq!(s.foot_waves().ring[0], 0.);
-        s.event(13, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
         s.advance(1., 1.6);
         assert!(s.walk.is_some());
         assert_eq!(s.foot_waves().ring[0], 0.);
@@ -361,61 +376,61 @@ mod tests {
     #[test]
     fn paused_observation_restores_crouch_lens_heading_and_position() {
         let mut s = approach();
-        s.event(14, 0., 0.);
-        s.event(9, -0.21, 0.);
-        s.event(5, 0., 0.);
+        s.event(Action::Crouch, 0., 0.);
+        s.event(Action::Zoom, -0.21, 0.);
+        s.event(Action::Pause, 0., 0.);
         for _ in 0..180 {
             s.advance(1. / 60., 1.6);
         }
         let before = s.advance(0., 1.6);
-        s.event(2, 0., 0.);
+        s.event(Action::Crawler, 0., 0.);
         assert_eq!(s.camera.follow, Some(life::SWIMMERS + 3));
         let close = s.advance(0.8, 1.6);
         assert_eq!(close.eye_time[3], before.eye_time[3]);
         assert!(close.up_tan[3] < before.up_tan[3]);
-        s.event(8, 100., -40.);
-        s.event(9, -0.1, 0.);
-        s.event(7, 0., 0.);
+        s.event(Action::Look, 100., -40.);
+        s.event(Action::Zoom, -0.1, 0.);
+        s.event(Action::Next, 0., 0.);
         s.advance(0.1, 1.6);
-        s.event(13, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
         for _ in 0..48 {
             s.advance(1. / 60., 1.6);
         }
         assert_eq!(before, s.advance(0., 1.6));
-        assert_eq!(s.focus_distance, 0.);
+        assert_eq!(s.focus_distance(), 0.);
     }
 
     #[test]
     fn looking_away_does_not_reveal_a_remote_animal() {
         let mut s = State::default();
-        s.event(25, 0., 0.);
+        s.event(Action::Sunrise, 0., 0.);
         s.frozen = true;
         let sky = s.advance(0., 1.6);
-        for key in [1, 2] {
+        for key in [Action::Swimmer, Action::Crawler] {
             s.event(key, 0., 0.);
             assert!(s.walk.is_some());
             assert_eq!(s.advance(0.1, 1.6), sky);
         }
-        s.event(13, 0., 0.);
-        s.event(1, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
         assert_eq!(s.camera.follow, Some(0));
     }
 
     #[test]
     fn a_held_stick_cannot_cancel_a_discovery() {
         let mut s = approach();
-        s.event(16, 0., 0.6);
-        s.event(1, 0., 0.);
-        s.event(15, 0., 0.);
-        s.event(16, 0., 0.6);
+        s.event(Action::Stick, 0., 0.6);
+        s.event(Action::Swimmer, 0., 0.);
+        s.event(Action::ClearControls, 0., 0.);
+        s.event(Action::Stick, 0., 0.6);
         s.advance(0.2, 1.6);
         assert_eq!(s.camera.follow, Some(1));
-        s.event(16, 0., 0.05);
-        s.event(16, 0., 0.6);
+        s.event(Action::Stick, 0., 0.05);
+        s.event(Action::Stick, 0., 0.6);
         s.advance(0.1, 1.6);
         assert!(s.camera.follow.is_none());
         let midway = s.advance(0., 1.6);
-        s.event(13, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
         assert_eq!(s.advance(0., 1.6), midway);
         s.advance(0.75, 1.6);
         assert!(s.walk.is_some() && s.observation.back.is_none());

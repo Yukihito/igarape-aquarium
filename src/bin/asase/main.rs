@@ -1,5 +1,8 @@
 //! 朝の浅瀬 — metres, Y up, water surface at zero.
+mod action;
+mod camera;
 mod capture;
+mod input;
 mod observation;
 mod report;
 mod shader;
@@ -8,7 +11,9 @@ mod visibility;
 mod walk;
 
 use abi::{Frame, Pose, Vertex};
+use action::Action;
 use igarape::{abi, four, life, math, mesh, street, tracking};
+use input::Pad;
 use math::V;
 use mesh::Mesh;
 use observation::View;
@@ -82,11 +87,17 @@ impl Camera {
         (right, right.cross(forward), forward)
     }
     fn move_by(&mut self, x: f32, z: f32) {
-        self.follow = None;
+        if x == 0. && z == 0. {
+            return;
+        }
         let right = self.axes().0;
+        let previous = self.target;
         let shift = right * x + V::UP.cross(right) * z;
         self.target.0 = (self.target.0 + shift.0).clamp(-3.98, 3.98);
         self.target.2 = (self.target.2 + shift.2).clamp(-9., 9.);
+        if self.target != previous {
+            self.follow = None;
+        }
     }
     fn preset(&mut self, key: u32) {
         *self = match key {
@@ -141,22 +152,11 @@ impl Camera {
         self.target = V(anchor.0, anchor.1 * 0.72, anchor.2);
     }
 }
-// Both sticks use a circular dead zone, so very small corrections are
-// possible in any direction without drift pulling us off a tracked animal.
-fn stick(x: f32, y: f32, dead: f32) -> V {
-    let raw = V(x, 0., y);
-    let r = raw.len();
-    if r <= dead {
-        return V::default();
-    }
-    raw * (((r.min(1.) - dead) / (1. - dead)) / r)
-}
-
-#[derive(Default)]
-struct Pad {
-    movement: V,
-    look: V,
-    zoom: f32,
+// Time-dependent draw data is sampled only by a simulation tick.
+struct SurfaceMotion {
+    wakes: [abi::Wake; abi::SWIM_WAKES],
+    plumes: [abi::Plume; abi::SILT_CAPACITY],
+    plume_count: usize,
 }
 
 #[derive(Default)]
@@ -181,11 +181,13 @@ struct State {
     adaptation_off: bool,
     focus_drift_off: bool,
     dof_off: bool,
-    focus_distance: f32,
+    view: Option<View>,
+    surface: Option<SurfaceMotion>,
     ring: [f32; 4],
 }
 
 type Subject = State;
+type Command = Action;
 impl State {
     fn start_view(&mut self, index: u32) {
         self.walk = match index {
@@ -201,26 +203,6 @@ impl State {
     const APP: &'static str = "asase";
     fn valid_start(view: u32, time: Option<f64>) -> bool {
         view <= 17 && time.is_some()
-    }
-    fn command(name: &str) -> Option<(u32, usize)> {
-        Some(match name {
-            "swimmer" => (1, 0),
-            "crawler" => (2, 0),
-            "pause" => (5, 0),
-            "previous" => (6, 0),
-            "next" => (7, 0),
-            "look" => (8, 2),
-            "zoom" => (9, 1),
-            "keys" => (11, 1),
-            "tap" => (12, 2),
-            "walk" => (13, 0),
-            "crouch" => (14, 0),
-            "stick" => (16, 2),
-            _ => return None,
-        })
-    }
-    fn apply_input(&mut self, capture::Input(action, [x, y, _]): capture::Input, _aspect: f32) {
-        self.event(action, x, y);
     }
     fn trace(&mut self) -> capture::Trace<'_> {
         let subject = match self.camera.follow.filter(|_| self.walk.is_none()) {
@@ -253,255 +235,78 @@ impl State {
         (1.14 * (slow + ripple).powi(2)).min(1.) as f32
     }
 
-    fn advance(&mut self, dt: f32, aspect: f32) -> Frame {
-        if !self.frozen {
-            self.time += dt as f64;
-        }
+    fn tick(&mut self, dt: f32, aspect: f32) {
+        let scene_dt = if self.frozen { 0. } else { dt };
+        self.time += scene_dt as f64;
         let t = self.time as f32;
-
-        let key = |n: u32| ((self.keys >> n) & 1) as f32;
-        let keys = V(key(1) - key(0), 0., key(3) - key(2));
-        let input = if self.keys != 0 {
-            keys
-        } else {
-            self.pad.movement
-        };
-        // Sticks give rates, unlike mouse deltas. Soften the centre for
-        // inspecting tiny animals, with a quicker turn near the rim.
-        let look = self.pad.look;
-        let turn = look * (dt * (0.28 + 0.72 * look.len()));
-        if self.pad.zoom != 0. {
-            self.event(9, dt * self.pad.zoom * 1.15, 0.);
+        let sample = scene_dt > 0. || self.surface.is_none();
+        let controls = self.controls(dt);
+        if controls.zoom != 0. {
+            self.zoom(controls.zoom);
         }
-        self.alarms.advance_encounters(t, &self.touch);
-        let walking = self.walk.as_mut().map(|walk| {
-            walk.turn(turn.0 * 2.45, -turn.2 * 1.72);
-            let view = walk.advance(dt, input, t, self.frozen, &self.water);
-            if let Some((source, step)) = view.landing {
+        if sample {
+            self.alarms.advance_encounters(t, &self.touch);
+        }
+        if let Some(walk) = &mut self.walk {
+            walk.turn(controls.turn.0 * 2.45, -controls.turn.2 * 1.72);
+            if let Some((source, step)) =
+                walk.advance(dt, controls.movement, t, self.frozen, &self.water)
+            {
                 self.alarms.step(source, step.time, step.strength);
             }
-            (view, walk.stance())
-        });
+        }
+        if sample {
+            self.sample_scene(t);
+        }
+        self.update_camera(controls, dt, scene_dt, aspect);
+    }
+
+    fn sample_scene(&mut self, t: f32) {
         self.alarms
             .sample_on_bed(&mut self.poses, t, Some(&mut self.touch));
-        let view = if let Some((view, stance)) = walking {
-            // Walking has no explicit subject. Meter depth around the sightline.
-            // Keep a useful shadow footprint looking down, without sending
-            // its centre to infinity when the walker looks at the skyline.
-            // Keep the shadow texel size independent of head bob and uneven
-            // terrain. Crouching to inspect the water still tightens the map.
-            let d = (stance / (-view.forward.1).max(0.23)).clamp(0.62, 4.1);
-            View {
-                eye: view.eye,
-                right: view.right,
-                forward: view.forward,
-                tan: view.tan,
-                center: view.eye + view.forward * d,
-                distance: d,
-                focus: 0.,
-                aspect,
-            }
-        } else {
-            let cam = &mut self.camera;
-            cam.yaw += turn.0 * 1.85;
-            cam.pitch = (cam.pitch - turn.2 * 1.25).clamp(0.348, 1.55);
-            // Focus stays on the animal even while it moves ahead of the
-            // centre of the frame. Only automatic translation has inertia.
-            let subject = cam.follow.map(|i| {
-                let [x, y, z, _] = self.poses.animals[i].center;
-                let p = V(x, y, z);
-                let anchor = if i < life::SWIMMERS {
-                    let elapsed = if self.frozen { 0. } else { dt };
-                    self.observation.swim(p, elapsed, cam.distance, aspect)
-                } else {
-                    p
-                };
-                cam.center_on(anchor);
-                (p, anchor)
-            });
-            let speed = dt * (cam.distance * 0.64).min(2.2);
-            if input != V::default() {
-                cam.move_by(speed * input.0, speed * input.2);
-            }
-            let (right, _, forward) = cam.axes();
-            // Stop the orbit at the verge, even when inspecting the opposite kerb.
-            let mut d = cam.distance;
-            if forward.0.abs() > 0.0001 {
-                d = d.min((4.26 + cam.target.0 * forward.0.signum()) / forward.0.abs());
-            }
-            let mut eye = cam.target - forward * d;
-            // The closest zoom and a very shallow viewing angle can otherwise
-            // put the lens underwater, especially when tracking a bottom dweller.
-            eye.1 = eye.1.max(0.083);
-            // Match the apparent depth in worldVertex, especially as the animal
-            // descends while viewed at a grazing angle.
-            let (focus, aim) = match subject {
-                Some((p, anchor)) if cam.follow.is_some() => (
-                    observation::apparent(eye, p),
-                    observation::apparent(eye, anchor),
-                ),
-                _ => (cam.target, cam.target),
-            };
-            let forward = (aim - eye).unit();
-            // Keep the focal plane on the apparent, refracted position, even
-            // when a transparent fin lets us see the bottom at screen centre.
-            View {
-                eye,
-                right,
-                forward,
-                tan: Camera::TAN_HALF_FOV,
-                center: cam.target,
-                distance: d,
-                focus: (focus - eye).dot(forward),
-                aspect,
-            }
-        };
-        let View {
-            eye,
-            right,
-            forward,
-            tan,
-            center,
-            distance: d,
-            focus,
-            ..
-        } = self.observation.frame(view, dt);
-        self.focus_distance = focus;
-        let up = right.cross(forward);
-        let sun = V(-0.74, 0.65, 0.06).unit();
-        // Keep the bloom pass while any part of its angular footprint can
-        // reach the frame. Test against the four normalized frustum planes.
-        let bloom_cos = 0.962_f32;
-        let margin = (1. - bloom_cos * bloom_cos).sqrt();
-        let in_band = |axis: V, slope: f32| {
-            sun.dot(axis).abs() <= sun.dot(forward) * slope + margin * (1. + slope * slope).sqrt()
-        };
-        let bloom = in_band(right, tan * aspect) && in_band(up, tan);
-        Frame {
-            eye_time: four(eye, t),
-            right_aspect: four(right, aspect),
-            up_tan: four(up, tan),
-            forward: four(forward, d),
-            // Asase uses light.w for peak film grain RMS in display values.
-            light: four(sun, if self.grain_off { 0. } else { 1.65 / 255. }),
-            // The shadow map uses just the XZ centre and extent. Reserve Y
-            // for sky spill so the existing solar bloom stays independent.
-            light_right: [
-                center.0,
-                f32::from(!self.spill_off),
-                center.2,
-                (d * 1.28).clamp(1.05, 7.0),
-            ],
-            light_up: self.ring,
-            // The sky renderer fills focus.xy after this call.
-            focus: [0., 0., if bloom { bloom_cos } else { 0. }, 0.],
+        let wakes = self.history.sample(&self.alarms, &self.poses, t);
+        let mut plumes = [abi::Plume::default(); abi::SILT_CAPACITY];
+        let plume_count = self.sediment.sample(&self.alarms, t, &mut plumes);
+        self.surface = Some(SurfaceMotion {
+            wakes,
+            plumes,
+            plume_count,
+        });
+    }
+
+    fn draw(&self) -> Option<abi::ShoreDraw> {
+        let surface = self.surface.as_ref()?;
+        Some(abi::ShoreDraw {
+            model: transfer::model(self.frame()?, &self.poses),
+            waves: self.foot_waves(),
+            wakes: surface.wakes,
+            shadows: self.poses.shadows(),
+            plumes: surface.plumes,
+            plume_count: surface.plume_count,
+        })
+    }
+
+    fn accept_view(&mut self) {
+        if let Some(view) = self.view {
+            self.observation.accept(view);
         }
     }
-    fn event(&mut self, action: u32, x: f32, y: f32) {
-        let cam = &mut self.camera;
-        match action {
-            13 => self.toggle_walk(),
-            14 => {
-                if let Some(walk) = &mut self.walk {
-                    walk.crouch();
-                }
-            }
-            15 => {
-                self.keys = 0;
-                self.pad = Pad::default();
-                if let Some(walk) = &mut self.walk {
-                    walk.stop();
-                }
-            }
-            16 => {
-                let movement = stick(x, y, 0.15);
-                if movement == V::default() {
-                    self.wait_for_neutral = false;
-                }
-                if !self.wait_for_neutral {
-                    self.pad.movement = movement;
-                }
-            }
-            17 => self.pad.look = stick(x, y, 0.14),
-            18 => self.pad.zoom = stick(x - y, 0., 0.06).0,
-            20 => {
-                self.observation = Default::default();
-                self.walk = Some(walk::Walk::pole_view());
-                self.keys = 0;
-            }
-            21..=25 => {
-                self.observation = Default::default();
-                self.walk = Some(walk::Walk::verge_view(action - 13));
-                self.keys = 0;
-            }
-            0 if self.walk.is_some() => {
-                self.observation = Default::default();
-                self.walk = Some(walk::Walk::default());
-                self.keys = 0;
-            }
-            1 | 2 if self.walk.is_some() => self.inspect(action),
-            0..=4 => {
-                self.observation.cancel();
-                if !matches!(action, 1 | 2) {
-                    self.observation.back = None;
-                }
-                self.walk = None;
-                self.keys = 0;
-                cam.preset(action);
-                cam.acquire(&self.poses.animals);
-            }
-            5 => self.frozen = !self.frozen,
-            26 => self.grain_off = !self.grain_off,
-            27 => self.spill_off = !self.spill_off,
-            28 => self.adaptation_off = !self.adaptation_off,
-            29 => self.focus_drift_off = !self.focus_drift_off,
-            30 => self.dof_off = !self.dof_off,
-            6 | 7 if self.walk.is_none() => {
-                self.observation.cancel();
-                if let Some(i) = cam.follow {
-                    let (lo, n) = if i < life::SWIMMERS {
-                        (0, life::SWIMMERS)
-                    } else {
-                        (life::SWIMMERS, life::COUNT - life::SWIMMERS)
-                    };
-                    cam.follow = Some(lo + (i - lo + if action == 6 { n - 1 } else { 1 }) % n);
-                    cam.acquire(&self.poses.animals);
-                }
-            }
-            8 => {
-                if let Some(walk) = &mut self.walk {
-                    walk.turn(x * 0.0026, y * 0.0026);
-                } else {
-                    cam.yaw += x * 0.005;
-                    cam.pitch = (cam.pitch + y * 0.004).clamp(0.348, 1.55);
-                }
-            }
-            9 => {
-                if let Some(walk) = &mut self.walk {
-                    walk.zoom(x);
-                } else {
-                    cam.distance = (cam.distance * x.exp()).clamp(0.28, 8.0);
-                }
-            }
-            10 if self.walk.is_none() => cam.move_by(-x * cam.distance, y * cam.distance),
-            11 => self.keys = x as u32,
-            12 => {
-                let f = self.advance(0., self.observation.aspect());
-                let vec = |v: [f32; 4]| V(v[0], v[1], v[2]);
-                let (r, u, d) = (vec(f.right_aspect), vec(f.up_tan), vec(f.forward));
-                let dir = d + (r * x + u * y) * f.up_tan[3];
-                if dir.1 < -0.01 {
-                    let [ex, ey, ez, t] = f.eye_time;
-                    let p = V(ex, ey, ez) - dir * (ey / dir.1);
-                    if let Some(source) = self.water.tap(V(ex, ey, ez), p) {
-                        self.ring = [p.0, p.2, t, 1.];
-                        self.alarms.tap(source, t);
-                    }
-                }
-            }
-            _ => {}
-        }
+
+    fn focus_distance(&self) -> f32 {
+        self.view.map_or(0., |v| v.focus)
     }
+
+    #[cfg(test)]
+    fn advance(&mut self, dt: f32, aspect: f32) -> Frame {
+        self.tick(dt, aspect);
+        self.accept_view();
+        self.frame().unwrap()
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_accept_view(state: *mut State) {
+    unsafe { &mut *state }.accept_view();
 }
 
 #[unsafe(no_mangle)]
@@ -514,7 +319,10 @@ unsafe extern "C" fn shore_can_resume(state: *const State) -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32) -> bool {
     let state = unsafe { &mut *state };
-    if x.is_finite() && y.is_finite() {
+    if let Some(action) = Action::decode(action)
+        && x.is_finite()
+        && y.is_finite()
+    {
         state.event(action, x, y);
     }
     state.walk.is_some()
@@ -522,12 +330,12 @@ unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32)
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_effect_enabled(state: *const State, action: u32) -> bool {
     let state = unsafe { &*state };
-    match action {
-        26 => !state.grain_off,
-        27 => !state.spill_off,
-        28 => !state.adaptation_off,
-        29 => !state.focus_drift_off,
-        30 => !state.dof_off,
+    match Action::decode(action) {
+        Some(Action::Grain) => !state.grain_off,
+        Some(Action::Spill) => !state.spill_off,
+        Some(Action::Adaptation) => !state.adaptation_off,
+        Some(Action::FocusDrift) => !state.focus_drift_off,
+        Some(Action::DepthOfField) => !state.dof_off,
         _ => false,
     }
 }
@@ -537,7 +345,7 @@ unsafe extern "C" fn shore_focus_mix(state: *const State) -> f32 {
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_focus_distance(state: *const State) -> f32 {
-    unsafe { &*state }.focus_distance
+    unsafe { &*state }.focus_distance()
 }
 
 fn borrowed_data<T>(slice: &[T]) -> *const T {
@@ -571,7 +379,7 @@ unsafe extern "C" fn shore_tracks(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shore_frame(
+unsafe extern "C" fn shore_tick(
     state: *mut State,
     dt: f32,
     aspect: f32,
@@ -582,18 +390,8 @@ unsafe extern "C" fn shore_frame(
         return false;
     }
     let draw = |s: &mut State| {
-        let frame = s.advance(dt, aspect);
-        let wakes = s.history.sample(&s.alarms, &s.poses, frame.eye_time[3]);
-        let mut plumes = [abi::Plume::default(); abi::SILT_CAPACITY];
-        let plume_count = s.sediment.sample(&s.alarms, s.time as f32, &mut plumes);
-        Some(abi::ShoreDraw {
-            model: transfer::model(frame, &s.poses),
-            waves: s.foot_waves(),
-            wakes,
-            shadows: s.poses.shadows(),
-            plumes,
-            plume_count,
-        })
+        s.tick(dt, aspect);
+        s.draw()
     };
     unsafe { transfer::write(state, out, capacity_bytes, draw) }
 }
@@ -710,20 +508,20 @@ mod tests {
     #[test]
     fn shore_transfer_checks_capacity_before_advancing_or_writing() {
         let mut s = State::default();
-        transfer::rejects_invalid_output(|ptr, n| unsafe { shore_frame(&mut s, 0.1, 1.6, ptr, n) });
+        transfer::rejects_invalid_output(|ptr, n| unsafe { shore_tick(&mut s, 0.1, 1.6, ptr, n) });
         transfer::rejects_invalid_output(|ptr, n| unsafe { shore_tracks(&mut s, ptr, n) });
         let mut out = std::mem::MaybeUninit::uninit();
         let bytes = size_of::<abi::ShoreDraw>();
         unsafe {
-            assert!(!shore_frame(
+            assert!(!shore_tick(
                 std::ptr::null_mut(),
                 0.1,
                 1.6,
                 out.as_mut_ptr(),
                 bytes
             ));
-            assert!(!shore_frame(&mut s, 0.1, 0., out.as_mut_ptr(), bytes));
-            assert!(!shore_frame(&mut s, f32::NAN, 1.6, out.as_mut_ptr(), bytes));
+            assert!(!shore_tick(&mut s, 0.1, 0., out.as_mut_ptr(), bytes));
+            assert!(!shore_tick(&mut s, f32::NAN, 1.6, out.as_mut_ptr(), bytes));
         }
         assert_eq!(s.time, 0.);
     }
@@ -738,7 +536,7 @@ mod tests {
         s.alarms = life::Alarms::on_bed(&s.touch);
         let mut out = std::mem::MaybeUninit::uninit();
         let bytes = size_of::<abi::ShoreDraw>();
-        assert!(unsafe { shore_frame(&mut s, 0., 1.6, out.as_mut_ptr(), bytes) });
+        assert!(unsafe { shore_tick(&mut s, 0., 1.6, out.as_mut_ptr(), bytes) });
         let draw = unsafe { out.assume_init() };
         let poses: Vec<_> = s.poses.palette().collect();
         assert!(draw.model.poses.as_slice() == poses);
@@ -761,7 +559,7 @@ mod tests {
             assert_eq!(*patch, [p.0, p.2, 0., 0.]);
         }
         let mut next = std::mem::MaybeUninit::uninit();
-        assert!(unsafe { shore_frame(&mut s, 0.1, 1.6, next.as_mut_ptr(), bytes) });
+        assert!(unsafe { shore_tick(&mut s, 0.1, 1.6, next.as_mut_ptr(), bytes) });
         assert!(!s.poses.palette().eq(poses.iter().copied()));
         assert!(draw.model.poses.as_slice() == poses);
         assert_eq!(draw.model.frame.eye_time[3], 16.);
@@ -815,36 +613,36 @@ mod tests {
     fn grain_toggle_preserves_the_frozen_frame_and_survives_camera_changes() {
         let mut s = State::default();
         s.advance(1. / 30., 1.5);
-        s.event(5, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let initial = s.advance(0., 1.5);
         assert!(initial.light[3] > 0.);
-        s.event(26, 0., 0.);
+        s.event(Action::Grain, 0., 0.);
         let mut off = s.advance(0.05, 1.5);
         assert_eq!(off.light[3], 0.);
         off.light[3] = initial.light[3];
         assert_eq!(off, initial);
-        s.event(25, 0., 0.);
+        s.event(Action::Sunrise, 0., 0.);
         assert_eq!(s.advance(0., 1.5).light[3], 0.);
-        s.event(26, 0., 0.);
+        s.event(Action::Grain, 0., 0.);
         assert_eq!(s.advance(0., 1.5).light[3], initial.light[3]);
     }
 
     #[test]
     fn sky_spill_is_independent_of_grain_and_solar_bloom() {
         let mut s = State::default();
-        s.event(25, 0., 0.);
-        s.event(5, 0., 0.);
+        s.event(Action::Sunrise, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let original = s.advance(0., 1.5);
         assert!(original.focus[2] > 0. && original.light_right[1] > 0.);
-        s.event(27, 0., 0.);
+        s.event(Action::Spill, 0., 0.);
         let mut off = s.advance(0.05, 1.5);
         assert_eq!(off.light_right[1], 0.);
         off.light_right[1] = original.light_right[1];
         assert_eq!(off, original);
-        s.event(26, 0., 0.);
-        s.event(1, 0., 0.);
+        s.event(Action::Grain, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
         assert_eq!(s.advance(0., 1.5).light_right[1], 0.);
-        s.event(27, 0., 0.);
+        s.event(Action::Spill, 0., 0.);
         let on = s.advance(0., 1.5);
         assert!(on.light_right[1] > 0.);
         assert_eq!(on.light[3], 0.);
@@ -854,25 +652,25 @@ mod tests {
     fn adaptation_toggle_leaves_the_scene_clock_and_other_effects_alone() {
         let mut s = State::default();
         let enabled = |s: &State, id| unsafe { shore_effect_enabled(s, id) };
-        assert!(enabled(&s, 28));
-        s.event(5, 0., 0.);
+        assert!(enabled(&s, Action::Adaptation as u32));
+        s.event(Action::Pause, 0., 0.);
         let original = s.advance(0., 1.5);
-        s.event(28, 0., 0.);
+        s.event(Action::Adaptation, 0., 0.);
         assert_eq!(original, s.advance(0.05, 1.5));
-        s.event(25, 0., 0.);
-        assert!(!enabled(&s, 28));
-        assert!(enabled(&s, 26) && enabled(&s, 27));
-        s.event(27, 0., 0.);
-        s.event(28, 0., 0.);
-        assert!(enabled(&s, 28) && !enabled(&s, 27));
+        s.event(Action::Sunrise, 0., 0.);
+        assert!(!enabled(&s, Action::Adaptation as u32));
+        assert!(enabled(&s, Action::Grain as u32) && enabled(&s, Action::Spill as u32));
+        s.event(Action::Spill, 0., 0.);
+        s.event(Action::Adaptation, 0., 0.);
+        assert!(enabled(&s, Action::Adaptation as u32) && !enabled(&s, Action::Spill as u32));
     }
 
     #[test]
     fn lens_tracks_apparent_depth_and_switches_to_metering_for_walks() {
         let mut s = State::default();
-        let enabled = |s: &State| unsafe { shore_effect_enabled(s, 30) };
+        let enabled = |s: &State| unsafe { shore_effect_enabled(s, Action::DepthOfField as u32) };
         assert!(enabled(&s));
-        for preset in [1, 2] {
+        for preset in [Action::Swimmer, Action::Crawler] {
             s.event(preset, 0., 0.);
             let mut max_offset = 0_f32;
             for _ in 0..90 {
@@ -882,34 +680,34 @@ mod tests {
                 let [a, b, c, _] = s.poses.animals[s.camera.follow.unwrap()].center;
                 let mu = (V(x, y, z) - V(a, b, c)).unit().1;
                 let apparent = V(a, b * mu / (0.7778 + mu * mu).sqrt(), c);
-                let offset = apparent - V(x, y, z) - V(u, v, w) * s.focus_distance;
+                let offset = apparent - V(x, y, z) - V(u, v, w) * s.focus_distance();
                 // The plane passes through the swimmer even when its image
                 // no longer coincides with the optical axis.
                 assert!(offset.dot(V(u, v, w)).abs() < 1e-5);
                 max_offset = max_offset.max(offset.len());
             }
-            if preset == 1 {
+            if preset == Action::Swimmer {
                 assert!(max_offset > 0.02 && max_offset < 0.10);
             } else {
                 assert!(max_offset < 1e-5);
             }
         }
-        s.event(5, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let original = s.advance(0., 1.5);
         let drift = s.focus_mix();
-        s.event(30, 0., 0.);
+        s.event(Action::DepthOfField, 0., 0.);
         assert!(!enabled(&s));
         assert_eq!(original, s.advance(0.05, 1.5));
         assert_eq!(drift, s.focus_mix());
-        s.event(13, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
         s.advance(0., 1.5);
-        assert_eq!(s.focus_distance, 0.);
+        assert_eq!(s.focus_distance(), 0.);
         assert!(!enabled(&s));
-        s.event(30, 0., 0.);
+        s.event(Action::DepthOfField, 0., 0.);
         assert!(enabled(&s));
-        s.event(13, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
         s.advance(0., 1.5);
-        assert!(s.focus_distance > 0.);
+        assert!(s.focus_distance() > 0.);
     }
 
     #[test]
@@ -925,14 +723,14 @@ mod tests {
         assert!(range.0 < 0.001 && range.1 > 0.95);
         s.time = 5.;
         assert!((s.focus_mix() - 0.626).abs() < 0.001);
-        s.event(25, 0., 0.);
-        s.event(5, 0., 0.);
+        s.event(Action::Sunrise, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let original = s.advance(0., 1.5);
         let mix = s.focus_mix();
-        s.event(29, 0., 0.);
+        s.event(Action::FocusDrift, 0., 0.);
         assert_eq!(s.focus_mix(), 0.);
         assert_eq!(s.advance(0.05, 1.5), original);
-        s.event(29, 0., 0.);
+        s.event(Action::FocusDrift, 0., 0.);
         assert_eq!(s.focus_mix(), mix);
         assert_eq!(s.advance(0.05, 1.5), original);
     }
@@ -940,27 +738,27 @@ mod tests {
     #[test]
     fn bloom_follows_the_sun_across_the_view_edge() {
         let mut s = State::default();
-        s.event(1, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
         assert_eq!(s.advance(0., 1.5).focus[2], 0.);
-        s.event(25, 0., 0.);
+        s.event(Action::Sunrise, 0., 0.);
         assert!(s.advance(0., 1.5).focus[2] > 0.);
         // Tilt down until the sun itself is just above the top edge.
-        s.event(8, 0., 215.);
+        s.event(Action::Look, 0., 215.);
         let edge = s.advance(0., 1.5);
         let vec = |v: [f32; 4]| V(v[0], v[1], v[2]);
         let sun = vec(edge.light);
         assert!(sun.dot(vec(edge.up_tan)) > edge.up_tan[3] * sun.dot(vec(edge.forward)));
         assert!(edge.focus[2] > 0.);
-        s.event(8, 0., 260.);
+        s.event(Action::Look, 0., 260.);
         assert_eq!(s.advance(0., 1.5).focus[2], 0.);
     }
 
     #[test]
     fn walking_keeps_shadow_scale_stable_while_the_eye_bobs() {
         let mut s = State::default();
-        s.event(13, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
         let start = s.advance(0., 1.5);
-        s.event(11, 4., 0.);
+        s.event(Action::Keys, 4., 0.);
         let mut height_change = 0.0_f32;
         for _ in 0..90 {
             let frame = s.advance(1. / 60., 1.5);
@@ -973,12 +771,12 @@ mod tests {
     #[test]
     fn pole_shortcut_returns_to_the_closeup_after_walking() {
         let mut s = State::default();
-        s.event(20, 0., 0.);
+        s.event(Action::Pole, 0., 0.);
         let start = s.advance(0., 1.5);
-        s.event(11, 8., 0.);
-        s.event(8, 90., 10.);
+        s.event(Action::Keys, 8., 0.);
+        s.event(Action::Look, 90., 10.);
         s.advance(0.1, 1.5);
-        s.event(20, 0., 0.);
+        s.event(Action::Pole, 0., 0.);
         let end = s.advance(0., 1.5);
         assert_eq!(start.forward, end.forward);
         assert_eq!(start.eye_time[..3], end.eye_time[..3]);
@@ -988,15 +786,15 @@ mod tests {
     #[test]
     fn pad_drift_does_not_release_tracking_or_change_the_lens() {
         let mut s = State::default();
-        s.event(1, 0., 0.);
-        s.event(5, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let before = s.advance(0., 1.5);
-        s.event(16, 0.08, -0.1);
-        s.event(17, 0.09, 0.1);
-        s.event(18, 0.02, 0.);
+        s.event(Action::Stick, 0.08, -0.1);
+        s.event(Action::Aim, 0.09, 0.1);
+        s.event(Action::Triggers, 0.02, 0.);
         assert_eq!(before, s.advance(0.1, 1.5));
         assert_eq!(s.camera.follow, Some(0));
-        s.event(16, 0.4, 0.);
+        s.event(Action::Stick, 0.4, 0.);
         s.advance(0.1, 1.5);
         assert!(s.camera.follow.is_none());
     }
@@ -1005,8 +803,8 @@ mod tests {
     fn pad_walking_scales_with_stick_and_never_exceeds_keyboard_pace() {
         let travel = |x, y| {
             let mut s = State::default();
-            s.event(13, 0., 0.);
-            s.event(16, x, y);
+            s.event(Action::Walk, 0., 0.);
+            s.event(Action::Stick, x, y);
             let origin = s.advance(0., 1.5).eye_time;
             let mut end = origin;
             for _ in 0..60 {
@@ -1023,30 +821,36 @@ mod tests {
     #[test]
     fn pad_look_and_zoom_follow_elapsed_time_and_clear_on_focus_loss() {
         let mut s = State::default();
-        s.event(13, 0., 0.);
-        s.event(5, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let start = s.advance(0., 1.5);
-        s.event(17, 0.7, 0.7);
-        s.event(18, 0., 1.);
+        s.event(Action::Aim, 0.7, 0.7);
+        s.event(Action::Triggers, 0., 1.);
         assert_eq!(start, s.advance(0., 1.5));
         let moved = s.advance(0.1, 1.5);
         assert!(moved.forward[0] > start.forward[0]);
         assert!(moved.forward[1] > start.forward[1]);
         assert!(moved.up_tan[3] < start.up_tan[3]);
-        s.event(16, 0., 1.);
-        s.event(15, 0., 0.);
+        s.event(Action::Stick, 0., 1.);
+        s.event(Action::ClearControls, 0., 0.);
         assert_eq!(moved, s.advance(0.1, 1.5));
-        s.event(18, 1., 0.);
+        s.event(Action::Triggers, 1., 0.);
         assert!(s.advance(0.1, 1.5).up_tan[3] > moved.up_tan[3]);
     }
 
     #[test]
     fn orbit_stays_inside_kerbs_and_above_water() {
         let mut s = State::default();
-        for i in 0..5 {
+        for i in [
+            Action::Reset,
+            Action::Swimmer,
+            Action::Crawler,
+            Action::Overview,
+            Action::Street,
+        ] {
             s.event(i, 0., 0.);
             for _ in 0..40 {
-                s.event(8, 60., -30.);
+                s.event(Action::Look, 60., -30.);
                 let f = s.advance(0.1, 1.6);
                 assert!(f.eye_time[0].abs() < 4.3 && f.eye_time[1] > 0.01);
             }
@@ -1055,28 +859,31 @@ mod tests {
     #[test]
     fn freeze_keeps_camera_live() {
         let mut s = State::default();
-        s.event(5, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let first = s.advance(0., 1.5);
         assert_eq!(first, s.advance(0.1, 1.5));
-        s.event(9, -0.5, 0.);
+        s.event(Action::Zoom, -0.5, 0.);
         assert_ne!(first, s.advance(0.1, 1.5));
     }
 
     #[test]
     fn tracking_wraps_within_species_and_walking_releases_it() {
         let mut s = State::default();
-        for (key, start, end) in [(1, 0, life::SWIMMERS), (2, life::SWIMMERS, life::COUNT)] {
+        for (key, start, end) in [
+            (Action::Swimmer, 0, life::SWIMMERS),
+            (Action::Crawler, life::SWIMMERS, life::COUNT),
+        ] {
             s.event(key, 0., 0.);
-            s.event(6, 0., 0.);
+            s.event(Action::Previous, 0., 0.);
             assert_eq!(s.camera.follow, Some(end - 1));
-            s.event(7, 0., 0.);
+            s.event(Action::Next, 0., 0.);
             assert_eq!(s.camera.follow, Some(start));
             let frame = s.advance(0.1, 1.6);
             assert_eq!(frame.light_right[0], s.poses.animals[start].center[0]);
-            s.event(11, 8., 0.);
+            s.event(Action::Keys, 8., 0.);
             s.advance(0.1, 1.6);
             assert!(s.camera.follow.is_none());
-            s.event(11, 0., 0.);
+            s.event(Action::Keys, 0., 0.);
         }
     }
 
@@ -1086,14 +893,14 @@ mod tests {
             time: 17.65,
             ..State::default()
         };
-        s.event(1, 0., 0.);
-        s.event(5, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         s.advance(0., 1.);
         let here = s.poses.animals[0].center;
-        s.event(12, 0., 0.);
+        s.event(Action::Tap, 0., 0.);
         s.advance(2., 1.);
         assert_eq!(s.poses.animals[0].center, here);
-        s.event(5, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         for _ in 0..120 {
             s.advance(1. / 60., 1.);
         }
@@ -1143,7 +950,7 @@ mod tests {
         let [x, z, _, active] = s.ring;
         assert!(active == 1. && (x - 4.455).hypot(z + 5.055) < 0.0001);
         let prior = s.ring;
-        s.event(12, -0.5906173, 0.2530237);
+        s.event(Action::Tap, -0.5906173, 0.2530237);
         assert_eq!(prior, s.ring);
     }
 
@@ -1151,34 +958,34 @@ mod tests {
     fn only_submerged_pavement_takes_a_ripple() {
         let mut s = State::default();
         s.advance(0.1, 1.6);
-        s.event(12, 0., 0.);
+        s.event(Action::Tap, 0., 0.);
         let [x, z, _, active] = s.ring;
         assert_eq!(active, 1.);
         assert!(street::height(x, z) < 0.);
         s.camera.target = V(0., 0., 9.99);
         s.advance(0.1, 1.6);
-        s.event(12, 0., 0.);
+        s.event(Action::Tap, 0., 0.);
         assert_eq!(s.ring[2], 0.1);
     }
 
     #[test]
     fn leaving_walk_restores_view_and_releases_input() {
         let mut s = State::default();
-        s.event(1, 0., 0.);
-        s.event(5, 0., 0.);
+        s.event(Action::Swimmer, 0., 0.);
+        s.event(Action::Pause, 0., 0.);
         let before = s.advance(0., 1.6);
-        s.event(13, 0., 0.);
-        s.event(8, 100., 50.);
-        s.event(11, 8., 0.);
+        s.event(Action::Walk, 0., 0.);
+        s.event(Action::Look, 100., 50.);
+        s.event(Action::Keys, 8., 0.);
         assert_ne!(before, s.advance(0.1, 1.6));
-        s.event(15, 0., 0.);
+        s.event(Action::ClearControls, 0., 0.);
         let stopped = s.advance(0., 1.6);
         assert_eq!(s.keys, 0);
         assert_eq!(stopped.eye_time[2], s.advance(0.1, 1.6).eye_time[2]);
-        s.event(13, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
         assert_eq!(before, s.advance(0., 1.6));
-        s.event(13, 0., 0.);
-        s.event(3, 0., 0.);
+        s.event(Action::Walk, 0., 0.);
+        s.event(Action::Overview, 0., 0.);
         assert!(s.walk.is_none() && s.camera.follow.is_none());
     }
 }

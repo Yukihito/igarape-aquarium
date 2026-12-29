@@ -1,6 +1,9 @@
 use std::{env, path::PathBuf, process::Command};
 
 #[allow(dead_code)]
+#[path = "src/bin/asase/action.rs"]
+mod action;
+#[allow(dead_code)]
 #[path = "src/scene/material.rs"]
 mod material;
 
@@ -154,6 +157,13 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
+    println!("cargo:rerun-if-changed=src/bin/asase/action.rs");
+    let mut header = String::from("typedef enum {\n");
+    for &action in action::Action::ALL {
+        header.push_str(&format!("    Shore{action:?} = {},\n", action as u32));
+    }
+    header.push_str("} ShoreAction;\n");
+    std::fs::write(out.join("shore_actions.h"), header).unwrap();
     build_macos(&out);
 }
 

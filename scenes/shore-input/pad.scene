@@ -1,0 +1,14 @@
+# Pause over the first swimmer. Look around and zoom with the pad, then lose focus.
+asase 1 17.3 4 40
+3 mark
+4 pause
+5 aim 0.7 -0.3
+5 triggers 0 0.75
+13 stick 0.6 0
+13 tap 0 0
+13 release
+15 mark
+19 pause
+32 stick 0.45 0
+34 release
+43 mark

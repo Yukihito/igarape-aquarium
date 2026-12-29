@@ -77,7 +77,7 @@ typedef enum { AquaViewShadow=0, AquaViewMirror=1, AquaViewWorld=2 } AquaView;
 // Synchronous on the main thread. Supply a live exclusive state and a
 // separate, aligned output with capacityBytes == sizeof(*out). On false,
 // no output was written and no simulation time was consumed.
-bool shore_frame(void *state, float dt, float aspect, AquaShoreDraw *out, size_t capacityBytes);
+bool shore_tick(void *state, float dt, float aspect, AquaShoreDraw *out, size_t capacityBytes);
 bool specimen_frame(void *state, float dt, float aspect, AquaModelDraw *out, size_t capacityBytes);
 
 // Element counts, not byte lengths. Empty slices have NULL data. Consume
@@ -86,6 +86,8 @@ bool specimen_frame(void *state, float dt, float aspect, AquaModelDraw *out, siz
 bool shore_tracks(void *state, AquaTracks *out, size_t capacityBytes);
 bool shore_visible(void *state, const AquaFrame *frame, uint32_t pass, size_t start, size_t end,
                    AquaVisible *out, size_t capacityBytes);
+// Publish the tap/inspection camera only after the whole frame encodes.
+void shore_accept_view(void *state);
 bool shore_event(void *, uint32_t, float, float);
 bool shore_can_resume(const void *);
 bool shore_effect_enabled(const void *, uint32_t);

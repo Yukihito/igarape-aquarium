@@ -33,6 +33,18 @@ open target/shore-after/compare.html
 | head | 標本室でアノマロカリスの頭部を回転、再生 | 12 + 48 | 12, 59 |
 | crossing | 標本室で三葉虫に切り替え、小石を越える脚を観察 | 12 + 48 | 12, 59 |
 
+## 追跡中の入力とタップ位置を確認する
+
+```sh
+./observe-shore.sh capture target/shore-input scenes/shore-input/*.scene
+```
+
+- [held](../scenes/shore-input/held.scene) では移動入力、タップ、入力解除を次の描画までに行う。`selection.csv` の対象は `swimmer-1` のまま。実際に視点を平行移動すると追跡が外れる。
+- [pad](../scenes/shore-input/pad.scene) では一時停止中に右スティックとトリガーで向きと距離を変える。生物の時刻と姿勢は固定され、フォーカスを失うと操作も止まる。再開後の32フレーム目に左スティックで移動して追跡を外す。
+- [travel](../scenes/shore-input/travel.scene) では歩行から接写に移る途中の402フレーム目と、歩行へ戻る途中の439フレーム目に水面を押す。`contact.csv` の波の中心を直前の描画の視点と画角で投影すると、入力位置に戻る。`cargo test --bin asase input::tests` でこの対応を検査できる。
+
+[入力定義](../src/bin/asase/action.rs)から Cocoa 用の定数を生成する。`shore_tick` は操作と時間を1刻み進め、描画用データを渡す。生物を一時停止していてもカメラの操作と視点遷移は進む。全パスの描画命令が揃った時点で `shore_accept_view` がその視点を保存する。タップはこの視点を読み、追跡や歩行を更新しない。記録の冒頭で `0 tap` を使えるように、再生時は最初の入力の前に開始時の視点を用意する。
+
 ## 水際でのタップと足波を確認する
 
 [縁石の観察シーン](../scenes/shore-input/kerb.scene)では、右側の崩れた縁石と、その隣の水路を同じ位置から押す。
@@ -74,7 +86,8 @@ asase 5 0 20 100
 
 フレーム番号は昇順。同一番号の操作は記載順に描画の直前に適用し、`mark` はその描画後の PNG を保存する。助走中も撮影可能。少なくとも1枚を指定する。
 
-- 浅瀬は `keys`（左1、右2、後退4、前進8の和）、`look dx dy`、`stick x y`、`zoom delta`、`tap x y`（画面中央は 0 0）、`walk`、`crouch`、`swimmer`、`crawler`、`previous`、`next`、`pause`。キーとスティックは次の入力まで保持する。
+- 浅瀬は `keys`（左1、右2、後退4、前進8の和）、`look dx dy`、`pan dx dy`、`zoom delta`、`tap x y`（画面中央が原点、右と上が正、画面の高さの半分が1）、`walk`、`crouch`、`swimmer`、`crawler`、`previous`、`next`、`pause`。
+- 浅瀬のパッドは移動が `stick x y`、視線が `aim x y`（各軸 −1〜1）、ズームが `triggers left right`（各 0〜1）。キー、スティック、トリガーの値は次の入力まで保持する。`release` でフォーカスを失ったときと同じようにまとめて解除する。
 - 標本室は `species 0|1|2`（アノマロカリス、ピカイア、三葉虫）、`head`、`tail`、`rotate x y z`、`pan x y`、`zoom x y z`、`light`、`paper`、`play`、`step`、`feed`、`crossing`、`guard`。種を切り替えると姿勢と時刻もリセットされる。
 
 ## 差を切り分ける
