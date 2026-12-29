@@ -3,17 +3,6 @@
 #import <MetalKit/MetalKit.h>
 #import "capture.h"
 
-typedef size_t IndexSpan[2];
-extern const IndexSpan *shore_visible(void *, const AquaFrame *, uint32_t, size_t, size_t, size_t *);
-extern bool shore_event(void *, uint32_t, float, float);
-extern bool shore_can_resume(const void *);
-extern bool shore_effect_enabled(const void *,uint32_t);
-extern float shore_focus_mix(const void *);
-extern float shore_focus_distance(const void *);
-extern const AquaImprint *shore_tracks(void *, AquaFloat4 *, size_t *);
-extern size_t shore_sediment(void *, AquaPlume *);
-extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *, AquaSwimmerShadow *, AquaFeet *, AquaPlates *);
-
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
@@ -25,7 +14,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 @property(nonatomic,strong) id<MTLDevice> device;
 @property(nonatomic,strong) NSWindow *window;
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
-       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds
         images:(const AquaShoreImages *)images
      waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height;
 - (BOOL)save:(NSString *)path;
@@ -261,7 +250,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     ShoreCache _cache;
     FrameStatus _status,_roadStatus;
-    size_t _ends[4],_poseBytes,_foliage;
+    size_t _ends[4],_foliage;
     NSUInteger _aa,_mirrorAA;
     double _last;
     id<MTLTexture> _road,_cracks,_prints;
@@ -343,12 +332,12 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     return YES;
 }
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
-       indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses
+       indices:(const uint32_t *)indices bounds:(const size_t *)bounds
         images:(const AquaShoreImages *)images
      waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height {
     _device=MTLCreateSystemDefaultDevice();
     _queue=[_device newCommandQueue];
-    if(!_queue || !poses || poses>4096/sizeof(AquaPose))return NO;
+    if(!_queue)return NO;
     MTLTextureDescriptor *bank=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG8Unorm
                                                           width:width height:height mipmapped:NO];
     bank.usage=MTLTextureUsageShaderRead;
@@ -356,7 +345,6 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _waterline=[_device newTextureWithDescriptor:bank];
     if(!_waterline)return NO;
     [_waterline replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:line bytesPerRow:2*width];
-    _poseBytes=poses*sizeof(AquaPose);
     memcpy(_ends,bounds,sizeof(_ends));
     _foliage=bounds[4];
     _vertices=[_device newBufferWithBytes:v length:n*sizeof(*v) options:MTLResourceStorageModeShared];
@@ -552,10 +540,20 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:b-a indexType:MTLIndexTypeUInt32
                    indexBuffer:_indices indexBufferOffset:sizeof(uint32_t)*a];
 }
-- (void)draw:(id<MTLRenderCommandEncoder>)e from:(NSUInteger)a to:(NSUInteger)b pass:(uint32_t)pass frame:(const AquaFrame *)frame {
-    size_t count=0;
-    const IndexSpan *spans=shore_visible(_state,frame,pass,a,b,&count);
-    for(size_t i=0;i<count;i++)[self mesh:e from:spans[i][0] to:spans[i][1]];
+- (BOOL)draw:(id<MTLRenderCommandEncoder>)e from:(NSUInteger)a to:(NSUInteger)b pass:(uint32_t)pass frame:(const AquaFrame *)frame {
+    AquaVisible visible;
+    _status.stage="shore_visible";
+    if(!shore_visible(_state,frame,pass,a,b,&visible,sizeof(visible)))return NO;
+    if(visible.spanCount>(b-a)/3 || (visible.spanCount && !visible.spans))return NO;
+    // Consume the entire borrow here. mesh: only records Metal commands.
+    size_t cursor=a;
+    for(size_t i=0;i<visible.spanCount;i++){
+        size_t start=visible.spans[i][0],end=visible.spans[i][1];
+        if(start<cursor || end<=start || end>b || start%3 || end%3)return NO;
+        [self mesh:e from:start to:end];
+        cursor=end;
+    }
+    return YES;
 }
 // Two complete sky maps are shared by the sky and puddles. Build the
 // third one in strips during the interval before it will first be sampled.
@@ -605,7 +603,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 }
 // Never quantize a slow pan into a stationary view. Reuse only the
 // material under exactly the same projection, eye and sun direction.
-- (BOOL)roadReady:(id<MTLCommandBuffer>)cmd frame:(const AquaFrame *)f poses:(const AquaPose *)poses cache:(ShoreCache *)cache {
+- (BOOL)roadReady:(id<MTLCommandBuffer>)cmd frame:(const AquaFrame *)f model:(const AquaModelDraw *)model cache:(ShoreCache *)cache {
     if(memcmp(cache->roadView.eyeTime,f->eyeTime,3*sizeof(float)) ||
        memcmp(cache->roadView.forward,f->forward,sizeof(f->forward)) ||
        memcmp(cache->roadView.rightAspect,f->rightAspect,sizeof(f->rightAspect)) ||
@@ -639,7 +637,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [e setDepthStencilState:_write];
     [e setVertexBuffer:_vertices offset:0 atIndex:0];
     [e setVertexBytes:f length:sizeof(*f) atIndex:1];
-    [e setVertexBytes:poses length:_poseBytes atIndex:2];
+    [e setVertexBytes:model->poses length:sizeof(model->poses) atIndex:2];
     [e setFragmentBytes:f length:sizeof(*f) atIndex:1];
     [e setFragmentTexture:_albedo[Asphalt] atIndex:8];
     [e setFragmentTexture:_detail[Asphalt] atIndex:9];
@@ -647,8 +645,9 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [e setFragmentTexture:_detail[Silt] atIndex:11];
     [e setFragmentTexture:_albedo[Humus] atIndex:12];
     [e setFragmentTexture:_detail[Humus] atIndex:13];
-    [self draw:e from:_ends[0] to:_ends[1] pass:World frame:f];
+    BOOL drawn=[self draw:e from:_ends[0] to:_ends[1] pass:World frame:f];
     [e endEncoding];
+    if(!drawn)return NO;
     cache->stillFrames=8;
     return YES;
 }
@@ -658,11 +657,16 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 - (BOOL)trackSand:(id<MTLCommandBuffer>)cmd time:(float)t cache:(ShoreCache *)cache {
     int tick=(int)floorf(t*AquaContactHz);
     if(tick==cache->printTick)return YES;
-    size_t count=0;
-    const AquaImprint *marks=shore_tracks(_state,cache->patches,&count);
+    AquaTracks tracks;
+    _status.stage="shore_tracks";
+    if(!shore_tracks(_state,&tracks,sizeof(tracks)))return NO;
+    memcpy(cache->patches,tracks.patches,sizeof(tracks.patches));
+    size_t count=tracks.imprintCount;
+    if(count>SIZE_MAX/sizeof(AquaImprint) || (count && !tracks.imprints))return NO;
+    // newBufferWithBytes copies the slice before the next Rust callback.
     id<MTLBuffer> instances=nil;
     if(count){
-        instances=FRAME_STAGE(_status,"imprints",[_device newBufferWithBytes:marks length:sizeof(*marks)*count options:MTLResourceStorageModeShared]);
+        instances=FRAME_STAGE(_status,"imprints",[_device newBufferWithBytes:tracks.imprints length:sizeof(AquaImprint)*count options:MTLResourceStorageModeShared]);
         if(!instances)return NO;
     }
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -700,13 +704,11 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
                        cached:(bool *)reuse cache:(ShoreCache *)cache {
     id<MTLCommandBuffer> cmd=FRAME_STAGE(_status,"command",[_queue commandBuffer]);
     if(!cmd)return nil;
-    AquaFrame frame;
-    AquaWaves waves;
-    AquaWake wakes[AquaSwimWakes];
-    AquaSwimmerShadow swimmers[AquaSwimWakes];
-    AquaFeet feet;
-    AquaPlates plates;
-    const AquaPose *poses=shore_frame(_state,dt,(float)color.width/color.height,&frame,&waves,wakes,swimmers,&feet,&plates);
+    AquaShoreDraw draw;
+    _status.stage="shore_frame";
+    if(!shore_frame(_state,dt,(float)color.width/color.height,&draw,sizeof(draw))
+       || draw.plumeCount>AquaSiltCapacity)return nil;
+    AquaFrame frame=draw.model.frame;
     if(out)*out=frame;
     // Move the sun's projection by whole texels. Otherwise a stationary
     // branch is rasterized at a different subpixel phase with every step.
@@ -740,7 +742,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     }
     [wind endEncoding];
     BOOL ready=cache->stillFrames>=8;
-    BOOL cached=[self roadReady:cmd frame:&frame poses:poses cache:cache];
+    BOOL cached=[self roadReady:cmd frame:&frame model:&draw.model cache:cache];
     if(reuse)*reuse=cached && ready;
     MTLRenderPassDescriptor *film=[MTLRenderPassDescriptor renderPassDescriptor];
     film.colorAttachments[0].texture=_membranes;
@@ -751,7 +753,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [lobes setRenderPipelineState:_pipes[Membranes]];
     [lobes setVertexBuffer:_vertices offset:0 atIndex:0];
     [lobes setVertexBytes:&frame length:sizeof(frame) atIndex:1];
-    [lobes setVertexBytes:poses length:_poseBytes atIndex:2];
+    [lobes setVertexBytes:draw.model.poses length:sizeof(draw.model.poses) atIndex:2];
     [self mesh:lobes from:_ends[2] to:_ends[3]];
     [lobes endEncoding];
     for(int k=Sun;k<=World;k++){
@@ -777,10 +779,10 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         [e setVertexTexture:_wind atIndex:0];
         [e setVertexBuffer:_vertices offset:0 atIndex:0];
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
-        [e setVertexBytes:poses length:_poseBytes atIndex:2];
+        [e setVertexBytes:draw.model.poses length:sizeof(draw.model.poses) atIndex:2];
         if(k!=Mirror){
-            [e setVertexBytes:&feet length:sizeof(feet) atIndex:4];
-            [e setVertexBytes:&plates length:sizeof(plates) atIndex:5];
+            [e setVertexBytes:&draw.model.feet length:sizeof(draw.model.feet) atIndex:4];
+            [e setVertexBytes:&draw.model.plates length:sizeof(draw.model.plates) atIndex:5];
         }
         if(k!=Sun){
             [e setFragmentTexture:_albedo[Bark] atIndex:16];
@@ -796,7 +798,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             [e setFragmentBytes:cache->patches length:sizeof(cache->patches) atIndex:3];
             const uint32_t reflection=k==Mirror;
             [e setFragmentBytes:&reflection length:sizeof(reflection) atIndex:4];
-            [e setFragmentBytes:swimmers length:sizeof(swimmers) atIndex:2];
+            [e setFragmentBytes:draw.shadows length:sizeof(draw.shadows) atIndex:2];
             [e setFragmentTexture:_danchi atIndex:1];
             [e setFragmentTexture:_albedo[Concrete] atIndex:4];
             [e setFragmentTexture:_detail[Concrete] atIndex:5];
@@ -818,35 +820,34 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         [e setDepthStencilState:k==Sun?_sunWrite:_write];
         [e setRenderPipelineState:_pipes[k]];
         // The substrate receives shadows. Only scenery above water reflects.
-        [self draw:e from:0 to:_foliage pass:k frame:&frame];
-        if(k==Sun)[self draw:e from:_ends[1] to:_ends[3] pass:k frame:&frame];
+        if(![self draw:e from:0 to:_foliage pass:k frame:&frame]){[e endEncoding];return nil;}
+        if(k==Sun && ![self draw:e from:_ends[1] to:_ends[3] pass:k frame:&frame]){[e endEncoding];return nil;}
         if(k==World){
             [e setRenderPipelineState:_pipes[cached?LitRoad:LiveRoad]];
             if(cached)[e setFragmentTexture:_road atIndex:19];
             else [e setFragmentTexture:_cracks atIndex:24];
-            [self draw:e from:_ends[0] to:_ends[1] pass:k frame:&frame];
+            if(![self draw:e from:_ends[0] to:_ends[1] pass:k frame:&frame]){[e endEncoding];return nil;}
             [e setRenderPipelineState:_pipes[World]];
-            [self draw:e from:_ends[1] to:_ends[2] pass:k frame:&frame];
+            if(![self draw:e from:_ends[1] to:_ends[2] pass:k frame:&frame]){[e endEncoding];return nil;}
         }
         // Keep alpha testing out of the opaque scene, including the depth-only pass.
         [e setRenderPipelineState:_pipes[LeafSun+k]];
         [e setFragmentTexture:_sprigs atIndex:1];
-        [self draw:e from:_foliage to:_ends[0] pass:k frame:&frame];
+        if(![self draw:e from:_foliage to:_ends[0] pass:k frame:&frame]){[e endEncoding];return nil;}
         if(k==World){
             [e setDepthStencilState:_read];
             // Behind the transparent lobes. Reuse world depth, lighting
             // and refraction, leaving physical height and depth untouched.
-            AquaPlume plumes[AquaSiltCapacity];
-            size_t count=shore_sediment(_state,plumes);
+            size_t count=draw.plumeCount;
             if(count){
                 [e setRenderPipelineState:_pipes[Sediment]];
                 [e setFragmentTexture:_cloudNoise atIndex:20];
-                [e setVertexBytes:plumes length:count*sizeof(AquaPlume) atIndex:3];
+                [e setVertexBytes:draw.plumes length:count*sizeof(AquaPlume) atIndex:3];
                 [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4
                     instanceCount:count*4*AquaMotesPerSite];
             }
             [e setRenderPipelineState:_pipes[Wings]];
-            [self draw:e from:_ends[2] to:_ends[3] pass:k frame:&frame];
+            if(![self draw:e from:_ends[2] to:_ends[3] pass:k frame:&frame]){[e endEncoding];return nil;}
         }
         [e endEncoding];
     }
@@ -926,8 +927,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         const float neutral[]={0.f,1.f};
         [e setFragmentBytes:neutral length:sizeof(neutral) atIndex:4];
     }
-    [e setFragmentBytes:wakes length:sizeof(wakes) atIndex:3];
-    [e setFragmentBytes:&waves length:sizeof(waves) atIndex:2];
+    [e setFragmentBytes:draw.wakes length:sizeof(draw.wakes) atIndex:3];
+    [e setFragmentBytes:&draw.waves length:sizeof(draw.waves) atIndex:2];
     [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [e setFragmentBuffer:_windPackets offset:0 atIndex:7];
     [e setFragmentTexture:_slope atIndex:7];
@@ -1059,13 +1060,13 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 @end
 
 int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
-              size_t foliage,size_t street,size_t ground,size_t solid,size_t end,size_t poses,
+              size_t foliage,size_t street,size_t ground,size_t solid,size_t end,
               const AquaShoreImages *images,const uint8_t *line,size_t width,size_t height,const char *png,void *recorder) {
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
         shore.state=state;
         size_t bounds[]={street,ground,solid,end,foliage};
-        if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds poses:poses
+        if(![shore prepare:@(shader) vertices:v count:n indices:indices bounds:bounds
                    images:images waterline:line width:width height:height])return 1;
         if(recorder)return [shore record:recorder directory:@(png)]?0:1;
         if(png)return [shore save:@(png)]?0:1;

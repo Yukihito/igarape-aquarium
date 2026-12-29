@@ -2,8 +2,9 @@
 //! Keep submission order (especially transparent fins) and never cull the
 //! simulation itself. A caster or a reflection may be behind the observer.
 use super::{
-    Frame, Mesh, State, V,
+    Frame, Mesh, State, V, abi,
     life::{COUNT, Poses, SWIMMERS},
+    transfer,
 };
 
 #[derive(Clone, Copy)]
@@ -165,6 +166,7 @@ impl View {
 
 #[derive(Default)]
 pub(super) struct Visibility {
+    index_count: usize,
     blocks: Vec<Location>,
     spans: Vec<[usize; 2]>,
 }
@@ -181,6 +183,7 @@ impl Visibility {
             .map(|indices| Location::from_mesh(mesh, indices))
             .collect();
         Self {
+            index_count: mesh.indices.len(),
             blocks,
             spans: Vec::new(),
         }
@@ -207,8 +210,8 @@ impl Visibility {
     }
 }
 
-// Borrowed synchronously for one draw group. Only the span scratch vector
-// changes here; Metal's pose source is still live throughout this frame.
+// Consume the half-open index ranges before the next callback on state.
+// SAFETY: frame is readable and disjoint from state and out (native/scene.h).
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_visible(
     state: *mut State,
@@ -216,19 +219,67 @@ unsafe extern "C" fn shore_visible(
     pass: u32,
     start: usize,
     end: usize,
-    count: *mut usize,
-) -> *const [usize; 2] {
-    unsafe {
-        let visibility = &mut (*state).visibility;
-        let spans = visibility.collect(View::new(&*frame, pass), &(*state).poses, start, end);
-        count.write(spans.len());
-        spans.as_ptr()
+    out: *mut abi::Visible,
+    capacity_bytes: usize,
+) -> bool {
+    if frame.is_null()
+        || !frame.is_aligned()
+        || pass > 2
+        || start > end
+        || !start.is_multiple_of(3)
+        || !end.is_multiple_of(3)
+    {
+        return false;
     }
+    let visible = |s: &mut State| {
+        if end > s.visibility.index_count {
+            return None;
+        }
+        let view = View::new(unsafe { &*frame }, pass);
+        let spans = s.visibility.collect(view, &s.poses, start, end);
+        Some(abi::Visible {
+            spans: super::borrowed_data(spans),
+            span_count: spans.len(),
+        })
+    };
+    unsafe { transfer::write(state, out, capacity_bytes, visible) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_transfer_rejects_invalid_ranges_before_touching_scratch() {
+        let mut s = State {
+            visibility: Visibility {
+                index_count: 6,
+                blocks: vec![Location::Always],
+                spans: vec![[3, 6]],
+            },
+            ..Default::default()
+        };
+        let f = frame();
+        transfer::rejects_invalid_output(|ptr, n| unsafe {
+            shore_visible(&mut s, &f, 2, 0, 6, ptr, n)
+        });
+        let mut result = abi::Visible {
+            spans: std::ptr::null(),
+            span_count: usize::MAX,
+        };
+        let bytes = size_of::<abi::Visible>();
+        for (pass, start, end) in [(3, 0, 6), (0, 3, 0), (1, 0, 9), (2, 1, 6), (2, 0, 5)] {
+            assert!(!unsafe { shore_visible(&mut s, &f, pass, start, end, &mut result, bytes) });
+            assert_eq!(result.span_count, usize::MAX);
+        }
+        assert_eq!(s.visibility.spans, [[3, 6]]);
+        assert!(unsafe { shore_visible(&mut s, &f, 2, 0, 6, &mut result, bytes) });
+        assert_eq!(result.span_count, 1);
+        assert_eq!(unsafe { *result.spans }, [0, 6]);
+        assert!(unsafe { shore_visible(&mut s, &f, 2, 3, 3, &mut result, bytes) });
+        assert_eq!(result.span_count, 0);
+        assert!(result.spans.is_null());
+    }
 
     fn frame() -> Frame {
         Frame {

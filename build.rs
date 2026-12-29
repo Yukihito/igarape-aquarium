@@ -86,6 +86,14 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(ShoreImages, concrete => concrete, zinc => zinc, plates => plates,
         asphalt => asphalt, silt => silt, humus => humus, bark => bark, sprigs => sprigs,
         danchi => danchi, cuticle => cuticle, fallen => fallen);
+    compare!(abi::SHORE_POSES, "AquaShorePoses");
+    check!(ModelDraw, frame => frame, poses => poses, feet => feet, plates => plates);
+    check!(ShoreDraw, model => model, waves => waves, wakes => wakes, shadows => shadows,
+        plumes => plumes, plume_count => plumeCount);
+    check!(Tracks, patches => patches, imprints => imprints, imprint_count => imprintCount);
+    check!(Visible, spans => spans, span_count => spanCount);
+    compare!(size_of::<[usize; 2]>(), "sizeof(AquaIndexSpan)");
+    header.push_str("AQUA_CHECK(sizeof(((AquaModelDraw *)0)->poses) <= 4096);\n");
     check!(Draw,
         frame => frame, waves => waves, poses => poses, pose_bytes => poseBytes, rigs => rigs, rig_bytes => rigBytes);
     writeln!(

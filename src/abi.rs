@@ -25,7 +25,7 @@ pub struct ShoreImages {
 }
 
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Pose {
     pub center: [f32; 4],
     pub attitude: [f32; 4],
@@ -155,6 +155,43 @@ pub struct Waves {
     pub trains: [[f32; 4]; WAVE_COUNT],
     pub ring: [f32; 4],
     pub splashes: [[f32; 4]; SPLASHES],
+}
+
+// CPU-owned copies for one encoding. Only individual fields are uploaded.
+// 11 animals, three 13-joint spines and one prey. Checked against life::POSE_COUNT.
+pub const SHORE_POSES: usize = 51;
+
+#[repr(C)]
+pub struct ModelDraw {
+    pub frame: Frame,
+    pub poses: [Pose; SHORE_POSES],
+    pub feet: Feet,
+    pub plates: Plates,
+}
+
+#[repr(C)]
+pub struct ShoreDraw {
+    pub model: ModelDraw,
+    pub waves: Waves,
+    pub wakes: [Wake; SWIM_WAKES],
+    pub shadows: [SwimmerShadow; SWIM_WAKES],
+    pub plumes: [Plume; SILT_CAPACITY],
+    pub plume_count: usize,
+}
+
+// Both slices expire at the next call on the same simulation. Counts are
+// elements, never bytes. The native bridge consumes each slice immediately.
+#[repr(C, align(16))]
+pub struct Tracks {
+    pub patches: [[f32; 4]; CRAWLERS],
+    pub imprints: *const Imprint,
+    pub imprint_count: usize,
+}
+
+#[repr(C)]
+pub struct Visible {
+    pub spans: *const [usize; 2],
+    pub span_count: usize,
 }
 
 #[repr(C)]

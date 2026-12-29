@@ -42,7 +42,60 @@ typedef struct {
 typedef struct { const uint8_t *data; size_t len; } AquaPng;
 typedef struct { AquaPng concrete, zinc, plates, asphalt, silt, humus, bark, sprigs, danchi, cuticle, fallen; } AquaShoreImages;
 
+// The host owns the fixed-size result. Upload its fields separately, never
+// the entire packet. Only plumes[0..plumeCount) are active.
+enum { AquaShorePoses = 51 };
+typedef struct {
+    AquaFrame frame;
+    AquaPose poses[AquaShorePoses];
+    AquaFeet feet;
+    AquaPlates plates;
+} AquaModelDraw;
+typedef struct {
+    AquaModelDraw model;
+    AquaWaves waves;
+    AquaWake wakes[AquaSwimWakes];
+    AquaSwimmerShadow shadows[AquaSwimWakes];
+    AquaPlume plumes[AquaSiltCapacity];
+    size_t plumeCount;
+} AquaShoreDraw;
+typedef struct {
+    AquaFloat4 patches[AquaCrawlers];
+    const AquaImprint *imprints;
+    size_t imprintCount;
+} AquaTracks;
+typedef size_t AquaIndexSpan[2]; // [start, end) in uint32_t indices
+typedef struct { const AquaIndexSpan *spans; size_t spanCount; } AquaVisible;
+
 #include "layout.h"
+
+// Synchronous on the main thread. Supply a live exclusive state and a
+// separate, aligned output with capacityBytes == sizeof(*out). On false,
+// no output was written and no simulation time was consumed.
+bool shore_frame(void *state, float dt, float aspect, AquaShoreDraw *out, size_t capacityBytes);
+bool specimen_frame(void *state, float dt, float aspect, AquaModelDraw *out, size_t capacityBytes);
+
+// Element counts, not byte lengths. Empty slices have NULL data. Consume
+// before ANY other callback on state. Never retain a borrowed pointer for
+// GPU execution. Neither query changes a previously returned frame.
+bool shore_tracks(void *state, AquaTracks *out, size_t capacityBytes);
+bool shore_visible(void *state, const AquaFrame *frame, uint32_t pass, size_t start, size_t end,
+                   AquaVisible *out, size_t capacityBytes);
+bool shore_event(void *, uint32_t, float, float);
+bool shore_can_resume(const void *);
+bool shore_effect_enabled(const void *, uint32_t);
+float shore_focus_mix(const void *);
+float shore_focus_distance(const void *);
+uint32_t specimen_species(const void *);
+bool specimen_event(void *, uint32_t, float, float, float, float);
+
+int shore_run(void *state, const char *shader, const AquaVertex *vertices, size_t vertexCount,
+              const uint32_t *indices, size_t foliageStart, size_t streetEnd, size_t groundEnd,
+              size_t solidEnd, size_t indexCount, const AquaShoreImages *images,
+              const uint8_t *line, size_t width, size_t height, const char *path, void *recorder);
+int specimen_run(void *state, const char *shader, const AquaVertex *vertices, size_t vertexBytes,
+                 const uint32_t *indices, size_t opaqueEnd, size_t indexCount, const AquaPng *texture,
+                 const char *path, void *recorder);
 
 // Borrowed slices in out are valid until the next mutating call on state.
 bool aqua_frame(void *state, double dt, float aspect, AquaDraw *out, size_t capacity);

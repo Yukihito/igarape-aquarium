@@ -1,7 +1,8 @@
 //! Orthographic inspection of the same mesh, materials and rig as 浅瀬.
 mod capture;
+mod transfer;
 
-use abi::{Frame, Pose, Vertex};
+use abi::{Frame, Vertex};
 use igarape::{abi, four, life, math, mesh};
 use life::Mount;
 use math::V;
@@ -335,17 +336,18 @@ unsafe extern "C" fn specimen_frame(
     state: *mut Viewer,
     dt: f32,
     aspect: f32,
-    out: *mut Frame,
-    feet: *mut abi::Feet,
-    plates: *mut abi::Plates,
-) -> *const Pose {
-    let viewer = unsafe { &mut *state };
-    unsafe {
-        out.write(viewer.frame(dt, aspect));
-        feet.write(viewer.poses.feet);
-        plates.write(viewer.poses.plates);
+    out: *mut abi::ModelDraw,
+    capacity_bytes: usize,
+) -> bool {
+    if !dt.is_finite() || dt < 0. || !aspect.is_finite() || aspect <= 0. {
+        return false;
     }
-    std::ptr::from_ref(&viewer.poses).cast()
+    // SAFETY: the viewer and native frame packet are disjoint and exclusive.
+    unsafe {
+        transfer::write(state, out, capacity_bytes, |viewer| {
+            Some(transfer::model(viewer.frame(dt, aspect), &viewer.poses))
+        })
+    }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn specimen_event(
@@ -438,7 +440,6 @@ unsafe extern "C" {
         opaque: usize,
         count: usize,
         texture: *const abi::Png,
-        pose_bytes: usize,
         png: *const c_char,
         recorder: *mut std::ffi::c_void,
     ) -> i32;
@@ -519,7 +520,6 @@ fn run() -> Option<i32> {
             opaque,
             viewer.mesh.indices.len(),
             &texture,
-            life::POSE_COUNT * size_of::<Pose>(),
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             capture::context(&mut recorder),
         )
@@ -544,6 +544,35 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn specimen_transfer_rejects_short_storage_and_keeps_the_previous_pose() {
+        let mut viewer = Viewer {
+            playing: true,
+            time: Some(1.),
+            ..Default::default()
+        };
+        transfer::rejects_invalid_output(|ptr, n| unsafe {
+            specimen_frame(&mut viewer, 0.05, 1.6, ptr, n)
+        });
+        assert_eq!(viewer.time, Some(1.));
+        let mut out = std::mem::MaybeUninit::uninit();
+        let bytes = size_of::<abi::ModelDraw>();
+        assert!(unsafe { specimen_frame(&mut viewer, 0.05, 1.6, out.as_mut_ptr(), bytes) });
+        let first = unsafe { out.assume_init() };
+        let poses: Vec<_> = viewer.poses.palette().copied().collect();
+        assert_eq!(first.frame.eye_time[3], 1.05);
+        assert_eq!(
+            unsafe { specimen_species(&viewer) },
+            Species::Anomalocaris as u32
+        );
+        let mut next = std::mem::MaybeUninit::uninit();
+        assert!(unsafe { specimen_frame(&mut viewer, 0.05, 1.6, next.as_mut_ptr(), bytes) });
+        assert!(!viewer.poses.palette().eq(poses.iter()));
+        assert!(first.poses.as_slice() == poses);
+    }
+
     #[test]
     fn replay_controls_the_mount_and_pose() {
         for (src, species) in [
@@ -571,7 +600,6 @@ mod tests {
         }
     }
 
-    use super::*;
     #[test]
     fn backlight_follows_the_camera_and_cycles_to_default() {
         for preset in 1..=6 {

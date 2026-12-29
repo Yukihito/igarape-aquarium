@@ -155,13 +155,10 @@ pub struct Poses {
     pub plates: crate::abi::Plates,
 }
 pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS + 1;
-const _: () = assert!(
-    std::mem::offset_of!(Poses, feet) == POSE_COUNT * size_of::<Pose>()
-        && POSE_COUNT * size_of::<Pose>() <= 4096
-);
+const _: () = assert!(POSE_COUNT == crate::abi::SHORE_POSES);
 
 impl Poses {
-    // Same order as the prefix sent to Metal, without reinterpreting bytes.
+    // Explicit transfer order. The renderer never borrows the storage of Poses.
     pub fn palette(&self) -> impl Iterator<Item = &Pose> {
         self.animals
             .iter()

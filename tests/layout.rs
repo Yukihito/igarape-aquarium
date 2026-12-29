@@ -14,6 +14,42 @@ fn native_compiler_rejects_layout_drift() {
         ("center, attitude", "attitude, center", "AquaPose"),
         ("breathing, pelvic", "pelvic, breathing", "AquaPose"),
         ("position, normal", "normal, position", "AquaVertex"),
+        (
+            "poses[AquaShorePoses]",
+            "poses[AquaShorePoses-1]",
+            "AquaModelDraw",
+        ),
+        (
+            "AquaFeet feet;\n    AquaPlates plates;",
+            "AquaPlates plates; AquaFeet feet;",
+            "AquaModelDraw",
+        ),
+        (
+            "wakes[AquaSwimWakes]",
+            "wakes[AquaSwimWakes-1]",
+            "AquaShoreDraw",
+        ),
+        (
+            "shadows[AquaSwimWakes]",
+            "shadows[AquaSwimWakes-1]",
+            "AquaShoreDraw",
+        ),
+        (
+            "plumes[AquaSiltCapacity]",
+            "plumes[AquaSiltCapacity-1]",
+            "AquaShoreDraw",
+        ),
+        (
+            "patches[AquaCrawlers]",
+            "patches[AquaCrawlers-1]",
+            "AquaTracks",
+        ),
+        ("AquaIndexSpan[2]", "AquaIndexSpan[3]", "AquaIndexSpan"),
+        (
+            "const AquaIndexSpan *spans; size_t spanCount;",
+            "size_t spanCount; const AquaIndexSpan *spans;",
+            "AquaVisible",
+        ),
         ("frames[35]", "frames[34]", "AquaBenchmark"),
         ("asphalt, silt", "silt, asphalt", "AquaShoreImages"),
         ("humus, bark", "bark, humus", "AquaShoreImages"),

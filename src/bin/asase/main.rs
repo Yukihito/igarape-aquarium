@@ -2,6 +2,7 @@
 mod capture;
 mod observation;
 mod report;
+mod transfer;
 mod visibility;
 mod walk;
 
@@ -538,63 +539,63 @@ unsafe extern "C" fn shore_focus_mix(state: *const State) -> f32 {
 unsafe extern "C" fn shore_focus_distance(state: *const State) -> f32 {
     unsafe { &*state }.focus_distance
 }
-// Native copies the slice before the next call into Rust. The origins
-// also select the world-space patches when the road material is cached.
+
+fn borrowed_data<T>(slice: &[T]) -> *const T {
+    if slice.is_empty() {
+        std::ptr::null()
+    } else {
+        slice.as_ptr()
+    }
+}
+
+// SAFETY for these entry points: native/scene.h requires exclusive state
+// and disjoint output storage. Only the imprint slice borrows from state.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_tracks(
     state: *mut State,
-    patches: *mut [[f32; 4]; abi::CRAWLERS],
-    count: *mut usize,
-) -> *const abi::Imprint {
-    let prints = unsafe { &mut (*state).alarms }.imprints();
-    unsafe {
-        patches.write(std::array::from_fn(|i| {
-            let p = life::crawler_center(i);
-            [p.0, p.2, 0., 0.]
-        }));
-        count.write(prints.len());
-    }
-    prints.as_ptr()
+    out: *mut abi::Tracks,
+    capacity_bytes: usize,
+) -> bool {
+    let tracks = |s: &mut State| {
+        let prints = s.alarms.imprints();
+        Some(abi::Tracks {
+            patches: std::array::from_fn(|i| {
+                let p = life::crawler_center(i);
+                [p.0, p.2, 0., 0.]
+            }),
+            imprints: borrowed_data(prints),
+            imprint_count: prints.len(),
+        })
+    };
+    unsafe { transfer::write(state, out, capacity_bytes, tracks) }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn shore_sediment(state: *mut State, out: *mut abi::Plume) -> usize {
-    let state = unsafe { &mut *state };
-    let mut plumes = [abi::Plume::default(); abi::SILT_CAPACITY];
-    let count = state
-        .sediment
-        .sample(&state.alarms, state.time as f32, &mut plumes);
-    // The native caller reserves AquaSiltCapacity entries on its stack.
-    unsafe { out.copy_from_nonoverlapping(plumes.as_ptr(), count) };
-    count
-}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_frame(
     state: *mut State,
     dt: f32,
     aspect: f32,
-    out: *mut Frame,
-    waves: *mut abi::Waves,
-    wakes: *mut [abi::Wake; abi::SWIM_WAKES],
-    shadows: *mut [abi::SwimmerShadow; abi::SWIM_WAKES],
-    feet: *mut abi::Feet,
-    plates: *mut abi::Plates,
-) -> *const Pose {
-    let state = unsafe { &mut *state };
-    let frame = state.advance(dt, aspect);
-    unsafe {
-        feet.write(state.poses.feet);
-        plates.write(state.poses.plates);
-        shadows.write(state.poses.shadows());
-        wakes.write(
-            state
-                .history
-                .sample(&state.alarms, &state.poses, frame.eye_time[3]),
-        );
-        waves.write(state.foot_waves());
-        out.write(frame);
+    out: *mut abi::ShoreDraw,
+    capacity_bytes: usize,
+) -> bool {
+    if !dt.is_finite() || dt < 0. || !aspect.is_finite() || aspect <= 0. {
+        return false;
     }
-    std::ptr::from_ref(&state.poses).cast()
+    let draw = |s: &mut State| {
+        let frame = s.advance(dt, aspect);
+        let wakes = s.history.sample(&s.alarms, &s.poses, frame.eye_time[3]);
+        let mut plumes = [abi::Plume::default(); abi::SILT_CAPACITY];
+        let plume_count = s.sediment.sample(&s.alarms, s.time as f32, &mut plumes);
+        Some(abi::ShoreDraw {
+            model: transfer::model(frame, &s.poses),
+            waves: s.foot_waves(),
+            wakes,
+            shadows: s.poses.shadows(),
+            plumes,
+            plume_count,
+        })
+    };
+    unsafe { transfer::write(state, out, capacity_bytes, draw) }
 }
 #[cfg_attr(target_os = "macos", link(name = "GameController", kind = "framework"))]
 unsafe extern "C" {
@@ -609,7 +610,6 @@ unsafe extern "C" {
         ground_end: usize,
         solid_end: usize,
         end: usize,
-        pose_count: usize,
         images: *const abi::ShoreImages,
         shore: *const [u8; 2],
         width: usize,
@@ -685,7 +685,6 @@ fn run() -> Result<(), String> {
             ground_end,
             solid_end,
             m.indices.len(),
-            life::POSE_COUNT,
             &IMAGES,
             shore.as_ptr(),
             street::shoreline::WIDTH,
@@ -718,6 +717,68 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn shore_transfer_checks_capacity_before_advancing_or_writing() {
+        let mut s = State::default();
+        transfer::rejects_invalid_output(|ptr, n| unsafe { shore_frame(&mut s, 0.1, 1.6, ptr, n) });
+        transfer::rejects_invalid_output(|ptr, n| unsafe { shore_tracks(&mut s, ptr, n) });
+        let mut out = std::mem::MaybeUninit::uninit();
+        let bytes = size_of::<abi::ShoreDraw>();
+        unsafe {
+            assert!(!shore_frame(
+                std::ptr::null_mut(),
+                0.1,
+                1.6,
+                out.as_mut_ptr(),
+                bytes
+            ));
+            assert!(!shore_frame(&mut s, 0.1, 0., out.as_mut_ptr(), bytes));
+            assert!(!shore_frame(&mut s, f32::NAN, 1.6, out.as_mut_ptr(), bytes));
+        }
+        assert_eq!(s.time, 0.);
+    }
+
+    #[test]
+    fn shore_transfer_owns_poses_across_tracks_and_later_frames() {
+        let mut s = State {
+            time: 16.,
+            ..Default::default()
+        };
+        s.touch = life::Touch::new(street::drift(&mut Mesh::default()));
+        s.alarms = life::Alarms::on_bed(&s.touch);
+        let mut out = std::mem::MaybeUninit::uninit();
+        let bytes = size_of::<abi::ShoreDraw>();
+        assert!(unsafe { shore_frame(&mut s, 0., 1.6, out.as_mut_ptr(), bytes) });
+        let draw = unsafe { out.assume_init() };
+        let poses: Vec<_> = s.poses.palette().copied().collect();
+        assert!(draw.model.poses.as_slice() == poses);
+        assert_eq!(draw.model.feet.tips, s.poses.feet.tips);
+        assert_eq!(draw.model.plates.frames, s.poses.plates.frames);
+        assert_eq!(draw.model.plates.probes, s.poses.plates.probes);
+        assert_eq!(draw.shadows, s.poses.shadows());
+        assert!(draw.plume_count <= draw.plumes.len());
+
+        let mut tracks = std::mem::MaybeUninit::uninit();
+        assert!(unsafe { shore_tracks(&mut s, tracks.as_mut_ptr(), size_of::<abi::Tracks>()) });
+        let tracks = unsafe { tracks.assume_init() };
+        assert!(tracks.imprint_count > 0 && !tracks.imprints.is_null());
+        // As on the native side, finish reading the borrow before re-entry.
+        let copy =
+            unsafe { std::slice::from_raw_parts(tracks.imprints, tracks.imprint_count) }.to_vec();
+        assert_eq!(copy, s.alarms.imprints());
+        for (i, patch) in tracks.patches.iter().enumerate() {
+            let p = life::crawler_center(i);
+            assert_eq!(*patch, [p.0, p.2, 0., 0.]);
+        }
+        let mut next = std::mem::MaybeUninit::uninit();
+        assert!(unsafe { shore_frame(&mut s, 0.1, 1.6, next.as_mut_ptr(), bytes) });
+        assert!(!s.poses.palette().eq(poses.iter()));
+        assert!(draw.model.poses.as_slice() == poses);
+        assert_eq!(draw.model.frame.eye_time[3], 16.);
+    }
+
     #[test]
     fn observed_walk_and_escape_keep_their_interactions() {
         for (src, last) in [
@@ -762,7 +823,6 @@ mod tests {
         }
     }
 
-    use super::*;
     #[test]
     fn grain_toggle_preserves_the_frozen_frame_and_survives_camera_changes() {
         let mut s = State::default();

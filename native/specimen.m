@@ -2,9 +2,6 @@
 #import <MetalKit/MetalKit.h>
 #import "capture.h"
 
-extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *, AquaFeet *, AquaPlates *);
-extern uint32_t specimen_species(const void *);
-extern bool specimen_event(void *, uint32_t, float, float, float, float);
 enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species, Crossing, Guard };
 static const MTLPixelFormat screen=MTLPixelFormatBGRA8Unorm;
 static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
@@ -13,7 +10,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     void *state;
     id<MTLCommandQueue> queue;
     id<MTLBuffer> vertices,indices;
-    NSUInteger opaqueEnd,end,poseBytes;
+    NSUInteger opaqueEnd,end;
     id<MTLTexture> pigment,shadow,colorMS,depthMS;
     id<MTLRenderPipelineState> backdrop,solid,film,cast;
     id<MTLDepthStencilState> writeDepth,readDepth;
@@ -65,8 +62,8 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 }
 - (BOOL)prepare:(void *)context shader:(const char *)shader vertices:(const AquaVertex *)v
           bytes:(size_t)len indices:(const uint32_t *)ix opaque:(size_t)split count:(size_t)count
-        texture:(const AquaPng *)png poses:(size_t)bytes {
-    state=context;opaqueEnd=split;end=count;poseBytes=bytes;
+        texture:(const AquaPng *)png {
+    state=context;opaqueEnd=split;end=count;
     self.paused=YES;
     self.enableSetNeedsDisplay=YES;
     self.colorPixelFormat=screen;
@@ -114,11 +111,10 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     }
     id<MTLCommandBuffer> cmd=FRAME_STAGE(_status,"command",[queue commandBuffer]);
     if(!cmd)return nil;
-    AquaFrame frame;
-    AquaFeet feet;
-    AquaPlates plates;
-    const AquaPose *poses=specimen_frame(state,dt,(float)w/h,&frame,&feet,&plates);
-    if(out)*out=frame;
+    AquaModelDraw draw;
+    _status.stage="specimen_frame";
+    if(!specimen_frame(state,dt,(float)w/h,&draw,sizeof(draw)))return nil;
+    if(out)*out=draw.frame;
     for(int pass=0;pass<2;pass++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=pass ? depthMS : shadow;
@@ -134,12 +130,12 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,(pass?"specimen":"shadow"),[cmd renderCommandEncoderWithDescriptor:p]);
         if(!e)return nil;
         [e setVertexBuffer:vertices offset:0 atIndex:0];
-        [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
-        [e setVertexBytes:poses length:poseBytes atIndex:2];
-        [e setVertexBytes:&feet length:sizeof(feet) atIndex:4];
-        [e setVertexBytes:&plates length:sizeof(plates) atIndex:5];
+        [e setVertexBytes:&draw.frame length:sizeof(draw.frame) atIndex:1];
+        [e setVertexBytes:draw.poses length:sizeof(draw.poses) atIndex:2];
+        [e setVertexBytes:&draw.feet length:sizeof(draw.feet) atIndex:4];
+        [e setVertexBytes:&draw.plates length:sizeof(draw.plates) atIndex:5];
         if(pass){
-            [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
+            [e setFragmentBytes:&draw.frame length:sizeof(draw.frame) atIndex:1];
             [e setRenderPipelineState:backdrop];
             [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [e setFragmentTexture:pigment atIndex:0];
@@ -418,7 +414,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 @end
 
 int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len,
-        const uint32_t *ix,size_t split,size_t count,const AquaPng *png,size_t bytes,const char *path,void *recorder){
+        const uint32_t *ix,size_t split,size_t count,const AquaPng *png,const char *path,void *recorder){
     @autoreleasepool {
         [NSApplication sharedApplication];
         id<MTLDevice> device=MTLCreateSystemDefaultDevice();
@@ -426,7 +422,7 @@ int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len
         __attribute__((objc_precise_lifetime)) SpecimenView *view=
             [[SpecimenView alloc] initWithFrame:NSMakeRect(0,0,1160,760) device:device];
         if(![view prepare:context shader:shader vertices:v bytes:len indices:ix opaque:split
-            count:count texture:png poses:bytes])return 1;
+            count:count texture:png])return 1;
         if(recorder)return [view record:recorder directory:@(path)]?0:1;
         if(path)return [view save:@(path)] ? 0 : 1;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
