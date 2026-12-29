@@ -10,10 +10,26 @@ use crate::{
 pub(in crate::life) struct Startle {
     onset: f32,
     power: f32,
+    prior: Drift,
 }
 const BRAKE: f32 = 0.15;
-const RELEASE: f32 = 1.30;
-const RECOVER: f32 = 4.6;
+const FIRST_STEP: f32 = 3.95;
+const RAMP: f32 = 1.65;
+
+// After the cautious first strides, rejoin the shared route gradually.
+// Keep this separate from the reflex so another wave can still be felt.
+#[derive(Clone, Copy, Default)]
+struct Drift {
+    start: f32,
+    delay: f32,
+}
+impl Drift {
+    fn remaining(self, t: f32) -> f32 {
+        // The maximum derivative of smoothstep is 1.5. Even repeated
+        // holds cannot demand more than half an extra stride per stride.
+        self.delay * (1. - ease((t - self.start) / (1. + 3. * self.delay)))
+    }
+}
 
 impl Startle {
     // Use the same expanding front as the surface and swimmer responses.
@@ -27,7 +43,8 @@ impl Startle {
         range: f32,
         radius: fn(f32) -> f32,
     ) {
-        if strength < 0.35 || (self.power > 0. && time >= self.onset && time < self.onset + RECOVER)
+        if strength < 0.35
+            || (self.power > 0. && time >= self.onset && time < self.restart() + RAMP + 0.15)
         {
             return;
         }
@@ -37,7 +54,7 @@ impl Startle {
             if r > range {
                 break;
             }
-            let p = crawler_path(id, time + delay).0;
+            let p = crawler_path(id, self.clock(time + delay)).0;
             let distance = (p - source).len();
             if distance > range + 0.08 {
                 break;
@@ -56,6 +73,11 @@ impl Startle {
                 })
             {
                 *self = Self {
+                    prior: if time < self.onset {
+                        self.prior
+                    } else {
+                        self.drift()
+                    },
                     onset,
                     power: ease((power - 0.35) / 0.48),
                 };
@@ -66,41 +88,72 @@ impl Startle {
 
     pub(super) fn exhibit() -> Self {
         Self {
+            prior: Drift::default(),
             onset: 9.,
             power: 1.,
         }
     }
 
-    // Brake to a standstill, then make up the lost distance smoothly.
-    // Retrace neither a planted foot nor the unwrapped stride phase.
+    fn tempo(self) -> f32 {
+        0.70 + 0.30 * self.power
+    }
+
+    fn restart(self) -> f32 {
+        self.onset + FIRST_STEP * self.tempo()
+    }
+
+    fn drift(self) -> Drift {
+        let stopped = self.onset + 0.5 * BRAKE;
+        Drift {
+            start: self.restart() + RAMP,
+            delay: self.prior.remaining(stopped)
+                + (self.restart() - stopped + 0.5 * RAMP) * self.power,
+        }
+    }
+
+    // Integral of smoothstep. Scale travel and the leg cycle together:
+    // a planted claw must not slide while the body slows or starts again.
     pub(super) fn clock(self, t: f32) -> f32 {
-        let age = t - self.onset;
-        if self.power == 0. || !(0.0..RECOVER).contains(&age) {
+        if self.power == 0. {
             return t;
         }
-        let stopped = if age < BRAKE {
-            let u = age / BRAKE;
-            age * (1. - u * u * (1. - 0.5 * u))
-        } else {
-            let u = ((age - RELEASE) / (RECOVER - RELEASE)).max(0.);
-            let span = RECOVER - 0.5 * BRAKE;
-            0.5 * BRAKE + span * ease(u) - (RECOVER - RELEASE) * u * u * (1. - u)
-        };
-        t + (stopped - age) * self.power
+        let age = t - self.onset;
+        if age < 0. {
+            return t - self.prior.remaining(t);
+        }
+        if t >= self.restart() + RAMP {
+            return t - self.drift().remaining(t);
+        }
+        let travel = |u: f32| u * u * u * (1. - 0.5 * u);
+        let brake = age.min(BRAKE);
+        let coast = brake - BRAKE * travel(brake / BRAKE);
+        let resume = RAMP * travel(((t - self.restart()) / RAMP).max(0.));
+        let delay = self.prior.remaining(self.onset + coast);
+        t - delay - (age - coast - resume) * self.power
     }
 
     pub(super) fn curl(self, t: f32) -> f32 {
         let age = t - self.onset;
-        self.power * ease((age - 0.045) / 0.23) * ease((1.56 - age) / 0.52)
+        let u = age / self.tempo();
+        // Ease the load off the middle legs, then uncurl as the other
+        // pairs find their footing. Remain still briefly after settling.
+        let release = 0.22 * ease((u - 2.04) / 0.50) + 0.78 * ease((u - 2.68) / 1.00);
+        self.power * ease((age - 0.045) / 0.23) * (1. - release)
     }
 
-    // The two antennae orient before the tail filaments. One feels
-    // its way out of cover while the other is still drawn in.
     pub(super) fn fold(self, t: f32, j: usize) -> f32 {
         let age = t - self.onset;
         let lag = [0.014, 0., 0.085, 0.062][j];
-        let release = [1.65, 1.44, 1.59, 1.72][j];
-        self.power * ease((age - lag) / 0.27) * ease((release - age) / 0.59)
+        let u = age / self.tempo();
+        // Test the water with one antenna, hesitate, then let the
+        // other follow. The tail filaments stay close until much later.
+        let release = match j {
+            1 => 0.21 * ease((u - 1.61) / 0.42) + 0.79 * ease((u - 2.34) / 1.08),
+            0 => 0.13 * ease((u - 2.06) / 0.40) + 0.87 * ease((u - 2.57) / 1.12),
+            2 => ease((u - 2.47) / 1.07),
+            _ => ease((u - 2.65) / 1.12),
+        };
+        self.power * ease((age - lag) / 0.27) * (1. - release)
     }
 
     pub(super) fn tuck(self, t: f32, slot: usize) -> f32 {
@@ -112,7 +165,9 @@ impl Startle {
         }
         let offset = pair as f32 * 0.007 + 0.028 * (slot % 2) as f32;
         let age = t - self.onset;
-        self.power * ease((age - offset) / 0.19) * ease((1.18 + offset - age) / 0.29)
+        let support = 2.26 + 0.035 * pair as f32 + 0.092 * (slot % 2) as f32;
+        let release = ease((age / self.tempo() - support) / 0.79);
+        self.power * ease((age - offset) / 0.19) * (1. - release)
     }
 }
 
@@ -176,15 +231,47 @@ mod tests {
         alarm.tap(at, t + 0.45);
         assert_eq!(a.onset, alarm.crawlers[0].onset);
         let mut last = t;
-        for n in 1..=300 {
+        for n in 1..=1440 {
             let time = t + n as f32 / 60.;
             let now = a.clock(time);
             assert!(now >= last - 1e-6 && now - last < 0.031);
             last = now;
         }
-        assert_eq!(last, t + 5.);
-        alarm.step(at, t + 5., 1.);
-        assert!(alarm.crawlers[0].onset > t + 5.);
+        assert_eq!(last, t + 24.);
+        // A second nearby stimulus can interrupt the walk before
+        // the old route phase has been reached, without a position jump.
+        let next = t + 8.;
+        let here = crawler_path(0, a.clock(next)).0;
+        alarm.step(here, next, 1.);
+        let b = alarm.crawlers[0];
+        assert!(b.onset > next);
+        assert_eq!(b.clock(next), a.clock(next));
+        assert!((b.clock(b.onset) - a.clock(b.onset)).abs() < 1e-5);
+        assert!(b.curl(next + 0.5) > 0.9);
+    }
+
+    #[test]
+    fn strong_startle_checks_the_water_before_putting_weight_on_the_feet() {
+        let a = Startle::exhibit();
+        let at = |age| a.onset + age;
+        assert_eq!(a.curl(at(1.55)), 1.);
+        assert_eq!(a.fold(at(1.55), 1), 1.);
+        assert!(a.fold(at(2.1), 1) < 0.85 && a.fold(at(2.1), 0) > 0.97);
+        assert_eq!(a.fold(at(2.1), 1), a.fold(at(2.3), 1));
+        assert_eq!(a.tuck(at(2.1), 0), 1.);
+        assert!(a.tuck(at(2.8), 0) < 0.3 && a.tuck(at(2.8), 31) > 0.95);
+        for slot in 0..32 {
+            assert_eq!(a.tuck(at(3.8), slot), 0.);
+        }
+        for j in 0..4 {
+            assert_eq!(a.fold(at(3.8), j), 0.);
+        }
+        assert_eq!(a.curl(at(3.8)), 0.);
+        let stopped = a.clock(at(0.2));
+        assert!((a.clock(at(3.9)) - stopped).abs() < 1e-5);
+        let advance = a.clock(at(FIRST_STEP + 0.5)) - stopped;
+        assert!((0.01..0.08).contains(&advance));
+        assert!(a.clock(at(FIRST_STEP + RAMP)) - stopped > 0.8);
     }
 
     #[test]

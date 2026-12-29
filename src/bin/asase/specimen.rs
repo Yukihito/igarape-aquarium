@@ -234,7 +234,7 @@ struct Viewer {
     ivory: bool,
 }
 const CROSSING_END: f32 = 16.;
-const ALERT_END: f32 = 9.6;
+const ALERT_END: f32 = 12.6;
 const FEED_START: f32 = 25.35;
 const FEED_END: f32 = 27.64;
 
