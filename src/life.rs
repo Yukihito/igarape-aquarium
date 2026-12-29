@@ -17,6 +17,7 @@ mod hunt;
 mod lobes;
 mod olenoides;
 pub use olenoides::{Mount, mounted};
+mod packing;
 mod passage;
 mod pikaia;
 mod rest;
@@ -25,9 +26,9 @@ mod spine;
 mod tail;
 mod wake;
 pub use alarm::{Alarms, step_radius};
-use gait::swimmer;
+use gait::{Swimmer, swimmer};
 pub use sediment::Sediment;
-pub use spine::{POSE_COUNT, Poses};
+pub use spine::{POSE_COUNT, PREY_SLOT, Poses};
 use spine::{SEGMENTS, Spine};
 pub use wake::WakeHistory;
 
@@ -101,22 +102,19 @@ impl Alarms {
     }
 
     pub fn sample_on_bed(&self, state: &mut Poses, t: f32, mut touch: Option<&mut Touch>) {
-        let poses = &mut state.animals;
-        for (index, pose) in poses[..SWIMMERS].iter_mut().enumerate() {
+        let prey = std::array::from_fn(|index| {
             let (root, mut look) = self.pose(index, t);
             if let Some(bed) = touch.as_deref_mut() {
                 look.probe = bed.response(self, index, t, &root, look);
             }
-            *pose = root;
-            state.joints[index] = Spine::new(index, self.clock(index, t), pose, look);
-            look.prey
-                .pack(index, pose, &state.joints[index], &mut state.prey);
-            // Pitch and settling have already been baked into the spine.
-            // Reuse those two lanes for the launch in Metal, leaving the
-            // unwrapped swimming clock intact for wake reconstruction.
-            pose.breathing[2] = look.launch.age;
-            pose.gaze[2] = look.launch.weight;
-        }
+            let spine = Spine::new(index, self.clock(index, t), &root, look);
+            let prey = look.prey.pose(&root, &spine);
+            state.joints[index] = spine;
+            state.swimmers[index] = root;
+            state.animals[index] = root.pack(look.launch);
+            prey
+        });
+        state.prey = packing::pack_prey(prey);
         for i in 0..CRAWLERS.len() {
             olenoides::place(
                 state,
@@ -163,7 +161,7 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize, exhibit: bool)
             v.jaw_gill = spine::bind(id, v.p.0);
             // Oral vertices follow the same transfer as the captured animal.
             if v.material == 36. {
-                v.motion = (POSE_COUNT - 1) as f32;
+                v.motion = PREY_SLOT as f32;
             }
         }
     }
@@ -188,12 +186,13 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize, exhibit: bool)
     opaque
 }
 
-fn margins(p: &Pose, spine: &Spine) -> (f32, f32) {
-    let [x, y, z, size] = p.center;
+fn margins(p: &Swimmer, spine: &Spine) -> (f32, f32) {
+    let V(x, y, z) = p.center;
+    let size = p.size;
     let (mut floor, mut top) = (1f32, 1f32);
     // Include the curved tips of the appendages, the tail fan
     // and the stroke envelope on both sides of the trunk.
-    let roll = gait::Steering::from_pose(p).bank();
+    let roll = p.steering.bank();
     // A parked lobe has no 28 mm downstroke. Bound its actual sweep
     // from the travelling power envelope and test the belly separately.
     let sweep = |side| {
@@ -268,7 +267,7 @@ mod tests {
                     peak[id] = peak[id].max((f - last[id]).len() * 20.);
                 }
                 last[id] = f;
-                let (floor, surface) = margins(p, &poses.joints[id]);
+                let (floor, surface) = margins(&poses.swimmers[id], &poses.joints[id]);
                 clearance[id] = clearance[id].min(floor);
                 top[id] = top[id].min(surface);
             }

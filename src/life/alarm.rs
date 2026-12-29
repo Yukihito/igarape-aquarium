@@ -1,6 +1,6 @@
 //! A short defensive response to a pressure front. The latency, thresholds
 //! and motion are animation choices, not measured radiodont behaviour.
-use super::{Pose, SWIMMERS, V, attention::Look, gait::ease, wake};
+use super::{SWIMMERS, Swimmer, V, attention::Look, gait::ease, wake};
 use crate::street::flooded;
 
 pub fn step_radius(age: f32) -> f32 {
@@ -68,7 +68,7 @@ impl Flight {
         a + (b - a) * ease(age / RETURN) - phase(self.progress(t).0)
     }
 
-    fn pose(self, id: usize, t: f32, crawlers: &Crawlers) -> (Pose, Look) {
+    fn pose(self, id: usize, t: f32, crawlers: &Crawlers) -> (Swimmer, Look) {
         let age = t - self.start;
         let (shift, pace) = self.progress(t);
         let flight = (self.gain > 0.).then_some(self.start + self.prior);
@@ -82,27 +82,27 @@ impl Flight {
         let alert = ease(age / 0.24) * ease((RETURN - age) / 0.92);
         let (mut p, mut look) = observe(1. - alert);
         look.alert = alert;
-        p.breathing[0] += self.phase_delta(id, t);
-        p.breathing[1] *= pace;
+        p.phase += self.phase_delta(id, t);
+        p.speed *= pace;
         // Start the differential stroke before the trunk bends. Steer
         // back gently while the last loaded stroke travels down the body.
         let bend = ease((age - 0.065) / 0.40) * ease((1.22 - age) / 0.76);
         let recover = ease((age - 0.84) / 0.77) * ease((RETURN - age) / 1.19);
         let steering = self.turn * (bend - 0.42 * recover);
-        p.breathing[3] += (0.445 * steering - p.breathing[3]) * alert;
-        for (j, power) in p.pelvic.iter_mut().enumerate() {
+        p.trim += (0.445 * steering - p.trim) * alert;
+        for (j, power) in p.power.iter_mut().enumerate() {
             let a = age - 0.17 * j as f32;
             let beat = ease((a - 0.07) / 0.18) * ease((1.65 - a) / 0.7);
             *power += (1.08 - *power) * beat;
         }
         look.veer = 0.62 * steering;
-        let [a, _, b, _] = p.attitude;
+        let V(a, _, b) = p.forward;
         let side = V(a, 0., b).cross(V::UP).unit();
         let out = ease((age - 0.2) / 0.97) * ease((RETURN - age) / 1.63);
         let lateral = 0.096 - 0.036 * ease(self.skip);
-        let offset = side * (lateral * self.turn * out * p.center[3]);
-        p.center[0] += offset.0;
-        p.center[2] += offset.2;
+        let offset = side * (lateral * self.turn * out * p.size);
+        p.center.0 += offset.0;
+        p.center.2 += offset.2;
         (p, look)
     }
 }
@@ -170,8 +170,9 @@ impl Alarms {
                 }
                 let t = time + delay;
                 let (p, _) = old.pose(id, t, &self.crawlers);
-                let [x, y, z, size] = p.center;
-                let [a, _, b, _] = p.attitude;
+                let V(x, y, z) = p.center;
+                let size = p.size;
+                let V(a, _, b) = p.forward;
                 let forward = V(a, 0., b).unit();
                 let d = V(x, 0., z) - source;
                 if j == 0 && d.len() > range + 1.0 {
@@ -207,12 +208,12 @@ impl Alarms {
                     let sign = if lateral.abs() > 0.016 {
                         lateral.signum()
                     } else {
-                        p.gaze[1].signum()
+                        p.steering.now.signum()
                     };
                     // End a long hover early. Keep the progress gained
                     // on the circuit instead of sliding back into place.
                     let mut skip = 0.;
-                    while skip < 4.8 && super::swimmer(id, start + prior + skip).gaze[2] > 0.70 {
+                    while skip < 4.8 && super::swimmer(id, start + prior + skip).settle > 0.70 {
                         skip += 0.20;
                     }
                     let gain = 0.52 + 0.62 * power;
@@ -245,7 +246,7 @@ impl Alarms {
             + self.flights[id].phase_delta(id, t)
     }
 
-    pub(super) fn pose(&self, id: usize, t: f32) -> (Pose, Look) {
+    pub(super) fn pose(&self, id: usize, t: f32) -> (Swimmer, Look) {
         let flight = self.flights[id];
         let (mut p, mut look) = flight.pose(id, t, &self.crawlers);
         // The escape strokes are additional work, outside the routine
@@ -253,7 +254,7 @@ impl Alarms {
         if flight.gain > 0. {
             let age = t - flight.start;
             let recovery = ease((age - 1.55) / 0.85) * ease((4. - age) / 1.60);
-            for power in &mut p.pelvic {
+            for power in &mut p.power {
                 *power *= 1. - 0.36 * recovery;
             }
         }
@@ -264,7 +265,7 @@ impl Alarms {
             look.flinch = look.flinch.max(reflex(t - flight.start));
         }
         look.dip -= 0.055 * look.flinch;
-        for power in &mut p.pelvic {
+        for power in &mut p.power {
             *power *= 1. - 0.40 * look.flinch;
         }
         (p, look)
@@ -277,8 +278,8 @@ mod tests {
     use crate::life::{Spine, margins, swimmer};
     fn flank(t: f32, distance: f32) -> V {
         let p = swimmer(0, t);
-        let [x, _, z, _] = p.center;
-        let [a, _, b, _] = p.attitude;
+        let V(x, _, z) = p.center;
+        let V(a, _, b) = p.forward;
         V(x, 0., z) + V(-b, 0., a).unit() * distance
     }
 
@@ -311,14 +312,14 @@ mod tests {
             assert!(start > t && start < t + 0.4);
             let (p, look) = alarms.pose(0, start + 0.50);
             assert!(look.veer * side < -0.2);
-            let [x, _, z, _] = p.center;
-            let [a, _, b, _] = swimmer(0, start + 0.50).center;
+            let V(x, _, z) = p.center;
+            let V(a, _, b) = swimmer(0, start + 0.50).center;
             assert!((V(x, 0., z) - at).len() > (V(a, 0., b) - at).len());
             alarms.step(at, start + 0.5, 1.);
             assert_eq!(alarms.flights[0].start, start);
             let (gone, look) = alarms.pose(0, start + RETURN);
             assert!(look.veer.abs() < 1e-6);
-            assert!(gone.center[0] - a > 0.10);
+            assert!(gone.center.0 - a > 0.10);
             assert_eq!(alarms.clock(1, start + RETURN), start + RETURN);
         }
     }
@@ -328,10 +329,10 @@ mod tests {
         let t = 17.65;
         let mut alarms = Alarms::default();
         alarms.tap(flank(t, 0.13), t);
-        let mut prior = alarms.pose(0, t).0.breathing[0];
+        let mut prior = alarms.pose(0, t).0.phase;
         for i in 1..=210 {
             let now = t + i as f32 / 60.;
-            let next = alarms.pose(0, now).0.breathing[0];
+            let next = alarms.pose(0, now).0.phase;
             let rate = (next - prior) * 60. / super::super::TAU;
             assert!((0.1..3.5).contains(&rate), "{rate} Hz at {now}");
             prior = next;
@@ -370,8 +371,8 @@ mod tests {
         for id in 0..SWIMMERS {
             for k in 0..180 {
                 let t = k as f32 * 0.55;
-                let [x, _, z, _] = swimmer(id, t).center;
-                let [a, _, b, _] = swimmer(id, t).attitude;
+                let V(x, _, z) = swimmer(id, t).center;
+                let V(a, _, b) = swimmer(id, t).forward;
                 for side in [-1., 1.] {
                     let mut alarms = Alarms::default();
                     alarms.step(V(x, 0., z) + V(-b, 0., a) * (0.09 * side), t, 1.);

@@ -1,6 +1,6 @@
 //! Approximate threat from an approaching swimmer in the same hollow.
 //! Thresholds and reaction times are staging choices.
-use super::{Alarms, CRAWLERS, Pose, SWIMMERS, V, gait, height};
+use super::{Alarms, CRAWLERS, SWIMMERS, Swimmer, V, gait, height};
 use crate::abi::{CONTACT_HZ, TRACK_SECONDS};
 
 #[derive(Default)]
@@ -12,15 +12,15 @@ pub(super) struct History {
 
 // The moving silhouette and displaced water are approximated by the
 // nearest part of the trunk. No perception through the bank of a pool.
-fn passage(p: &Pose, q: V) -> (f32, bool) {
-    let [x, y, z, size] = p.center;
-    let [a, b, c, _] = p.attitude;
-    let forward = V(a, b, c);
+fn passage(p: &Swimmer, q: V) -> (f32, bool) {
+    let V(x, _, z) = p.center;
+    let size = p.size;
+    let forward = p.forward;
     if (q.0 - x).hypot(q.2 - z) > 0.48 * size {
         return (0., false);
     }
     let target = V(q.0, height(q.0, q.2) + 0.013, q.2);
-    let d = target - V(x, y, z);
+    let d = target - p.center;
     let along = d.dot(forward);
     let offset = d - forward * along.clamp(-0.17 * size, 0.17 * size);
     let range = offset.len() / size;
@@ -28,7 +28,7 @@ fn passage(p: &Pose, q: V) -> (f32, bool) {
         return (0., false);
     }
     let closing = gait::ease((along / size + 0.015) / 0.23);
-    let speed = gait::ease(p.breathing[1] / 0.16);
+    let speed = gait::ease(p.speed / 0.16);
     let pressure = closing * speed;
     let reach = 0.137 + 0.120 * pressure;
     let near = range < 0.201 && along > -0.015 * size && speed > 0.18;

@@ -1,7 +1,7 @@
 // Daley & Edgecombe (2014), fig. 5: the trunk flaps L1–L13 are
 // distinct from the small anterior flaps. Use their insertions as rig
 // stations. Joint travel and timing are animation choices, not fossil data.
-use super::{COUNT, Pose, SWIMMERS, V, four, velocity};
+use super::{COUNT, Pose, SWIMMERS, Swimmer, V, four, velocity};
 
 pub(super) const SEGMENTS: usize = 13;
 const FIRST: f32 = 0.101;
@@ -31,9 +31,15 @@ fn xyz([x, y, z, _]: [f32; 4]) -> V {
     V(x, y, z)
 }
 
-#[repr(transparent)]
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub(super) struct Joint {
+    pub origin: V,
+    pub forward: V,
+    pub arms: [(super::appendage::Rotation, V); 2],
+}
+
 #[derive(Default)]
-pub(super) struct Spine([Pose; SEGMENTS]);
+pub(super) struct Spine(pub(super) [Joint; SEGMENTS]);
 
 // Rigid extension of the first trunk segment, including roll (deform()).
 pub(super) struct Head {
@@ -45,14 +51,14 @@ pub(super) struct Head {
 }
 
 impl Head {
-    pub(super) fn new(p: &Pose, spine: &Spine) -> Self {
-        let [x, y, z, size] = p.center;
+    pub(super) fn new(p: &Swimmer, spine: &Spine) -> Self {
+        let size = p.size;
         let (head, forward) = spine.axis(0.123);
         let lateral = forward.cross(V::UP).unit();
-        let (s, c) = super::gait::Steering::from_pose(p).bank().sin_cos();
+        let (s, c) = p.steering.bank().sin_cos();
         let up = lateral.cross(forward) * c + lateral * s;
         Self {
-            origin: V(x, y, z) + (head - forward * 0.123) * size,
+            origin: p.center + (head - forward * 0.123) * size,
             forward,
             up,
             side: forward.cross(up),
@@ -66,23 +72,28 @@ impl Head {
 }
 
 impl Spine {
-    pub(super) fn new(index: usize, time: f32, root: &Pose, look: super::attention::Look) -> Self {
+    pub(super) fn new(
+        index: usize,
+        time: f32,
+        root: &Swimmer,
+        look: super::attention::Look,
+    ) -> Self {
         let mut spine = Self::trunk(index, root, look);
         super::appendage::sample(&mut spine.0, index, time, root, look);
         spine
     }
 
     // A historical wake needs only the axis, never the jaw transforms.
-    pub(super) fn trunk(index: usize, root: &Pose, look: super::attention::Look) -> Self {
-        let forward = xyz(root.attitude);
+    pub(super) fn trunk(index: usize, root: &Swimmer, look: super::attention::Look) -> Self {
+        let forward = root.forward;
         let side = forward.cross(V::UP).unit();
         let flat = V::UP.cross(side);
         // Look along the trajectory ahead of the centre and back along
         // its wake. Limit delay at low speed so a tight turn cannot fold
         // the animal in half. This also works on a seek or paused frame.
-        let route = root.attitude[3];
-        let delay = root.center[3] / velocity(index, route).len().hypot(0.135);
-        let settle = root.gaze[2];
+        let route = root.route;
+        let delay = root.size / velocity(index, route).len().hypot(0.135);
+        let settle = root.settle;
 
         let launch_pitch = look.launch.pitch();
         let directions: [V; SEGMENTS] = std::array::from_fn(|j| {
@@ -91,7 +102,7 @@ impl Spine {
             let turn = tangent.dot(side).atan2(tangent.dot(flat));
             let trailing = (FIRST - x) / SPAN;
             let power = super::gait::effort(root, trailing, 0.);
-            let recoil = 0.052 * power * trailing * (root.breathing[0] - 4.1 * trailing).sin();
+            let recoil = 0.052 * power * trailing * (root.phase - 4.1 * trailing).sin();
             let front = (1. - trailing).powi(2);
             let yaw = look.veer * (1. - 0.68 * trailing)
                 + look.yaw * front
@@ -100,7 +111,7 @@ impl Spine {
             let slope = tangent.1.atan2(tangent.0.hypot(tangent.2));
             // A climbing head levels out at the shelf while the rear
             // segments are still rising. Leave room for the fan below.
-            let elevation = -look.dip * front + 0.78 * slope * (1. - settle) + root.breathing[2];
+            let elevation = -look.dip * front + 0.78 * slope * (1. - settle) + root.pitch;
             // Support the midbody, keeping the mouth, spines and fan
             // clear of the sand. Preserve a little residual fin recoil.
             let lifted =
@@ -119,10 +130,10 @@ impl Spine {
             let hinge = (station(j) + station(parent)) * 0.5;
             origins[j] = origins[parent] + (directions[parent] - directions[j]) * hinge;
         }
-        let frames = std::array::from_fn(|j| Pose {
-            center: four(origins[j], 0.),
-            attitude: four(directions[j], 0.),
-            ..Pose::default()
+        let frames = std::array::from_fn(|j| Joint {
+            origin: origins[j],
+            forward: directions[j],
+            ..Joint::default()
         });
         Self(frames)
     }
@@ -135,35 +146,36 @@ impl Spine {
     pub(super) fn axis(&self, x: f32) -> (V, V) {
         let (i, t) = binding(x);
         let (a, b) = (&self.0[i], &self.0[i + 1]);
-        let along = xyz(a.attitude).lerp(xyz(b.attitude), t);
-        (
-            xyz(a.center).lerp(xyz(b.center), t) + along * x,
-            along.unit(),
-        )
+        let along = a.forward.lerp(b.forward, t);
+        (a.origin.lerp(b.origin, t) + along * x, along.unit())
     }
 }
 
-// The prefix through prey is the Metal pose palette. The foot targets
-// follow it in Rust but have their own constant buffer (vertex slot 4).
+// CPU state. Only palette() defines the order sent to the renderer.
 #[derive(Default)]
-#[repr(C)]
 pub struct Poses {
+    pub(super) swimmers: [Swimmer; SWIMMERS],
     pub animals: [Pose; COUNT],
     pub(super) joints: [Spine; SWIMMERS],
     pub(super) prey: Pose,
     pub feet: crate::abi::Feet,
     pub plates: crate::abi::Plates,
 }
-pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS + 1;
-const _: () = assert!(POSE_COUNT == crate::abi::SHORE_POSES);
+pub const PREY_SLOT: usize = COUNT + SEGMENTS * SWIMMERS;
+pub const POSE_COUNT: usize = PREY_SLOT + 1;
 
 impl Poses {
     // Explicit transfer order. The renderer never borrows the storage of Poses.
-    pub fn palette(&self) -> impl Iterator<Item = &Pose> {
+    pub fn palette(&self) -> impl Iterator<Item = Pose> {
         self.animals
             .iter()
-            .chain(self.joints.iter().flat_map(|s| &s.0))
-            .chain([&self.prey])
+            .copied()
+            .chain(
+                self.joints
+                    .iter()
+                    .flat_map(|s| s.0.iter().copied().map(Joint::pack)),
+            )
+            .chain([self.prey])
     }
 
     // World-space samples along the visible body, with the same bend
@@ -186,7 +198,7 @@ impl Poses {
     pub fn shadows(&self) -> [crate::abi::SwimmerShadow; SWIMMERS] {
         std::array::from_fn(|i| {
             let center = self.animals[i].center;
-            let bank = super::gait::Steering::from_pose(&self.animals[i]).bank();
+            let bank = self.swimmers[i].steering.bank();
             let belly = [0.121, 0.063, 0., -0.065, -0.138].map(|x| {
                 let (p, axis) = self.joints[i].axis(x);
                 let side = axis.cross(V::UP).unit();
@@ -213,7 +225,7 @@ mod tests {
         let (mut lo, mut hi) = (0., 2. * route + 10.);
         for _ in 0..24 {
             let mid = 0.5 * (lo + hi);
-            if swimmer(0, mid).attitude[3] < route {
+            if swimmer(0, mid).route < route {
                 lo = mid;
             } else {
                 hi = mid;
@@ -258,7 +270,7 @@ mod tests {
             let id = v.animal as usize;
             if v.material == 36. {
                 assert!(id < SWIMMERS);
-                assert_eq!(v.motion, (POSE_COUNT - 1) as f32);
+                assert_eq!(v.motion, PREY_SLOT as f32);
             }
             if id >= SWIMMERS {
                 let [plate, blend] = v.jaw_gill;

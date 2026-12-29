@@ -93,6 +93,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *vertices, size_
               const uint32_t *indices, size_t foliageStart, size_t streetEnd, size_t groundEnd,
               size_t solidEnd, size_t indexCount, const AquaShoreImages *images,
               const uint8_t *line, size_t width, size_t height, const char *path, void *recorder);
+bool specimen_landmarks(const char *source, const AquaModelDraw *model, const AquaVertex *points,
+                        size_t count, float *out, size_t floats);
 int specimen_run(void *state, const char *shader, const AquaVertex *vertices, size_t vertexBytes,
                  const uint32_t *indices, size_t opaqueEnd, size_t indexCount, const AquaPng *texture,
                  const char *path, void *recorder);

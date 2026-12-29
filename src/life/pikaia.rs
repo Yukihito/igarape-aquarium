@@ -1,7 +1,7 @@
 //! Pikaia gracilens. Orientation and fin extents follow Mussini et al.
 //! (2024), fig. 3F–I. Cross sections, colour and living tissue are inferred.
 //! Work in mm. The axial coordinate increases from the head to the tail.
-use super::{Mesh, POSE_COUNT, TAU, V, gait::ease, part};
+use super::{Mesh, PREY_SLOT, TAU, V, gait::ease, part};
 
 const LENGTH: f32 = 34.;
 
@@ -72,7 +72,7 @@ fn surface(
     rows: usize,
     shape: impl Fn(f32, f32) -> (V, f32),
 ) {
-    let skin = part(POSE_COUNT - 1, 37, tint);
+    let skin = part(PREY_SLOT, 37, tint);
     let size = 0.001 * (1. - 0.095 * id as f32);
     m.patch(cols, rows, |u, v| {
         let a = TAU * u;
@@ -222,7 +222,7 @@ mod tests {
             for (i, v) in mesh.vertices.iter().enumerate() {
                 assert_eq!(
                     (v.material, v.animal, v.motion),
-                    (37., (POSE_COUNT - 1) as f32, id as f32)
+                    (37., PREY_SLOT as f32, id as f32)
                 );
                 assert_eq!(v.uv[1] > 3.5, i < core);
                 assert!((v.n.len() - 1.).abs() < 0.001, "{i} {:?} {:?}", v.p, v.n);

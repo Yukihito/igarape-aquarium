@@ -1,8 +1,7 @@
 //! Reconstruct the last beats from their phase so that a snapshot or a pause
 //! has exactly the same wake as swimming through that instant.
-use super::{Alarms, Pose, Poses, SWIMMERS, Spine, TAU, V, gait};
+use super::{Alarms, Poses, SWIMMERS, Spine, Swimmer, TAU, V, gait};
 use crate::abi::{SWIM_WAKES, WAKE_ARCS, Wake};
-use gait::Steering;
 
 const _: () = assert!(SWIMMERS == SWIM_WAKES && WAKE_ARCS == 2 * 2 * 2);
 pub(super) const LIFETIME: f32 = 1.36;
@@ -14,9 +13,9 @@ fn ease(x: f32) -> f32 {
 
 // Short waves are strongest where the moving lobes almost reach the air.
 // Use depth relative to the animal, including its pitch during a dive.
-fn response(p: &Pose, rise: f32) -> f32 {
-    let size = p.center[3];
-    let depth = -p.center[1] / size - rise;
+fn response(p: &Swimmer, rise: f32) -> f32 {
+    let size = p.size;
+    let depth = -p.center.1 / size - rise;
     size * (1. - ease((depth - 0.036) / 0.064))
 }
 
@@ -57,7 +56,7 @@ fn stroke_time(
 struct Beat {
     phase: f32,
     time: f32,
-    pose: Pose,
+    pose: Swimmer,
     look: super::attention::Look,
 }
 
@@ -68,17 +67,18 @@ pub struct WakeHistory([Beats; SWIMMERS]);
 fn wake(
     alarms: &Alarms,
     index: usize,
-    p: &Pose,
+    p: &Swimmer,
     spine: &Spine,
     now: f32,
     history: &mut Beats,
 ) -> Wake {
-    let [x, _, z, size] = p.center;
+    let V(x, _, z) = p.center;
+    let size = p.size;
     let (head, dir) = spine.axis(0.132);
     let forward = V(dir.0, 0., dir.2).unit();
     // The shader puts the bow 132 mm ahead of the wave origin.
     let origin = V(x, 0., z) + (V(head.0, 0., head.2) - forward * 0.132) * size;
-    let speed = p.breathing[1];
+    let speed = p.speed;
     let bow = 0.037 * response(p, head.1) * ease(speed / 0.34);
     let mut out = Wake {
         body: [origin.0, origin.2, bow, 0.],
@@ -93,7 +93,7 @@ fn wake(
         // phase in deform(), including the steering offset.
         for (along, span) in [(0.052, 0.074), (-0.059, 0.055)] {
             let u = (0.125 - along) * 3.3;
-            let phase_now = p.breathing[0] - p.gaze[0] * u + Steering::from_pose(p).offset(u, side);
+            let phase_now = p.phase - p.span * u + p.steering.offset(u, side);
             let last = ((phase_now - 0.55) / TAU).floor() * TAU + 0.55;
             for phase in [last, last - TAU] {
                 let slot = slots.next().unwrap();
@@ -121,20 +121,20 @@ fn wake(
                 let (past, look) = (beat.pose, beat.look);
                 // Even a fully vertical segment cannot reach the active
                 // wave layer from this depth.
-                if -past.center[1] > size * (0.10 + along.abs()) {
+                if -past.center.1 > size * (0.10 + along.abs()) {
                     continue;
                 }
                 let (point, dir) = Spine::trunk(index, &past, look).axis(along);
-                let bank = Steering::from_pose(&past).bank();
+                let bank = past.steering.bank();
                 let coupling = response(&past, point.1 - side * span * bank.sin());
                 if coupling == 0. {
                     continue;
                 }
                 let heading = V(dir.0, 0., dir.2).unit();
                 let outward = heading.cross(V::UP) * side;
-                let root = V(past.center[0], 0., past.center[2])
+                let root = V(past.center.0, 0., past.center.2)
                     + (V(point.0, 0., point.2) + outward * (span * bank.cos())) * size;
-                let drive = (past.breathing[1] / 0.36).min(1.);
+                let drive = (past.speed / 0.36).min(1.);
                 let ray = (outward - heading * (0.18 + 0.36 * drive)).unit();
                 let fade = ease(age / 0.12) * (1. - ease((age - 0.38) / (LIFETIME - 0.38)));
                 let amplitude =
@@ -158,7 +158,7 @@ impl WakeHistory {
             wake(
                 alarms,
                 i,
-                &poses.animals[i],
+                &poses.swimmers[i],
                 &poses.joints[i],
                 t,
                 &mut self.0[i],
@@ -187,7 +187,7 @@ mod tests {
             let t = 4. + j as f32 / 30.;
             alarms.sample(&mut poses, t);
             if j == 70 {
-                let [x, _, z, _] = poses.animals[0].center;
+                let V(x, _, z) = poses.swimmers[0].center;
                 alarms.tap(V(x + 0.1, 0., z), t);
             }
             let expected = alarms.wakes(&poses, t);
@@ -213,9 +213,9 @@ mod tests {
                 );
                 let count = w.axis[3] as usize;
                 assert!(count <= WAKE_ARCS);
-                shallow |= pose.center[1] > -0.05 && w.body[2] > 0.005 && count >= 4;
-                lingering |= pose.center[1] < -0.1 && w.body[2] == 0. && count > 0;
-                still |= pose.center[1] < -0.11 && count == 0 && w.body[3] == 0.;
+                shallow |= pose.center.1 > -0.05 && w.body[2] > 0.005 && count >= 4;
+                lingering |= pose.center.1 < -0.1 && w.body[2] == 0. && count > 0;
+                still |= pose.center.1 < -0.11 && count == 0 && w.body[3] == 0.;
                 for (arc, ray) in w.arcs.iter().zip(w.rays).take(count) {
                     assert!(arc[3].is_finite() && arc[3] >= 0.);
                     assert!((ray[0].hypot(ray[1]) - 1.).abs() < 1e-5);
@@ -271,8 +271,8 @@ mod tests {
                 continue;
             }
             // Classify by the heading when each wave was emitted.
-            let [x, _, z, _] = swimmer(0, t - age).attitude;
-            if (ray[1] * x - ray[0] * z) * p.gaze[1] > 0. {
+            let V(x, _, z) = swimmer(0, t - age).forward;
+            if (ray[1] * x - ray[0] * z) * p.steering.now > 0. {
                 inner += arc[3];
             } else {
                 outer += arc[3];

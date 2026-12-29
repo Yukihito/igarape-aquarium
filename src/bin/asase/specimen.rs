@@ -1,5 +1,6 @@
 //! Orthographic inspection of the same mesh, materials and rig as 浅瀬.
 mod capture;
+mod landmarks;
 mod transfer;
 
 use abi::{Frame, Vertex};
@@ -43,7 +44,7 @@ impl Species {
     fn animal(self) -> f32 {
         match self {
             Self::Anomalocaris => 0.,
-            Self::Pikaia => (life::POSE_COUNT - 1) as f32,
+            Self::Pikaia => life::PREY_SLOT as f32,
             Self::Trilobite => life::SWIMMERS as f32,
         }
     }
@@ -530,6 +531,9 @@ fn run() -> Option<i32> {
     Some(result)
 }
 fn main() -> ExitCode {
+    if let Some(mode @ ("--landmarks" | "--check-landmarks")) = std::env::args().nth(1).as_deref() {
+        return landmarks::run(mode == "--check-landmarks");
+    }
     match run() {
         Some(0) => ExitCode::SUCCESS,
         Some(_) => ExitCode::FAILURE,
@@ -561,7 +565,7 @@ mod tests {
         let bytes = size_of::<abi::ModelDraw>();
         assert!(unsafe { specimen_frame(&mut viewer, 0.05, 1.6, out.as_mut_ptr(), bytes) });
         let first = unsafe { out.assume_init() };
-        let poses: Vec<_> = viewer.poses.palette().copied().collect();
+        let poses: Vec<_> = viewer.poses.palette().collect();
         assert_eq!(first.frame.eye_time[3], 1.05);
         assert_eq!(
             unsafe { specimen_species(&viewer) },
@@ -569,7 +573,7 @@ mod tests {
         );
         let mut next = std::mem::MaybeUninit::uninit();
         assert!(unsafe { specimen_frame(&mut viewer, 0.05, 1.6, next.as_mut_ptr(), bytes) });
-        assert!(!viewer.poses.palette().eq(poses.iter()));
+        assert!(!viewer.poses.palette().eq(poses.iter().copied()));
         assert!(first.poses.as_slice() == poses);
     }
 
@@ -787,7 +791,7 @@ mod tests {
         let opaque = life::specimen(&mut mesh);
         assert!(opaque > 0 && opaque < mesh.indices.len());
         assert!(mesh.vertices.iter().all(|v| if v.material == 37. {
-            v.animal == (life::POSE_COUNT - 1) as f32 && v.motion == 0.
+            v.animal == life::PREY_SLOT as f32 && v.motion == 0.
         } else if v.material == 10. {
             v.animal < 0.
         } else if v.animal == Species::Trilobite.animal() {

@@ -3,12 +3,11 @@
 // P13–14 (unknown). Preserve the hook in the reference mesh. These are
 // excursion budgets, not absolute angles to add to that curved pose.
 use super::{V, section};
-use crate::{
-    abi::Pose,
-    life::{
-        attention::Look,
-        gait::{ease, swimmer},
-    },
+use crate::life::{
+    Swimmer,
+    attention::Look,
+    gait::{ease, swimmer},
+    spine::Joint,
 };
 
 mod contact;
@@ -18,8 +17,8 @@ const TRAVEL: [f32; 13] = [
     14., 22., 20., 18., 16., 22., 18., 19., 12., 18., 12., 20., 0.,
 ];
 
-#[derive(Clone, Copy)]
-struct Rotation(V, f32);
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(in crate::life) struct Rotation(pub V, pub f32);
 
 impl Rotation {
     fn about(axis: V, degrees: f32) -> Self {
@@ -49,14 +48,14 @@ struct Carry {
 }
 
 impl Carry {
-    fn new(id: usize, time: f32, now: &Pose, look: Look) -> Self {
+    fn new(id: usize, time: f32, now: &Swimmer, look: Look) -> Self {
         let extend = [0.45, 0.21].map(|lead| {
             let next = swimmer(id, time + lead);
-            let run = ease((next.breathing[1] - 0.105) / 0.205);
-            let launch = ease((next.pelvic[0] - now.pelvic[3] - 0.10) / 0.6);
+            let run = ease((next.speed - 0.105) / 0.205);
+            let launch = ease((next.power[0] - now.power[3] - 0.10) / 0.6);
             run + (1. - run) * 0.84 * launch
         });
-        let tuck = 0.28 + 0.72 * ease((0.12 - now.breathing[1]) / 0.10);
+        let tuck = 0.28 + 0.72 * ease((0.12 - now.speed) / 0.10);
         Self { extend, tuck, look }
     }
 }
@@ -126,53 +125,35 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
     })
 }
 
-// A trunk frame uses only center.xyz and attitude.xyz. Its remaining
-// 14 floats fit both unit quaternions and translations for one pair of
-// podomeres, keeping the whole Metal constant buffer below 4096 bytes.
-// See appendagePose in asase.metal. P1 stays fixed to the head.
+// P1 stays fixed to the head. Each remaining podomere has its own
+// rigid transform, independent of the motion of the opposite appendage.
 pub(in crate::life) fn sample(
-    frames: &mut [Pose; 13],
+    frames: &mut [Joint; 13],
     id: usize,
     time: f32,
-    root: &Pose,
+    root: &Swimmer,
     look: Look,
 ) {
     let carry = Carry::new(id, time, root, look);
     let left = chain(id, time, -1., &carry);
     let right = chain(id, time, 1., &carry);
     for (i, frame) in frames.iter_mut().enumerate() {
-        let (l, a) = left[i];
-        let (r, b) = right[i];
-        frame.breathing = crate::four(l.0, l.1);
-        frame.pelvic = crate::four(r.0, r.1);
-        frame.center[3] = a.0;
-        frame.attitude[3] = b.0;
-        frame.gaze = [a.1, a.2, b.1, b.2];
+        frame.arms = [left[i], right[i]];
     }
 }
 
-// Apply the same terminal transforms as appendagePose in asase.metal.
-pub(in crate::life) fn hooks(frame: &Pose) -> [V; 2] {
-    [-1., 1.].map(|side| {
-        let (q, offset) = if side > 0. {
-            (
-                frame.pelvic,
-                V(frame.attitude[3], frame.gaze[2], frame.gaze[3]),
-            )
-        } else {
-            (
-                frame.breathing,
-                V(frame.center[3], frame.gaze[0], frame.gaze[1]),
-            )
-        };
-        Rotation(V(q[0], q[1], q[2]), q[3]).apply(section(side, 14, 1.).p) + offset
+pub(in crate::life) fn hooks(frame: &Joint) -> [V; 2] {
+    std::array::from_fn(|i| {
+        let (rotation, offset) = frame.arms[i];
+        let side = [-1., 1.][i];
+        rotation.apply(section(side, 14, 1.).p) + offset
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::abi::Vertex;
+    use crate::abi::{Pose, Vertex};
     use crate::{
         Mesh,
         life::{appendage, cuticle, part},
@@ -264,13 +245,14 @@ mod tests {
                 26.52, 26.59, 26.70, 26.84, 26.93, 27.0, 27.08, 27.14, 27.2, 35., 35.7, 36.4, 38.,
                 46., 401.65, 432.75, 433.35, 478.08, 607.56, 1039.56,
             ] {
-                let mut frames = [Pose::default(); 13];
+                let mut frames = [Joint::default(); 13];
                 let (root, mut look) = crate::life::Alarms::default().pose(0, t);
                 // Also exercise both sides at the full exploratory excursion.
                 if t == 5.85 {
                     look.probe = [1., 1.];
                 }
                 sample(&mut frames, 0, t, &root, look);
+                let frames = frames.map(Joint::pack);
                 verts.clear();
                 verts.extend(m.vertices.iter().map(|v| deform(v, &frames)));
                 for (i, v) in rim.iter().enumerate() {
@@ -308,8 +290,9 @@ mod tests {
                 let (p, mut look) = alarms.pose(0, t);
                 look.probe = touch.response(&alarms, 0, t, &p, look);
                 let head = Head::new(&p, &Spine::trunk(0, &p, look));
-                let mut frames = [Pose::default(); 13];
+                let mut frames = [Joint::default(); 13];
                 sample(&mut frames, 0, t, &p, look);
+                let frames = frames.map(Joint::pack);
                 let mut min = f32::INFINITY;
                 for v in &m.vertices {
                     let k = head.at(deform(v, &frames).0);

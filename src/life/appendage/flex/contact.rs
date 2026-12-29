@@ -1,6 +1,6 @@
 //! A hypothetical tactile response. Sample the unopposed sweep, not the
 //! retracted pose, so moving clear does not immediately restart the reach.
-use super::{Carry, Look, Pose, V, chain, ease, section};
+use super::{Carry, Look, Swimmer, V, chain, ease, section};
 use crate::{
     life::{
         Alarms, SWIMMERS, Spine,
@@ -11,7 +11,7 @@ use crate::{
     street::{Stones, height},
 };
 
-fn intent(id: usize, time: f32, p: &Pose, look: Look) -> [f32; 2] {
+fn intent(id: usize, time: f32, p: &Swimmer, look: Look) -> [f32; 2] {
     let calm = (1. - look.alert)
         * (1. - look.flinch)
         * (1. - look.interest)
@@ -24,7 +24,7 @@ fn intent(id: usize, time: f32, p: &Pose, look: Look) -> [f32; 2] {
     let age = time - pause.middle + pause.half;
     let seed = 0.73 * pause.middle + id as f32 * 1.7;
     let lead = seed.sin().signum();
-    let slow = ease((0.22 - p.breathing[1]) / 0.11) * ease((p.center[1] + 0.085) / 0.032);
+    let slow = ease((0.22 - p.speed) / 0.11) * ease((p.center.1 + 0.085) / 0.032);
     let phase = (1.43 + 0.086 * id as f32) * time + 0.49 * (0.8 * time).sin() + id as f32;
     [-1., 1.].map(|side| {
         // A brief check after settling, before the first launch stroke.
@@ -51,7 +51,7 @@ struct Sweep<'a> {
 }
 
 impl<'a> Sweep<'a> {
-    fn new(stones: &'a Stones, id: usize, time: f32, p: &Pose, look: Look) -> Self {
+    fn new(stones: &'a Stones, id: usize, time: f32, p: &Swimmer, look: Look) -> Self {
         Self {
             stones,
             head: Head::new(p, &Spine::trunk(id, p, look)),
@@ -149,7 +149,7 @@ impl Touch {
         alarms: &Alarms,
         id: usize,
         t: f32,
-        p: &Pose,
+        p: &Swimmer,
         look: Look,
     ) -> [f32; 2] {
         let time = alarms.clock(id, t);

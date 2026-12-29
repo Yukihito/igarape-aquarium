@@ -6,7 +6,7 @@ use crate::abi::Vertex;
 
 mod flex;
 pub use flex::Touch;
-pub(super) use flex::{hooks, sample};
+pub(super) use flex::{Rotation, hooks, sample};
 
 // Material 4 uses uv for the proximal podomere (P1 = 0) and the
 // contribution of its distal neighbour. Only blend across the folds.

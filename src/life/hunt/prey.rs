@@ -1,5 +1,4 @@
-use super::{Head, Pose, Spine, V, ease};
-use crate::four;
+use super::{Head, Spine, Swimmer, V, ease};
 
 // The turn is driven by the comb on the tail side folding first. The
 // other comb follows, holding the head out while the tail is presented.
@@ -53,7 +52,7 @@ pub(in crate::life) enum Prey {
 }
 
 impl Prey {
-    fn pose(self, p: &Pose, spine: &Spine) -> (V, V, f32) {
+    pub(in crate::life) fn pose(self, p: &Swimmer, spine: &Spine) -> (V, V, f32) {
         match self {
             Self::Hidden => (V::default(), V(1., 0., 0.), -1.),
             Self::Swimming(q, dir) => (q, dir, 0.),
@@ -92,20 +91,6 @@ impl Prey {
                 (q, dir, progress(age))
             }
         }
-    }
-
-    // Three small swimmers share the last 80 bytes of the <=4 KiB
-    // constant block. Match the material 37 branch of deform().
-    pub(in crate::life) fn pack(self, id: usize, p: &Pose, spine: &Spine, out: &mut Pose) {
-        let (q, dir, feed) = self.pose(p, spine);
-        let slot = match id {
-            0 => &mut out.center,
-            1 => &mut out.attitude,
-            _ => &mut out.breathing,
-        };
-        *slot = four(q, feed);
-        out.pelvic[id] = dir.2.atan2(dir.0);
-        out.gaze[id] = dir.1.atan2(dir.0.hypot(dir.2));
     }
 }
 

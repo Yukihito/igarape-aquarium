@@ -31,7 +31,7 @@ pub(super) unsafe fn write<S, T>(
 pub(super) fn model(frame: abi::Frame, poses: &life::Poses) -> abi::ModelDraw {
     let mut palette = [abi::Pose::default(); abi::SHORE_POSES];
     for (slot, pose) in palette.iter_mut().zip(poses.palette()) {
-        *slot = *pose;
+        *slot = pose;
     }
     abi::ModelDraw {
         frame,

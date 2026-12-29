@@ -1,5 +1,5 @@
 //! Briefly approach movement over clear sand, inspect it and pass by.
-use super::{CRAWLERS, Pose, V, alarm::Crawlers, gait, height, swimmer};
+use super::{CRAWLERS, Swimmer, V, alarm::Crawlers, gait, height, swimmer};
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Look {
@@ -20,23 +20,22 @@ pub(super) struct Look {
     pub prey: super::hunt::Prey,
 }
 
-pub(super) fn bearing(p: &Pose, point: V) -> V {
-    let [x, y, z, size] = p.center;
-    let [a, _, b, _] = p.attitude;
+pub(super) fn bearing(p: &Swimmer, point: V) -> V {
+    let size = p.size;
+    let V(a, _, b) = p.forward;
     let f = V(a, 0., b).unit();
-    let d = point - V(x, y, z);
+    let d = point - p.center;
     V(d.dot(f) - 0.135 * size, d.1, d.dot(f.cross(V::UP)))
 }
 
 // Test the corridor under the near lobe and both tips, including the
 // proposed sidestep. A rising shoulder leaves room to look but not dive.
-fn room(p: &Pose, side: f32) -> f32 {
-    let [x, y, z, size] = p.center;
-    let [a, b, c, _] = p.attitude;
-    let f = V(a, b, c);
+fn room(p: &Swimmer, side: f32) -> f32 {
+    let size = p.size;
+    let f = p.forward;
     let across = f.cross(V::UP).unit();
     let gap = |u, v| {
-        let q = V(x, y, z) + (f * u + across * v) * size;
+        let q = p.center + (f * u + across * v) * size;
         (q.1 - height(q.0, q.2)) / size
     };
     let min = gap(0.04, side * 0.145)
@@ -49,7 +48,7 @@ fn room(p: &Pose, side: f32) -> f32 {
 // speed. Only consider the exposed bed in the same hollow, ahead of the eyes.
 fn sighting(id: usize, t: f32, shift: f32, crawlers: &Crawlers) -> Option<usize> {
     let p = swimmer(id, t + shift);
-    if p.center[1] > -0.103 || p.gaze[1].abs() > 0.53 || p.breathing[1] > 0.255 {
+    if p.center.1 > -0.103 || p.steering.now.abs() > 0.53 || p.speed > 0.255 {
         return None;
     }
     let mut best = None;
@@ -104,7 +103,7 @@ fn encounter(id: usize, t: f32, shift: f32, crawlers: &Crawlers) -> Option<(usiz
 }
 
 #[cfg(test)]
-pub(super) fn sample(id: usize, t: f32) -> (Pose, Look) {
+pub(super) fn sample(id: usize, t: f32) -> (Swimmer, Look) {
     observe(id, t, 0., 1., &Crawlers::default())
 }
 
@@ -116,7 +115,7 @@ pub(super) fn observe(
     shift: f32,
     attention: f32,
     crawlers: &Crawlers,
-) -> (Pose, Look) {
+) -> (Swimmer, Look) {
     let time = t + shift;
     let activity = super::rest::activity(id, time);
     let (mut p, mut look) = inspect(id, t, shift, attention, activity, crawlers);
@@ -131,7 +130,7 @@ fn inspect(
     attention: f32,
     activity: f32,
     crawlers: &Crawlers,
-) -> (Pose, Look) {
+) -> (Swimmer, Look) {
     let mut p = swimmer(id, t + shift);
     if attention == 0. {
         return (p, Look::default());
@@ -147,10 +146,11 @@ fn inspect(
     let pace = 1. - attention * 0.36 * 6. * (u * (1. - u) / 1.05 - v * (1. - v) / 1.95);
     let held = swimmer(id, t + shift - lag);
     p.center = held.center;
-    p.attitude = held.attitude;
-    p.breathing[1] = held.breathing[1] * pace;
-    p.breathing[2] = held.breathing[2];
-    p.gaze[2] = held.gaze[2];
+    p.forward = held.forward;
+    p.route = held.route;
+    p.speed = held.speed * pace;
+    p.pitch = held.pitch;
+    p.settle = held.settle;
 
     // Choose a side once, rather than flicking across the target as
     // the head passes it. Ease back onto the track after inspection.
@@ -168,13 +168,13 @@ fn inspect(
         * gait::ease((age - 0.22) / 1.03)
         * gait::ease((3. - age) / 1.55)
         * room(&p, side)
-        * (1. - p.gaze[2]);
-    let [a, _, b, _] = p.attitude;
+        * (1. - p.settle);
+    let V(a, _, b) = p.forward;
     let across = V(-b, 0., a).unit();
-    let offset = (across * (0.046 * side) - V::UP * 0.019) * (approach * p.center[3]);
-    p.center[0] += offset.0;
-    p.center[1] += offset.1;
-    p.center[2] += offset.2;
+    let offset = (across * (0.046 * side) - V::UP * 0.019) * (approach * p.size);
+    p.center.0 += offset.0;
+    p.center.1 += offset.1;
+    p.center.2 += offset.2;
     let point = crawlers[i].point(i, t);
     let d = bearing(&p, point);
     let visible = gait::ease((d.0 + 0.055) / 0.15);
@@ -183,13 +183,14 @@ fn inspect(
     let verify = interest * gait::ease((lost - 0.05) / 0.24) * gait::ease((0.74 - lost) / 0.35);
     let aim = strength * gait::ease((age - 0.18) / 0.70);
     // Keep the tips above sand, particularly when already hovering low.
-    let [x, y, z, size] = p.center;
+    let V(x, y, z) = p.center;
+    let size = p.size;
     let clearance = (y - height(x + 0.19 * size * a, z + 0.19 * size * b)) / size;
-    let dip = 0.13 * aim * gait::ease((clearance - 0.05) / 0.05) * (1. - 0.85 * p.gaze[2]);
+    let dip = 0.13 * aim * gait::ease((clearance - 0.05) / 0.05) * (1. - 0.85 * p.settle);
     // A short differential stroke before the head turns. Leave a little
     // movement at the rear as the front lobes relax.
-    p.breathing[3] = side * 0.38 * interest * (1. - gait::ease((age - 0.55) / 0.82));
-    for (j, power) in p.pelvic.iter_mut().enumerate() {
+    p.trim = side * 0.38 * interest * (1. - gait::ease((age - 0.55) / 0.82));
+    for (j, power) in p.power.iter_mut().enumerate() {
         *power *= 1. - 0.38 * interest * (1. - 0.18 * j as f32);
     }
     let yaw = 0.36 * aim * (1.8 * d.2.atan2(d.0.max(0.03))).tanh();
@@ -217,16 +218,17 @@ mod tests {
         let (p, look) = sample(0, t);
         let held = swimmer(0, t - 0.36 * gait::ease((3. - 1.25) / 1.95));
         let target = crawler_path(2, t).0;
-        let distance = |q: Pose| {
-            let [x, _, z, _] = q.center;
+        let distance = |q: Swimmer| {
+            let V(x, _, z) = q.center;
             (target - V(x, 0., z)).len()
         };
-        assert!(look.interest > 0.5 && p.center[1] < held.center[1] - 0.006);
+        assert!(look.interest > 0.5 && p.center.1 < held.center.1 - 0.006);
         assert!(distance(p) < distance(held) - 0.01);
         let mut lip = held;
-        lip.center[0] = -3.2;
-        lip.center[2] = 0.20;
-        lip.attitude = [0., 0., 1., 0.];
+        lip.center.0 = -3.2;
+        lip.center.2 = 0.20;
+        lip.forward = V(0., 0., 1.);
+        lip.route = 0.;
         assert_eq!(room(&lip, 1.), 0.);
     }
 
@@ -242,12 +244,13 @@ mod tests {
                 .unwrap();
             assert_eq!(CRAWLERS[target].0, id);
             let (slow, look) = sample(id, start + 0.5);
-            assert!(slow.breathing[1] < 0.8 * swimmer(id, start + 0.5).breathing[1]);
+            assert!(slow.speed < 0.8 * swimmer(id, start + 0.5).speed);
             assert!(look.interest > 0.5 && look.yaw.abs() < 0.2);
             let t = start + 0.9;
             let (root, look) = sample(id, t);
             let (point, _) = crawler_path(target, t);
-            let [x, _, z, size] = root.center;
+            let V(x, _, z) = root.center;
+            let size = root.size;
             let facing = |look| {
                 let (head, axis) = Spine::trunk(id, &root, look).axis(0.14);
                 let to = point - V(x, 0., z) - head * size;
@@ -284,8 +287,8 @@ mod tests {
             for k in 0..3000 {
                 let t = k as f32 * 0.05;
                 let (p, look) = sample(id, t);
-                assert!(p.attitude[3] > route && p.attitude[3] - route < 0.1 || k == 0);
-                route = p.attitude[3];
+                assert!(p.route > route && p.route - route < 0.1 || k == 0);
+                route = p.route;
                 if let Some((_, age)) = encounter(id, t, 0., &Crawlers::default()) {
                     if age == 0. {
                         assert!(t - last > 3.);

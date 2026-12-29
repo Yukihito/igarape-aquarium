@@ -431,3 +431,45 @@ int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len
         return 0;
     }
 }
+
+// Only the offline landmark check waits for a readback. No view or drawable.
+bool specimen_landmarks(const char *source, const AquaModelDraw *model, const AquaVertex *points,
+                        size_t count, float *out, size_t floats) {
+    if (!source || !model || !points || !out || !count ||
+        count > 4096/sizeof(AquaVertex) || floats != count*6) return false;
+    @autoreleasepool {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        NSError *error = nil;
+        id<MTLLibrary> lib = [device newLibraryWithSource:@(source) options:nil error:&error];
+        id<MTLFunction> fn = [lib newFunctionWithName:@"specimenLandmarks"];
+        id<MTLComputePipelineState> pipeline =
+            fn ? [device newComputePipelineStateWithFunction:fn error:&error] : nil;
+        if (!pipeline) {
+            NSLog(@"specimenLandmarks unavailable on %@: %@", device, error);
+            return false;
+        }
+        size_t bytes = floats*sizeof(float);
+        id<MTLBuffer> buffer = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        id<MTLCommandBuffer> cmd = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+        if (!buffer || !enc) return false;
+        [enc setComputePipelineState:pipeline];
+        [enc setBytes:points length:count*sizeof(AquaVertex) atIndex:0];
+        [enc setBytes:&model->frame length:sizeof(model->frame) atIndex:1];
+        [enc setBytes:model->poses length:sizeof(model->poses) atIndex:2];
+        [enc setBuffer:buffer offset:0 atIndex:3];
+        [enc setBytes:&model->feet length:sizeof(model->feet) atIndex:4];
+        [enc setBytes:&model->plates length:sizeof(model->plates) atIndex:5];
+        [enc dispatchThreadgroups:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(1,1,1)];
+        [enc endEncoding];
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        if (cmd.status != MTLCommandBufferStatusCompleted) {
+            NSLog(@"specimenLandmarks failed: %@", cmd.error);
+            return false;
+        }
+        memcpy(out, buffer.contents, bytes);
+        return true;
+    }
+}

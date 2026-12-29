@@ -2,7 +2,7 @@
 //! capture depends on where the prey is relative to the two moving hooks.
 //! Reconstruct a pass from its intercept time even on a seek or past wake.
 use super::{
-    Pose, Spine, V,
+    Spine, Swimmer, V,
     attention::{self, Look},
     gait::{self, ease},
     height,
@@ -94,10 +94,11 @@ impl Pass {
         })
     }
 
-    fn stalk(&self, age: f32, strength: f32, p: &mut Pose, look: &mut Look) {
+    fn stalk(&self, age: f32, strength: f32, p: &mut Swimmer, look: &mut Look) {
         // Track the crossing with the head, then commit to the predicted
         // intercept. An evasive dart in the last fraction can beat the arms.
-        let [x, _, z, r] = p.center;
+        let V(x, _, z) = p.center;
+        let r = p.size;
         let target = self.free(age, f32::INFINITY);
         let d = attention::bearing(p, target);
         let aim = ease((age + 1.95) / 0.85) * ease((0.82 - age) / 0.72) * strength;
@@ -112,17 +113,17 @@ impl Pass {
         let align = ease((age + 1.48) / 1.29) * ease((1.28 - age) / 1.17);
         let burst = ease((age + 0.57) / 0.59) * ease((1.74 - age) / 1.59);
         let hold = ease((age + 1.75) / 0.98) * ease((-age) / 0.62);
-        let f = V(p.attitude[0], 0., p.attitude[2]).unit();
+        let f = V(p.forward.0, 0., p.forward.2).unit();
         let shift = (self.inward * (0.024 * align) - V::UP * (self.depth * align)
             + f * (0.053 * burst - 0.019 * hold))
             * (strength * r);
-        p.center[0] = x + shift.0;
-        p.center[1] += shift.1;
-        p.center[2] = z + shift.2;
-        p.breathing[1] += strength
+        p.center.0 = x + shift.0;
+        p.center.1 += shift.1;
+        p.center.2 = z + shift.2;
+        p.speed += strength
             * (0.175 * ease((age + 0.63) / 0.36) * ease((0.10 - age) / 0.37) - 0.028 * hold);
-        p.breathing[3] += strength * (0.33 * look.side * hold - 0.18 * self.side * align);
-        for (j, power) in p.pelvic.iter_mut().enumerate() {
+        p.trim += strength * (0.33 * look.side * hold - 0.18 * self.side * align);
+        for (j, power) in p.power.iter_mut().enumerate() {
             let a = age - 0.19 * j as f32;
             let beat = ease((a + 0.94) / 0.36) * ease((0.08 - a) / 0.54);
             let quiet = 0.48 * hold + 0.60 * ease(a / 0.35) * ease((1.61 - a) / 0.93);
@@ -154,7 +155,7 @@ pub(super) fn observe(
     calm: f32,
     flights: [Option<f32>; 2],
     crawlers: &super::alarm::Crawlers,
-) -> (Pose, Look) {
+) -> (Swimmer, Look) {
     let time = t + shift;
     let Some(pass) = Pass::near(id, time) else {
         return attention::observe(id, t, shift, calm, crawlers);
@@ -208,18 +209,18 @@ mod tests {
         let at = pass.at;
         assert!(pass.sighting().is_some() && pass.caught());
         let (p, look) = alarms.pose(0, at - 0.38);
-        assert!(look.reach > 0.9 && p.breathing[1] > swimmer(0, at - 0.38).breathing[1]);
+        assert!(look.reach > 0.9 && p.speed > swimmer(0, at - 0.38).speed);
         let mut state = Poses::default();
         alarms.sample(&mut state, at + 0.20);
         let [x, y, z, feed] = state.prey.center;
         assert!((0.25..0.30).contains(&feed));
-        let head = Head::new(&state.animals[0], &state.joints[0]);
+        let head = Head::new(&state.swimmers[0], &state.joints[0]);
         let [a, b] = state.joints[0].hooks();
         assert!((V(x, y, z) - head.at((a + b) * 0.5)).len() < 0.0051);
         alarms.sample(&mut state, at + 0.8675);
         let [x, y, z, feed] = state.prey.center;
         assert!((feed - 1.565).abs() < 0.001);
-        let head = Head::new(&state.animals[0], &state.joints[0]);
+        let head = Head::new(&state.swimmers[0], &state.joints[0]);
         let (s, c) = state.prey.pelvic[0].sin_cos();
         let (u, v) = state.prey.gaze[0].sin_cos();
         let tip = V(x, y, z) - V(c * v, u, s * v) * 0.017;
@@ -245,7 +246,7 @@ mod tests {
     #[test]
     fn a_nearby_wave_breaks_off_pursuit() {
         let mut alarms = Alarms::default();
-        let [x, _, z, _] = alarms.pose(0, 25.55).0.center;
+        let V(x, _, z) = alarms.pose(0, 25.55).0.center;
         alarms.tap(V(x, 0., z), 25.55);
         let look = alarms.pose(0, 26.1).1;
         assert!(look.veer.abs() > 0.01);

@@ -1,7 +1,7 @@
 //! A speculative pause on sand. All decisions use route time and a
 //! bounded history so pause, replay and the specimen viewer agree.
 use super::{
-    Pose, V,
+    Swimmer, V,
     attention::Look,
     gait::{self, ease},
     height, swimmer,
@@ -52,8 +52,9 @@ pub(super) fn activity(id: usize, t: f32) -> f32 {
 // the decision halfway down as the preceding work leaves the time window.
 fn bed(id: usize, middle: f32) -> Option<(V, V)> {
     let anchor = swimmer(id, middle);
-    let [x, _, z, size] = anchor.center;
-    let [a, _, b, _] = anchor.attitude;
+    let V(x, _, z) = anchor.center;
+    let size = anchor.size;
+    let V(a, _, b) = anchor.forward;
     let f = V(a, 0., b).unit();
     let across = f.cross(V::UP);
     let floor = |u, v| {
@@ -119,11 +120,11 @@ impl Launch {
     }
 }
 
-pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Pose, look: &mut Look) {
+pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Swimmer, look: &mut Look) {
     // Vary thrust most in straight swimming. Keep the launch and strong
     // steering strokes, and leave the travelling wave clock intact.
-    let cruise = calm * (1. - p.gaze[2]) * (1. - p.gaze[1].abs());
-    for power in &mut p.pelvic {
+    let cruise = calm * (1. - p.settle) * (1. - p.steering.now.abs());
+    for power in &mut p.power {
         *power *= 1. + (drive - 0.56) * 0.52 * cruise;
     }
     let pause = gait::pause(id, t);
@@ -153,27 +154,25 @@ pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Pose, look
         look.launch = launch;
     }
     let down = descend * release * calm;
-    let [x, y, z, _] = p.center;
-    let [a, b, c, _] = p.attitude;
-    let mut center = V(x, y, z).lerp(anchor, down);
+    let mut center = p.center.lerp(anchor, down);
     // Advance into the glide as the belly clears. Let the route catch
     // up over the next few centimetres rather than snapping back to it.
     let travel = (center - anchor).dot(forward).max(0.);
-    let lead = 0.016 * p.center[3] * launch.rise() * calm;
+    let lead = 0.016 * p.size * launch.rise() * calm;
     center = center
         + forward * (lead * (1. - ease(travel / 0.065)) * ease((pause.half + 1.25 - age) / 1.1));
-    let axis = V(a, b, c).lerp(forward, down).unit();
-    p.center[..3].copy_from_slice(&[center.0, center.1, center.2]);
-    p.attitude[..3].copy_from_slice(&[axis.0, axis.1, axis.2]);
-    p.breathing[1] *= 1. - down;
-    p.breathing[3] *= 1. - down;
+    let axis = p.forward.lerp(forward, down).unit();
+    p.center = center;
+    p.forward = axis;
+    p.speed *= 1. - down;
+    p.trim *= 1. - down;
     look.grounded = down;
     look.interest *= 1. - down;
     look.verify *= 1. - down;
     look.yaw *= 1. - down;
     // The travelling launch strokes replace this low-amplitude ripple
     // at the rim until the ordinary swimming rhythm has resumed.
-    for (j, power) in p.pelvic.iter_mut().enumerate() {
+    for (j, power) in p.power.iter_mut().enumerate() {
         let delay = j as f32 * 0.14;
         let quiet = ease((age + pause.half - delay) / 1.15) * ease((leave + delay - 0.91) / 1.24);
         *power += (0.022 - *power) * quiet * calm;
@@ -190,7 +189,7 @@ mod tests {
         let middle = gait::pause(0, 18.).middle;
         let (still, look) = sample(0, middle);
         assert_eq!(look.grounded, 1.);
-        assert_eq!(still.breathing[1], 0.);
+        assert_eq!(still.speed, 0.);
         assert_eq!(sample(0, middle - 0.5).0.center, still.center);
         let spine = Spine::trunk(0, &still, look);
         assert!((0.0..0.003).contains(&margins(&still, &spine).0));
@@ -198,15 +197,15 @@ mod tests {
         let (push, look) = sample(0, middle + 0.40);
         assert!(look.grounded > 0.90);
         assert!(look.launch.rim(0.24, 1., 0.) > look.launch.rim(0.72, 1., 0.) + 0.35);
-        assert!(push.center[1] - still.center[1] < 0.004);
+        assert!(push.center.1 - still.center.1 < 0.004);
         let (rising, look) = sample(0, middle + 1.65);
-        assert!(look.grounded < 0.1 && rising.center[1] > still.center[1] + 0.025);
+        assert!(look.grounded < 0.1 && rising.center.1 > still.center.1 + 0.025);
         let dx = V(
-            rising.center[0] - still.center[0],
+            rising.center.0 - still.center.0,
             0.,
-            rising.center[2] - still.center[2],
+            rising.center.2 - still.center.2,
         );
-        assert!(dx.dot(V(still.attitude[0], 0., still.attitude[2])) > 0.012);
+        assert!(dx.dot(V(still.forward.0, 0., still.forward.2)) > 0.012);
         assert!(activity(0, middle + 1.) > activity(0, middle - 3.));
         assert_eq!(sample(0, middle).0.center, still.center);
     }
@@ -233,12 +232,12 @@ mod tests {
         let t = 18.6;
         let (resting, look) = alarms.pose(0, t);
         assert_eq!(look.grounded, 1.);
-        let [x, y, z, _] = resting.center;
+        let V(x, y, z) = resting.center;
         alarms.tap(V(x, 0., z), t);
         assert_eq!(alarms.pose(0, t).0.center, resting.center);
         let (lift, look) = alarms.pose(0, t + 0.35);
-        assert!(look.grounded < 0.05 && lift.center[1] > y + 0.026);
-        assert!((lift.center[0] - x).abs() < 0.012);
-        assert!(alarms.pose(0, t + 1.8).0.center[0] > x + 0.07);
+        assert!(look.grounded < 0.05 && lift.center.1 > y + 0.026);
+        assert!((lift.center.0 - x).abs() < 0.012);
+        assert!(alarms.pose(0, t + 1.8).0.center.0 > x + 0.07);
     }
 }

@@ -752,7 +752,7 @@ mod tests {
         let bytes = size_of::<abi::ShoreDraw>();
         assert!(unsafe { shore_frame(&mut s, 0., 1.6, out.as_mut_ptr(), bytes) });
         let draw = unsafe { out.assume_init() };
-        let poses: Vec<_> = s.poses.palette().copied().collect();
+        let poses: Vec<_> = s.poses.palette().collect();
         assert!(draw.model.poses.as_slice() == poses);
         assert_eq!(draw.model.feet.tips, s.poses.feet.tips);
         assert_eq!(draw.model.plates.frames, s.poses.plates.frames);
@@ -774,7 +774,7 @@ mod tests {
         }
         let mut next = std::mem::MaybeUninit::uninit();
         assert!(unsafe { shore_frame(&mut s, 0.1, 1.6, next.as_mut_ptr(), bytes) });
-        assert!(!s.poses.palette().eq(poses.iter()));
+        assert!(!s.poses.palette().eq(poses.iter().copied()));
         assert!(draw.model.poses.as_slice() == poses);
         assert_eq!(draw.model.frame.eye_time[3], 16.);
     }

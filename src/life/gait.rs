@@ -1,6 +1,6 @@
 //! A seekable swimming cycle. Route time measures progress along the
 //! submerged path. The flap train has its own clock, even at near rest.
-use super::{HOLLOWS, PI, Pose, V, four, swim, velocity};
+use super::{HOLLOWS, PI, V, swim, velocity};
 
 pub(super) fn ease(x: f32) -> f32 {
     let u = x.clamp(0., 1.);
@@ -15,6 +15,22 @@ fn ramp(x: f32, width: f32) -> f32 {
 
 pub(super) fn route_rate(i: f32) -> f32 {
     0.277 - 0.041 * i
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(super) struct Swimmer {
+    pub center: V,
+    pub size: f32,
+    pub forward: V,
+    pub route: f32,
+    pub phase: f32,
+    pub speed: f32,
+    pub pitch: f32,
+    pub trim: f32,
+    pub power: [f32; 4],
+    pub span: f32,
+    pub steering: Steering,
+    pub settle: f32,
 }
 
 struct Stroke {
@@ -126,10 +142,10 @@ pub(super) fn workload(id: usize, t: f32) -> f32 {
 // Signed heading change across roughly one beat. Positive means the
 // +Z flank is inside. Looking ahead lets the lobes initiate the turn
 // before the trajectory bends, without state that would break seeking.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub(super) struct Steering {
-    now: f32,
-    ahead: f32,
+    pub now: f32,
+    pub ahead: f32,
 }
 
 impl Steering {
@@ -143,13 +159,6 @@ impl Steering {
         Self {
             now: demand(s),
             ahead: demand(&stroke(index, t + 0.78)),
-        }
-    }
-
-    pub fn from_pose(p: &Pose) -> Self {
-        Self {
-            now: p.gaze[1],
-            ahead: p.gaze[3],
         }
     }
 
@@ -180,13 +189,13 @@ pub(super) fn wave_phase(index: usize, t: f32, u: f32, side: f32) -> f32 {
 
 // Four stations along the mantle, interpolated just as in deform().
 // The last wave continues aft after the front lobes have relaxed.
-pub(super) fn effort(p: &Pose, u: f32, side: f32) -> f32 {
+pub(super) fn effort(p: &Swimmer, u: f32, side: f32) -> f32 {
     let x = u * 3.;
     let j = (x as usize).min(2);
-    let a = p.pelvic[j];
-    let power = a + (p.pelvic[j + 1] - a) * (x - j as f32);
-    let steering = Steering::from_pose(p);
-    let turn = side * (steering.command(u) + p.breathing[3]);
+    let a = p.power[j];
+    let power = a + (p.power[j + 1] - a) * (x - j as f32);
+    let steering = p.steering;
+    let turn = side * (steering.command(u) + p.trim);
     let outer = ease((-turn - 0.12) / 0.67);
     let inner = ease((turn - 0.12) / 0.65);
     // Release the inner bank early on exit, braking yaw before the
@@ -196,7 +205,7 @@ pub(super) fn effort(p: &Pose, u: f32, side: f32) -> f32 {
     power + (1.10 - power) * 0.91 * outer - 0.97 * power * fold
 }
 
-pub(super) fn swimmer(index: usize, t: f32) -> Pose {
+pub(super) fn swimmer(index: usize, t: f32) -> Swimmer {
     let pool = HOLLOWS[index];
     let i = index as f32;
     let s = stroke(index, t);
@@ -215,14 +224,21 @@ pub(super) fn swimmer(index: usize, t: f32) -> Pose {
         };
         drive.max(0.65 * steering.now.abs())
     });
-    // Root lanes shared with Metal. The spine uses route time for
+    // The spine uses route time for
     // curvature while the bow wave follows the actual forward speed.
-    Pose {
-        center: four(center, 1. - i * 0.095),
-        attitude: four(forward, s.route),
-        breathing: [s.phase, v.len() * s.pace, s.pitch, 0.],
-        pelvic: power,
-        gaze: [s.span, steering.now, s.settle, steering.ahead],
+    Swimmer {
+        center,
+        size: 1. - i * 0.095,
+        forward,
+        route: s.route,
+        phase: s.phase,
+        speed: v.len() * s.pace,
+        pitch: s.pitch,
+        trim: 0.,
+        power,
+        span: s.span,
+        steering,
+        settle: s.settle,
     }
 }
 
@@ -236,10 +252,10 @@ mod tests {
         let start = swimmer(0, 1.);
         let coast = swimmer(0, 2.);
         let resume = swimmer(0, 2.8);
-        assert!(start.pelvic[0] < 0.2 && start.pelvic[3] > 0.7);
-        assert!(coast.pelvic.iter().all(|power| *power < 0.2));
-        assert!(coast.breathing[1] > 0.15 && coast.breathing[1] < start.breathing[1]);
-        assert!(resume.pelvic[0] > 0.55 && resume.pelvic[3] < 0.2);
+        assert!(start.power[0] < 0.2 && start.power[3] > 0.7);
+        assert!(coast.power.iter().all(|power| *power < 0.2));
+        assert!(coast.speed > 0.15 && coast.speed < start.speed);
+        assert!(resume.power[0] > 0.55 && resume.power[3] < 0.2);
     }
 
     #[test]
@@ -249,15 +265,15 @@ mod tests {
             for tick in 0..800 {
                 let t = tick as f32 * 0.05;
                 let p = swimmer(id, t);
-                if p.gaze[2] > 0.97 && p.breathing[1] < 0.012 {
-                    let [x, y, z, _] = p.center;
+                if p.settle > 0.97 && p.speed < 0.012 {
+                    let V(x, y, z) = p.center;
                     assert!((0.04..0.09).contains(&(y - height(x, z))));
-                    assert!(p.pelvic[3] < 0.4);
+                    assert!(p.power[3] < 0.4);
                     duration += 0.05;
                 } else if duration > 0. {
                     let depart = swimmer(id, t + 0.55);
-                    assert!(depart.pelvic[0] > depart.pelvic[3] + 0.3);
-                    assert!(swimmer(id, t + 2.).breathing[1] > 0.04);
+                    assert!(depart.power[0] > depart.power[3] + 0.3);
+                    assert!(swimmer(id, t + 2.).speed > 0.04);
                     break;
                 }
             }
@@ -268,8 +284,8 @@ mod tests {
     #[test]
     fn rudder_banks_toward_the_weaker_flaps() {
         let p = swimmer(0, 5.);
-        let inside = p.gaze[1].signum();
-        assert!(p.gaze[1].abs() > 0.7);
+        let inside = p.steering.now.signum();
+        assert!(p.steering.now.abs() > 0.7);
         assert!(effort(&p, 0.5, -inside) > 1.4 * effort(&p, 0.5, inside));
     }
 
@@ -279,10 +295,10 @@ mod tests {
         let turn = swimmer(0, 4.4);
         let exit = swimmer(0, 5.6);
         let coast = swimmer(0, 7.2);
-        let inside = turn.gaze[1].signum();
-        let power = |p: &Pose| effort(p, 0.42, inside);
+        let inside = turn.steering.now.signum();
+        let power = |p: &Swimmer| effort(p, 0.42, inside);
         let rate = |t, side| wave_phase(0, t + 0.1, 0.42, side) - wave_phase(0, t, 0.42, side);
-        assert!(start.gaze[1].abs() < 0.4);
+        assert!(start.steering.now.abs() < 0.4);
         assert!(rate(3.4, -inside) > rate(3.4, inside));
         assert!(effort(&start, 0.2, inside) < effort(&start, 0.8, inside));
         assert!(power(&turn) < 0.06 && effort(&turn, 0.42, -inside) > 1.);
@@ -291,13 +307,10 @@ mod tests {
         assert!((power(&coast) - effort(&coast, 0.42, -inside)).abs() < 0.1);
         // Reflect this turn. Either flank can provide the thrust.
         let mut mirror = turn;
-        mirror.gaze[1] *= -1.;
-        mirror.gaze[3] *= -1.;
+        mirror.steering.now *= -1.;
+        mirror.steering.ahead *= -1.;
         assert_eq!(power(&turn), effort(&mirror, 0.42, -inside));
-        assert_eq!(
-            Steering::from_pose(&turn).bank(),
-            -Steering::from_pose(&mirror).bank()
-        );
+        assert_eq!(turn.steering.bank(), -mirror.steering.bank());
     }
 
     #[test]
