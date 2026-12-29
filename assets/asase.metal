@@ -780,6 +780,17 @@ float3 stoneFace(float3 p,float3 n,texture2d<float> color){
           +color.sample(stoneSampler,p.xy).rgb*w.z;
 }
 
+// Match the three albedo projections on loose stone. Lift each pair of
+// slopes into world space, then keep only the component along the surface.
+float3 stoneNormal(float3 p,float3 n,texture2d<float> detail){
+    float3 w=projectionWeights(n);
+    float2 x=detail.sample(stoneSampler,p.zy).rg-.5;
+    float2 y=detail.sample(stoneSampler,p.xz).rg-.5;
+    float2 z=detail.sample(stoneSampler,p.xy).rg-.5;
+    float3 g=w.x*float3(0.,x.y,x.x)+w.y*float3(y.x,0.,y.y)+w.z*float3(z,0.);
+    return normalize(n-.84*(g-n*dot(g,n)));
+}
+
 float sandLight(float3 n,float3 light){
     return .64+.56*saturate(dot(n,light));
 }
@@ -2184,16 +2195,21 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=poleSurface(v,n,view,light,poleColor,poleDetail);
     }else if(v.kind>=12. && v.kind<=16.){
         c=hardware(v,n,view,f,dawn,nextSky,zinc,plates);
-    }else if(v.kind==10.){
-        float3 grit=stoneFace(p/.29,n,asphalt)-roadMean;
-        c=(c+.80*grit)*(.68+.46*diffuse)+.053*pow(spec,23.);
-        c*=.74+.26*smoothstep(.44,.79,v.uv.y);
-    }else if(v.kind==18.){
-        // Loose grit beside the water takes on the local pavement colour.
-        float3 grain=stoneFace(p/.21,n,asphalt)-roadMean;
-        c=mix(c,float3(.69,.635,.56),.34)+.6*grain;
-        c*=.66+.41*diffuse+.11*n.y;
-        c*=.75+.25*smoothstep(0.,.016,p.y);
+    }else if(v.kind==10. || v.kind==18.){
+        bool grit=v.kind==18.;
+        float3 q=p/(grit?.16:.21);
+        float3 grain=stoneFace(q,n,asphalt)-roadMean;
+        float3 face=stoneNormal(q,n,asphaltDetail);
+        float sun=saturate(dot(face,light));
+        float glint=pow(saturate(dot(face,halfway)),28.);
+        if(grit){
+            c=mix(c,float3(.69,.635,.56),.34)+.6*grain;
+            c*=(.66+.41*sun+.11*face.y)*(.75+.25*smoothstep(0.,.016,p.y));
+        }else{
+            c=(c+.74*grain)*(.68+.46*sun);
+        }
+        c+=.044*glint;
+        c*=.71+.29*smoothstep(.43,.81,v.uv.y);
     }else if(v.kind==9.){
         c+=.14*exp(-110.*abs(v.uv.x-.5))+.032*sin(72.*v.uv.y-32.*abs(v.uv.x-.5));
     }else if(trilobitePart(v)){

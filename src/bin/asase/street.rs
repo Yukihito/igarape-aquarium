@@ -1,6 +1,7 @@
 use super::{Mesh, V, math::Rng, mesh::Skin};
 use std::f32::consts::{PI, TAU};
 
+mod aggregate;
 mod cover;
 mod estate;
 mod poles;
@@ -292,7 +293,9 @@ fn turn(m: &mut Mesh, skin: Skin, base: V, axis: V, profile: &[(f32, f32)], side
 
 // Chunks of exposed aggregate accumulate beneath the fractured lip.
 pub fn crossing_chip(m: &mut Mesh) {
-    pebble(m, -3.126, 0.662, 0.0125, V(0.39, 0.38, 0.34), 0.26, 0.8);
+    // The rounded crown needs less tilt to keep its crest under the
+    // original foothold and on the near antenna's side of the return path.
+    pebble(m, -3.126, 0.662, 0.0125, V(0.39, 0.38, 0.34), 0.09, 0.8);
 }
 
 fn rubble(m: &mut Mesh) {
@@ -326,21 +329,7 @@ fn rubble(m: &mut Mesh) {
 fn pebble(m: &mut Mesh, x: f32, z: f32, r: f32, color: V, tilt: f32, angle: f32) {
     let skin = Skin::new(10, color);
     let base = V(x, height(x, z) - r * 0.12, z);
-    let (sa, ca) = angle.sin_cos();
-    m.patch(6, 4, |u, v| {
-        let (a, b) = (TAU * u).sin_cos();
-        let (h, l) = ((v - 0.5) * PI).sin_cos();
-        let along = V(ca, 0., sa) * (b * l);
-        let side = V(-sa, 0., ca) * (a * l);
-        let p = base + (along * 1.38 + side * 0.82 + V::UP * (h * 0.67 + tilt * a * l)) * r;
-        skin.v(
-            p,
-            (along * 0.72 + side * 1.2 + V::UP * (h * 1.51)).unit(),
-            u,
-            v,
-            0.,
-        )
-    });
+    aggregate::build(m, base, r, skin, tilt, angle);
 }
 
 // These details cast shadows, but are never drawn in the sky reflection.
@@ -363,7 +352,7 @@ pub fn drift(m: &mut Mesh) -> Stones {
         let Some(h) = cover::grit_height(x, z, h) else {
             continue;
         };
-        m.ellipsoid(V(x, h, z), V(r * 1.3, r * 0.52, r), Skin::new(18, c), 6);
+        aggregate::build(m, V(x, h, z), r, Skin::new(18, c), 0., 0.);
     }
     let stones = Stones::index(m, start);
     for (x, z) in [
