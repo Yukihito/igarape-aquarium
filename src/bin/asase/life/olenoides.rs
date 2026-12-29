@@ -2,12 +2,14 @@
 //! The thoracic articulations and the fused tail deliberately use different
 //! surfaces. See docs/olenoides.md for fossil constraints vs reconstruction.
 use super::{Mesh, Pose, Skin, TAU, V, four, gait::ease, part};
+mod behavior;
 mod limbs;
 mod shell;
 mod thorax;
 mod walk;
-pub use walk::mounted;
+pub(super) use behavior::Startle;
 pub(super) use walk::{Bed, place};
+pub use walk::{Mount, mounted};
 const _: () =
     assert!(super::CRAWLERS.len() == crate::abi::CRAWLERS && limbs::PAIRS * 2 == crate::abi::TIPS);
 

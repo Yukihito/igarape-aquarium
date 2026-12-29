@@ -171,29 +171,35 @@ fn leg(m: &mut Mesh, shell: Skin, slot: usize, fine: bool) {
     }
 }
 
+pub(super) fn feeler(front: bool, s: f32, u: f32) -> V {
+    let f = if front { 1. } else { -1. };
+    let base = V(f * 31.7, 4.53, s * 4.45);
+
+    let fan = if front {
+        29. * u + 3.6 * (u * 4.1).sin()
+    } else {
+        14.5 * u + 1.97 * (u * 4.8).sin()
+    };
+    let y = if front {
+        -1.58 * u + 1.12 * (6.3 * u).sin() - 1.62 * (3.2 * u).sin()
+    } else {
+        -2.34 * u - 0.65 * (7.2 * u).sin()
+    };
+    base + V(
+        f * (52.1 * u - 2.2 * u * u),
+        y,
+        s * (fan + s * 2.46 * u * u),
+    )
+}
+
 fn flagellum(m: &mut Mesh, skin: Skin, s: f32, front: bool, fine: bool) {
     let f = if front { 1. } else { -1. };
     let slot = if front { 64. } else { 66. } + if s > 0. { 1. } else { 0. };
     let base = V(f * 31.7, 4.53, s * 4.45);
     pod(m, Skin { mat: 6, ..skin }, base, V(2.19, 1.22, 1.45), 12);
     let count = if front { 47 } else { 44 };
-    let path = |u: f32| {
-        let fan = if front {
-            29. * u + 3.6 * (u * 4.1).sin()
-        } else {
-            14.5 * u + 1.97 * (u * 4.8).sin()
-        };
-        let y = if front {
-            -1.58 * u + 1.12 * (6.3 * u).sin() - 1.62 * (3.2 * u).sin()
-        } else {
-            -2.34 * u - 0.65 * (7.2 * u).sin()
-        };
-        base + V(
-            f * (52.1 * u - 2.2 * u * u),
-            y,
-            s * (fan + s * 2.46 * u * u),
-        )
-    };
+    let path = |u: f32| feeler(front, s, u);
+    let start = m.vertices.len();
     tube(
         m,
         skin,
@@ -225,6 +231,10 @@ fn flagellum(m: &mut Mesh, skin: Skin, s: f32, front: bool, fine: bool) {
                 (p + hair * t, 0.063 * (1. - t), 1.1, u)
             });
         }
+    }
+    // Centreline Z for rotating the bristles and tube cross section in Metal.
+    for v in &mut m.vertices[start..] {
+        v.motion = path(v.uv[1]).2 * 0.001;
     }
 }
 

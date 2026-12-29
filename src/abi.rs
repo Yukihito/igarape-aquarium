@@ -94,10 +94,13 @@ pub struct Feet {
 
 // Head, seven tergites and pygidium. (cos, sin, dx, dy) in model mm.
 pub const PLATE_COUNT: usize = 9;
+pub const PROBE_NODES: usize = 5;
 #[repr(C, align(16))]
 #[derive(Default, Clone, Copy)]
 pub struct Plates {
     pub frames: [[[f32; 4]; PLATE_COUNT]; CRAWLERS],
+    // Root is fixed. Each subsequent node stores local displacement in mm and yaw.
+    pub probes: [[[[f32; 4]; PROBE_NODES]; 4]; CRAWLERS],
 }
 
 // Asase only. Two groups of lobes on each side, two beats of history.

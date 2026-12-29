@@ -31,7 +31,11 @@ Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses
             p.y+=body.pelvic.w;
         }else if(a.animal!=f.focus.z)p=0.;
         else if(animated && a.material==37.)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
-        else if(animated && a.animal==float(AquaSwimWakes))trilobitePose(p,n,a,poses[uint(a.animal)],feet,plates);
+        else if(animated && a.animal==float(AquaSwimWakes)){
+            AquaPose body=poses[AquaSwimWakes];
+            trilobitePose(p,n,a,body,feet,plates);
+            p.y+=body.pelvic.w;
+        }
         return {float4(0),p*f.focus.y,n,float3(a.tint),float3(a.position),materialUV(a),
                 a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
     }

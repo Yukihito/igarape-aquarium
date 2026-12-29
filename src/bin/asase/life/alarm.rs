@@ -110,6 +110,7 @@ impl Flight {
 pub struct Alarms {
     flinches: [Flinch; SWIMMERS],
     flights: [Flight; SWIMMERS],
+    pub(super) crawlers: [super::olenoides::Startle; crate::abi::CRAWLERS],
 }
 
 impl Alarms {
@@ -124,6 +125,9 @@ impl Alarms {
 
     fn disturb(&mut self, point: V, time: f32, strength: f32, range: f32, radius: fn(f32) -> f32) {
         let source = V(point.0, 0., point.2);
+        for (i, animal) in self.crawlers.iter_mut().enumerate() {
+            animal.listen(i, source, time, strength, range, radius);
+        }
         for id in 0..SWIMMERS {
             let old = self.flights[id];
             // Keep the previous departure until even the last emitted

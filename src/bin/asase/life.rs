@@ -17,7 +17,7 @@ mod hunt;
 mod lobes;
 mod olenoides;
 #[allow(unused_imports)]
-pub use olenoides::mounted;
+pub use olenoides::{Mount, mounted};
 mod pikaia;
 mod rest;
 mod sediment;
@@ -119,7 +119,13 @@ impl Alarms {
             pose.gaze[2] = look.launch.weight;
         }
         for i in 0..CRAWLERS.len() {
-            olenoides::place(state, i, t, touch.as_ref().map(|bed| &bed.crawl[i]));
+            olenoides::place(
+                state,
+                i,
+                t,
+                touch.as_ref().map(|bed| &bed.crawl[i]),
+                self.crawlers[i],
+            );
         }
     }
 }

@@ -5,7 +5,7 @@
 extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *, AquaFeet *, AquaPlates *);
 extern uint32_t specimen_species(const void *);
 extern bool specimen_event(void *, uint32_t, float, float, float, float);
-enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species, Crossing };
+enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species, Crossing, Guard };
 static const MTLPixelFormat screen=MTLPixelFormatBGRA8Unorm;
 static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 
@@ -21,7 +21,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     NSWindow *panel;
     NSStackView *tools,*caption;
     NSTextField *nameLabel,*latin,*hint;
-    NSButton *playButton,*tailButton,*headButton,*sceneButton;
+    NSButton *playButton,*tailButton,*headButton,*sceneButton,*guardButton;
     NSSegmentedControl *species;
     BOOL ivory;
     NSPoint last;
@@ -184,6 +184,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 - (void)displaySpecies {
     NSUInteger i=specimen_species(state);
     species.selectedSegment=i;
+    guardButton.hidden=i!=2;
     sceneButton.title=i==2 ? @"小石" : @"捕食";
     sceneButton.tag=i==2 ? Crossing : Feed;
     sceneButton.toolTip=i==2 ? @"9　三葉虫が小石を越える様子を側面から繰り返す" : @"7　アノマロカリスの捕食を腹側からスローで繰り返す";
@@ -219,11 +220,11 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     tools.layer.borderWidth=1;
     tools.layer.cornerRadius=14;
     tools.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    NSArray *titles=@[@"全身",@"頭部",@"尾扇",@"背面",@"側面",@"腹面",@"照明",@"背景",@"再生",@"リセット",@"捕食"];
+    NSArray *titles=@[@"全身",@"頭部",@"尾扇",@"背面",@"側面",@"腹面",@"照明",@"背景",@"再生",@"リセット",@"捕食",@"警戒"];
     NSArray *tips=@[@"1　全身を斜めから見る",@"2　複眼と前部付属肢に寄る",@"3　尾扇に寄る",
         @"4　真上から見る",@"5　真横から見る",@"6　真下から見る",@"L　照明を切り替える（斜め・横・正面・逆光）",
-        @"B　背景の明暗を切り替える",@"Space　動きの再生と一時停止　／　.　コマ送り",@"R　静止した標本と初期の表示に戻す",@"7　アノマロカリスの捕食を腹側からスローで繰り返す"];
-    for(NSInteger n=1;n<=11;n++){
+        @"B　背景の明暗を切り替える",@"Space　動きの再生と一時停止　／　.　コマ送り",@"R　静止した標本と初期の表示に戻す",@"7　アノマロカリスの捕食を腹側からスローで繰り返す",@"0　水底を探り、刺激に身を縮めてから再び歩く様子を繰り返す"];
+    for(NSInteger n=1;n<=12;n++){
         if(n==4 || n==7 || n==9){
             NSBox *line=[NSBox new];
             line.boxType=NSBoxSeparator;
@@ -242,6 +243,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         [tools addArrangedSubview:b];
         if(n==Play)playButton=b;
         if(n==11)sceneButton=b;
+        if(n==12){guardButton=b;b.tag=Guard;}
         if(n==2)headButton=b;
         if(n==3)tailButton=b;
     }
@@ -335,6 +337,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         if([key isEqual:@"7"])[self sendAction:Feed x:0 y:0 z:0];
         else [self sendAction:Species x:(species.selectedSegment+1)%species.segmentCount y:0 z:0];
     }
+    else if([key isEqual:@"0"] && !event.isARepeat)[self sendAction:Guard x:0 y:0 z:0];
     else if([key isEqual:@"9"] && !event.isARepeat)[self sendAction:Crossing x:0 y:0 z:0];
     else if([key isEqual:@"."])[self sendAction:Step x:0 y:0 z:0];
     else if([key isEqual:@"="] || [key isEqual:@"+"] || [key isEqual:@"-"])

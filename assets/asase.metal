@@ -173,10 +173,11 @@ float4 preySlot(AquaPose prey,uint i){
 }
 // Material 8 carries a slot in uv.x and weight along the branch in uv.y.
 // The two passes and the stationary mount sample identical joint targets.
-void trilobiteLimb(thread float3& p,AquaVertex a,AquaPose pose,constant AquaFeet& feet){
+void trilobiteLimb(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
+                    constant AquaFeet& feet,constant AquaPlates& plates){
     uint slot=uint(a.uv.x);
     float u=a.uv.y;
-    float t=pose.breathing.y;
+    float t=pose.breathing.y,guard=pose.attitude.w;
     if(slot<AquaTips){
         float4 toe=feet.tips[uint(a.animal)-AquaSwimWakes][slot];
         float hinge=4.*u*(1.-u);
@@ -185,20 +186,29 @@ void trilobiteLimb(thread float3& p,AquaVertex a,AquaPose pose,constant AquaFeet
         // at the claw and none at the body, including while climbing.
         delta.y+=hinge*(.61*toe.w-.17*toe.y);
         delta.z+=sign(p.z)*hinge*(.31*toe.y-.72*toe.w);
+        // Fold the distal articles inward under the gills. Keep
+        // both the root and the individual claw targets unchanged.
+        delta.z-=.47*hinge*toe.z*guard;
         p+=.001*delta;
     }else if(slot<2*AquaTips){
         float beat=sin(4.8*t-.51*float(slot/2)+sign(p.z)*.32);
-        p.y+=.00037*beat*u*(.31+a.motion*.69);
+        p.y+=.00037*beat*u*(.31+a.motion*.69)*(1.-.72*guard);
     }else{
         uint j=slot-2*AquaTips;
-        float side=sign(p.z),front=j<2?1.:-1.;
-        float clock=t*(j<2?1.91:1.24)+float(j)*3.89;
-        float probe=smoothstep(.16,.92,sin(clock*.67+1.3));
-        float sway=sin(clock-2.31*u)+.43*sin(2.74*clock-4.9*u);
-        float reach=u*u*(j<2?.0082:.0045)*(.48+.52*probe);
-        p.z+=side*reach*sway;
-        p.x-=front*reach*sway*(j<2?.46:.31);
-        p.y+=.001*u*(pose.gaze[j]+u*(.62+.97*cos(clock*1.27-3.8*u)+1.98*probe));
+        constant float4 *nodes=plates.probes[uint(a.animal)-AquaSwimWakes][j];
+        float x=u*float(AquaProbeNodes);
+        uint k=min(uint(x),uint(AquaProbeNodes-1));
+        float h=x-float(k);
+        float4 b=k==0 ? float4(0) : nodes[k-1],c=nodes[k];
+        float4 prev=k==0 ? -c : k==1 ? float4(0) : nodes[k-2];
+        float4 next=k+1<AquaProbeNodes ? nodes[k+1] : 2.*c-b;
+        float4 d=mix(b,c,h*h*(3.-2.*h))+.5*h*(1.-h)*((1.-h)*(c-prev)-h*(next-b));
+        float cs=cos(d.w),sn=sin(d.w);
+        float2x2 turn=float2x2(cs,sn,-sn,cs);
+        float2 axis=float2((j<2?1.:-1.)*(.0317+.0521*u-.0022*u*u),a.motion);
+        p.xz=axis+turn*(p.xz-axis);
+        n.xz=turn*n.xz;
+        p+=d.xyz*.001;
     }
 }
 
@@ -206,7 +216,7 @@ void trilobiteLimb(thread float3& p,AquaVertex a,AquaPose pose,constant AquaFeet
 // Only the continuous soft underside interpolates neighbouring frames.
 void trilobitePose(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
                    constant AquaFeet& feet,constant AquaPlates& plates){
-    if(a.material==8.)trilobiteLimb(p,a,pose,feet);
+    if(a.material==8.)trilobiteLimb(p,n,a,pose,feet,plates);
     uint id=uint(a.animal)-AquaSwimWakes, i=uint(a.jawGill.x);
     float4 rigid=plates.frames[id][i];
     if(a.jawGill.y>0.)rigid=mix(rigid,plates.frames[id][i+1],a.jawGill.y);
