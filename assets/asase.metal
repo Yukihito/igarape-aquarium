@@ -370,6 +370,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
     // above the verge for edge wear, soil and the pole's texture wrap.
     if(a.material==2.)local=float3(float2(a.uv),a.motion);
     if(a.material==15. || a.material==0.)local.x=a.motion;
+    if(a.material==0.)local.yz=a.jawGill;
     if(a.material==19. || a.material==11. || a.material==12. || a.material==29.)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis};
 }
@@ -758,11 +759,21 @@ float3 grainNormal(float3 n,Grain g,float strength){
 
 // Capillary darkening extends above the waterline. High grains shed their
 // film first. The moving water surface still uses the true height in alpha.
-float3 pavement(float3 p,float lateral,float3 n,float3 view,float3 light,float pixel,Grain g){
+float3 pavement(float3 p,float lateral,float3 n,float3 view,float3 light,float pixel,Grain g,
+                float inset,float seam){
     float dust=fbm(p.xz*1.37)-.5;
     float wear=fbm(p.xz*14.9)-.5;
     float hollow=.5-g.color.a;
     float fissure=crack(p.xz+float2(4.37,1.4),pixel,hollow);
+    // Open the existing fissures at the lip. Continue the two ends of
+    // the split through the surrounding paving, fading into hairlines.
+    float rim=smoothstep(-.26,-.01,inset);
+    fissure=min(1.,fissure*(1.+.67*rim));
+    if(p.x< -2. && inset>-.25 && abs(seam)<.06){
+        float width=(.0018+.004*rim)*smoothstep(-.25,-.05,inset);
+        float d=abs(seam+.024*wear+.003*hollow);
+        fissure=max(fissure,(1.-smoothstep(.18*width,width+pixel,d))*min(1.,width/pixel));
+    }
     float dampHeight=p.y-.014*hollow-.023*wear-.009*fissure;
     float wet=1.-smoothstep(.001,.014,dampHeight);
     wet=max(wet,1.-smoothstep(-.001,.003,p.y));
@@ -830,21 +841,29 @@ float3 stoneNormal(float3 p,float3 n,texture2d<float> detail){
 float sandLight(float3 n,float3 light){
     return .64+.56*saturate(dot(n,light));
 }
-float3 fracture(float3 p,float3 n,float3 light,float inset,texture2d<float> asphalt,
+float3 fracture(float3 p,float3 n,float3 light,float2 cut,float fill,texture2d<float> asphalt,
                 texture2d<float> silt,texture2d<float> siltDetail){
+    float inset=max(cut.x,0.);
     float pockets=fbm(p.xz*12.)-.5;
     Grain sand=groundGrain(p.xz/.74,siltMean,silt,siltDetail);
     float scatter=.093*pockets+.054*(sand.color.a-.5);
-    float apron=smoothstep(.035,.145,inset+scatter);
+    float apron=smoothstep(.028,.138,inset+scatter+.24*fill);
     float3 gravel=stoneFace(p/.84,n,asphalt)-roadMean;
-    float3 aggregate=float3(.285,.273,.247)+gravel*.89+.19*pockets;
+    float3 aggregate=float3(.32,.306,.278)+gravel*.94+.19*pockets;
+    // A dark binder course above lighter crushed stone. Measure from
+    // the local paving, so the layer follows the buckled road surface.
+    float depth=cut.y+.032*pockets+.049*gravel.r;
+    aggregate*=.82+.30*smoothstep(.034,.070,depth);
     float3 bed=mix(float3(.442,.341,.232),float3(.651,.532,.379),
                    smoothstep(.28,.72,fbm(p.xz*4.8)+.42*pockets));
     bed+=(sand.color.rgb-siltMean)*1.63;
+    // Pale crushed fines are mixed with the sand near the loose edge.
+    float fines=fill*(1.-smoothstep(.02,.32,inset));
+    bed+=fines*(float3(.065,.101,.139)+.32*gravel);
     bed*=mix(1.,sand.detail.a,.72);
     float3 face=grainNormal(n,sand,.80*apron);
     float3 c=mix(aggregate,bed,apron)*sandLight(face,light);
-    return c*(.78+.22*smoothstep(.074,.225,inset+scatter));
+    return c*(.82+.18*smoothstep(.035,.21,inset+scatter+.21*fill));
 }
 // street::shoreline stores distance to exposed ground in RG8 at 1 cm
 // spacing. Differentiate across a few cells to soften chipped edges.
@@ -2051,7 +2070,21 @@ float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
                     texture2d<float> humus,texture2d<float> soilDetail){
     float3 p=v.world;
     Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
-    float3 c=pavement(p,v.local.x,n,view,light,pixel,road)*v.tint;
+    float3 c=pavement(p,v.local.x,n,view,light,pixel,road,v.uv.x,v.local.z)*v.tint;
+    float fill=v.local.y;
+    if(v.uv.x>-.075 || fill>0.){
+        float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
+        float edge=1.-smoothstep(0.,.057,abs(worn+.014));
+        c*=1.-.19*edge*(1.-fill);
+        float broken=smoothstep(.002,.012,v.uv.y+.38*min(0.,worn));
+        // Opaque silt in the slip gives way to thin streaks over the
+        // paint and road grain on the outside of the washout.
+        float flecks=.56*(road.color.a-.5)+.37*(noise(p.xz*26.)-.5);
+        float deposit=saturate(fill*(.64+flecks));
+        float sand=max(deposit,smoothstep(-.072,.035,worn)*fill);
+        float3 base=fracture(p,n,light,v.uv,fill,asphalt,silt,siltDetail);
+        c=mix(c,base,max(broken,sand));
+    }
     // Run the same soil over the road edge, with fingers of dark,
     // wet silt between the stones. The two meshes share the seam UV.
     if(p.x>3.48 && abs(p.z+5.5)<2.36){
@@ -2060,13 +2093,6 @@ float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
         float reach=1.-smoothstep(1.53,2.33,abs(p.z+5.5)+.19*(noise(p.xz*5.)-.5));
         float edge=smoothstep(-.24,.02,st.x+reach*(.16+fingers));
         c=mix(c,forestFloor(p,n,light,st,0.,humus,soilDetail),edge*reach);
-    }
-    if(v.uv.x>-.075){
-        float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
-        float edge=1.-smoothstep(0.,.057,abs(worn+.014));
-        c*=1.-.24*edge;
-        float broken=smoothstep(.002,.012,v.uv.y+.38*min(0.,worn));
-        c=mix(c,fracture(p,n,light,v.uv.x,asphalt,silt,siltDetail),broken);
     }
     return c;
 }

@@ -4,6 +4,7 @@ use std::f32::consts::{PI, TAU};
 mod aggregate;
 mod cover;
 mod estate;
+mod hollow;
 mod litter;
 mod poles;
 mod route;
@@ -11,6 +12,7 @@ mod stones;
 pub use stones::Stones;
 pub mod shoreline;
 mod verge;
+pub use hollow::{HOLLOWS, Hollow};
 use route::Section;
 
 const EDGE: f32 = 4.4;
@@ -35,66 +37,11 @@ fn noise(x: f32, z: f32) -> f32 {
     line(j) * (1. - t) + line(j + 1) * t
 }
 
-// Each flooded stretch has a worn hollow and an unbroken shallow shelf.
-// Lengths are in metres, with the shelf extending towards positive Z.
-#[derive(Clone, Copy)]
-pub struct Hollow {
-    pub x: f32,
-    pub z: f32,
-    pub width: f32,
-    pub length: f32,
-    pub shelf: f32,
-    pub(crate) depth: f32,
-}
-
-pub const HOLLOWS: [Hollow; 3] = [
-    Hollow {
-        x: -3.20,
-        z: -0.43,
-        width: 0.51,
-        length: 0.73,
-        shelf: 1.57,
-        depth: 0.25,
-    },
-    Hollow {
-        x: 0.40,
-        z: 1.94,
-        width: 0.87,
-        length: 1.08,
-        shelf: 2.08,
-        depth: 0.29,
-    },
-    Hollow {
-        x: 1.63,
-        z: -4.68,
-        width: 1.06,
-        length: 1.27,
-        shelf: 2.49,
-        depth: 0.32,
-    },
-];
-
-impl Hollow {
-    // Positive on the sand side. Break the outline up at three scales, but
-    // keep an unbroken core wide enough to turn in under the chipped edge.
-    pub(crate) fn inset(self, x: f32, z: f32) -> f32 {
-        let u = (x - self.x) / self.width;
-        let v = (z - self.z) / self.length;
-        let d = (u * u + v * v).sqrt();
-        if d > 1.6 {
-            return -1.;
-        }
-        let broken = 0.195 * noise(3.1 * x, 3.1 * z)
-            + 0.064 * noise(11. * x, 11. * z)
-            + 0.036 * noise(30. * x, 30. * z);
-        self.width * (1. - d + broken * ease((d - 0.53) * 3.1))
-    }
-}
-
 struct Ground {
     y: f32,
     inset: f32,
     drop: f32,
+    silt: f32,
 }
 
 fn weathered(x: f32, z: f32) -> Ground {
@@ -113,7 +60,7 @@ fn weathered(x: f32, z: f32) -> Ground {
         h = h.max(0.032 - 0.045 * r + rough);
     }
     let mut inset: f32 = -1.;
-    let mut depth = 0.;
+    let mut nearest = HOLLOWS[0];
     for pool in HOLLOWS {
         let u = (x - pool.x) / (pool.width + 0.064);
         let v = (z - pool.z - 0.32 * pool.shelf) / (pool.shelf + 0.25);
@@ -127,7 +74,7 @@ fn weathered(x: f32, z: f32) -> Ground {
         let inside = pool.inset(x, z);
         if inside > inset {
             inset = inside;
-            depth = pool.depth;
+            nearest = pool;
         }
     }
     // A washout below the missing kerb drains into a pocket of wet soil.
@@ -139,20 +86,7 @@ fn weathered(x: f32, z: f32) -> Ground {
     }
     let end = ease((z.abs() - 8.) * 0.42);
     h = h.clamp(-0.128, 0.045) * (1. - end) + 0.035 * end;
-    // A short, steep fracture exposes the road base, followed by a sloping
-    // apron of loose aggregate and a much gentler silt bed.
-    let mut y = h;
-    if inset > -0.025 {
-        let lip = 0.056 * ease((inset + 0.025) / 0.063);
-        let bed = -depth + rough * 0.42 + 0.009 * noise(4.8 * x, 4.8 * z);
-        y -= lip;
-        y += (bed - y) * ease((inset - 0.014) / 0.186);
-    }
-    Ground {
-        y,
-        inset,
-        drop: h - y,
-    }
+    nearest.erode(x, z, h, rough, inset)
 }
 
 fn ground(x: f32, z: f32) -> Ground {
@@ -208,13 +142,17 @@ pub fn pavement(m: &mut Mesh) {
         let z = j as f32 * STEP - 11.;
         let dx = at(i.saturating_sub(1), j).y - at((i + 1).min(NX), j).y;
         let dz = at(i, j.saturating_sub(1)).y - at(i, (j + 1).min(NZ)).y;
-        Skin::new(0, WHITE * cover::patch(x, z)).v(
+        let mut v = Skin::new(0, WHITE * cover::patch(x, z)).v(
             V(x, g.y, z),
             V(dx, 2. * STEP, dz).unit(),
             g.inset,
             g.drop,
             x,
-        )
+        );
+        // Unused deformation channels on the static road. Interpolate
+        // the same deposits and fault line that shape this mesh.
+        v.jaw_gill = [g.silt, hollow::split(x, z)];
+        v
     });
     for side in [-1., 1.] {
         m.grid(1, 110, |i, j| {
@@ -300,26 +238,22 @@ pub fn crossing_chip(m: &mut Mesh) {
 }
 
 fn rubble(m: &mut Mesh) {
-    let mut rng = Rng::new(1143);
     for pool in HOLLOWS {
-        for _ in 0..(1850. * pool.width * pool.length) as usize {
-            let (s, c) = rng.range(0., TAU).sin_cos();
-            let radius = 0.99 - rng.f().powi(2) * 0.98;
-            let x = pool.x + pool.width * radius * c;
-            let z = pool.z + pool.length * radius * s;
-            let g = ground(x, z);
-            if g.inset < 0.032 {
-                continue;
-            }
-            let edge = 1. - ease((g.inset - 0.06) / 0.18);
-            if edge < 0.1 && rng.f() < 0.52 {
-                continue;
-            }
-            let r = rng.range(0.003, 0.010) + edge * rng.f().powi(3) * 0.023;
-            let color = V(0.495, 0.433, 0.34) * rng.range(0.58, 1.42);
-            let tilt = rng.range(-0.45, 0.45);
-            pebble(m, x, z, r, color, tilt, rng.range(0., TAU));
-        }
+        pool.scatter(m);
+    }
+    // Retain the small outcrops under the fallen leaves and the stones
+    // the far crawler feels along the sheltered side of the inlet.
+    let sand = V(0.47, 0.41, 0.33);
+    for (x, z, r, tilt, axis) in [
+        (-3.130065, -0.39791024, 0.00975, -0.07, 5.66),
+        (-3.14751, -0.41250, 0.00988, -0.36, 0.72),
+        (0.688565, 1.76057, 0.00860, -0.34, 1.21),
+        (0.745871, 1.82672, 0.00450, -0.04, 0.46),
+        (1.3195039, -4.6008787, 0.00945, 0.18, 0.86),
+        (1.2121422, -4.5370994, 0.00890, -0.41, 3.92),
+        (1.2311616, -4.5264983, 0.00906, 0.03, 1.46),
+    ] {
+        pebble(m, x, z, r, sand, tilt, axis);
     }
     // A low chip on the flooded shelf, across the first trilobite's route.
     crossing_chip(m);
@@ -356,7 +290,8 @@ pub fn drift(m: &mut Mesh) -> Stones {
         aggregate::build(m, V(x, h, z), r, Skin::new(18, c), 0., 0.);
     }
     let stones = Stones::index(m, start);
-    litter::build(m, &stones, &mut rng);
+    // Keep the original six bearings even if the number of wet grains changes.
+    litter::build(m, &stones, &mut Rng::new(9_384_258_651_525_507_268));
     stones
 }
 
