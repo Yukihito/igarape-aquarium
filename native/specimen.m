@@ -2,10 +2,10 @@
 #import <MetalKit/MetalKit.h>
 #import "scene.h"
 
-extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *, AquaFeet *);
+extern const AquaPose *specimen_frame(void *, float, float, AquaFrame *, AquaFeet *, AquaPlates *);
 extern uint32_t specimen_species(const void *);
 extern bool specimen_event(void *, uint32_t, float, float, float, float);
-enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species };
+enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species, Crossing };
 static const MTLPixelFormat screen=MTLPixelFormatBGRA8Unorm;
 static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 
@@ -21,7 +21,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     NSWindow *panel;
     NSStackView *tools,*caption;
     NSTextField *nameLabel,*latin,*hint;
-    NSButton *playButton,*tailButton,*headButton;
+    NSButton *playButton,*tailButton,*headButton,*sceneButton;
     NSSegmentedControl *species;
     BOOL ivory;
     NSPoint last;
@@ -102,7 +102,8 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     AquaFrame frame;
     CFTimeInterval now=CACurrentMediaTime();
     AquaFeet feet;
-    const AquaPose *poses=specimen_frame(state,previous ? now-previous : 0.,(float)w/h,&frame,&feet);
+    AquaPlates plates;
+    const AquaPose *poses=specimen_frame(state,previous ? now-previous : 0.,(float)w/h,&frame,&feet,&plates);
     previous=now;
     id<MTLCommandBuffer> cmd=[queue commandBuffer];
     for(int pass=0;pass<2;pass++){
@@ -122,6 +123,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:poses length:poseBytes atIndex:2];
         [e setVertexBytes:&feet length:sizeof(feet) atIndex:4];
+        [e setVertexBytes:&plates length:sizeof(plates) atIndex:5];
         if(pass){
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             [e setRenderPipelineState:backdrop];
@@ -182,6 +184,9 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 - (void)displaySpecies {
     NSUInteger i=specimen_species(state);
     species.selectedSegment=i;
+    sceneButton.title=i==2 ? @"小石" : @"捕食";
+    sceneButton.tag=i==2 ? Crossing : Feed;
+    sceneButton.toolTip=i==2 ? @"9　三葉虫が小石を越える様子を側面から繰り返す" : @"7　アノマロカリスの捕食を腹側からスローで繰り返す";
     nameLabel.stringValue=[species labelForSegment:i];
     latin.stringValue=@[@"Anomalocaris canadensis",@"Pikaia gracilens",@"Olenoides serratus"][i];
     panel.title=[@"標本室 — " stringByAppendingString:nameLabel.stringValue];
@@ -236,6 +241,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         [b.heightAnchor constraintEqualToConstant:30].active=YES;
         [tools addArrangedSubview:b];
         if(n==Play)playButton=b;
+        if(n==11)sceneButton=b;
         if(n==2)headButton=b;
         if(n==3)tailButton=b;
     }
@@ -279,6 +285,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     [self makeControls];
     [self displaySpecies];
     self.delegate=self;
+    [self sendAction:0 x:0 y:0 z:0];
     [panel center];
     [panel makeKeyAndOrderFront:nil];
     [panel makeFirstResponder:self];
@@ -328,6 +335,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         if([key isEqual:@"7"])[self sendAction:Feed x:0 y:0 z:0];
         else [self sendAction:Species x:(species.selectedSegment+1)%species.segmentCount y:0 z:0];
     }
+    else if([key isEqual:@"9"] && !event.isARepeat)[self sendAction:Crossing x:0 y:0 z:0];
     else if([key isEqual:@"."])[self sendAction:Step x:0 y:0 z:0];
     else if([key isEqual:@"="] || [key isEqual:@"+"] || [key isEqual:@"-"])
         [self sendAction:Zoom x:0 y:0 z:[key isEqual:@"-"] ? -.14 : .14];

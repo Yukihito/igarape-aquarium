@@ -40,8 +40,9 @@ enum { AquaBehindShell, AquaForeground, AquaDistantDetail };
 
 enum { AquaNoPlant, AquaSuperRed, AquaRepens, AquaBacopa, AquaSword, AquaTenellus, AquaRibbon };
 
-enum { AquaCrawlers = 8, AquaTips = 32 };
+enum { AquaCrawlers = 8, AquaTips = 32, AquaPlateCount = 9 };
 typedef struct { AquaFloat4 tips[AquaCrawlers][AquaTips]; } AquaFeet;
+typedef struct { AquaFloat4 frames[AquaCrawlers][AquaPlateCount]; } AquaPlates;
 
 enum { AquaSwimWakes = 3, AquaWakeArcs = 8 };
 typedef struct {

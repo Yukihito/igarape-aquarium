@@ -1,10 +1,12 @@
 //! Contact is evaluated in world space at the middle of each stance.
 //! The animal moves over planted tips, even on the inside of a turn.
 use super::{
-    Pose, TAU, V, ease, four,
-    limbs::{PAIRS, limb},
+    Pose, TAIL, TAU, V, ease, four,
+    limbs::{PAIRS, limb, plate},
+    thorax::{EXTEND, FLEX, hinge},
 };
 use crate::{
+    abi::PLATE_COUNT,
     life::{Poses, SWIMMERS, TRACK_X, TRACK_Z, crawler_at, crawler_center, crawler_path},
     street::{Stones, height},
 };
@@ -64,7 +66,66 @@ fn heading(theta: f32) -> V {
     V(-TRACK_X * s, 0., TRACK_Z * c).unit()
 }
 
-fn stance(center: V, f: V, scale: f32, bed: &Bed) -> (V, V) {
+type Frames = [[f32; 4]; PLATE_COUNT];
+const STRAIGHT: Frames = [[1., 0., 0., 0.]; PLATE_COUNT];
+
+fn apply([c, s, x, y]: [f32; 4], p: V) -> V {
+    V(c * p.0 - s * p.1 + x, s * p.0 + c * p.1 + y, p.2)
+}
+fn inverse([c, s, x, y]: [f32; 4], p: V) -> V {
+    let q = p - V(x, y, 0.);
+    V(c * q.0 + s * q.1, c * q.1 - s * q.0, q.2)
+}
+
+fn station(k: usize) -> f32 {
+    match k {
+        0 => 39.,
+        PLATE_COUNT => -38.,
+        _ => hinge(k - 1).0,
+    }
+}
+
+// Fit the support profile with rigid links, propagating from the central
+// tergite towards both shields. A joint has one position in both frames.
+// The stops are reconstruction choices, not measured fossil angles.
+fn articulate(h: [f32; PLATE_COUNT + 1]) -> Frames {
+    const MID_PLATE: usize = TAIL / 2;
+    let mut frames = STRAIGHT;
+    let slope = |i: usize| (h[i] - h[i + 1]).atan2(station(i) - station(i + 1));
+    // A long shield spans several leg pairs. Share its pitch change
+    // across the neighbouring short links before enforcing the stops.
+    let mut angles: [f32; PLATE_COUNT] = std::array::from_fn(slope);
+    for i in (1..MID_PLATE).chain((MID_PLATE + 1..TAIL).rev()) {
+        let a = angles[i];
+        angles[i] = if i < MID_PLATE {
+            a.clamp(angles[i - 1] - EXTEND, angles[i - 1] + FLEX)
+        } else {
+            a.clamp(angles[i + 1] - FLEX, angles[i + 1] + EXTEND)
+        };
+    }
+    for i in (0..=MID_PLATE).rev().chain(MID_PLATE + 1..=TAIL) {
+        let (pivot, target) = if i == MID_PLATE {
+            let p = V(0., 9.25, 0.);
+            (p, p)
+        } else {
+            let front = i < MID_PLATE;
+            let step = if front { 1. } else { -1. };
+            let adjacent = if front { i + 1 } else { i - 1 };
+            let p = hinge(i.min(adjacent));
+            let a = angles[adjacent];
+            let bend = ((angles[i] - a) * step).clamp(-FLEX, EXTEND);
+            angles[i] = a + step * bend;
+            (p, apply(frames[adjacent], p))
+        };
+        let angle = angles[i];
+        let (s, c) = angle.sin_cos();
+        let shift = target - apply([c, s, 0., 0.], pivot);
+        frames[i] = [c, s, shift.0, shift.1];
+    }
+    frames
+}
+
+fn stance(center: V, f: V, scale: f32, bed: &Bed) -> (V, V, Frames) {
     let side = f.cross(V::UP);
     let reach = 0.033 * scale;
     // Estimate slope on bare ground. Sampling a moving probe directly
@@ -77,28 +138,45 @@ fn stance(center: V, f: V, scale: f32, bed: &Bed) -> (V, V) {
     let base = (along + aft + l + r) * 0.25;
     let mut up =
         (V::UP - f * ((along - aft) / (2. * reach)) - side * ((r - l) / (1.2 * reach))).unit();
-    let mut lift = 0.0_f32;
-    let mut pitch = 0.0_f32;
-    let mut roll = 0.0_f32;
-    let mut weight = 0.0;
+    let mm = 0.001 * scale;
     let plane = center + V::UP * base;
+    // Use broad support across the belly on bare sand. A quadratic
+    // through the fore, middle and aft samples rejects grain-scale noise.
+    let mid = (2. * grade(center) + l + r) * 0.25;
+    let bow = ((along + aft) * 0.5 - mid).clamp(-2. * mm, 2. * mm);
+    let sand: [f32; PLATE_COUNT + 1] = std::array::from_fn(|k| {
+        let d = station(k) / 33.;
+        (mid - base + bow * d * d) / mm
+    });
+    let mut profile = sand;
+    let mut roll = 0.;
+    let mut weight = 0.;
     for &p in &bed.peaks {
-        let q = p - plane;
-        let x = q.dot(f) / reach;
-        let z = q.dot(side) / (reach * 0.60);
-        let radius = x * x + z * z;
-        if radius >= 3.1 {
+        let q = (p - plane) / mm;
+        let x = q.dot(f);
+        let z = q.dot(side);
+        if x.abs() > 85. || z.abs() > 27. {
             continue;
         }
-        let h = (q.dot(up) - 0.0013 * scale).clamp(0., 0.007 * scale) * ease((3.1 - radius) / 2.55);
-        lift = lift.max(h);
-        pitch += h * h * x;
-        roll += h * h * z;
-        weight += h;
+        // The feet bridge a patch of bed, not a single sample. Let the
+        // load transfer gradually as each station passes over the crest.
+        let h = (q.dot(up) - 1.3).min(7.);
+        let lateral = ease((27. - z.abs()) / 20.);
+        if h <= -2. {
+            continue;
+        }
+        for (k, y) in profile.iter_mut().enumerate() {
+            let d = (station(k) - x) / 46.;
+            let w = lateral * (1. - d * d).max(0.).powi(3);
+            *y = y.max(sand[k] + (h - sand[k]) * w);
+        }
+        let support = h.max(0.) * lateral * ease((58. - x.abs()) / 37.);
+        roll += support * support * z;
+        weight += support;
     }
-    let denom = reach * (weight + 0.0006);
-    up = (up - f * (pitch * 0.86 / denom) - side * (roll * 1.18 / denom)).unit();
-    (plane + V::UP * (lift * 0.91), up)
+    up = (up - side * (roll / (550. * (weight + 0.6)))).unit();
+    let lift = (profile[TAIL / 2] + profile[TAIL / 2 + 1]) * 0.5;
+    (plane + V::UP * (lift * mm), up, articulate(profile))
 }
 
 const CYCLES: f32 = 64.;
@@ -117,10 +195,15 @@ pub(in crate::life) fn place(poses: &mut Poses, i: usize, t: f32, bed: Option<&B
     let (point, theta) = crawler_path(i, t);
     let size = 1. - (i % 3) as f32 * 0.12;
     let forward = heading(theta);
-    let (center, up) = match bed {
+    let (center, up, frames) = match bed {
         Some(b) => stance(point, forward, size, b),
-        None => (V(point.0, height(point.0, point.2), point.2), V::UP),
+        None => (
+            V(point.0, height(point.0, point.2), point.2),
+            V::UP,
+            STRAIGHT,
+        ),
     };
+    poses.plates.frames[i] = frames;
     let side = forward.cross(up).unit();
     let along = up.cross(side);
     let mut pose = Pose {
@@ -143,20 +226,33 @@ pub(in crate::life) fn place(poses: &mut Poses, i: usize, t: f32, bed: Option<&B
                 crawler_at(i, at) + (dir * leg.foot.0 + dir.cross(V::UP) * leg.foot.2) * mm;
             toe.1 = b.floor(toe) + mm * (0.046 + lift * 2.48 * leg.size.sqrt());
             let q = (toe - center) / mm;
-            let delta = V(q.dot(along), q.dot(up), q.dot(side)) - leg.foot;
+            // The shader bends each leg in its own plate frame, then
+            // rotates the whole assembly. Invert in the opposite order.
+            let delta = inverse(
+                frames[plate(slot / 2)],
+                V(q.dot(along), q.dot(up), q.dot(side)),
+            ) - leg.foot;
             poses.feet.tips[i][slot] = four(delta, lift);
         }
         // Let the paired feelers skim the local bed, including the tail.
         for j in 0..4 {
             let sign = if j % 2 == 0 { -1. } else { 1. };
             let x = if j < 2 { 1. } else { -1. };
-            let mut rise = 0.0_f32;
+            let shield = frames[if j < 2 { 0 } else { TAIL }];
+            // The flexible tips trail a lifting shield and still probe
+            // the ground ahead, instead of pointing up at its full pitch.
+            let mut rise = -(shield[1] * x * 36.).clamp(0., 6.);
             for k in 0..8 {
                 let u = 0.25 + k as f32 * 0.106;
-                let p = center
-                    + (along * (x * (31.7 + 50. * u))
-                        + side * (sign * (4.45 + u * if j < 2 { 29. } else { 14.5 })))
-                        * mm;
+                let q = apply(
+                    shield,
+                    V(
+                        x * (31.7 + 50. * u),
+                        4.53,
+                        sign * (4.45 + u * if j < 2 { 29. } else { 14.5 }),
+                    ),
+                );
+                let p = center + (along * q.0 + up * (q.1 - 4.53) + side * q.2) * mm;
                 rise = rise.max(((b.floor(p) - p.1) / mm - 0.65) / u);
             }
             pose.gaze[j] = rise.min(11.);
@@ -165,11 +261,20 @@ pub(in crate::life) fn place(poses: &mut Poses, i: usize, t: f32, bed: Option<&B
     poses.animals[SWIMMERS + i] = pose;
 }
 
-// The mount cancels travel and heading. Use the same gait on a flat plane.
+// Preserve the relief and stones of the actual first route for inspection.
 #[allow(dead_code)]
-pub fn mounted(poses: &mut Poses, t: f32) {
+pub fn mounted(poses: &mut Poses, t: f32, crossing: bool) {
+    static ROUTE: std::sync::OnceLock<Bed> = std::sync::OnceLock::new();
     let flat = Bed::default();
-    place(poses, 0, t, Some(&flat));
+    let bed = if crossing {
+        ROUTE.get_or_init(|| Bed::new(0, &crate::street::drift(&mut crate::Mesh::default())))
+    } else {
+        &flat
+    };
+    place(poses, 0, t, Some(bed));
+    let pose = &mut poses.animals[SWIMMERS];
+    let [x, y, z, _] = pose.center;
+    pose.pelvic[3] = y - bed.interpolate(&bed.substrate, V(x, 0., z));
 }
 
 #[cfg(test)]
@@ -192,11 +297,26 @@ mod tests {
         let mut speed = 0.0_f32;
         let mut previous = None;
         let mut greatest = 0.0_f32;
-        for frame in 0..780 {
+        for frame in 0..960 {
             let t = frame as f32 / 60.;
             place(&mut poses, 0, t, Some(&bed));
             let pose = poses.animals[SWIMMERS];
             let center = xyz(pose.center);
+            let frames = poses.plates.frames[0];
+            for j in 0..TAIL {
+                let p = hinge(j);
+                assert!((apply(frames[j], p) - apply(frames[j + 1], p)).len() < 1e-5);
+                let angle = |i: usize| frames[i][1].atan2(frames[i][0]);
+                assert!((-FLEX - 1e-5..=EXTEND + 1e-5).contains(&(angle(j) - angle(j + 1))));
+            }
+            let head = frames[0][1];
+            let tail = frames[TAIL][1];
+            match frame {
+                120 => assert!(head > 0.08 && tail.abs() < 0.04),
+                570 => assert!(head < -0.10 && tail > 0.10),
+                780 => assert!(head.abs() < 0.04 && tail < -0.07),
+                _ => {}
+            }
             peak = peak.max(center.1 - height(center.0, center.2));
             if let Some(old) = previous {
                 speed = speed.max((center - old).len());
@@ -212,7 +332,10 @@ mod tests {
                     *prior = None;
                     continue;
                 }
-                let p = limb(i).foot + xyz(tip);
+                let p = apply(
+                    poses.plates.frames[0][plate(i / 2)],
+                    limb(i).foot + xyz(tip),
+                );
                 let pt = center + (f * p.0 + up * p.1 + f.cross(up) * p.2) * 0.001;
                 if let Some(last) = *prior {
                     shift = shift.max((pt - last).len());
@@ -238,6 +361,13 @@ mod tests {
                 assert!(v.p.len() < 0.1 && (v.n.len() - 1.).abs() < 0.002);
                 if v.material == 8. {
                     assert!(v.uv[0].fract() == 0. && (0.0..68.).contains(&v.uv[0]));
+                    let slot = v.uv[0] as usize;
+                    let expected = match slot {
+                        0..=63 => plate((slot % 32) / 2),
+                        64 | 65 => 0,
+                        _ => TAIL,
+                    };
+                    assert_eq!(v.jaw_gill, [expected as f32, 0.]);
                     if v.uv[0] < 32. {
                         legs[v.uv[0] as usize] = true;
                     }

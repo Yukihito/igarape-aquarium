@@ -4,6 +4,9 @@ use std::f32::consts::PI;
 // Four post-antennal head pairs, seven thoracic pairs, five under the
 // pygidium. The front pairs face forward and the last ones fan backwards.
 pub(super) const PAIRS: usize = 16;
+pub(super) fn plate(pair: usize) -> usize {
+    pair.saturating_sub(3).min(super::TAIL)
+}
 pub(super) struct Limb {
     pub root: V,
     pub foot: V,
@@ -230,13 +233,17 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     let belly = part(id, 6, V(0.275, 0.209, 0.158));
     // Axial sternites under the softer central body. A median food groove
     // runs between the limb bases into the rear-facing hypostome.
+    let start = m.vertices.len();
     pod(m, belly, V(0., 8.3, 0.), V(35., 2.4, 5.84), 32);
+    super::bind_lining(m, start);
     for i in 0..PAIRS {
+        let start = m.vertices.len();
         let p = limb(2 * i).root;
         pod(m, belly, V(p.0, 6.65, 0.), V(2.35, 1.17, 4.61), 12);
         for j in 0..2 {
             leg(m, skin, 2 * i + j, fine);
         }
+        super::bind(m, start, plate(i));
     }
     let oral = part(id, 6, V(0.472, 0.355, 0.227));
     pod(m, oral, V(33.6, 6.23, 0.), V(6.63, 2.16, 4.70), 28);
@@ -250,7 +257,11 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     for s in [-1., 1.] {
         pod(m, oral, V(30.9, 5.71, 2.75 * s), V(3.85, 1.21, 1.37), 18);
         for front in [false, true] {
+            let start = m.vertices.len();
             flagellum(m, part(id, 8, V(0.391, 0.302, 0.196)), s, front, fine);
+            if !front {
+                super::bind(m, start, super::TAIL);
+            }
         }
     }
 }

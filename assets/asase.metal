@@ -173,7 +173,7 @@ float4 preySlot(AquaPose prey,uint i){
 }
 // Material 8 carries a slot in uv.x and weight along the branch in uv.y.
 // The two passes and the stationary mount sample identical joint targets.
-void trilobitePose(thread float3& p,AquaVertex a,AquaPose pose,constant AquaFeet& feet){
+void trilobiteLimb(thread float3& p,AquaVertex a,AquaPose pose,constant AquaFeet& feet){
     uint slot=uint(a.uv.x);
     float u=a.uv.y;
     float t=pose.breathing.y;
@@ -202,7 +202,21 @@ void trilobitePose(thread float3& p,AquaVertex a,AquaPose pose,constant AquaFeet
     }
 }
 
-Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,constant AquaFeet *feet=nullptr){
+// Rigid shell plates share their frame with the attached limb roots.
+// Only the continuous soft underside interpolates neighbouring frames.
+void trilobitePose(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
+                   constant AquaFeet& feet,constant AquaPlates& plates){
+    if(a.material==8.)trilobiteLimb(p,a,pose,feet);
+    uint id=uint(a.animal)-AquaSwimWakes, i=uint(a.jawGill.x);
+    float4 rigid=plates.frames[id][i];
+    if(a.jawGill.y>0.)rigid=mix(rigid,plates.frames[id][i+1],a.jawGill.y);
+    float2x2 pitch=float2x2(rigid.x,rigid.y,-rigid.y,rigid.x);
+    p.xy=pitch*p.xy+rigid.zw*.001;
+    n.xy=pitch*n.xy;
+}
+
+Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
+               constant AquaFeet *feet=nullptr,constant AquaPlates *plates=nullptr){
     float3 p=a.position,n=a.normal;
     float3 local=p;
     float compression=0.;
@@ -225,7 +239,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,const
             pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,float(i),feed);
         }else if(pose.breathing.w>0.5){
             up=pose.pelvic.xyz;
-            if(a.material==8. && feet)trilobitePose(p,a,pose,*feet);
+            if(feet && plates)trilobitePose(p,n,a,pose,*feet,*plates);
         } else {
             // A travelling wave beginning at the front lobes. The return
             // stroke folds each trailing edge in towards the body.
@@ -370,11 +384,12 @@ float lobePath(float span,float incidence){
 }
 bool freeBlade(float material){ return material==7. || material==32.; }
 vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
-                        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]) {
+                        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]],
+        constant AquaPlates& plates [[buffer(5)]]) {
     AquaVertex a=mesh[id];
     // Keep Pikaia in the depth map even though it shares the blended draw.
     if(freeBlade(a.material))return float4(0,0,-1,1);
-    return float4(shadowPosition(deform(a,poses,f,&feet).world,f),1.);
+    return float4(shadowPosition(deform(a,poses,f,&feet,&plates).world,f),1.);
 }
 
 // Same sun shear as shadowPosition, relative to the swimmer, in model metres.
@@ -477,8 +492,9 @@ float4 submergedClip(float3 p,constant AquaFrame& f){
     return project(p,f);
 }
 vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
-                           constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]) {
-    Surface o=deform(mesh[id],poses,f,&feet);
+                           constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]],
+        constant AquaPlates& plates [[buffer(5)]]) {
+    Surface o=deform(mesh[id],poses,f,&feet,&plates);
     o.clip=submergedClip(o.world,f);
     return o;
 }

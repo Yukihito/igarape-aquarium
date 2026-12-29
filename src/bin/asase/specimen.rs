@@ -126,12 +126,13 @@ impl Camera {
             Species::Trilobite => {
                 // The origin is at the bed. Orbit through the shell instead.
                 let (center, zoom, yaw, elevation) = match id {
+                    9 => (V(0., 0.009, 0.), 1.79, 0., 0.11),
                     1 => (V(0., 0.007, 0.), 1.02, 0.26, 0.80),
                     2 => (V(0.027, 0.008, 0.), 2.08, 0.47, 0.51),
                     3 => (V(-0.027, 0.006, 0.), 2.23, -0.37, 0.56),
                     _ => (V(0., 0.007, 0.), 1.04, 0., 0.),
                 };
-                if id <= 3 {
+                if id <= 3 || id == 9 {
                     self.right = V(-1., 0., 0.);
                     self.up = V::UP;
                     self.rotate(-yaw, -elevation, 0.);
@@ -225,10 +226,12 @@ struct Viewer {
     time: Option<f32>,
     playing: bool,
     feeding: bool,
+    crossing: bool,
     species: Species,
     light: u32,
     ivory: bool,
 }
+const CROSSING_END: f32 = 16.;
 const FEED_START: f32 = 25.35;
 const FEED_END: f32 = 27.64;
 
@@ -236,6 +239,9 @@ impl Viewer {
     fn advance(&mut self, seconds: f32) {
         let t = self.time.get_or_insert(0.);
         *t += seconds;
+        if self.crossing {
+            *t %= CROSSING_END;
+        }
         if self.feeding && *t >= FEED_END {
             *t = FEED_START + (*t - FEED_END);
         }
@@ -252,7 +258,7 @@ impl Viewer {
         } else if let Some(t) = self.time
             && self.species == Species::Trilobite
         {
-            life::mounted(&mut self.poses, t);
+            life::mounted(&mut self.poses, t, self.crossing);
         }
         let cam = &self.camera;
         let h = cam.half_height(aspect);
@@ -277,7 +283,7 @@ impl Viewer {
                 self.ivory as u8 as f32,
                 self.species.scale(),
                 self.species.animal(),
-                0.,
+                self.crossing as u8 as f32,
             ],
         }
     }
@@ -296,11 +302,13 @@ unsafe extern "C" fn specimen_frame(
     aspect: f32,
     out: *mut Frame,
     feet: *mut abi::Feet,
+    plates: *mut abi::Plates,
 ) -> *const Pose {
     let viewer = unsafe { &mut *state };
     unsafe {
         out.write(viewer.frame(dt, aspect));
         feet.write(viewer.poses.feet);
+        plates.write(viewer.poses.plates);
     }
     std::ptr::from_ref(&viewer.poses).cast()
 }
@@ -327,6 +335,7 @@ unsafe extern "C" fn specimen_event(
             cam.mount(1, viewer.species);
             viewer.time = None;
             viewer.feeding = false;
+            viewer.crossing = false;
             viewer.playing = false;
             viewer.light = 0;
             viewer.ivory = false;
@@ -351,6 +360,7 @@ unsafe extern "C" fn specimen_event(
                 _ => return viewer.playing,
             };
             viewer.feeding = false;
+            viewer.crossing = false;
             viewer.playing = false;
             viewer.time = None;
             cam.mount(1, viewer.species);
@@ -361,6 +371,13 @@ unsafe extern "C" fn specimen_event(
             viewer.time = Some(FEED_START);
             viewer.playing = true;
             viewer.feeding = true;
+            viewer.crossing = false;
+        }
+        18 if viewer.species == Species::Trilobite => {
+            cam.mount(9, viewer.species);
+            viewer.crossing = true;
+            viewer.time = Some(0.);
+            viewer.playing = true;
         }
         15 => {
             viewer.playing = false;
@@ -393,7 +410,13 @@ fn run() -> Option<i32> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
-            "--view" => view = args.next()?.parse().ok().filter(|v| (1..=7).contains(v))?,
+            "--view" => {
+                view = args
+                    .next()?
+                    .parse()
+                    .ok()
+                    .filter(|v| (1..=7).contains(v) || *v == 9)?
+            }
             "--pikaia" if viewer.species == Species::Anomalocaris => {
                 viewer.species = Species::Pikaia
             }
@@ -415,6 +438,14 @@ fn run() -> Option<i32> {
     }
     if viewer.species != Species::Anomalocaris && view == 7 {
         return None;
+    }
+    if view == 9 {
+        if viewer.species != Species::Trilobite {
+            return None;
+        }
+        viewer.crossing = true;
+        viewer.playing = viewer.time.is_none();
+        viewer.time.get_or_insert(0.);
     }
     viewer.camera.mount(view, viewer.species);
     let opaque = life::specimen(&mut viewer.mesh);
@@ -446,7 +477,7 @@ fn main() -> ExitCode {
         Some(_) => ExitCode::FAILURE,
         None => {
             eprintln!(
-                "specimen [--snapshot FILE.png] [--view 1..7] [--pikaia | --trilobite] [--time SECONDS] [--ivory] [--backlight]"
+                "specimen [--snapshot FILE.png] [--view 1..7|9] [--pikaia | --trilobite] [--time SECONDS] [--ivory] [--backlight]"
             );
             ExitCode::from(2)
         }
@@ -591,12 +622,36 @@ mod tests {
         }
     }
     #[test]
+    fn crossing_mount_can_pause_loop_and_return_to_flat_ground() {
+        let mut v = Viewer::default();
+        let event = |v: &mut Viewer, key| unsafe { specimen_event(v, key, 0., 0., 0., 1.6) };
+        assert!(!event(&mut v, 18));
+        unsafe { specimen_event(&mut v, 17, 2., 0., 0., 1.6) };
+        assert!(event(&mut v, 18));
+        v.advance(9.5);
+        assert!(!event(&mut v, 9));
+        assert_eq!(v.frame(0.1, 1.6).focus[3], 1.);
+        assert_eq!(v.time, Some(9.5));
+        assert!(v.poses.plates.frames[0][0][1] < -0.1);
+        v.advance(CROSSING_END - 9.5);
+        assert_eq!(v.time, Some(0.));
+        event(&mut v, 10);
+        event(&mut v, 9);
+        assert_eq!(v.frame(0.1, 1.6).focus[3], 0.);
+        for frame in v.poses.plates.frames[0] {
+            assert_eq!(frame, [1., 0., 0., 0.]);
+        }
+    }
+
+    #[test]
     fn mounted_animals_and_surface_pivot() {
         let mut mesh = Mesh::default();
         let opaque = life::specimen(&mut mesh);
         assert!(opaque > 0 && opaque < mesh.indices.len());
         assert!(mesh.vertices.iter().all(|v| if v.material == 37. {
             v.animal == (life::POSE_COUNT - 1) as f32 && v.motion == 0.
+        } else if v.material == 10. {
+            v.animal < 0.
         } else if v.animal == Species::Trilobite.animal() {
             matches!(v.material, 5. | 6. | 8.)
         } else {

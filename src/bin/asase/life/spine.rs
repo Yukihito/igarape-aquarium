@@ -152,6 +152,7 @@ pub struct Poses {
     pub(super) joints: [Spine; SWIMMERS],
     pub(super) prey: Pose,
     pub feet: crate::abi::Feet,
+    pub plates: crate::abi::Plates,
 }
 pub const POSE_COUNT: usize = COUNT + SEGMENTS * SWIMMERS + 1;
 const _: () = assert!(
@@ -241,7 +242,10 @@ mod tests {
                 assert_eq!(v.motion, (POSE_COUNT - 1) as f32);
             }
             if id >= SWIMMERS {
-                assert_eq!(v.jaw_gill, [0., 0.]);
+                let [plate, blend] = v.jaw_gill;
+                assert_eq!(plate.fract(), 0.);
+                assert!((0.0..1.).contains(&blend));
+                assert!((0.0..=(crate::abi::PLATE_COUNT - 1) as f32).contains(&(plate + blend)));
                 continue;
             }
             let [j, blend] = v.jaw_gill;

@@ -291,6 +291,10 @@ fn turn(m: &mut Mesh, skin: Skin, base: V, axis: V, profile: &[(f32, f32)], side
 }
 
 // Chunks of exposed aggregate accumulate beneath the fractured lip.
+pub fn crossing_chip(m: &mut Mesh) {
+    pebble(m, -3.126, 0.662, 0.0125, V(0.39, 0.38, 0.34), 0.26, 0.8);
+}
+
 fn rubble(m: &mut Mesh) {
     let mut rng = Rng::new(1143);
     for pool in HOLLOWS {
@@ -314,7 +318,7 @@ fn rubble(m: &mut Mesh) {
         }
     }
     // A low chip on the flooded shelf, across the first trilobite's route.
-    pebble(m, -3.126, 0.662, 0.0125, V(0.39, 0.38, 0.34), 0.26, 0.8);
+    crossing_chip(m);
     // An exposed chip on the otherwise bare central patch of sand.
     pebble(m, -3.033, -0.776, 0.012, V(0.44, 0.40, 0.33), -0.18, 0.52);
 }

@@ -325,7 +325,9 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     let d = if fine { 2 } else { 1 };
     cephalon(m, skin, d);
     thorax::build(m, skin, d);
+    let start = m.vertices.len();
     plate(m, skin, 100 * d, 55 * d, tail);
+    super::bind(m, start, super::TAIL);
 }
 
 #[cfg(test)]

@@ -172,6 +172,9 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize, exhibit: bool)
     for id in 0..swimmers {
         pikaia::organs(m, id);
     }
+    if exhibit {
+        crate::street::crossing_chip(m);
+    }
     let opaque = m.indices.len();
     for id in 0..swimmers {
         lobes::membranes(m, id);

@@ -4,6 +4,19 @@ use super::{Mesh, Skin, V, bell, ease};
 use std::f32::consts::PI;
 
 pub(super) const COUNT: usize = 7;
+pub(super) const FLEX: f32 = 0.067;
+pub(super) const EXTEND: f32 = 0.035;
+pub(super) const PITCH: f32 = 4.03;
+
+// Transverse axis through the two axial furrows, in model mm.
+pub(super) fn hinge(index: usize) -> V {
+    V(
+        14.26 - PITCH * index as f32,
+        9.50 - 0.50 * index as f32 / COUNT as f32,
+        0.,
+    )
+}
+
 pub(super) struct Seam {
     pub x: f32,
     pub y: f32,
@@ -17,8 +30,7 @@ pub(super) fn seam(index: usize, r: f32) -> Seam {
     let wing = ((r - radius) / 15.7).max(0.);
     let dome = (1. - axis.powi(3)).sqrt() * ease((1. - axis) / 0.14);
     let groove = bell((r - radius) / 0.72);
-    let x = 14.26 - 4.03 * index as f32
-        + (if index == 0 { 0.10 } else { 0.52 }) * (1. - axis * axis)
+    let x = hinge(index).0 + (if index == 0 { 0.10 } else { 0.52 }) * (1. - axis * axis)
         - (0.40 + 2.54 * f) * wing * wing;
     let y = 10.06 - 0.50 * f + (3.32 - 0.46 * f) * dome
         - 0.56 * groove
@@ -200,8 +212,12 @@ fn lining(m: &mut Mesh, skin: Skin, j: usize, d: usize) {
 
 pub(super) fn build(m: &mut Mesh, skin: Skin, d: usize) {
     for j in 0..COUNT {
+        let start = m.vertices.len();
         tergite(m, skin, j, d);
+        super::bind(m, start, j + 1);
+        let start = m.vertices.len();
         lining(m, skin, j, d);
+        super::bind_lining(m, start);
     }
 }
 
@@ -221,30 +237,43 @@ mod tests {
     }
 
     #[test]
-    fn half_rings_fit_under_the_preceding_rims_at_rest() {
-        for d in [1, 2] {
-            for j in 1..COUNT {
-                for i in 0..=(width(j - 1).min(width(j)) * 10.) as usize {
-                    let z = i as f32 * 0.1;
-                    let over = contour(j - 1, z, d);
-                    let under = contour(j, z, d);
-                    let back = over.iter().map(|v| v.0).fold(f32::INFINITY, f32::min);
-                    let front = under.iter().map(|v| v.0).fold(f32::NEG_INFINITY, f32::max);
-                    if z <= 16. {
-                        assert!(front - back > 0.38);
-                        // Compare the return above the joint with the top
-                        // of the half-ring directly underneath it.
-                        assert!(over[0].1 > under[17 * d].1 + 0.12);
-                    }
-                    for a in over.windows(2) {
-                        if a[0].0.min(a[1].0) > front {
-                            continue;
+    fn half_rings_fit_under_the_preceding_rims_throughout_the_stride() {
+        for angle in [-FLEX, -FLEX * 0.5, 0., EXTEND * 0.5, EXTEND] {
+            let (s, c) = angle.sin_cos();
+            for d in [1, 2] {
+                for j in 1..COUNT {
+                    for i in 0..=(width(j - 1).min(width(j)) * 10.) as usize {
+                        let z = i as f32 * 0.1;
+                        let mut over = contour(j - 1, z, d);
+                        let pivot = hinge(j);
+                        for v in &mut over {
+                            let q = *v - pivot;
+                            *v = pivot + V(c * q.0 - s * q.1, s * q.0 + c * q.1, q.2);
                         }
-                        for b in under.windows(2) {
+                        let under = contour(j, z, d);
+                        let back = over.iter().map(|v| v.0).fold(f32::INFINITY, f32::min);
+                        let front = under.iter().map(|v| v.0).fold(f32::NEG_INFINITY, f32::max);
+                        if z <= 16. {
                             assert!(
-                                !crosses(a[0], a[1], b[0], b[1]),
-                                "j={j}, z={z}, d={d}: {a:?} crosses {b:?}"
+                                front - back > if angle == 0. { 0.38 } else { 0.1 },
+                                "lap {angle} j{j} z{z}"
                             );
+                            // Compare the return above the joint with the top
+                            // of the half-ring directly underneath it.
+                            if angle == 0. {
+                                assert!(over[0].1 > under[17 * d].1 + 0.12);
+                            }
+                        }
+                        for a in over.windows(2) {
+                            if a[0].0.min(a[1].0) > front {
+                                continue;
+                            }
+                            for b in under.windows(2) {
+                                assert!(
+                                    !crosses(a[0], a[1], b[0], b[1]),
+                                    "{angle} j={j}, z={z}, d={d}: {a:?} crosses {b:?}"
+                                );
+                            }
                         }
                     }
                 }

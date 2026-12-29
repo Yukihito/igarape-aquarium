@@ -7,16 +7,31 @@ fragment float4 specimenBackdrop(Screen s [[stage_in]],constant AquaFrame& f [[b
     return float4(mix(ink,paper,f.focus.x),1.);
 }
 
-Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses,constant AquaFeet& feet){
+Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses,constant AquaFeet& feet,constant AquaPlates& plates){
     // Only the animated Anomalocaris mount also shows its prey.
     // Collapse unselected triangles in both the colour and shadow passes.
     bool animated=f.forward.w!=0.;
     bool hunt=animated && f.focus.z==0. && (a.animal==0. || a.material==37.);
     if(!hunt){
         float3 p=a.position,n=a.normal;
-        if(a.animal!=f.focus.z)p=0.;
+        if(f.focus.w>0. && (a.animal==f.focus.z || a.material==10.)){
+            AquaPose body=poses[AquaSwimWakes];
+            float3 up=body.pelvic.xyz,forward=body.attitude.xyz;
+            float3 heading=normalize(float3(forward.x,0,forward.z));
+            float3x3 mount=transpose(float3x3(heading,float3(0,1,0),cross(heading,float3(0,1,0))));
+            if(a.material==10.){
+                p=mount*(p-body.center.xyz);
+                n=mount*n;
+            }else{
+                trilobitePose(p,n,a,body,feet,plates);
+                float3x3 tilt=mount*float3x3(forward,up,cross(forward,up));
+                p=tilt*p;
+                n=tilt*n;
+            }
+            p.y+=body.pelvic.w;
+        }else if(a.animal!=f.focus.z)p=0.;
         else if(animated && a.material==37.)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
-        else if(animated && a.material==8.)trilobitePose(p,a,poses[uint(a.animal)],feet);
+        else if(animated && a.animal==float(AquaSwimWakes))trilobitePose(p,n,a,poses[uint(a.animal)],feet,plates);
         return {float4(0),p*f.focus.y,n,float3(a.tint),float3(a.position),materialUV(a),
                 a.material,half4(float4(float3(a.normal),a.animal)),half(0.),half3(1,0,0)};
     }
@@ -34,13 +49,15 @@ float3 specimenLightPosition(float3 p,constant AquaFrame& f){
     return float3(dot(p,f.lightRight.xyz)/.245,dot(p,f.lightUp.xyz)/.245,.5-dot(p,f.light.xyz)*1.8);
 }
 vertex float4 specimenShadow(uint i [[vertex_id]],device const AquaVertex *mesh [[buffer(0)]],
-        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]){
-    Surface v=specimenPose(mesh[i],f,poses,feet);
+        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]],
+        constant AquaPlates& plates [[buffer(5)]]){
+    Surface v=specimenPose(mesh[i],f,poses,feet,plates);
     return float4(specimenLightPosition(v.world,f),1.);
 }
 vertex Surface specimenVertex(uint i [[vertex_id]],device const AquaVertex *mesh [[buffer(0)]],
-        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]]){
-    Surface v=specimenPose(mesh[i],f,poses,feet);
+        constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]],
+        constant AquaPlates& plates [[buffer(5)]]){
+    Surface v=specimenPose(mesh[i],f,poses,feet,plates);
     float3 d=v.world-f.eyeTime.xyz;
     v.clip=float4(dot(d,f.rightAspect.xyz)/f.rightAspect.w,dot(d,f.upTan.xyz)/f.upTan.w,
         .5-dot(v.world,f.forward.xyz)*1.8,1.);
@@ -59,7 +76,11 @@ fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[
     }
     float shadeAmount=1.-visible/9.,alpha=1.;
     float3 c;
-    if(trilobitePart(v)){
+    if(v.kind==10.){
+        float3 mm=(v.local-float3(-3.,0.,.6))*1000.;
+        float grit=.47*shellNoise(mm*.36)+.31*shellNoise(mm*1.8)+.22*shellNoise(mm*5.1);
+        c=float3(.36,.34,.30)*(.42+.72*saturate(dot(n,light)))*(.53+.94*grit);
+    }else if(trilobitePart(v)){
         c=trilobiteColor(v,n,view,light,pigment);
     }else if(v.kind==37.)c=pikaiaColor(v,n,view,light,alpha);
     else c=radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);

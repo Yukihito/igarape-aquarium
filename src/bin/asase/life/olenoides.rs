@@ -17,6 +17,22 @@ pub(super) fn build(m: &mut Mesh, id: usize, exhibit: bool) {
     limbs::build(m, skin, exhibit);
 }
 
+const TAIL: usize = thorax::COUNT + 1;
+const _: () = assert!(TAIL + 1 == crate::abi::PLATE_COUNT);
+
+fn bind(m: &mut Mesh, start: usize, plate: usize) {
+    for v in &mut m.vertices[start..] {
+        v.jaw_gill = [plate as f32, 0.];
+    }
+}
+
+fn bind_lining(m: &mut Mesh, start: usize) {
+    for v in &mut m.vertices[start..] {
+        let u = (0.5 + (thorax::hinge(0).0 - v.p.0 * 1000.) / thorax::PITCH).clamp(0., TAIL as f32);
+        v.jaw_gill = [u.floor(), u.fract()];
+    }
+}
+
 fn bell(x: f32) -> f32 {
     (-x * x).exp()
 }

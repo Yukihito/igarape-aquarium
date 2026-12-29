@@ -92,6 +92,14 @@ pub struct Feet {
     pub tips: [[[f32; 4]; TIPS]; CRAWLERS],
 }
 
+// Head, seven tergites and pygidium. (cos, sin, dx, dy) in model mm.
+pub const PLATE_COUNT: usize = 9;
+#[repr(C, align(16))]
+#[derive(Default, Clone, Copy)]
+pub struct Plates {
+    pub frames: [[[f32; 4]; PLATE_COUNT]; CRAWLERS],
+}
+
 // Asase only. Two groups of lobes on each side, two beats of history.
 pub const SWIM_WAKES: usize = 3;
 pub const WAKE_ARCS: usize = 8;

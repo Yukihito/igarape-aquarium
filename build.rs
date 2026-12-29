@@ -45,6 +45,9 @@ fn write_layout_checks(out: &std::path::Path) {
     compare!(abi::TIPS, "AquaTips");
     check!(Feet, tips => tips);
     header.push_str("AQUA_CHECK(sizeof(AquaFeet) <= 4096);\n");
+    compare!(abi::PLATE_COUNT, "AquaPlateCount");
+    check!(Plates, frames => frames);
+    header.push_str("AQUA_CHECK(sizeof(AquaPlates) <= 4096);\n");
     compare!(abi::SWIM_WAKES, "AquaSwimWakes");
     compare!(abi::WAKE_ARCS, "AquaWakeArcs");
     check!(Wake, body => body, axis => axis, arcs => arcs, rays => rays);
