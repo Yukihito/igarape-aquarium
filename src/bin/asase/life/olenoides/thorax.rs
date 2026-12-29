@@ -23,18 +23,42 @@ pub(super) struct Seam {
     pub lap: f32,
 }
 
-pub(super) fn seam(index: usize, r: f32) -> Seam {
-    let f = index as f32 / COUNT as f32;
-    let radius = 7.55 - 0.68 * f;
+// Half-width to the axial furrow, f running from head to tail. Keep the
+// first few rings broad and carry the steeper rear slope into the pygidium.
+pub(super) fn axis_radius(f: f32) -> f32 {
+    7.28 - f * (0.62 + 1.15 * f)
+}
+
+// u runs forward from the back lip of each ring. The rounded ends of
+// the raised band recede at both lips, leaving the overlap untouched.
+fn ring_radius(j: usize, u: f32) -> f32 {
+    let f = (j as f32 + 1. - u.clamp(0., 1.)) / COUNT as f32;
+    let crown = ease((u - 0.05) / 0.39) * ease((0.86 - u) / 0.42);
+    axis_radius(f) + (0.37 - 0.06 * f) * crown
+}
+
+fn wing_span(f: f32, r: f32) -> f32 {
+    let radius = axis_radius(f);
+    ((r - radius) / (23.25 - 0.68 * f - radius)).max(0.)
+}
+
+fn back_height(f: f32, r: f32, radius: f32) -> f32 {
     let axis = (r / radius).min(1.);
-    let wing = ((r - radius) / 15.7).max(0.);
     let dome = (1. - axis.powi(3)).sqrt() * ease((1. - axis) / 0.14);
     let groove = bell((r - radius) / 0.72);
+    10.06 - 0.50 * f + (3.32 - 0.46 * f) * dome
+        - 0.56 * groove
+        - 4.45 * ease((wing_span(f, r) - 0.22) / 0.80)
+}
+
+pub(super) fn seam(index: usize, r: f32) -> Seam {
+    let f = index as f32 / COUNT as f32;
+    let radius = axis_radius(f);
+    let axis = (r / radius).min(1.);
+    let wing = wing_span(f, r);
     let x = hinge(index).0 + (if index == 0 { 0.10 } else { 0.52 }) * (1. - axis * axis)
         - (0.40 + 2.54 * f) * wing * wing;
-    let y = 10.06 - 0.50 * f + (3.32 - 0.46 * f) * dome
-        - 0.56 * groove
-        - 4.45 * ease((wing - 0.22) / 0.80);
+    let y = back_height(f, r, radius);
     // Crescent-shaped half-ring and a much narrower pleural overlap.
     let lap = 0.47 + 0.97 * (1. - axis * axis) + 0.22 * ease(wing / 0.50);
     Seam { x, y, lap }
@@ -74,9 +98,8 @@ const SECTION: [(f32, f32, f32); 24] = [
 fn section(j: usize, z: f32) -> [(V, f32); SECTION.len()] {
     let r = z.abs();
     let f = j as f32 / (COUNT - 1) as f32;
-    let radius = 7.48 - 0.68 * f;
+    let radius = ring_radius(j, 0.44);
     let out = ((r - radius) / (width(j) - radius)).max(0.);
-    let wing = ease((r - radius + 0.92) / 1.95);
     let tip = ease((out - 0.63) / 0.37);
     let rear = seam(j + 1, r);
     let front = seam(j, r);
@@ -84,8 +107,10 @@ fn section(j: usize, z: f32) -> [(V, f32); SECTION.len()] {
     let ridge = bell(r / (1.40 - 0.24 * f));
     let sweep = (4.7 + 1.86 * f) * tip;
     let s = 1. - 0.989 * tip;
-    let corner = bell((r - radius) / 0.72);
     SECTION.map(|(u, h, tone)| {
+        let radius = ring_radius(j, u);
+        let wing = ease((r - radius + 0.92) / 1.95);
+        let corner = bell((r - radius) / 0.72);
         // The pleural furrow sweeps back across each side. Shift its
         // sample points with the furrow rather than undersampling the lip.
         let side = wing * (1. - tip);
@@ -102,7 +127,8 @@ fn section(j: usize, z: f32) -> [(V, f32); SECTION.len()] {
         };
         let x = rear.x + (1. - s) * pitch * 0.50 + length * s - sweep;
         let rise = h * (1. + 0.40 * axial) + (0.67 - 0.22 * f) * thorn - 0.74 * slot;
-        let y = rear.y + (front.y - rear.y) * v.min(1.) + rise * (1. - 0.94 * tip) - 0.72 * tip;
+        let station = (j as f32 + 1. - v.clamp(0., 1.)) / COUNT as f32;
+        let y = back_height(station, r, radius) + rise * (1. - 0.94 * tip) - 0.72 * tip;
         let tint = tone * (1. + 0.055 * axial - 0.16 * corner - 0.24 * slot + 0.08 * thorn);
         (V(x, y, z), tint)
     })
@@ -140,9 +166,11 @@ fn sample(slice: &Slice, k: usize, half: bool) -> (V, f32, V) {
 
 fn span(j: usize, t: f32) -> f32 {
     // All plates sample the same lateral stations across the sliding
-    // surfaces, including the steep axial furrows. Only the spines diverge.
+    // surfaces. Concentrate samples where the furrows run (5.5–7.6 mm).
+    let z = t * 22.;
+    let focus = |offset: f32| 0.47 * offset * bell(offset / 3.1);
     let outer = (t.abs() - 0.75).max(0.) * 4.;
-    t * 22. + t.signum() * outer * (width(j) - 22.)
+    z - (focus(z - 6.55) + focus(z + 6.55)) + t.signum() * outer * (width(j) - 22.)
 }
 
 fn tergite(m: &mut Mesh, skin: Skin, j: usize, d: usize) {
@@ -224,6 +252,33 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, d: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axial_furrows_narrow_posteriorly_and_bow_around_each_ring() {
+        // Locate the trough on the surface, including the slope of the
+        // adjacent pleura, rather than checking the radius formula itself.
+        let trough = |j, k: usize| {
+            (500..=850)
+                .map(|i| section(j, i as f32 * 0.01)[k].0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap()
+                .2
+        };
+        let crowns: [f32; COUNT] = std::array::from_fn(|j| trough(j, 8));
+        assert!(
+            (0.78..=0.82).contains(&(crowns[6] / crowns[0])),
+            "{crowns:?}"
+        );
+        assert!(crowns.windows(2).all(|pair| pair[0] > pair[1]));
+        assert!(crowns[0] - crowns[3] < crowns[3] - crowns[6]);
+        for (j, radius) in crowns.into_iter().enumerate() {
+            assert!(
+                radius > (trough(j, 5) + trough(j, 12)) * 0.5 + 0.12,
+                "ring {j}"
+            );
+        }
+    }
+
     fn contour(j: usize, z: f32, d: usize) -> Vec<V> {
         let slice = section(j, z);
         (0..=N * d)

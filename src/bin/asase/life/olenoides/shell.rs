@@ -268,37 +268,42 @@ fn cephalon(m: &mut Mesh, skin: Skin, d: usize) {
     }
 }
 
+// Continue the last thoracic slope, easing it towards the rounded end.
+fn tail_radius(d: f32) -> f32 {
+    thorax::axis_radius(1.) - d * (0.104 - 0.0007 * d)
+}
+
 // The five ribs on either side of the pygidium, from the axial tip
 // outwards. Distances in mm are reconstruction choices, see docs/olenoides.md.
 struct Rib {
-    start: (f32, f32), // lateral offset and distance behind the hinge
-    reach: f32,        // spine length beyond the shield, projected aft
+    start: f32, // distance behind the hinge
+    reach: f32, // spine length beyond the shield, projected aft
     breadth: f32,
 }
 
 const RIBS: [Rib; 5] = [
     Rib {
-        start: (1.45, 17.3),
+        start: 17.3,
         reach: 6.30,
         breadth: 1.31,
     },
     Rib {
-        start: (4.53, 13.2),
+        start: 13.2,
         reach: 8.62,
         breadth: 1.76,
     },
     Rib {
-        start: (5.45, 9.48),
+        start: 9.48,
         reach: 8.68,
         breadth: 1.99,
     },
     Rib {
-        start: (6.08, 5.84),
+        start: 5.84,
         reach: 8.10,
         breadth: 2.04,
     },
     Rib {
-        start: (6.64, 2.12),
+        start: 2.12,
         reach: 7.01,
         breadth: 1.96,
     },
@@ -320,7 +325,9 @@ fn margin(w: f32) -> (f32, f32) {
 fn rib_relief(r: f32, d: f32) -> f32 {
     let mut relief = 0.;
     for (i, rib) in RIBS.iter().enumerate() {
-        let (r0, d0) = rib.start;
+        let d0 = rib.start;
+        // The innermost pair turns around the end of the axis.
+        let r0 = if i == 0 { 1.45 } else { tail_radius(d0) };
         let (r1, d1) = margin((i as f32 + 0.5) / RIBS.len() as f32);
         let (dr, dd) = (r1 - r0, d1 - d0);
         let t = ((r - r0 + d - d0) / (dr + dd)).clamp(0., 1.);
@@ -359,14 +366,15 @@ fn tail(u: f32, v: f32) -> (V, f32) {
     let z = a.signum() * (r + ease(r / 12.) * flare * (0.32 - 0.014 * flare));
     let run = r.hypot(d) / 21.3;
     let dome = ease((1.04 - run) / 0.68).sqrt();
-    let axis = 6.92 - 0.137 * d;
-    let radial = r.hypot(1.42 * (d - 15.).max(0.));
-    let stem = ease((axis + 1.17 - radial) / 2.6);
-    let groove = bell((radial - axis) / 0.65);
     // Six axial rings, increasingly short towards the rounded terminus.
-    let ring = (d - 2.).max(0.) * (0.267 + d * 0.006) + 0.074 * (r / 6.).powi(2);
+    let radius = tail_radius(d);
+    let ring = (d - 2.).max(0.) * (0.267 + d * 0.006) + 0.085 * (r / radius).powi(2);
     let crest = (PI * ring.min(6.)).sin();
     let ridges = (crest * crest + 0.025).powf(0.36);
+    let axis = radius + 0.22 * crest * crest * (1. - ease((d - 11.) / 6.));
+    let radial = r.hypot(1.25 * (d - 15.).max(0.));
+    let stem = ease((axis + 1.17 - radial) / 2.6);
+    let groove = bell((radial - axis) / 0.65);
     let pleura = rib_relief(r, d) * (1. - stem);
     let rim = bell((run - 0.966) / 0.043) * (1. - sweep);
     let y = 5.71
