@@ -252,7 +252,7 @@ static const float SkyInterval=2.;
     size_t _ends[4],_poseBytes,_foliage;
     NSUInteger _aa,_mirrorAA;
     double _last;
-    id<MTLTexture> _road,_prints;
+    id<MTLTexture> _road,_cracks,_prints;
     AquaFloat4 _patches[AquaCrawlers];
     int _printTick;
     AquaFrame _roadView;
@@ -307,6 +307,31 @@ static const float SkyInterval=2.;
     if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return NO;}
     return YES;
 }
+// Cover the 8.8 x 22 m central pavement at 4 mm spacing. The road
+// extensions beyond this map use the same analytic cracks as before.
+- (BOOL)bakeCracks:(id<MTLLibrary>)lib {
+    NSError *error=nil;
+    id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
+        [lib newFunctionWithName:@"bakeCracks"] error:&error];
+    if(!bake){NSLog(@"%@",error);return NO;}
+    MTLTextureDescriptor *map=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+        width:2200 height:5504 mipmapped:NO];
+    map.storageMode=MTLStorageModePrivate;
+    map.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+    _cracks=[_device newTextureWithDescriptor:map];
+    if(!_cracks)return NO;
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    id<MTLComputeCommandEncoder> e=[cmd computeCommandEncoder];
+    if(!e)return NO;
+    [e setComputePipelineState:bake];
+    [e setTexture:_cracks atIndex:0];
+    [e dispatchThreadgroups:MTLSizeMake(map.width/8,map.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [e endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return NO;}
+    return YES;
+}
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
        indices:(const uint32_t *)indices bounds:(const size_t *)bounds poses:(size_t)poses
         images:(const AquaShoreImages *)images
@@ -352,7 +377,8 @@ static const float SkyInterval=2.;
        ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
        ![self bakeSurface:images->silt index:Silt pipeline:bake] ||
        ![self bakeSurface:images->bark index:Bark pipeline:bake] ||
-       ![self bakeSurface:images->humus index:Humus pipeline:bake])return NO;
+       ![self bakeSurface:images->humus index:Humus pipeline:bake] ||
+       ![self bakeCracks:lib])return NO;
     _makeWaves=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"waveField"] error:&error];
     if(!_makeWaves){NSLog(@"%@",error);return NO;}
     MTLTextureDescriptor *field=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:hdr width:WaveSize height:WaveSize mipmapped:NO];
@@ -562,6 +588,7 @@ static const float SkyInterval=2.;
     id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
     if(!e){_stillFrames=0;return NO;}
     [e setRenderPipelineState:_pipes[BakeRoad]];
+    [e setFragmentTexture:_cracks atIndex:24];
     [e setVertexTexture:_wind atIndex:0];
     [e setDepthStencilState:_write];
     [e setVertexBuffer:_vertices offset:0 atIndex:0];
@@ -726,6 +753,7 @@ static const float SkyInterval=2.;
         if(k==World){
             [e setRenderPipelineState:_pipes[cached?LitRoad:LiveRoad]];
             if(cached)[e setFragmentTexture:_road atIndex:19];
+            else [e setFragmentTexture:_cracks atIndex:24];
             [self draw:e from:_ends[0] to:_ends[1] pass:k frame:&frame];
             [e setRenderPipelineState:_pipes[World]];
             [self draw:e from:_ends[1] to:_ends[2] pass:k frame:&frame];

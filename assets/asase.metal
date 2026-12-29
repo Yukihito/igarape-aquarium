@@ -709,9 +709,11 @@ float chips(float2 p,float footprint) {
     float body=1.-smoothstep(radius-footprint,radius+footprint,d);
     return body*((k.z-.58)*.49+0.066*sign(r.x+r.y));
 }
-float crack(float2 xz,float footprint,float hollow) {
+float2 crackSpace(float2 xz) {
     float2 p=xz+float2(.083,.044)*(fbm(xz*5.)-.5)+.006*(noise(xz*83.)-.5);
-    p=float2(.77*p.x-.64*p.y,.64*p.x+.77*p.y)*.91;
+    return float2(.77*p.x-.64*p.y,.64*p.x+.77*p.y)*.91;
+}
+float crackDistance(float2 p,bool baking) {
     float2 c=floor(p);
     float first=9.,second=9.;
     for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
@@ -721,8 +723,37 @@ float crack(float2 xz,float footprint,float hollow) {
         second=min(second,max(first,d));
         first=min(first,d);
     }
-    float d=(sqrt(second)-sqrt(first))*.55;
+    // Crossing a cell boundary can change the nine sites. A site that
+    // enters or leaves is at least 1.13 away at the boundary (see .13
+    // inset above). Cap the second distance when computing a lower bound.
+    if(baking)second=min(second,1.1*1.1);
+    return (sqrt(second)-sqrt(first))*.55;
+}
+
+// Cache only a lower bound. A filtered unsigned distance would fill in
+// narrow valleys and break hairlines when seen from a moving camera.
+constant float2 crackOffset=float2(4.37,1.4);
+constant float crackStep=.004;
+constant float crackRange=.125;
+kernel void bakeCracks(uint2 id [[thread_position_in_grid]],
+                       texture2d<float,access::write> bounds [[texture(0)]]) {
+    float2 size=float2(bounds.get_width(),bounds.get_height());
+    float2 xz=(float2(id)+.5-.5*size)*crackStep+crackOffset;
+    float2 p=crackSpace(xz);
+    // Over half a texel per axis, smooth noise changes by <= 1.5 times
+    // the L1 offset. Including both warps, p shifts by < .0114. The
+    // distance gap scales this by at most 2*.55. Allow for R8 rounding.
+    float d=crackDistance(p,true)-.013;
+    bounds.write(float4(saturate(d/crackRange)),id);
+}
+float crack(float2 pos,float footprint,float hollow,texture2d<float> bounds) {
     // The widest possible crack is .0031 * (1 + .93 * .5) metres.
+    float2 size=float2(bounds.get_width(),bounds.get_height());
+    float2 cell=pos/crackStep+.5*size;
+    if(all(cell>=0.) && all(cell<size) &&
+       bounds.read(uint2(cell)).r*crackRange>footprint+.00455)return 0.;
+    float2 xz=pos+crackOffset;
+    float d=crackDistance(crackSpace(xz),false);
     if(d>footprint+.00455)return 0.;
     float w=(.0004+.0027*noise(xz*13.))*(1.+.93*hollow);
     return (1.-smoothstep(w*.25,w+footprint,d))*smoothstep(.29,.58,fbm(xz*1.7))*min(1.,w/footprint);
@@ -766,11 +797,11 @@ float3 grainNormal(float3 n,Grain g,float strength){
 // Capillary darkening extends above the waterline. High grains shed their
 // film first. The moving water surface still uses the true height in alpha.
 float3 pavement(float3 p,float lateral,float3 n,float3 view,float3 light,float pixel,Grain g,
-                float inset,float seam){
+                float inset,float seam,texture2d<float> cracks){
     float dust=fbm(p.xz*1.37)-.5;
     float wear=fbm(p.xz*14.9)-.5;
     float hollow=.5-g.color.a;
-    float fissure=crack(p.xz+float2(4.37,1.4),pixel,hollow);
+    float fissure=crack(p.xz,pixel,hollow,cracks);
     // Open the existing fissures at the lip. Continue the two ends of
     // the split through the surrounding paving, fading into hairlines.
     float rim=smoothstep(-.26,-.01,inset);
@@ -2075,6 +2106,7 @@ float3 pikaiaColor(Surface v,float3 n,float3 view,float3 light,thread float& alp
 // Only the road material is time independent at a fixed viewpoint.
 // The animated shadow, focused light, water and lens still run every frame.
 float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
+                    texture2d<float> cracks,
                     texture2d<float> asphalt,texture2d<float> asphaltDetail,
                     texture2d<float> silt,texture2d<float> siltDetail,
                     texture2d<float> humus,texture2d<float> soilDetail){
@@ -2086,7 +2118,7 @@ float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
     if(simd_all(v.uv.x>.017 && v.uv.y>.012 && p.x<3.48))
         return fracture(p,n,light,v.uv,v.local.y,asphalt,silt,siltDetail);
     Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
-    float3 c=pavement(p,v.local.x,n,view,light,pixel,road,v.uv.x,v.local.z)*v.tint;
+    float3 c=pavement(p,v.local.x,n,view,light,pixel,road,v.uv.x,v.local.z,cracks)*v.tint;
     float fill=v.local.y;
     if(v.uv.x>-.075 || fill>0.){
         float worn=v.uv.x+.022*(road.color.a-.5)+.011*(noise(p.xz*101.)-.5);
@@ -2114,12 +2146,13 @@ float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
 }
 
 fragment float4 bakeRoad(Surface v [[stage_in]],uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
+                         texture2d<float> cracks [[texture(24)]],
                          texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
                          texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
                          texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]]){
     float3 view=normalize(f.eyeTime.xyz-v.world);
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
-    return float4(roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,
+    return float4(roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
                                asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail),float(face&2047u));
 }
 
@@ -2209,6 +2242,7 @@ float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
 }
 
 fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                         texture2d<float> cracks [[texture(24)]],
                          constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                          constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
                          depth2d<float> shadow [[texture(0)]],
@@ -2218,7 +2252,7 @@ fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1
                          texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]]){
     float3 view=normalize(f.eyeTime.xyz-v.world);
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
-    float3 c=roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,
+    float3 c=roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
                           asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
     return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line);
 }
