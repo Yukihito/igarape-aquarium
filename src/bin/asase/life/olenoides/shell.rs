@@ -268,57 +268,124 @@ fn cephalon(m: &mut Mesh, skin: Skin, d: usize) {
     }
 }
 
-// Pygidial pleural furrows diverge as they sweep around the posterior
-// margin. They end on a single shield, not on another row of free joints.
+// The five ribs on either side of the pygidium, from the axial tip
+// outwards. Distances in mm are reconstruction choices, see docs/olenoides.md.
+struct Rib {
+    start: (f32, f32), // lateral offset and distance behind the hinge
+    reach: f32,        // spine length beyond the shield, projected aft
+    breadth: f32,
+}
+
+const RIBS: [Rib; 5] = [
+    Rib {
+        start: (1.45, 17.3),
+        reach: 6.30,
+        breadth: 1.31,
+    },
+    Rib {
+        start: (4.53, 13.2),
+        reach: 8.62,
+        breadth: 1.76,
+    },
+    Rib {
+        start: (5.45, 9.48),
+        reach: 8.68,
+        breadth: 1.99,
+    },
+    Rib {
+        start: (6.08, 5.84),
+        reach: 8.10,
+        breadth: 2.04,
+    },
+    Rib {
+        start: (6.64, 2.12),
+        reach: 7.01,
+        breadth: 1.96,
+    },
+];
+
+const TAIL_COLS: usize = 16 * 2 * RIBS.len();
+const TAIL_ROWS: usize = 48;
+
+// Denser sampling towards the shoulders. Place every spine tip on a
+// column in both meshes, so even the smaller mesh keeps the fine points.
+fn margin(w: f32) -> (f32, f32) {
+    let theta = w * (1.34 + (PI * 0.5 - 1.34) * w * w);
+    let (s, c) = theta.sin_cos();
+    (21.23 * s, 21.1 * c + 0.18)
+}
+
+// A bowed rib from the axial furrow into the spine. Parameterise by
+// lateral + posterior travel so the curve can turn almost straight aft.
+fn rib_relief(r: f32, d: f32) -> f32 {
+    let mut relief = 0.;
+    for (i, rib) in RIBS.iter().enumerate() {
+        let (r0, d0) = rib.start;
+        let (r1, d1) = margin((i as f32 + 0.5) / RIBS.len() as f32);
+        let (dr, dd) = (r1 - r0, d1 - d0);
+        let t = ((r - r0 + d - d0) / (dr + dd)).clamp(0., 1.);
+        let bow = 0.92 * dr.min(dd);
+        let slope = (dr + bow * (1. - 2. * t)) / (dr + dd);
+        let offset = r - r0 - dr * t - bow * t * (1. - t);
+        let distance = offset / slope.hypot(1. - slope);
+        let width = rib.breadth * (1. - 0.22 * t);
+        let crest = bell(distance / width);
+        let furrow = bell((distance - 0.23) / (0.24 * width));
+        relief += (crest - 0.22 * furrow * (1. - ease(t)))
+            * ease((d - d0 + 2.5) / 2.5)
+            * ease((r - r0 + 1.4) / 1.4);
+    }
+    relief
+}
+
 fn tail(u: f32, v: f32) -> (V, f32) {
     let a = 2. * u - 1.;
-    let w = a.abs();
-    let span = (1. - w * w).max(0.).sqrt();
-    let x = -13.64 - v * (23.66 * span + 0.12);
-    let d = -x - 13.64;
-    let z = 21.23 * a;
-    let r = z.abs();
-    let run = (w * w + (d / 23.8).powi(2)).sqrt();
-    let rim = bell((run - 0.947) / 0.038);
-    let axis = 6.92 - 0.137 * d - 0.13 * (d - 15.).max(0.).powi(2);
-    let stem = ease((axis + 1. - r) / 2.4);
-    let groove = bell((r - axis) / 0.59);
-    let ring = d * 0.248 + d * d * 0.0047 + 0.074 * (r / 6.).powi(2);
-    let ridges = (PI * ring.min(6.5)).sin().abs().powf(0.64);
-    let angle = (d / 23.8).atan2(w);
-    let fan = (d / (14.5 + (r - 7.).max(0.) * 0.43)).atan() * 4.34;
-    let pleura = (PI * (fan - 0.08)).sin().abs().powf(0.72);
-    let dome = ease((1.02 - run) / 0.66).sqrt();
+    let (r, edge) = margin(a.abs());
+    let sector = a.abs() * RIBS.len() as f32;
+    let rib = &RIBS[(sector as usize).min(RIBS.len() - 1)];
+    let side = (sector.fract() * 2. - 1.).abs();
+    let power = 3.38 - 0.98 * a.abs();
+    let extension = rib.reach * (1. - side).powf(power);
+    let sweep = a.abs().powi(5);
+    let d = v * edge + extension * v.powi(4);
+    let taper = ((d - edge) / rib.reach).clamp(0., 1.);
+    // Invert the outline at this depth to roll each spine down towards
+    // its two edges. Fade the relief to zero at the point itself.
+    let width = (1. - taper.powf(1. / power)).max(0.001);
+    let roll = (side / width).min(1.).powi(2) * ease(taper / 0.22) * (1. - taper);
+    // Sweep the broad bases outwards, then turn the slender tips aft.
+    let offset = d - edge;
+    let flare = 0.5 * (offset + offset.hypot(1.8));
+    let z = a.signum() * (r + ease(r / 12.) * flare * (0.32 - 0.014 * flare));
+    let run = r.hypot(d) / 21.3;
+    let dome = ease((1.04 - run) / 0.68).sqrt();
+    let axis = 6.92 - 0.137 * d;
+    let radial = r.hypot(1.42 * (d - 15.).max(0.));
+    let stem = ease((axis + 1.17 - radial) / 2.6);
+    let groove = bell((radial - axis) / 0.65);
+    // Six axial rings, increasingly short towards the rounded terminus.
+    let ring = (d - 2.).max(0.) * (0.267 + d * 0.006) + 0.074 * (r / 6.).powi(2);
+    let crest = (PI * ring.min(6.)).sin();
+    let ridges = (crest * crest + 0.025).powf(0.36);
+    let pleura = rib_relief(r, d) * (1. - stem);
+    let rim = bell((run - 0.966) / 0.043) * (1. - sweep);
     let y = 5.71
         + 3.73 * dome
         + stem * (3.45 - 0.137 * d + 1.33 * ridges)
-        + 1.53 * pleura * (1. - stem) * dome
-        - 0.83 * groove
-        + 0.56 * rim;
-    let tone = 0.77 + 0.29 * (stem * ridges + (1. - stem) * pleura) + 0.10 * stem + 0.10 * rim
-        - 0.17 * groove;
+        + pleura * (1.31 + 0.54 * dome) * (1. - taper)
+        - 0.61 * groove
+        + 0.31 * rim
+        - 0.54 * roll
+        - 1.35 * taper
+        + 0.21 * taper * taper;
+    let tone = 0.79 + 0.29 * (stem * ridges + pleura) + 0.10 * stem + 0.06 * rim - 0.17 * groove;
     // The anterior edge alone slides under the last free segment.
     let seat = thorax::seam(thorax::COUNT, r);
-    let join = ease((21.1 - r) / 3.3);
-    let x = x + (seat.x + seat.lap + 13.64) * join * (1. - ease(v / 0.72));
+    let join = 1. - sweep;
+    let x = -13.64 - d - 6.80 * sweep + (seat.x + seat.lap + 13.64) * join * (1. - ease(v / 0.72));
     let collar = join * (1. - ease((d - seat.lap - 0.27) / 2.04));
     let y = y + (seat.y - 0.08 + 0.18 * bell((d - seat.lap) / 0.65) - y) * collar;
-    let tone = tone * (1. - 0.45 * collar);
-    // The five pairs of spines are continuous extensions of the rim.
-    let mut tooth = 0.;
-    for j in 0..5 {
-        let center = 0.16 + 0.307 * j as f32;
-        tooth += bell((angle - center) / 0.087);
-    }
-    let spine = tooth * ease((run - 0.80) / 0.20).powi(2);
-    (
-        V(
-            x - spine * (6.92 - 1.22 * angle),
-            y - spine * 1.64,
-            z + a.signum() * spine * angle.cos() * 1.85,
-        ),
-        tone + 0.16 * spine,
-    )
+    (V(x, y, z), tone * (1. - 0.45 * collar))
 }
 
 pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
@@ -326,13 +393,40 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     cephalon(m, skin, d);
     thorax::build(m, skin, d);
     let start = m.vertices.len();
-    plate(m, skin, 100 * d, 55 * d, tail);
+    plate(m, skin, TAIL_COLS * d, TAIL_ROWS * d, tail);
     super::bind(m, start, super::TAIL);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tail_has_five_spine_pairs_without_folded_bases() {
+        for detail in [1, 2] {
+            let (cols, rows) = (TAIL_COLS * detail, TAIL_ROWS * detail);
+            let mut m = Mesh::default();
+            plate(&mut m, part(3, 6, V::UP), cols, rows, tail);
+            let surface = &m.vertices[..(cols + 1) * (rows + 1)];
+            let rim = &surface[rows * (cols + 1)..];
+            for half in [&rim[..=cols / 2], &rim[cols / 2..]] {
+                let tips = half
+                    .windows(3)
+                    .filter(|w| w[1].p.0 < w[0].p.0.min(w[2].p.0));
+                assert_eq!(tips.count(), 5);
+            }
+            for (i, tri) in m.indices[..6 * cols * rows].chunks_exact(3).enumerate() {
+                let p = |k: u32| surface[k as usize].p * 1000.;
+                let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
+                assert!(
+                    (b - a).cross(c - a).1 < 0.,
+                    "fold at detail={detail} col={} row={}: {a:?} {b:?} {c:?}",
+                    i / 2 % cols,
+                    i / 2 / cols
+                );
+            }
+        }
+    }
+
     #[test]
     fn each_visual_field_fills_its_opening_exactly() {
         use std::collections::HashMap;

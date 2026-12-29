@@ -244,7 +244,9 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     // Axial sternites under the softer central body. A median food groove
     // runs between the limb bases into the rear-facing hypostome.
     let start = m.vertices.len();
-    pod(m, belly, V(0., 8.3, 0.), V(35., 2.4, 5.84), 32);
+    // End the lining just behind the last leg bases, before the axial
+    // furrow turns across the rear of the shield.
+    pod(m, belly, V(2.5, 8.3, 0.), V(32.5, 2.4, 5.84), 32);
     super::bind_lining(m, start);
     for i in 0..PAIRS {
         let start = m.vertices.len();
