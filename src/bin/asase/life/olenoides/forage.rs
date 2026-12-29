@@ -240,7 +240,7 @@ impl Trail {
                 bend: [0.; 2],
             },
         };
-        let size = 1. - (i % 3) as f32 * 0.12;
+        let size = super::walk::scale(i);
         let wander = rng.range(-0.65, 0.65);
         span.turn = if n == 0 {
             PHASE

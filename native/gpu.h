@@ -47,6 +47,9 @@ typedef struct {
     AquaFloat4 probes[AquaCrawlers][4][AquaProbeNodes];
 } AquaPlates;
 
+enum { AquaContactHz = 8, AquaTrackSeconds = 30, AquaTrackTile = 768, AquaTrackColumns = 4 };
+typedef struct { AquaFloat4 site, cut; } AquaImprint;
+
 enum { AquaSwimWakes = 3, AquaWakeArcs = 8 };
 typedef struct {
     AquaFloat4 body, axis;

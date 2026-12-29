@@ -1978,10 +1978,73 @@ fragment float4 bakeRoad(Surface v [[stage_in]],uint face [[primitive_id]],const
                                asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail),float(face&2047u));
 }
 
+// One fixed patch per animal. The relief is independent of the camera,
+// so it can be reused across frames even as the refracted image moves.
+struct PrintVertex {
+    float4 clip [[position]];
+    float2 claw;
+    float load;
+};
+constant float printScale=2000.; // two texels per mm
+float2 printCentre(uint i){
+    return (float2(i%AquaTrackColumns,i/AquaTrackColumns)+.5)*float(AquaTrackTile);
+}
+vertex PrintVertex printVertex(uint vid [[vertex_id]],uint id [[instance_id]],
+                               device const AquaImprint *marks [[buffer(0)]],
+                               constant float& now [[buffer(1)]]){
+    AquaImprint m=marks[id];
+    float2 u=float2(vid&1u,vid>>1u)*2.-1.;
+    float2 axis=m.cut.xy;
+    // Older cuts slump at the edges as they fill. Leave a gutter
+    // even on a turn near the boundary of a crawler's patch.
+    float age=saturate((now-m.site.w)/float(AquaTrackSeconds));
+    float2 extent=float2(m.cut.z,.49+.23*m.cut.z)*(1.+float2(.08,.34)*age);
+    if(any(abs(m.site.xy)*printScale>float(AquaTrackTile)*.5-10.))
+        return {float4(-2.,-2.,0.,1.),float2(0.),0.};
+    float2 local=1.95*u*extent;
+    float2 offset=axis*local.x+float2(-axis.y,axis.x)*local.y;
+    float2 pos=printCentre(uint(m.site.z))+m.site.xy*printScale+2.*offset;
+    float2 size=float2(AquaTrackColumns,AquaCrawlers/AquaTrackColumns)*float(AquaTrackTile);
+    float2 clip=pos/size*float2(2.,-2.)+float2(-1.,1.);
+    float load=m.cut.w*(1.-smoothstep(.12,1.,age));
+    return {float4(clip,0.,1.),1.95*u,load};
+}
+fragment half printRelief(PrintVertex v [[stage_in]]){
+    // The three tiny claws merge into one tapered hollow in wet silt.
+    // Leave a low crescent of displaced sediment at the end of the push.
+    float2 p=v.claw;
+    p.y*=1.-.22*p.x;
+    float r=dot(p,p);
+    float pit=exp(-2.15*r);
+    float rim=exp(-4.6*(r-1.05)*(r-1.05))*(.095+.15*saturate(p.x));
+    return half((rim-pit)*v.load);
+}
+
+float3 trackedSand(float3 c,Surface v,float pixel,float3 light,
+                   constant float4 *patches,texture2d<half> tracks){
+    if(v.uv.x<.055 || pixel>.00175)return c;
+    constexpr sampler tap(coord::pixel,filter::linear,address::clamp_to_edge);
+    for(uint i=0;i<AquaCrawlers;i++){
+        float2 d=(v.world.xz-patches[i].xy)*printScale;
+        if(any(abs(d)>float(AquaTrackTile)*.5-2.))continue;
+        float2 q=printCentre(i)+d;
+        float h=tracks.sample(tap,q).x;
+        float2 dx=float2(.85,0.);
+        float2 slope=float2(tracks.sample(tap,q+dx).x-tracks.sample(tap,q-dx).x,
+                            tracks.sample(tap,q+dx.yx).x-tracks.sample(tap,q-dx.yx).x);
+        float strength=1.-smoothstep(.00045,.00175,pixel);
+        float roughness=.69+.59*noise(v.world.xz*1270.);
+        float relief=dot(-slope,light.xz)*.62+min(h,0.)*.43+max(h,0.)*.28;
+        c*=1.+clamp(relief,-.62,.44)*strength*roughness;
+    }
+    return c;
+}
+
 // Match the original MSAA coverage even on the broken edge of a hollow.
 fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
                         uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
+                        constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
                         depth2d<float> shadow [[texture(0)]],texture2d_ms<half> road [[texture(19)]],
                         texture2d<half> curvature [[texture(14)]],texture2d<float> line [[texture(15)]]){
     float3 p=v.world;
@@ -1998,6 +2061,7 @@ fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
     }
     float3 c=float3(cached.rgb);
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
+    c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
     float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
     if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line)*smoothstep(.004,.064,-p.y);
     if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
@@ -2007,6 +2071,7 @@ fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
 
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
+                        constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
                         depth2d<float> shadow [[texture(0)]],
                         texture2d<float> flats [[texture(1)]],
                         texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
@@ -2065,6 +2130,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
     }else if(v.kind==0.){
         c=roadMaterial(v,n,view,light,pixel,asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
+        c=trackedSand(c,v,pixel,light,patches,tracks);
     }else if(v.kind==29.){
         c=ironCover(v,n,view,light,pixel,zinc);
     }else if(v.kind==17.){

@@ -44,6 +44,10 @@ fn write_layout_checks(out: &std::path::Path) {
     compare!(abi::CRAWLERS, "AquaCrawlers");
     compare!(abi::TIPS, "AquaTips");
     check!(Feet, tips => tips);
+    compare!(abi::CONTACT_HZ, "AquaContactHz");
+    header.push_str("AQUA_CHECK(AquaCrawlers % AquaTrackColumns == 0);\n");
+    compare!(abi::TRACK_SECONDS, "AquaTrackSeconds");
+    check!(Imprint, site => site, cut => cut);
     header.push_str("AQUA_CHECK(sizeof(AquaFeet) <= 4096);\n");
     compare!(abi::PLATE_COUNT, "AquaPlateCount");
     compare!(abi::PROBE_NODES, "AquaProbeNodes");

@@ -4,7 +4,7 @@ use super::{
     Pose, TAIL, TAU, V,
     behavior::{Posture, Startle},
     ease,
-    forage::Walker,
+    forage::{Contact, Walker},
     four,
     limbs::{PAIRS, feeler, limb, plate},
     thorax::{EXTEND, FLEX, hinge},
@@ -64,6 +64,9 @@ impl Bed {
             }
         }
         stones
+    }
+    pub(super) fn loose(&self, p: V) -> bool {
+        self.floor(p) - self.interpolate(&self.substrate, p) < 0.00035
     }
     fn floor(&self, p: V) -> f32 {
         self.interpolate(&self.samples, p)
@@ -200,11 +203,33 @@ const CYCLES: f32 = 64.;
 fn stride(theta: f32) -> f32 {
     theta * CYCLES
 }
+pub(super) fn scale(i: usize) -> f32 {
+    1. - (i % 3) as f32 * 0.12
+}
+
+pub(super) fn plant(anchor: Contact, foot: V, size: f32) -> V {
+    let dir = anchor.forward;
+    anchor.point + (dir * foot.0 + dir.cross(V::UP) * foot.2) * (0.001 * size)
+}
+
+fn cycle(theta: f32, slot: usize) -> f32 {
+    stride(theta) / TAU - 0.106 * (slot / 2) as f32 + 0.46 * (slot % 2) as f32
+}
+
+const MID_STANCE: f32 = 0.31;
+
+// Even at the fastest recovery the 8 Hz encounter clock samples each
+// stride at least once. Use the same anchor as the rig, not the tick pose.
+pub(super) fn loaded_step(before: f32, after: f32, slot: usize) -> Option<f32> {
+    let end = cycle(after, slot);
+    let load = (end - MID_STANCE).floor() + MID_STANCE;
+    (cycle(before, slot) < load).then_some(after + (load - end) * TAU / CYCLES)
+}
+
 fn step(theta: f32, slot: usize) -> (f32, f32) {
-    let p =
-        (stride(theta) / TAU - 0.106 * (slot / 2) as f32 + 0.46 * (slot % 2) as f32).rem_euclid(1.);
-    let swing = ((p - 0.62) / 0.38).clamp(0., 1.);
-    let delta = (0.31 + ease(swing) - p) * TAU / CYCLES;
+    let p = cycle(theta, slot).rem_euclid(1.);
+    let swing = ((p - 2. * MID_STANCE) / (1. - 2. * MID_STANCE)).clamp(0., 1.);
+    let delta = (MID_STANCE + ease(swing) - p) * TAU / CYCLES;
     (theta + delta, 16. * (swing * (1. - swing)).powi(2))
 }
 
@@ -224,7 +249,7 @@ pub(in crate::life) fn place(
     // A defensive halt is not a foraging pause.
     let forage = (theta - walker.sample(i, clock - 0.14).1) / 0.012;
     let mut posture = Posture::new(i, clock, forage, alarm.curl(t));
-    let size = 1. - (i % 3) as f32 * 0.12;
+    let size = scale(i);
     let forward = at.forward;
     let (center, up, frames) = match bed {
         Some(b) => stance(point, forward, size, b, &mut posture),
@@ -254,11 +279,10 @@ pub(in crate::life) fn place(
             let tuck = alarm.tuck(t, slot);
             let lift = lift * (0.006 + 0.994 * activity) * (1. - tuck);
             let anchor = walker.anchor(i, at);
-            let dir = anchor.forward;
             let mut foot = leg.foot;
             foot.2 -= (foot.2 - leg.root.2) * 0.34 * tuck;
             foot.0 -= (foot.0 - leg.root.0) * 0.39 * tuck;
-            let mut toe = anchor.point + (dir * foot.0 + dir.cross(V::UP) * foot.2) * mm;
+            let mut toe = plant(anchor, foot, size);
             let clearance = lift * 2.48 + tuck * (2.15 + 1.3 * (1. - tuck));
             toe.1 = b.floor(toe) + mm * (0.046 + clearance * leg.size.sqrt());
             let q = (toe - center) / mm;
@@ -392,6 +416,8 @@ mod tests {
     fn planted_claws_stay_put_across_the_chip_and_through_exploratory_turns() {
         let stones = street::drift(&mut Mesh::default());
         let bed = Bed::new(0, &stones);
+        assert!(bed.loose(bed.center));
+        assert!(bed.landmarks().iter().any(|&p| !bed.loose(p)));
         let mut poses = Poses::default();
         let mut last = [None; 2 * PAIRS];
         let mut checks = 0;
@@ -453,6 +479,28 @@ mod tests {
         assert!(checks > 10000 && shift < 0.00001);
         assert!((0.003..0.008).contains(&peak));
         assert!(speed < 0.0006);
+    }
+
+    #[test]
+    fn one_print_per_stride_at_the_planted_position() {
+        for slot in 0..2 * PAIRS {
+            let mut count = 0;
+            let turn = TAU / CYCLES;
+            let start = 17.123;
+            for tick in 1..=100 {
+                let t = |k: i32| start + turn * k as f32 / 5.;
+                if let Some(mid) = loaded_step(t(tick - 1), t(tick), slot) {
+                    count += 1;
+                    for phase in [mid - 0.28 * turn, mid, mid + 0.28 * turn] {
+                        let (anchor, lift) = step(phase, slot);
+                        assert_eq!(lift, 0.);
+                        assert!((anchor - mid).abs() < 0.00001);
+                    }
+                }
+            }
+            assert_eq!(count, 20);
+            assert!(loaded_step(start, start, slot).is_none());
+        }
     }
 
     #[test]

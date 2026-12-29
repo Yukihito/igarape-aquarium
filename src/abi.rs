@@ -92,6 +92,16 @@ pub struct Feet {
     pub tips: [[[f32; 4]; TIPS]; CRAWLERS],
 }
 
+// Local XZ, patch index and load time. Rake direction, half-length in mm, pressure.
+pub const CONTACT_HZ: usize = 8;
+pub const TRACK_SECONDS: usize = 30;
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Imprint {
+    pub site: [f32; 4],
+    pub cut: [f32; 4],
+}
+
 // Head, seven tergites and pygidium. (cos, sin, dx, dy) in model mm.
 pub const PLATE_COUNT: usize = 9;
 pub const PROBE_NODES: usize = 5;

@@ -7,8 +7,10 @@ mod forage;
 mod limbs;
 mod shell;
 mod thorax;
+mod tracks;
 mod walk;
 pub(super) use forage::Walker;
+pub(super) use tracks::Tracks;
 pub(super) use walk::{Bed, place};
 pub use walk::{Mount, mounted};
 const _: () =

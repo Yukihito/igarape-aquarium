@@ -102,6 +102,14 @@ impl Camera {
                 pitch: 0.78,
                 ..Self::default()
             },
+            // The seventh animal turns on exposed sand early in the scene.
+            13 => Self {
+                follow: Some(life::SWIMMERS + 6),
+                distance: 0.32,
+                yaw: 0.,
+                pitch: 1.45,
+                ..Self::default()
+            },
             3 => Self {
                 target: V(-0.4, 0., 0.),
                 pitch: 1.18,
@@ -201,7 +209,7 @@ impl State {
         if self.pad.zoom != 0. {
             self.event(9, dt * self.pad.zoom * 1.15, 0.);
         }
-        self.alarms.advance_encounters(t);
+        self.alarms.advance_encounters(t, &self.touch);
         let walking = self.walk.as_mut().map(|walk| {
             walk.turn(turn.0 * 2.45, -turn.2 * 1.72);
             let view = walk.advance(dt, input, t, self.frozen);
@@ -419,6 +427,25 @@ unsafe extern "C" fn shore_focus_mix(state: *const State) -> f32 {
 unsafe extern "C" fn shore_focus_distance(state: *const State) -> f32 {
     unsafe { &*state }.focus_distance
 }
+// Native copies the slice before the next call into Rust. The origins
+// also select the world-space patches when the road material is cached.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_tracks(
+    state: *mut State,
+    patches: *mut [[f32; 4]; abi::CRAWLERS],
+    count: *mut usize,
+) -> *const abi::Imprint {
+    let prints = unsafe { &mut (*state).alarms }.imprints();
+    unsafe {
+        patches.write(std::array::from_fn(|i| {
+            let p = life::crawler_center(i);
+            [p.0, p.2, 0., 0.]
+        }));
+        count.write(prints.len());
+    }
+    prints.as_ptr()
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_sediment(state: *mut State, out: *mut abi::Plume) -> usize {
     let state = unsafe { &mut *state };
@@ -483,7 +510,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..12] [--time SECONDS] \
+    let usage = "asase [--snapshot PATH] [--view 0..13] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     while let Some(s) = args.next() {
         match s.to_str() {
@@ -502,7 +529,7 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 12)
+                    .filter(|&v| v <= 13)
                     .ok_or(usage)?;
                 state.walk = match index {
                     5 => Some(walk::Walk::default()),

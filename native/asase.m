@@ -7,13 +7,14 @@ extern bool shore_event(void *, uint32_t, float, float);
 extern bool shore_effect_enabled(const void *,uint32_t);
 extern float shore_focus_mix(const void *);
 extern float shore_focus_distance(const void *);
+extern const AquaImprint *shore_tracks(void *, AquaFloat4 *, size_t *);
 extern size_t shore_sediment(void *, AquaPlume *);
 extern const AquaPose *shore_frame(void *, float, float, AquaFrame *, AquaWaves *, AquaWake *, AquaSwimmerShadow *, AquaFeet *, AquaPlates *);
 
 static const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
 static const MTLPixelFormat depth = MTLPixelFormatDepth32Float;
 static const MTLPixelFormat screen = MTLPixelFormatBGRA8Unorm;
-enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Membranes, BakeRoad, LitRoad, Sediment, Stages };
+enum { Sun, Mirror, World, Wings, Sky, Water, LeafSun, LeafMirror, LeafWorld, Shafts, WaterLens, Develop, Membranes, Footprints, BakeRoad, LitRoad, Sediment, Stages };
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 @interface Shore : NSObject <MTKViewDelegate, NSApplicationDelegate>
@@ -225,7 +226,9 @@ static const float SkyInterval=2.;
     size_t _ends[4],_poseBytes,_foliage;
     NSUInteger _aa;
     double _last;
-    id<MTLTexture> _road;
+    id<MTLTexture> _road,_prints;
+    AquaFloat4 _patches[AquaCrawlers];
+    int _printTick;
     AquaFrame _roadView;
     NSUInteger _stillFrames;
 }
@@ -300,7 +303,10 @@ static const float SkyInterval=2.;
     _shadow=[self texture:depth w:2048 h:2048 samples:1];
     // One small sun-space tile per swimmer, independent of camera zoom.
     _membranes=[self texture:MTLPixelFormatRG16Float w:384*AquaSwimWakes h:384 samples:1];
-    if(!_membranes)return NO;
+    _printTick=-1;
+    _prints=[self texture:MTLPixelFormatR16Float w:AquaTrackTile*AquaTrackColumns
+                        h:AquaTrackTile*(AquaCrawlers/AquaTrackColumns) samples:1];
+    if(!_membranes || !_prints)return NO;
     _aa=[_device supportsTextureSampleCount:2]?2:4;
     NSError *error=nil;
     id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
@@ -363,9 +369,9 @@ static const float SkyInterval=2.;
     }
     _skyEpoch=-1;
     NSArray *vs=@[@"sunVertex",@"mirrorVertex",@"worldVertex",@"worldVertex",@"fullScreen",@"fullScreen",
-                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"membraneVertex",@"worldVertex",@"worldVertex",@"siltVertex"];
+                   @"leafSunVertex",@"mirrorVertex",@"worldVertex",@"fullScreen",@"fullScreen",@"fullScreen",@"membraneVertex",@"printVertex",@"worldVertex",@"worldVertex",@"siltVertex"];
     NSArray *fs=@[@"",@"surface",@"surface",@"surface",@"sky",@"water",@"leafShadow",@"leafMirror",@"leafWorld",
-                   @"shafts",@"water",@"develop",@"membraneDepth",@"bakeRoad",@"litRoad",@"siltFragment"];
+                   @"shafts",@"water",@"develop",@"membraneDepth",@"printRelief",@"bakeRoad",@"litRoad",@"siltFragment"];
     for(int k=0;k<Stages;k++){
         MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
         p.vertexFunction=[lib newFunctionWithName:vs[k]];
@@ -375,10 +381,10 @@ static const float SkyInterval=2.;
         if(k!=Sun && k!=LeafSun){
             p.colorAttachments[0].pixelFormat=(k==Water || k==Develop)?screen:k==Shafts?MTLPixelFormatRG16Float:hdr;
         }
-        if(k==Membranes){
+        if(k==Membranes || k==Footprints){
             MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
-            a.pixelFormat=_membranes.pixelFormat;
-            // Optical depths add in either draw order, including folded blades.
+            a.pixelFormat=k==Membranes?_membranes.pixelFormat:_prints.pixelFormat;
+            // Both optical depths and signed changes in sand height add in any order.
             a.blendingEnabled=YES;
             a.sourceRGBBlendFactor=MTLBlendFactorOne;
             a.destinationRGBBlendFactor=MTLBlendFactorOne;
@@ -513,6 +519,36 @@ static const float SkyInterval=2.;
     return YES;
 }
 
+// Rebuild the height patches only when the fixed contact clock advances.
+// No readback and no dependence on the previous frame or its camera.
+- (BOOL)trackSand:(id<MTLCommandBuffer>)cmd time:(float)t {
+    int tick=(int)floorf(t*AquaContactHz);
+    if(tick==_printTick)return YES;
+    size_t count=0;
+    const AquaImprint *marks=shore_tracks(_state,_patches,&count);
+    id<MTLBuffer> instances=nil;
+    if(count){
+        instances=[_device newBufferWithBytes:marks length:sizeof(*marks)*count options:MTLResourceStorageModeShared];
+        if(!instances)return NO;
+    }
+    MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=_prints;
+    pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
+    if(!e)return NO;
+    if(count){
+        float now=(float)tick/AquaContactHz;
+        [e setRenderPipelineState:_pipes[Footprints]];
+        [e setVertexBuffer:instances offset:0 atIndex:0];
+        [e setVertexBytes:&now length:sizeof(now) atIndex:1];
+        [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:count];
+    }
+    [e endEncoding];
+    _printTick=tick;
+    return YES;
+}
+
 - (id<MTLCommandBuffer>)render:(id<MTLTexture>)color delta:(float)dt {
     if(![self sizeFor:color])return nil;
     AquaFrame frame;
@@ -528,6 +564,7 @@ static const float SkyInterval=2.;
     frame.lightRight[0]=roundf(frame.lightRight[0]/pitch)*pitch;
     frame.lightRight[2]=roundf(frame.lightRight[2]/pitch)*pitch;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    if(![self trackSand:cmd time:frame.eyeTime[3]])return nil;
     [self updateSky:cmd frame:&frame];
     // Near the horizon very little of the field would be visible. Keep
     // using direct evaluation there, including when looking up at the sky.
@@ -592,6 +629,8 @@ static const float SkyInterval=2.;
             [e setFragmentTexture:_waterline atIndex:15];
             [e setFragmentTexture:_shadow atIndex:0];
             [e setFragmentTexture:_membranes atIndex:21];
+            [e setFragmentTexture:_prints atIndex:22];
+            [e setFragmentBytes:_patches length:sizeof(_patches) atIndex:3];
             [e setFragmentBytes:swimmers length:sizeof(swimmers) atIndex:2];
             [e setFragmentTexture:_danchi atIndex:1];
             [e setFragmentTexture:_albedo[Concrete] atIndex:4];

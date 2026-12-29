@@ -81,7 +81,7 @@ fn crawler_path(i: usize, t: f32) -> (V, f32) {
 }
 const TRACK_X: f32 = 0.077;
 const TRACK_Z: f32 = 0.069;
-fn crawler_center(i: usize) -> V {
+pub(super) fn crawler_center(i: usize) -> V {
     let (r, u, v) = CRAWLERS[i];
     let pool = HOLLOWS[r];
     V(pool.x + u, 0., pool.z + v)
