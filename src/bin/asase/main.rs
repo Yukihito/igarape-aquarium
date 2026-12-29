@@ -6,6 +6,7 @@ mod input;
 mod observation;
 mod report;
 mod shader;
+mod texture;
 mod transfer;
 mod visibility;
 mod walk;
@@ -23,30 +24,18 @@ use std::{
 };
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
-// A checkout without LFS contains text pointers that include_bytes! would
-// otherwise embed successfully, leaving Metal to fail at launch.
-const fn texture_png(data: &'static [u8]) -> abi::Png {
-    assert!(
-        matches!(data, [0x89, b'P', b'N', b'G', 13, 10, 26, 10, ..]),
-        "Missing Asase PNG texture. Install Git LFS and run `git lfs pull` before building."
-    );
-    abi::Png {
-        data: data.as_ptr(),
-        len: data.len(),
-    }
-}
 const IMAGES: abi::ShoreImages = abi::ShoreImages {
-    concrete: texture_png(include_bytes!("../../../assets/asase_concrete.png")),
-    zinc: texture_png(include_bytes!("../../../assets/asase_zinc.png")),
-    plates: texture_png(include_bytes!("../../../assets/asase_plates.png")),
-    asphalt: texture_png(include_bytes!("../../../assets/asase_asphalt.png")),
-    silt: texture_png(include_bytes!("../../../assets/asase_silt.png")),
-    bark: texture_png(include_bytes!("../../../assets/asase_bark.png")),
-    humus: texture_png(include_bytes!("../../../assets/asase_humus.png")),
-    danchi: texture_png(include_bytes!("../../../assets/asase_danchi.png")),
-    sprigs: texture_png(include_bytes!("../../../assets/asase_sprigs.png")),
-    cuticle: texture_png(include_bytes!("../../../assets/asase_cuticle.png")),
-    fallen: texture_png(include_bytes!("../../../assets/asase_fallen.png")),
+    concrete: texture::png!("asase_concrete.png"),
+    zinc: texture::png!("asase_zinc.png"),
+    plates: texture::png!("asase_plates.png"),
+    asphalt: texture::png!("asase_asphalt.png"),
+    silt: texture::png!("asase_silt.png"),
+    bark: texture::png!("asase_bark.png"),
+    humus: texture::png!("asase_humus.png"),
+    danchi: texture::png!("asase_danchi.png"),
+    sprigs: texture::png!("asase_sprigs.png"),
+    cuticle: texture::png!("asase_cuticle.png"),
+    fallen: texture::png!("asase_fallen.png"),
 };
 const SHADER: &str = concat!(
     shader::animals!(),

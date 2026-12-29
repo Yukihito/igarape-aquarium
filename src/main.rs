@@ -936,7 +936,8 @@ mod tests {
         assert_eq!(size_of::<Frame>(), 128);
         assert_eq!(
             size_of::<abi::ShrimpRig>(),
-            416 + 16 * abi::FEELERS * abi::FEELER_NODES
+            size_of::<[f32; 4]>()
+                * (abi::LEGS * abi::JOINTS + 2 + abi::FEELERS * abi::FEELER_NODES)
         );
         let mut mesh = Mesh::default();
         let mut aquarium = Aquarium::with_habitat(&mut mesh);

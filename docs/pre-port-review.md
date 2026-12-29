@@ -21,7 +21,7 @@ P1 は移植に先立つ整理で優先するもの。P2 は関係する処理�
 | P2 | [#109 水際の判定](https://github.com/Yukihito/igarape-aquarium/issues/109) | 水面への刺激を受け付ける判定と、波を遮る場所の不一致を確認した。 |
 | P2 | [#110 入力と時刻](https://github.com/Yukihito/igarape-aquarium/issues/110) | タップ地点の計算が状態更新を再実行する。表示中の視点を副作用なしで読めるようにする。 |
 | P2 | [#111 標本室の背景とUI](https://github.com/Yukihito/igarape-aquarium/issues/111) | コード上、起動時の白背景指定が AppKit 側のラベル色に反映されない。ウィンドウでの確認から始める。 |
-| P3 | [#112 記述と素材](https://github.com/Yukihito/igarape-aquarium/issues/112) | エビの転送サイズは生成ヘッダで1,760バイト、README は416バイト。アプリ別のビルド条件と未使用素材の扱いを明記する。 |
+| P3 | [#112 記述と素材](https://github.com/Yukihito/igarape-aquarium/issues/112) | レビュー時の README はエビの触角を含めていなかった。現在は[転送サイズ表](../README.md#rustとmetalのデータ受け渡し)を実装と照合し、[アプリ別のビルド条件](../README.md#ビルド)に使用中・保管中の素材を記載した。 |
 
 ## 判断の根拠
 
@@ -55,9 +55,35 @@ M2、macOS、rustc 1.94.1。アプリの製品コードは変更していない�
 
 リポジトリには Rust の外部依存がない。LFS 管理の PNG は12点で、浅瀬の埋め込みは11点、標本室はそのうち外皮1点を使う。旧柵の asase_rail.png は現行のソースに参照がない。削除の必要性は低い。Mac 固有のウィンドウや入力を持ち込まずにテストする方が、依存を増やすより先に効く。
 
+## 画像を取得する前からビルド条件を確認する
+
+#112 の確認手順。既存の作業ツリーはそのままに、Git LFS を導入済みの Mac で新しいクローンを用意する。リポジトリのルートから実行し、ローカルの Git と LFS に保存済みのデータを使う。
+
+```sh
+work=$(mktemp -d)
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth=1 "file://$PWD" "$work/igarape"
+cd "$work/igarape"
+git lfs install --local
+git lfs ls-files
+cargo test --locked --offline --lib transfer_sizes_match_readme -- --nocapture
+cargo build --locked --offline --bin igarape
+```
+
+この時点で `cargo check --locked --offline --bin specimen` と `cargo check --locked --offline --bin asase` は未取得の PNG 名と取得方法を表示して失敗する。次に外皮だけを取得して標本室を作り、続いて旧柵を除く画像を取得して浅瀬を作る。
+
+```sh
+git lfs pull --include="assets/asase_cuticle.png"
+cargo build --locked --offline --bin specimen
+git lfs pull --exclude="assets/asase_rail.png"
+cargo build --locked --offline --bin asase
+git lfs ls-files
+```
+
+最後の一覧で旧柵だけが `-` のままでも3アプリを起動できる。必要なら `git lfs pull` で旧柵も取得できる。
+
 ## 再確認用のコマンド
 
-リポジトリのルートで実行する。出力先には新しいディレクトリを使う。テストは失敗後も残りの対象を確認する。
+以下は Metal を使える Mac で3アプリをまとめて検査する手順。浅瀬に必要な PNG を取得し、リポジトリのルートで実行する。出力先には新しいディレクトリを使う。テストは失敗後も残りの対象を確認する。#104 以降は [共有 Rust の検査](../README.md#共有-rust-コードの検査) を別 OS でも画像なしで実行できる。
 
 ```sh
 cargo test --locked --offline --all-targets --no-fail-fast

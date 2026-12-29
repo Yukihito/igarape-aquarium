@@ -291,3 +291,34 @@ pub struct Benchmark {
     pub os: [u8; 128],
     pub frames: [Measurement; 35],
 }
+
+// Keep the portable size report usable before any textures are fetched.
+#[test]
+fn transfer_sizes_match_readme() {
+    let rig = ShrimpRig::default();
+    let sizes = [
+        ("Frame", size_of::<Frame>()),
+        ("Pose", size_of::<Pose>()),
+        ("ShrimpRig", size_of::<ShrimpRig>()),
+        ("ShrimpRig.walking", size_of_val(&rig.walking)),
+        ("ShrimpRig.feeding", size_of_val(&rig.feeding)),
+        ("ShrimpRig.feelers", size_of_val(&rig.feelers)),
+    ];
+    for (name, bytes) in sizes {
+        let vectors = bytes / size_of::<[f32; 4]>();
+        let row = format!("| `{name}` | {bytes} | {vectors} |");
+        println!("{row}");
+        assert!(
+            include_str!("../README.md").contains(&row),
+            "update README.md with {row}"
+        );
+        #[cfg(feature = "macos-apps")]
+        if !name.contains('.') {
+            let check = format!("AQUA_CHECK(sizeof(Aqua{name}) == {bytes});");
+            assert!(
+                include_str!(concat!(env!("OUT_DIR"), "/layout.h")).contains(&check),
+                "{check}"
+            );
+        }
+    }
+}

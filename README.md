@@ -10,15 +10,16 @@
 
 生物の造形や動きだけを検査する場合は、[共有 Rust コードの検査](#共有-rust-コードの検査)に進めます。テクスチャの取得は不要です。
 
-**初回のテクスチャ取得**　`assets/` 配下の PNG は Git LFS で管理します。新しくクローンした場合は、リポジトリのルートで次の手順を実行してください。Homebrew のコマンドは Git LFS が未導入の場合だけ必要です。
+**初回のテクスチャ取得**　「浅瀬」と「標本室」は、Git LFS で管理する PNG を使います。新しくクローンした場合はリポジトリのルートで実行します。Homebrew のコマンドは Git LFS が未導入の場合だけ必要です。
 
 ```sh
 brew install git-lfs
 git lfs install --local
 git lfs pull
+git lfs ls-files
 ```
 
-画像はビルド時に埋め込まれるため、完成したアプリの起動に Git LFS やネット接続は不要です。
+一覧の `*` は取得済み、`-` はポインタのままです。必要な画像がポインタのときは、ビルドエラーにアプリ名とファイル名が出ます。画像はビルド時に埋め込むため、完成したアプリの起動に Git LFS やネット接続は不要です。[アプリ別の条件と素材一覧](#ビルド)も参照してください。
 
 ```sh
 ./build-app.sh --asase
@@ -139,7 +140,7 @@ macOS 標準の GameController で接続を検出すると、タイトルバー�
 
 「浅瀬」と同じ形状、材質、遊泳や歩脚の動きを使う独立した macOS ビュアーです。
 水面や被写界深度の影響を外し、各部の比率を比べやすい平行投影で表示します。
-モデルを変更した場合は標本室も再ビルドしてください。
+標本室だけを作る場合は、Git LFS を導入して `git lfs pull --include="assets/asase_cuticle.png"` で外皮の画像だけを取得できます。モデルを変更した場合は標本室も再ビルドしてください。
 
 ```sh
 ./build-app.sh --specimen
@@ -376,14 +377,37 @@ open target/release/標本室.app
 
 ## ビルド
 
-Metal 対応の Mac、Rust（edition 2024 対応）、Xcode のコマンドライン開発ツールが必要です。このディレクトリで以下を実行します。
+3アプリのビルドには Rust（edition 2024 対応）と Xcode のコマンドライン開発ツール、起動には Metal 対応の Mac が必要です。`.app` の最低 OS 設定は macOS 12.0 です。計算部分だけなら [共有 Rust コードの検査](#共有-rust-コードの検査)に進めます。
+
+| 対象 | バイナリ名 | アプリ作成 | ビルドに必要な LFS 画像 |
+|---|---|---|---|
+| 水槽 Igarapé | `igarape` | `./build-app.sh` | なし。水景、メッシュ、模様を手続き的に生成 |
+| 浅瀬 | `asase` | `./build-app.sh --asase` | 下記の使用中の11枚 |
+| 標本室 | `specimen` | `./build-app.sh --specimen` | 浅瀬と共通の外皮1枚 |
+
+単体の実行ファイルは `cargo build --release --locked --offline --bin igarape` のように名前を指定して作れます。`--bin` を省いた `cargo build` は3アプリをまとめてビルドするため、浅瀬の画像も必要です。水槽の起動は `cargo run --release`、または次の手順です。
 
 ```sh
 ./build-app.sh
 open target/release/Igarapé.app
 ```
 
-Cargo の依存パッケージは0件です。ビルドスクリプトはローカルの Apple Clang と libtool を呼び出し、AppKit、Foundation、Metal、MetalKit、QuartzCore にリンクします。シェーダーをバイナリに埋め込み、起動時に Metal でコンパイルします。メッシュ、模様、水景はすべて手続き的に生成しています。
+Cargo の外部依存は0件です。ビルド時に Apple Clang と libtool を使い、AppKit、Foundation、Metal、MetalKit、QuartzCore にリンクします。浅瀬はパッド入力に GameController も使います。シェーダーは各バイナリに埋め込み、起動時に Metal でコンパイルします。
+
+### Git LFS 素材の利用先
+
+[浅瀬の画像一覧](src/bin/asase/main.rs)と[標本室の外皮](src/bin/asase/specimen.rs)が埋め込み対象です。次のファイルはすべて `assets/` にあります。
+
+| 使用先 | PNG | 用途 |
+|---|---|---|
+| 浅瀬・標本室 | `asase_cuticle.png` | 生物の外皮 |
+| 浅瀬 | `asase_concrete.png`、`asase_zinc.png`、`asase_plates.png` | 電柱のコンクリート、金具とマンホール、電柱の番号札 |
+| 浅瀬 | `asase_asphalt.png`、`asase_silt.png`、`asase_humus.png` | 舗装、砂泥、道沿いの土 |
+| 浅瀬 | `asase_bark.png`、`asase_sprigs.png`、`asase_fallen.png` | 樹皮、枝葉、落ち葉 |
+| 浅瀬 | `asase_danchi.png` | 団地の外観 |
+| 保管のみ | `asase_rail.png` | 以前の白い柵。切り通しと草地への変更（`6bac70a`）で使用を終了。旧版の再現用に残しています |
+
+全12枚のうち現行版に必要な11枚だけを取得する場合は `git lfs pull --exclude="assets/asase_rail.png"` を使えます。
 
 ### 軽量版を試す
 
@@ -404,7 +428,7 @@ Cargo の依存パッケージは0件です。ビルドスクリプトはロー�
 次の例はプロジェクトのルートで実行します。シーンは水槽内の時刻と操作を並べたテキストです。映像の保存は不要です。
 
 ```sh
-cargo build --release --locked --offline
+cargo build --release --locked --offline --bin igarape
 target/release/igarape --record target/meal.scene
 target/release/igarape --replay target/meal.scene
 ```
@@ -523,10 +547,10 @@ open target/after/comparison.html
 releaseビルドで次のように実行します。出力先は毎回新しいディレクトリにします。変更後は再ビルドしてください。
 
 ```sh
-cargo build --release --locked --offline
+cargo build --release --locked --offline --bin igarape
 target/release/igarape --benchmark target/before-metal
 # 変更後
-cargo build --release --locked --offline
+cargo build --release --locked --offline --bin igarape
 target/release/igarape --benchmark target/after-metal
 target/release/igarape --compare-benchmarks target/before-metal target/after-metal
 open target/after-metal/comparison.html
@@ -587,7 +611,18 @@ open target/after-metal/comparison.html
 
 Rust側の転送用の型は `src/abi.rs` に、Objective-CとMetalが共有する型は `native/gpu.h` にあります。`build.rs` はRustの型からサイズ、整列条件、各項目の開始位置の検査を生成します。RustとObjective-Cはビルド時、Metalはアプリ起動時のシェーダーコンパイルで照合します。項目の追加時は `build.rs` の検査対象にも追加します。
 
-カメラと照明の `Frame` は128バイトです。個体と餌の姿勢（1枠80バイト、腹びれと眼の動きを含む）、エビの脚と摂食情報（1匹416バイト）は毎フレームそれぞれ一度だけ専用のMetalバッファへコピーし、影・深度・本描画で共有します。GPUの処理が完了するまでそのフレームのバッファを保持します。描画前にバッファ長と頂点から参照する個体・関節番号を検査します。
+水槽で使う転送サイズです。`Frame` はカメラと照明、`Pose` は個体または餌の1枠、`ShrimpRig` はエビ1匹分です。末尾3行は `ShrimpRig` の内訳です。
+
+| 型・フィールド | バイト数 | float4 の数 |
+|---|---:|---:|
+| `Frame` | 128 | 8 |
+| `Pose` | 80 | 5 |
+| `ShrimpRig` | 1760 | 110 |
+| `ShrimpRig.walking` | 384 | 24 |
+| `ShrimpRig.feeding` | 32 | 2 |
+| `ShrimpRig.feelers` | 1344 | 84 |
+
+歩脚（`walking`）と摂食情報（`feeding`）の直後から触角（`feelers`）のデータが始まります。姿勢とエビの関節情報は毎フレームそれぞれ一度だけ専用のMetalバッファへコピーし、影・深度・本描画で共有します。GPUの処理が完了するまでそのフレームのバッファを保持します。描画前にバッファ長と頂点から参照する個体・関節番号を検査します。
 
 ## 共有 Rust コードの検査
 
@@ -598,13 +633,20 @@ Rust側の転送用の型は `src/abi.rs` に、Objective-CとMetalが共有す�
 ```sh
 cargo check --locked --offline --no-default-features --all-targets
 cargo test --locked --offline --no-default-features
+cargo test --locked --offline --no-default-features --lib transfer_sizes_match_readme -- --nocapture
 ```
 
-生物と地形の単体テストに加えて、[標本のメッシュと姿勢の検査](tests/specimen_mesh.rs)が走ります。別のターゲットの標準ライブラリが導入済みなら、最初のコマンドに `--target aarch64-unknown-linux-gnu` などを付けて型検査できます。別 OS でのアプリのリンクや起動はこの検査の範囲外です。
+最後のコマンドは転送サイズだけを再表示し、上の表と照合します。全体のテストでは生物と地形の単体テストに加えて、[標本のメッシュと姿勢の検査](tests/specimen_mesh.rs)が走ります。別のターゲットの標準ライブラリが導入済みなら、最初のコマンドに `--target aarch64-unknown-linux-gnu` などを付けて型検査できます。別 OS でのアプリのリンクや起動はこの検査の範囲外です。
 
 ## macOS での確認
 
-既定の設定では3アプリ、Rust とネイティブ側のメモリ配置の照合、[配置のずれを検出するテスト](tests/layout.rs)が有効です。アプリ側だけを試すには `cargo test --locked --offline --bins --test layout` を使います。
+画像を取得する前でも、次のコマンドでビルド時に生成した `layout.h` のサイズ検査と Rust の実測値、上の表を照合できます。
+
+```sh
+cargo test --locked --offline --lib transfer_sizes_match_readme -- --nocapture
+```
+
+画像の取得後は全体を検査できます。既定の設定では3アプリ、Rust とネイティブ側のメモリ配置の照合、[配置のずれを検出するテスト](tests/layout.rs)が有効です。アプリ側だけを試すには `cargo test --locked --offline --bins --test layout` を使います。
 
 ```sh
 cargo test --locked --offline

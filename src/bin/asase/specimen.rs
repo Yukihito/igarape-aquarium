@@ -2,6 +2,7 @@
 mod capture;
 mod landmarks;
 mod shader;
+mod texture;
 mod transfer;
 
 use abi::{Frame, Vertex};
@@ -19,11 +20,7 @@ const SHADER: &str = concat!(
     shader::animals!(),
     include_str!("../../../assets/specimen.metal"),
 );
-const CUTICLE: &[u8] = include_bytes!("../../../assets/asase_cuticle.png");
-const _: () = assert!(
-    matches!(CUTICLE, [137, 80, 78, 71, 13, 10, 26, 10, ..]),
-    "Run git lfs pull"
-);
+const CUTICLE: abi::Png = texture::png!("asase_cuticle.png");
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -514,10 +511,6 @@ fn run() -> Option<i32> {
     };
     viewer.mesh = scene.mesh;
     let shader = CString::new(SHADER).unwrap();
-    let texture = abi::Png {
-        data: CUTICLE.as_ptr(),
-        len: CUTICLE.len(),
-    };
     // The bridge copies both buffers before any callbacks, and releases
     // the window and stops drawing before returning to Rust.
     let result = unsafe {
@@ -528,7 +521,7 @@ fn run() -> Option<i32> {
             size_of_val(viewer.mesh.vertices.as_slice()),
             viewer.mesh.indices.as_ptr(),
             &scene.ranges,
-            &texture,
+            &CUTICLE,
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             capture::context(&mut recorder),
         )

@@ -52,8 +52,8 @@ for mode in debug release; do
     cmp "$out/$mode-1.csv" "$out/$mode-2.csv"
 done
 cmp "$out/debug-1.csv" "$out/release-1.csv"
-cargo test --locked --offline --all-targets
-cargo test --release --locked --offline --all-targets
+cargo test --locked --offline --bin igarape
+cargo test --release --locked --offline --bin igarape
 ```
 
 画像は変更前後で `./observe.sh capture 出力先 scenes/sand.scene` を実行し、`./observe.sh compare 変更前の出力先 変更後の出力先` で6時点を比べる。CSV の差が最初に現れる時刻と、内部で判断が分かれた時刻を区別する。
