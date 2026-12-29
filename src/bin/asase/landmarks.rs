@@ -1,5 +1,6 @@
 //! Sample the mounted specimen before projection, using the renderer's own deformation.
 use super::*;
+use igarape::scene::Material as Mat;
 use std::fmt::Write;
 
 unsafe extern "C" {
@@ -16,18 +17,20 @@ unsafe extern "C" {
 const CASES: [(&str, f32); 3] = [("straight", 59.90), ("turn", 4.95), ("feeding", 26.75)];
 // Targets in the rest mesh (metres). Pick actual indexed vertices, not
 // interpolated positions, so the binding and the vertex normal are tested too.
-const POINTS: [(&str, f32, V); 7] = [
-    ("head", 34., V(0.145, 0.04, 0.)),
-    ("lobe_neg", 32., V(0., 0., -0.10)),
-    ("lobe_pos", 32., V(0., 0., 0.10)),
-    ("fan_neg", 7., V(-0.25, 0., -0.06)),
-    ("fan_pos", 7., V(-0.25, 0., 0.06)),
-    ("hook_neg", 4., V(0.19, -0.035, -0.008)),
-    ("hook_pos", 4., V(0.19, -0.035, 0.008)),
+const POINTS: [(&str, Mat, V); 7] = [
+    ("head", Mat::DorsalPlate, V(0.145, 0.04, 0.)),
+    ("lobe_neg", Mat::LobeBlade, V(0., 0., -0.10)),
+    ("lobe_pos", Mat::LobeBlade, V(0., 0., 0.10)),
+    ("fan_neg", Mat::TailBlade, V(-0.25, 0., -0.06)),
+    ("fan_pos", Mat::TailBlade, V(-0.25, 0., 0.06)),
+    ("hook_neg", Mat::Appendage, V(0.19, -0.035, -0.008)),
+    ("hook_pos", Mat::Appendage, V(0.19, -0.035, 0.008)),
 ];
 fn sample() -> Result<String, String> {
-    let mut viewer = Viewer::default();
-    life::specimen(&mut viewer.mesh);
+    let mut viewer = Viewer {
+        mesh: igarape::scene::specimen()?.mesh,
+        ..Default::default()
+    };
     let mesh = &viewer.mesh;
     let mut points = Vec::new();
     let mut ids = Vec::new();
@@ -37,7 +40,9 @@ fn sample() -> Result<String, String> {
             .iter()
             .map(|&i| (i, mesh.vertices[i as usize]))
             .filter(|(_, v)| {
-                v.animal == 0. && v.material == material && (material != 4. || v.uv[0] == 13.)
+                v.animal == 0.
+                    && v.material == material.raw()
+                    && (material != Mat::Appendage || v.uv[0] == 13.)
             })
             .min_by(|(_, a), (_, b)| (a.p - target).len().total_cmp(&(b.p - target).len()))
             .ok_or_else(|| format!("missing specimen vertex for {name}"))?;

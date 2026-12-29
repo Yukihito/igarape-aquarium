@@ -44,6 +44,11 @@ fn native_compiler_rejects_layout_drift() {
             "patches[AquaCrawlers-1]",
             "AquaTracks",
         ),
+        (
+            "detailsStart, animalsStart",
+            "animalsStart, detailsStart",
+            "AquaShoreRanges",
+        ),
         ("AquaIndexSpan[2]", "AquaIndexSpan[3]", "AquaIndexSpan"),
         (
             "const AquaIndexSpan *spans; size_t spanCount;",

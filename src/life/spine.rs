@@ -3,7 +3,7 @@
 // stations. Joint travel and timing are animation choices, not fossil data.
 use super::{COUNT, Pose, SWIMMERS, Swimmer, V, four, velocity};
 
-pub(super) const SEGMENTS: usize = 13;
+pub(crate) const SEGMENTS: usize = 13;
 const FIRST: f32 = 0.101;
 const SPAN: f32 = 0.248;
 const STEP: f32 = SPAN / (SEGMENTS - 1) as f32;
@@ -219,6 +219,7 @@ mod tests {
     use super::*;
     use crate::Mesh;
     use crate::life::{cuticle, geometry, swimmer};
+    use crate::scene::Material as Mat;
 
     // Locate the same bends in the route regardless of the swimming pace.
     fn at_route(route: f32) -> Spine {
@@ -268,7 +269,7 @@ mod tests {
         geometry(&mut mesh);
         for v in mesh.vertices {
             let id = v.animal as usize;
-            if v.material == 36. {
+            if v.material == Mat::Mouth.raw() {
                 assert!(id < SWIMMERS);
                 assert_eq!(v.motion, PREY_SLOT as f32);
             }

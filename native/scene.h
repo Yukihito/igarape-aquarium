@@ -64,6 +64,9 @@ typedef struct {
     const AquaImprint *imprints;
     size_t imprintCount;
 } AquaTracks;
+typedef struct {
+    size_t foliageStart, pavementStart, detailsStart, animalsStart, translucentStart, end;
+} AquaShoreRanges;
 typedef size_t AquaIndexSpan[2]; // [start, end) in uint32_t indices
 typedef struct { const AquaIndexSpan *spans; size_t spanCount; } AquaVisible;
 
@@ -90,13 +93,12 @@ uint32_t specimen_species(const void *);
 bool specimen_event(void *, uint32_t, float, float, float, float);
 
 int shore_run(void *state, const char *shader, const AquaVertex *vertices, size_t vertexCount,
-              const uint32_t *indices, size_t foliageStart, size_t streetEnd, size_t groundEnd,
-              size_t solidEnd, size_t indexCount, const AquaShoreImages *images,
+              const uint32_t *indices, const AquaShoreRanges *ranges, const AquaShoreImages *images,
               const uint8_t *line, size_t width, size_t height, const char *path, void *recorder);
 bool specimen_landmarks(const char *source, const AquaModelDraw *model, const AquaVertex *points,
                         size_t count, float *out, size_t floats);
 int specimen_run(void *state, const char *shader, const AquaVertex *vertices, size_t vertexBytes,
-                 const uint32_t *indices, size_t opaqueEnd, size_t indexCount, const AquaPng *texture,
+                 const uint32_t *indices, const AquaShoreRanges *ranges, const AquaPng *texture,
                  const char *path, void *recorder);
 
 // Borrowed slices in out are valid until the next mutating call on state.

@@ -1,5 +1,9 @@
 use std::{env, path::PathBuf, process::Command};
 
+#[allow(dead_code)]
+#[path = "src/scene/material.rs"]
+mod material;
+
 #[path = "src/abi.rs"]
 mod abi;
 #[allow(dead_code)]
@@ -50,6 +54,7 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(Imprint, site => site, cut => cut);
     header.push_str("AQUA_CHECK(sizeof(AquaFeet) <= 4096);\n");
     compare!(abi::PLATE_COUNT, "AquaPlateCount");
+    compare!(abi::PROBES, "AquaProbes");
     compare!(abi::PROBE_NODES, "AquaProbeNodes");
     check!(Plates, frames => frames, probes => probes);
     header.push_str("AQUA_CHECK(sizeof(AquaPlates) <= 4096);\n");
@@ -91,6 +96,9 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(ShoreDraw, model => model, waves => waves, wakes => wakes, shadows => shadows,
         plumes => plumes, plume_count => plumeCount);
     check!(Tracks, patches => patches, imprints => imprints, imprint_count => imprintCount);
+    check!(ShoreRanges, foliage_start => foliageStart, pavement_start => pavementStart,
+        details_start => detailsStart, animals_start => animalsStart,
+        translucent_start => translucentStart, end => end);
     check!(Visible, spans => spans, span_count => spanCount);
     compare!(size_of::<[usize; 2]>(), "sizeof(AquaIndexSpan)");
     header.push_str("AQUA_CHECK(sizeof(((AquaModelDraw *)0)->poses) <= 4096);\n");
@@ -138,10 +146,35 @@ fn main() {
     println!("cargo:rerun-if-changed=src/math.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     write_layout_checks(&out);
+    println!("cargo:rerun-if-changed=src/scene/material.rs");
+    write_shore_materials(&out);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
     build_macos(&out);
+}
+
+fn write_shore_materials(out: &std::path::Path) {
+    use material::Material;
+    use std::fmt::Write;
+    let mut source = String::new();
+    for &mat in Material::ALL {
+        writeln!(source, "constant float Shore{mat:?} = {}.0;", mat as u8).unwrap();
+    }
+    for (name, include) in [
+        ("shoreWind", Material::wind as fn(Material) -> bool),
+        ("freeBlade", Material::membrane),
+    ] {
+        let cases = Material::ALL
+            .iter()
+            .copied()
+            .filter(|&m| include(m))
+            .map(|m| format!("k==Shore{m:?}"))
+            .collect::<Vec<_>>()
+            .join(" || ");
+        writeln!(source, "bool {name}(float k) {{ return {cases}; }}").unwrap();
+    }
+    std::fs::write(out.join("shore-materials.metal"), source).unwrap();
 }
 
 fn build_macos(out: &std::path::Path) {

@@ -1,4 +1,5 @@
 use super::{Mesh, Skin, V, bell, ease, part, thorax};
+use crate::scene::Material as Mat;
 use std::f32::consts::PI;
 
 // Each shield has a rolled perimeter, a return on the underside and a
@@ -244,7 +245,7 @@ fn cephalon(m: &mut Mesh, skin: Skin, d: usize) {
     });
     // Duplicate only for the change of material and facet coordinates.
     // Positions and normals on the two lips are identical to the cheek.
-    let lens = part(skin.animal as usize, 5, V(0.127, 0.104, 0.083));
+    let lens = part(skin.animal as usize, Mat::Eye, V(0.127, 0.104, 0.083));
     let width = LENS.len() * d;
     let length = LENGTH.len() * d;
     for left in [true, false] {
@@ -417,11 +418,11 @@ mod tests {
     fn each_plate_supplies_a_rim_and_an_interior_at_both_resolutions() {
         for fine in [false, true] {
             let mut mesh = Mesh::default();
-            build(&mut mesh, part(3, 6, V::UP), fine);
+            build(&mut mesh, part(3, Mat::Trilobite, V::UP), fine);
             let mut rim = [false; super::super::TAIL + 1];
             let mut interior = rim;
             for v in &mesh.vertices {
-                if v.material != 6. || v.uv[0] <= 1. {
+                if v.material != Mat::Trilobite.raw() || v.uv[0] <= 1. {
                     continue;
                 }
                 let plate = v.jaw_gill[0] as usize;
@@ -438,7 +439,7 @@ mod tests {
         for detail in [1, 2] {
             let (cols, rows) = (TAIL_COLS * detail, TAIL_ROWS * detail);
             let mut m = Mesh::default();
-            plate(&mut m, part(3, 6, V::UP), cols, rows, tail);
+            plate(&mut m, part(3, Mat::Trilobite, V::UP), cols, rows, tail);
             let surface = &m.vertices[..(cols + 1) * (rows + 1)];
             let rim = &surface[rows * (cols + 1)..];
             for half in [&rim[..=cols / 2], &rim[cols / 2..]] {
@@ -465,7 +466,7 @@ mod tests {
         use std::collections::HashMap;
         for d in [1, 2] {
             let mut m = Mesh::default();
-            cephalon(&mut m, part(3, 6, V::UP), d);
+            cephalon(&mut m, part(3, Mat::Trilobite, V::UP), d);
             // Count visible edges by position, independent of material/UV.
             let mut edges = HashMap::new();
             let key = |i: u32| {
@@ -473,7 +474,7 @@ mod tests {
                 [p.0.to_bits(), p.1.to_bits(), p.2.to_bits()]
             };
             for tri in m.indices.chunks_exact(3) {
-                let lens = m.vertices[tri[0] as usize].material == 5.;
+                let lens = m.vertices[tri[0] as usize].material == Mat::Eye.raw();
                 for i in 0..3 {
                     let a = key(tri[i]);
                     let b = key(tri[(i + 1) % 3]);
@@ -494,7 +495,7 @@ mod tests {
     fn cheeks_do_not_fold_across_the_visual_surface() {
         for d in [1, 2] {
             let mut m = Mesh::default();
-            cephalon(&mut m, part(3, 6, V::UP), d);
+            cephalon(&mut m, part(3, Mat::Trilobite, V::UP), d);
             let stride = 2 * HALF_COLS * d + 1;
             for j in 16 * d..64 * d {
                 for i in 22 * d..46 * d {

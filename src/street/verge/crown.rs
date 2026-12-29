@@ -1,6 +1,7 @@
 // Individual leaves for the overhanging part of the west bank. Pick the
 // detail level once, from the closest approach along the walk, not the camera.
-use super::{Mesh, Rng, Skin, Spray, TAU, V, rod};
+use super::{Mesh, Rng, Spray, TAU, V, rod};
+use crate::scene::Material as Mat;
 
 fn distance(p: V) -> f32 {
     V((p.0 + 4.04).min(0.), p.1 - 1.27, (p.2 + 10.5).min(0.)).len()
@@ -30,7 +31,7 @@ fn blade(m: &mut Mesh, rng: &mut Rng, p: V, dir: V, length: f32, tint: V) {
     let roll = rng.range(-0.64, 0.64);
     let twist = rng.range(-0.65, 0.65);
     let bend = rng.range(-0.089, 0.089);
-    let skin = Skin::new(27, tint);
+    let skin = Mat::CrownLeaf.skin(tint);
     let steps = match distance(p) / length {
         d if d < 12. => 16,
         d if d < 19. => 9,
@@ -84,9 +85,9 @@ pub(super) fn shoot(m: &mut Mesh, rng: &mut Rng, s: &Spray) {
     let front = axis.cross(right);
     let scale = s.width.min(s.stem.len()).min(0.49) / 0.49;
     let phase = rng.range(0., TAU);
-    let stem = Skin::new(28, V(0.351, 0.322, 0.271));
-    let twig = Skin::new(28, V(0.388, 0.352, 0.224));
-    let stalk = Skin::new(28, V(0.46, 0.51, 0.21));
+    let stem = Mat::Twig.skin(V(0.351, 0.322, 0.271));
+    let twig = Mat::Twig.skin(V(0.388, 0.352, 0.224));
+    let stalk = Mat::Twig.skin(V(0.46, 0.51, 0.21));
     let count = (s.stem.len() * 8.).round() as usize + 3;
     // Keep a continuous stem through the forks. Round over the junction
     // with the supporting branch, then thin out towards the new growth.

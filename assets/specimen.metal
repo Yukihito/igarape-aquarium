@@ -11,15 +11,15 @@ Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses
     // Only the animated Anomalocaris mount also shows its prey.
     // Collapse unselected triangles in both the colour and shadow passes.
     bool animated=f.forward.w!=0.;
-    bool hunt=animated && f.focus.z==0. && (a.animal==0. || a.material==37.);
+    bool hunt=animated && f.focus.z==0. && (a.animal==0. || a.material==ShorePikaia);
     if(!hunt){
         float3 p=a.position,n=a.normal;
-        if(f.focus.w>0. && (a.animal==f.focus.z || a.material==10.)){
+        if(f.focus.w>0. && (a.animal==f.focus.z || a.material==ShoreStone)){
             AquaPose body=poses[AquaSwimWakes];
             float3 up=body.pelvic.xyz,forward=body.attitude.xyz;
             float3 heading=normalize(float3(forward.x,0,forward.z));
             float3x3 mount=transpose(float3x3(heading,float3(0,1,0),cross(heading,float3(0,1,0))));
-            if(a.material==10.){
+            if(a.material==ShoreStone){
                 p=mount*(p-body.center.xyz);
                 n=mount*n;
             }else{
@@ -30,7 +30,7 @@ Surface specimenPose(AquaVertex a,constant AquaFrame& f,constant AquaPose *poses
             }
             p.y+=body.pelvic.w;
         }else if(a.animal!=f.focus.z)p=0.;
-        else if(animated && a.material==37.)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
+        else if(animated && a.material==ShorePikaia)pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,0.,0.);
         else if(animated && a.animal==float(AquaSwimWakes)){
             AquaPose body=poses[AquaSwimWakes];
             trilobitePose(p,n,a,body,feet,plates);
@@ -70,7 +70,7 @@ vertex Surface specimenVertex(uint i [[vertex_id]],device const AquaVertex *mesh
 fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
         texture2d<float> pigment [[texture(0)]],depth2d<float> shadow [[texture(1)]]){
     float3 view=f.forward.xyz,light=f.light.xyz,n=normalize(v.normal);
-    if(v.kind!=37. && dot(n,view)<0.)n=-n;
+    if(v.kind!=ShorePikaia && dot(n,view)<0.)n=-n;
     constexpr sampler pcf(filter::linear,compare_func::less_equal,address::clamp_to_edge);
     float3 q=specimenLightPosition(v.world+n*.00027,f);
     float2 uv=q.xy*float2(.5,-.5)+.5;
@@ -80,13 +80,13 @@ fragment float4 specimenFragment(Surface v [[stage_in]],constant AquaFrame& f [[
     }
     float shadeAmount=1.-visible/9.,alpha=1.;
     float3 c;
-    if(v.kind==10.){
+    if(v.kind==ShoreStone){
         float3 mm=(v.local-float3(-3.,0.,.6))*1000.;
         float grit=.47*shellNoise(mm*.36)+.31*shellNoise(mm*1.8)+.22*shellNoise(mm*5.1);
         c=float3(.36,.34,.30)*(.42+.72*saturate(dot(n,light)))*(.53+.94*grit);
     }else if(trilobitePart(v)){
         c=trilobiteColor(v,n,view,light,pigment);
-    }else if(v.kind==37.)c=pikaiaColor(v,n,view,light,alpha);
+    }else if(v.kind==ShorePikaia)c=pikaiaColor(v,n,view,light,alpha);
     else c=radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
     float rim=pow(1.-saturate(dot(n,view)),3.)*saturate(.42+.58*dot(n,f.rightAspect.xyz));
     c=c*(1.08-.32*shadeAmount)+float3(.075,.105,.134)*rim;

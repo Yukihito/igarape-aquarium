@@ -2,6 +2,7 @@
 // span. Distances here are art direction in metres, not utility specifications.
 use super::super::poles;
 use super::{Grain, Mesh, Rng, Skin, Spray, TAU, V, route, wood};
+use crate::scene::Material as Mat;
 
 struct Wire {
     a: V,
@@ -120,7 +121,7 @@ impl Pruner {
             .unit();
         let other = axis.cross(side);
         let phase = self.rng.range(0., TAU);
-        let cut_face = Skin::new(21, V(0.61, 0.47, 0.335) * self.rng.range(0.81, 1.06));
+        let cut_face = Mat::CutWood.skin(V(0.61, 0.47, 0.335) * self.rng.range(0.81, 1.06));
         let profile = [
             (0.84, -1.02),
             (1.16, -0.42),
@@ -156,7 +157,7 @@ impl Pruner {
             let len = self.rng.range(0.23, 0.55);
             let elbow = a + (radial + V::UP * 0.48) * len * 0.45;
             let b = elbow + (radial * 0.35 + V::UP) * len * 0.55;
-            let twig = Skin::new(2, bark.tint * 1.17);
+            let twig = Mat::Bark.skin(bark.tint * 1.17);
             for (root, point, width) in [(a, elbow, 0.008), (elbow, b, 0.005)] {
                 if self.clearance(point, 1.) < 0.30 {
                     break;
@@ -178,7 +179,7 @@ impl Pruner {
             let dir = (V(cs, self.rng.range(-0.24, 0.4), sn) + axis * 0.63).unit();
             let side = dir.cross(V::UP).unit();
             let length = self.rng.range(0.066, 0.115);
-            let leaf = Skin::new(22, V(0.49, 0.627, 0.21) * self.rng.range(0.82, 1.15));
+            let leaf = Mat::ShootLeaf.skin(V(0.49, 0.627, 0.21) * self.rng.range(0.82, 1.15));
             let anchor = super::wind_anchor(p);
             m.patch(2, 8, |u, v| {
                 let x = 2. * u - 1.;
@@ -245,8 +246,12 @@ mod tests {
         let mut m = Mesh::default();
         super::super::woodland(&mut m);
         let wires = Pruner::new();
-        assert!(m.vertices.iter().any(|v| v.material == 21.));
-        assert!(m.vertices.iter().any(|v| v.material == 22.));
+        assert!(m.vertices.iter().any(|v| v.material == Mat::CutWood.raw()));
+        assert!(
+            m.vertices
+                .iter()
+                .any(|v| v.material == Mat::ShootLeaf.raw())
+        );
         for indices in m.indices.chunks_exact(3) {
             let points = [0, 1, 2].map(|i| m.vertices[indices[i] as usize].p);
             if points.iter().any(|p| p.1 > 4. && p.0 < 0.) {

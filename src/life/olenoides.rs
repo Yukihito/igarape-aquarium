@@ -2,6 +2,7 @@
 //! The thoracic articulations and the fused tail deliberately use different
 //! surfaces. See docs/olenoides.md for fossil constraints vs reconstruction.
 use super::{Mesh, Pose, Skin, TAU, V, four, gait::ease, part};
+use crate::scene::Material as Mat;
 mod behavior;
 mod forage;
 mod limbs;
@@ -17,13 +18,26 @@ const _: () =
     assert!(super::CRAWLERS.len() == crate::abi::CRAWLERS && limbs::PAIRS * 2 == crate::abi::TIPS);
 
 pub(super) fn build(m: &mut Mesh, id: usize, exhibit: bool) {
-    let skin = part(id, 6, V(0.317, 0.301, 0.249));
+    let skin = part(id, Mat::Trilobite, V(0.317, 0.301, 0.249));
     shell::build(m, skin, exhibit);
     limbs::build(m, skin, exhibit);
 }
 
 const TAIL: usize = thorax::COUNT + 1;
 const _: () = assert!(TAIL + 1 == crate::abi::PLATE_COUNT);
+
+// Leg and gill slots are paired. The two front and two rear probes
+// attach to the head and pygidium respectively.
+pub(crate) fn limb_plate(slot: usize) -> usize {
+    use crate::abi::TIPS;
+    if slot < 2 * TIPS {
+        limbs::plate((slot % TIPS) / 2)
+    } else if slot < 2 * TIPS + 2 {
+        0
+    } else {
+        TAIL
+    }
+}
 
 fn bind(m: &mut Mesh, start: usize, plate: usize) {
     for v in &mut m.vertices[start..] {
@@ -42,7 +56,7 @@ fn bell(x: f32) -> f32 {
     (-x * x).exp()
 }
 
-// Material 6 also covers the mouth, lining and leg bases (U <= 1).
+// The trilobite shell material also covers the mouth, lining and leg bases (U <= 1).
 // On a mineralised plate U starts at 2 and measures mm in from the rim.
 fn plate_u(inset: f32) -> f32 {
     2. + inset.clamp(0., 4.)

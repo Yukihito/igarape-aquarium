@@ -2,13 +2,14 @@
 // Keep the seat level under the full rim, including a grid cell of margin,
 // so the paving cannot poke through the recessed parts of the casting.
 use super::{Mesh, Skin, TAU, V, WHITE, ease, noise, turn};
+use crate::scene::Material as Mat;
 
 const CENTER: V = V(-1.28, 0.018, 6.35);
 const ANGLE: f32 = 0.31;
 const RIM: f32 = 0.343;
 const PATCH: f32 = 0.62;
 const IRON: Skin = Skin {
-    mat: 29,
+    mat: Mat::Manhole as u8,
     animal: -1,
     tint: WHITE,
 };

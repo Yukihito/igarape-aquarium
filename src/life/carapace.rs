@@ -1,6 +1,7 @@
 // Daley & Edgecombe (2014), figs. 10–11, and Moysiuk & Caron (2019),
 // supplementary fig. 8. Relief and fit around the appendages are inferred.
 use super::{Mesh, TAU, V, cuticle, part};
+use crate::scene::Material as Mat;
 
 const SIDES: usize = 80;
 // Radius in the unfolded shield and elevation in mm. The lip rises
@@ -67,8 +68,8 @@ impl Shield {
 
     fn build(self, mesh: &mut Mesh, id: usize, tint: V) {
         let material = match self {
-            Self::Dorsal => 34,
-            Self::LateralPair => 35,
+            Self::Dorsal => Mat::DorsalPlate,
+            Self::LateralPair => Mat::SidePlate,
         };
         let skin = part(id, material, tint);
         mesh.grid(SIDES, PROFILE.len() - 1, |col, row| {

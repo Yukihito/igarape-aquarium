@@ -1,6 +1,7 @@
 // Daley & Edgecombe (2014), fig. 16. Three pairs flank a shorter,
 // symmetric median blade. Relief and flex of the shared base are inferred.
 use super::{Mesh, PI, V, cuticle, part, spine};
+use crate::scene::Material as Mat;
 
 const COLS: usize = 12;
 const ROOT_ROWS: usize = 8;
@@ -46,7 +47,7 @@ fn normal(j: usize, u: f32) -> V {
 }
 
 pub(super) fn base(m: &mut Mesh, id: usize) {
-    let tissue = part(id, 33, TINT);
+    let tissue = part(id, Mat::TailRoot, TINT);
     for upper in [true, false] {
         let sign = if upper { 1. } else { -1. };
         for j in 0..7 {
@@ -95,7 +96,7 @@ fn vane(j: usize, u: f32, t: f32) -> V {
 }
 
 pub(super) fn blades(m: &mut Mesh, id: usize) {
-    let film = part(id, 7, TINT);
+    let film = part(id, Mat::TailBlade, TINT);
     // Seen through the water from above, outer blades overlap the lower
     // inner pair. Cluster samples near the rounded ends.
     for j in [3, 2, 4, 1, 5, 0, 6] {
@@ -123,17 +124,21 @@ mod tests {
         let shell = &mesh.vertices[..start];
         let root: Vec<_> = shell
             .iter()
-            .filter(|v| v.animal == 0. && v.material == 33.)
+            .filter(|v| v.animal == 0. && v.material == Mat::TailRoot.raw())
             .collect();
         let membrane: Vec<_> = mesh.vertices[start..]
             .iter()
-            .filter(|v| v.animal == 0. && v.material == 7.)
+            .filter(|v| v.animal == 0. && v.material == Mat::TailBlade.raw())
             .collect();
 
         for upper in [true, false] {
             for i in 0..=24 {
                 let p = cuticle::posterior(i, upper);
-                assert!(shell.iter().any(|v| v.material == 30. && v.p == p));
+                assert!(
+                    shell
+                        .iter()
+                        .any(|v| v.material == Mat::Cuticle.raw() && v.p == p)
+                );
                 assert!(
                     root.iter()
                         .any(|v| v.p == p && v.motion == 0. && v.jaw_gill == spine::bind(0, p.0))

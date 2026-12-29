@@ -1,6 +1,7 @@
 //! The long sides of the flats face the walk across a shared green.
 //! Unlike the kerbs they keep a straight baseline beyond the bend.
 use super::{Mesh, Rng, Skin, V, block};
+use crate::scene::Material as Mat;
 
 mod skyline;
 
@@ -40,7 +41,7 @@ const WINGS: [Wing; 3] = [
 // A small atlas of actual room-sized bays. Mirror the plan across each
 // party wall, while the curtains and condensers vary independently.
 fn window(m: &mut Mesh, base: V, tile: u32, flip: bool, tone: f32) {
-    let skin = Skin::new(23, V(1., 0.993, 0.97) * tone);
+    let skin = Mat::Window.skin(V(1., 0.993, 0.97) * tone);
     m.patch(1, 1, |u, v| {
         let x = if flip { 1. - u } else { u };
         skin.v(
@@ -62,7 +63,7 @@ fn balcony(m: &mut Mesh, base: V, flip: bool, linen: bool, paint: Skin) {
         V(1.22, 0.48, 0.066),
         paint,
     );
-    let rail = Skin::new(24, V(0.79, 0.78, 0.74));
+    let rail = Mat::Railing.skin(V(0.79, 0.78, 0.74));
     m.patch(1, 1, |u, v| {
         rail.v(
             base + V((2.96 * u - 2.70) * side, 0.12 + v * 0.98, 1.085),
@@ -83,11 +84,11 @@ fn balcony(m: &mut Mesh, base: V, flip: bool, linen: bool, paint: Skin) {
             m,
             base + V(0., 1.93, 0.88),
             V(BAY * 0.5, 0.018, 0.018),
-            Skin::new(1, V(0.56, 0.58, 0.60)),
+            Mat::Building.skin(V(0.56, 0.58, 0.60)),
         );
         // A pair of pale towels, hung just inside the rail.
         for (dx, h, w) in [(-1.46, 1.12, 0.91), (-0.54, 0.86, 0.68)] {
-            let cloth = Skin::new(25, V(0.97, 0.965, 0.94));
+            let cloth = Mat::Laundry.skin(V(0.97, 0.965, 0.94));
             m.patch(10, 2, |u, v| {
                 let phase = 17. * u + dx;
                 let z = 0.88 + 0.053 * phase.sin() * (1. - v);
@@ -109,9 +110,9 @@ fn wing(m: &mut Mesh, site: &Wing) {
     let mut rng = Rng::new(site.seed);
     let half = BAY * site.bays as f32 * 0.5;
     let top = STOREY * FLOORS as f32;
-    let white = Skin::new(1, V(0.865, 0.835, 0.77));
-    let trim = Skin::new(1, V(0.66, 0.655, 0.625));
-    let end = Skin::new(1, V(0.70, 0.69, 0.67));
+    let white = Mat::Building.skin(V(0.865, 0.835, 0.77));
+    let trim = Mat::Building.skin(V(0.66, 0.655, 0.625));
+    let end = Mat::Building.skin(V(0.70, 0.69, 0.67));
     block(m, V(0., top * 0.5, -4.32), V(half, top * 0.5, 4.28), end);
     for floor in 0..FLOORS {
         let y = floor as f32 * STOREY;
@@ -166,7 +167,7 @@ fn place(m: &mut Mesh, start: usize, site: &Wing) {
     for v in &mut m.vertices[start..] {
         // block() uses U for height on its X faces. Keep the top of
         // every painted wall at V=1 for runoff below the coping.
-        if v.material == 1. && v.n.0.abs() > 0.5 {
+        if v.material == Mat::Building.raw() && v.n.0.abs() > 0.5 {
             v.uv.swap(0, 1);
         }
         v.p = site.centre + rotate(v.p);
@@ -205,7 +206,11 @@ mod tests {
         for site in &WINGS {
             let mut m = Mesh::default();
             wing(&mut m, site);
-            let panes: Vec<_> = m.vertices.iter().filter(|v| v.material == 23.).collect();
+            let panes: Vec<_> = m
+                .vertices
+                .iter()
+                .filter(|v| v.material == Mat::Window.raw())
+                .collect();
             assert_eq!(panes.len(), 4 * site.bays * FLOORS);
             for panel in panes.chunks_exact(4) {
                 let tile = |uv: [f32; 2]| uv.map(|x| (x * 4.).floor());

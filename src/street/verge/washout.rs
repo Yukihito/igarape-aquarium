@@ -1,6 +1,7 @@
 //! The eroded section of the east shoulder. Distances across the bank
 //! are measured from the old road face of the kerb.
 use super::{EDGE, Mesh, Rng, Skin, TAU, V, foot, height, rod, soil};
+use crate::scene::Material as Mat;
 
 pub(super) fn plants(m: &mut Mesh) {
     let mut rng = Rng::new(8663);
@@ -43,7 +44,7 @@ pub(super) fn plants(m: &mut Mesh) {
                     gap.len() + gap.1.abs() * 1.4 > 0.88 * (r + size)
                 }) {
                     canopy.push((hub, size));
-                    let skin = Skin::new(3, tint * rng.range(0.84, 1.11));
+                    let skin = Mat::Butterbur.skin(tint * rng.range(0.84, 1.11));
                     let tilt = rng.range(-0.22, 0.74) - reach;
                     let first = m.vertices.len();
                     let root = base - V::UP * 0.038;
@@ -88,7 +89,7 @@ fn leaf(m: &mut Mesh, skin: Skin, hub: V, dir: V, size: f32, tilt: f32) {
 fn fragment(m: &mut Mesh, rng: &mut Rng, rim: &[V], depth: f32) {
     let center = rim.iter().fold(V::default(), |sum, &p| sum + p) / rim.len() as f32;
     let scale = depth.min(0.17);
-    let skin = Skin::new(17, V(0.65, 0.635, 0.59) * rng.range(0.83, 0.97));
+    let skin = Mat::Curb.skin(V(0.65, 0.635, 0.59) * rng.range(0.83, 0.97));
     let at_joint = |p: V| p.2 > -3.51 || p.2 < -7.49;
     let attached = rim.iter().copied().any(at_joint);
     let rings: Vec<_> = rim

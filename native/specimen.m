@@ -414,15 +414,15 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 @end
 
 int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len,
-        const uint32_t *ix,size_t split,size_t count,const AquaPng *png,const char *path,void *recorder){
+        const uint32_t *ix,const AquaShoreRanges *ranges,const AquaPng *png,const char *path,void *recorder){
     @autoreleasepool {
         [NSApplication sharedApplication];
         id<MTLDevice> device=MTLCreateSystemDefaultDevice();
         if(!device){NSLog(@"Metal is unavailable");return 1;}
         __attribute__((objc_precise_lifetime)) SpecimenView *view=
             [[SpecimenView alloc] initWithFrame:NSMakeRect(0,0,1160,760) device:device];
-        if(![view prepare:context shader:shader vertices:v bytes:len indices:ix opaque:split
-            count:count texture:png])return 1;
+        if(![view prepare:context shader:shader vertices:v bytes:len indices:ix opaque:ranges->translucentStart
+            count:ranges->end texture:png])return 1;
         if(recorder)return [view record:recorder directory:@(path)]?0:1;
         if(path)return [view save:@(path)] ? 0 : 1;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

@@ -406,6 +406,7 @@ pub fn mounted(poses: &mut Poses, t: f32, mount: Mount) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Material as Mat;
     use crate::{Mesh, street};
 
     fn xyz([x, y, z, _]: [f32; 4]) -> V {
@@ -610,7 +611,7 @@ mod tests {
             let mut legs = [false; 32];
             for v in &mesh.vertices {
                 assert!(v.p.len() < 0.1 && (v.n.len() - 1.).abs() < 0.002);
-                if v.material == 8. {
+                if v.material == Mat::TrilobiteLimb.raw() {
                     assert!(v.uv[0].fract() == 0. && (0.0..68.).contains(&v.uv[0]));
                     let slot = v.uv[0] as usize;
                     let expected = match slot {

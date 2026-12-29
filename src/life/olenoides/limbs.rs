@@ -1,4 +1,5 @@
 use super::{Mesh, Skin, V, bell, ease, part, tube};
+use crate::scene::Material as Mat;
 use std::f32::consts::PI;
 
 // Four post-antennal head pairs, seven thoracic pairs, five under the
@@ -48,8 +49,8 @@ fn leg(m: &mut Mesh, shell: Skin, slot: usize, fine: bool) {
         size: k,
     } = limb(slot);
     let id = shell.animal as usize;
-    let coxa = part(id, 6, V(0.337, 0.248, 0.172));
-    let skin = part(id, 8, V(0.405, 0.329, 0.233));
+    let coxa = part(id, Mat::Trilobite, V(0.337, 0.248, 0.172));
+    let skin = part(id, Mat::TrilobiteLimb, V(0.405, 0.329, 0.233));
     let d = if fine { 2 } else { 1 };
     // The inner edge of the wedge carries a comb facing the food groove.
     pod(
@@ -129,7 +130,7 @@ fn leg(m: &mut Mesh, shell: Skin, slot: usize, fine: bool) {
 
     // The outer branch slopes over the walking leg. The posterior edge
     // carries free blades whose tips overlap the following appendage.
-    let gill = part(id, 8, V(0.394, 0.334, 0.246));
+    let gill = part(id, Mat::TrilobiteLimb, V(0.394, 0.334, 0.246));
     let at = |u: f32| {
         let rear = ease((-root.0 - 8.) / 20.);
         let mut p = root.lerp(foot, u * (0.75 - 0.46 * rear));
@@ -137,15 +138,22 @@ fn leg(m: &mut Mesh, shell: Skin, slot: usize, fine: bool) {
         p.1 = 7.28 - 1.18 * rear + 0.34 * (u * 4.5).sin() - 2.91 * u * u;
         p
     };
-    tube(m, gill, 10 * d, 5 * d, 32. + slot as f32, |t| {
-        (
-            at(t),
-            0.31 + 0.32 * bell((t - 0.61) / 0.38) + 0.27 * bell((t - 0.91) / 0.07)
-                - 0.32 * t.powi(8),
-            0.86 + 0.2 * t,
-            t,
-        )
-    });
+    tube(
+        m,
+        gill,
+        10 * d,
+        5 * d,
+        (crate::abi::TIPS + slot) as f32,
+        |t| {
+            (
+                at(t),
+                0.31 + 0.32 * bell((t - 0.61) / 0.38) + 0.27 * bell((t - 0.91) / 0.07)
+                    - 0.32 * t.powi(8),
+                0.86 + 0.2 * t,
+                t,
+            )
+        },
+    );
     let count = if fine { 43 } else { 15 };
     for j in 0..count {
         let a = (j as f32 + 0.5) / count as f32;
@@ -163,7 +171,7 @@ fn leg(m: &mut Mesh, shell: Skin, slot: usize, fine: bool) {
                         s * (0.45 + 1.7 * a) * v * k,
                     );
                 let n = V(0.26, -1., s * (0.5 - u) * 1.1).unit();
-                let mut q = gill.v(p * 0.001, n, 32. + slot as f32, b, v);
+                let mut q = gill.v(p * 0.001, n, (crate::abi::TIPS + slot) as f32, b, v);
                 q.tint = q.tint * (0.83 + 0.21 * v + 0.081 * (j as f32 * 2.63).sin());
                 q
             },
@@ -194,9 +202,18 @@ pub(super) fn feeler(front: bool, s: f32, u: f32) -> V {
 
 fn flagellum(m: &mut Mesh, skin: Skin, s: f32, front: bool, fine: bool) {
     let f = if front { 1. } else { -1. };
-    let slot = if front { 64. } else { 66. } + if s > 0. { 1. } else { 0. };
+    let slot = (2 * crate::abi::TIPS + if front { 0 } else { 2 } + usize::from(s > 0.)) as f32;
     let base = V(f * 31.7, 4.53, s * 4.45);
-    pod(m, Skin { mat: 6, ..skin }, base, V(2.19, 1.22, 1.45), 12);
+    pod(
+        m,
+        Skin {
+            mat: Mat::Trilobite as u8,
+            ..skin
+        },
+        base,
+        V(2.19, 1.22, 1.45),
+        12,
+    );
     let count = if front { 47 } else { 44 };
     let path = |u: f32| feeler(front, s, u);
     let start = m.vertices.len();
@@ -240,7 +257,7 @@ fn flagellum(m: &mut Mesh, skin: Skin, s: f32, front: bool, fine: bool) {
 
 pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
     let id = skin.animal as usize;
-    let belly = part(id, 6, V(0.275, 0.209, 0.158));
+    let belly = part(id, Mat::Trilobite, V(0.275, 0.209, 0.158));
     // Axial sternites under the softer central body. A median food groove
     // runs between the limb bases into the rear-facing hypostome.
     let start = m.vertices.len();
@@ -257,11 +274,11 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
         }
         super::bind(m, start, plate(i));
     }
-    let oral = part(id, 6, V(0.472, 0.355, 0.227));
+    let oral = part(id, Mat::Trilobite, V(0.472, 0.355, 0.227));
     pod(m, oral, V(33.6, 6.23, 0.), V(6.63, 2.16, 4.70), 28);
     pod(
         m,
-        part(id, 6, V(0.129, 0.088, 0.067)),
+        part(id, Mat::Trilobite, V(0.129, 0.088, 0.067)),
         V(28.2, 4.97, 0.),
         V(1.47, 0.81, 2.29),
         20,
@@ -270,7 +287,13 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, fine: bool) {
         pod(m, oral, V(30.9, 5.71, 2.75 * s), V(3.85, 1.21, 1.37), 18);
         for front in [false, true] {
             let start = m.vertices.len();
-            flagellum(m, part(id, 8, V(0.391, 0.302, 0.196)), s, front, fine);
+            flagellum(
+                m,
+                part(id, Mat::TrilobiteLimb, V(0.391, 0.302, 0.196)),
+                s,
+                front,
+                fine,
+            );
             if !front {
                 super::bind(m, start, super::TAIL);
             }

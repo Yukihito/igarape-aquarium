@@ -2,6 +2,7 @@
 // carry paired blades dorsally. Their relief is an artistic inference:
 // keep the cuticle continuous, with folds rather than separate hard plates.
 use super::{Mesh, SEGMENTS, TAU, V, part, spine};
+use crate::scene::Material as Mat;
 
 mod oral;
 
@@ -223,7 +224,7 @@ pub(super) fn socket(mesh: &Mesh, base: usize, side: f32) -> [crate::abi::Vertex
 
 pub(super) fn body(mesh: &mut Mesh, id: usize, tint: V) {
     let base = mesh.vertices.len();
-    let skin = part(id, 30, tint);
+    let skin = part(id, Mat::Cuticle, tint);
     let vertex = |i: usize, a: f32| {
         let (p, u, value) = surface(i, a);
         let n = match i {

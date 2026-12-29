@@ -19,6 +19,7 @@ const SHADER: &str = concat!(
     "\n",
     include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
     "\n",
+    include_str!(concat!(env!("OUT_DIR"), "/shore-materials.metal")),
     include_str!("../../../assets/asase_sky.metal"),
     include_str!("../../../assets/asase.metal"),
     "\n",
@@ -438,8 +439,7 @@ unsafe extern "C" {
         vertices: *const Vertex,
         vertex_bytes: usize,
         indices: *const u32,
-        opaque: usize,
-        count: usize,
+        ranges: *const abi::ShoreRanges,
         texture: *const abi::Png,
         png: *const c_char,
         recorder: *mut std::ffi::c_void,
@@ -503,7 +503,14 @@ fn run() -> Option<i32> {
         viewer.time.get_or_insert(0.);
     }
     viewer.camera.mount(view, viewer.species);
-    let opaque = life::specimen(&mut viewer.mesh);
+    let scene = match igarape::scene::specimen() {
+        Ok(scene) => scene,
+        Err(e) => {
+            eprintln!("{e}");
+            return Some(1);
+        }
+    };
+    viewer.mesh = scene.mesh;
     let shader = CString::new(SHADER).unwrap();
     let texture = abi::Png {
         data: CUTICLE.as_ptr(),
@@ -518,8 +525,7 @@ fn run() -> Option<i32> {
             viewer.mesh.vertices.as_ptr(),
             size_of_val(viewer.mesh.vertices.as_slice()),
             viewer.mesh.indices.as_ptr(),
-            opaque,
-            viewer.mesh.indices.len(),
+            &scene.ranges,
             &texture,
             snapshot.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             capture::context(&mut recorder),
@@ -787,18 +793,27 @@ mod tests {
 
     #[test]
     fn mounted_animals_and_surface_pivot() {
-        let mut mesh = Mesh::default();
-        let opaque = life::specimen(&mut mesh);
+        use igarape::scene::Material as Mat;
+        let scene = igarape::scene::specimen().unwrap();
+        let mesh = scene.mesh;
+        let opaque = scene.ranges.translucent_start;
         assert!(opaque > 0 && opaque < mesh.indices.len());
-        assert!(mesh.vertices.iter().all(|v| if v.material == 37. {
-            v.animal == life::PREY_SLOT as f32 && v.motion == 0.
-        } else if v.material == 10. {
-            v.animal < 0.
-        } else if v.animal == Species::Trilobite.animal() {
-            matches!(v.material, 5. | 6. | 8.)
-        } else {
-            v.animal == 0.
-        }));
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| if v.material == Mat::Pikaia.raw() {
+                    v.animal == life::PREY_SLOT as f32 && v.motion == 0.
+                } else if v.material == Mat::Stone.raw() {
+                    v.animal < 0.
+                } else if v.animal == Species::Trilobite.animal() {
+                    matches!(
+                        Mat::decode(v.material),
+                        Some(Mat::Eye | Mat::Trilobite | Mat::TrilobiteLimb)
+                    )
+                } else {
+                    v.animal == 0.
+                })
+        );
         let mut c = Camera::default();
         c.preset(4);
         let p = c.pick(&mesh, c.center, Species::Anomalocaris);

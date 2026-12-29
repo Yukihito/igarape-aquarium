@@ -6,6 +6,7 @@ use super::{
     life::{COUNT, Poses, SWIMMERS},
     transfer,
 };
+use igarape::scene::Material;
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -35,19 +36,14 @@ impl Location {
         for &i in indices {
             let v = &mesh.vertices[i as usize];
             // Mixed blocks and the separately packed swimming prey are rare.
-            if v.animal != first || v.material == 37. {
+            let material = Material::decode(v.material).expect("validated shore mesh");
+            if v.animal != first || material == Material::Pikaia {
                 return Self::Always;
             }
             if first >= 0. {
                 continue;
             }
-            // streetPose: the grass and twig vector lengths are capped at 1.
-            let pad = match v.material as u32 {
-                3 => 0.10 * ((v.p - V(v.jaw_gill[0], v.p.1, v.jaw_gill[1])).len() + v.motion.abs()),
-                20 => 0.09 * v.motion.abs(),
-                22 | 27 | 28 => 0.03 * (1. + v.motion.abs() + v.uv[1].powi(2)),
-                _ => 0.,
-            };
+            let pad = material.wind_padding(v);
             let p = v.p;
             lo = V(
                 lo.0.min(p.0 - pad),

@@ -95,10 +95,10 @@ float flexCuticle(thread float3& p,thread float3& n,float u,float3 bend,float3 t
     n.x+=q*(170.*trough*groove-42.*swell*roll)*(12./.248);
     return strain;
 }
-// After skinning, material 4 no longer needs its joint indices. Pass
+// After skinning, the appendage no longer needs its joint indices. Pass
 // the section diameter to the fragment stage in their place.
 float2 materialUV(AquaVertex a){
-    return a.material==4. ? float2(a.motion,a.uv.y) : float2(a.uv);
+    return a.material==ShoreAppendage ? float2(a.motion,a.uv.y) : float2(a.uv);
 }
 // Pikaia, shared by the puddle and the isolated specimen. The median
 // folds, gut and cord follow the same travelling wave as the myomeres.
@@ -171,7 +171,7 @@ void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,
 float4 preySlot(AquaPose prey,uint i){
     return i==0 ? prey.center : i==1 ? prey.attitude : prey.breathing;
 }
-// Material 8 carries a slot in uv.x and weight along the branch in uv.y.
+// A trilobite limb carries a slot in uv.x and weight along the branch in uv.y.
 // The two passes and the stationary mount sample identical joint targets.
 void trilobiteLimb(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
                     constant AquaFeet& feet,constant AquaPlates& plates){
@@ -216,7 +216,7 @@ void trilobiteLimb(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
 // Only the continuous soft underside interpolates neighbouring frames.
 void trilobitePose(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
                    constant AquaFeet& feet,constant AquaPlates& plates){
-    if(a.material==8.)trilobiteLimb(p,n,a,pose,feet,plates);
+    if(a.material==ShoreTrilobiteLimb)trilobiteLimb(p,n,a,pose,feet,plates);
     uint id=uint(a.animal)-AquaSwimWakes, i=uint(a.jawGill.x);
     float4 rigid=plates.frames[id][i];
     if(a.jawGill.y>0.)rigid=mix(rigid,plates.frames[id][i+1],a.jawGill.y);
@@ -237,7 +237,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
         float3 up=float3(0,1,0);
         float t=pose.breathing.x;
         float3 offset=0.;
-        if(a.material==37.){
+        if(a.material==ShorePikaia){
             uint i=uint(a.motion);
             float4 swimmer=preySlot(pose,i);
             float yaw=pose.pelvic[i],pitch=pose.gaze[i];
@@ -256,7 +256,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
             float u=saturate((.125-p.x)*3.3);
             // The fan flexes as one surface. Fade the phase difference
             // through its centre so the median blade never tears in two.
-            bool tail=a.material==7. || a.material==33.;
+            bool tail=a.material==ShoreTailBlade || a.material==ShoreTailRoot;
             float lateral=tail ? clamp(p.z*23.,-1.,1.) : sign(p.z);
             float steer=mix(pose.gaze.w,pose.gaze.y,u);
             float phase=t-pose.gaze.x*u+lateral*(.10-1.28*steer);
@@ -274,7 +274,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
             float lift=power*(sin(phase)+.22*sin(2.*phase));
             // A slight opening of the inner rim at handoff, followed by
             // a short inward pulse. The outer seam stays fixed.
-            if(a.material==36.){
+            if(a.material==ShoreMouth){
                 float t=preySlot(poses[uint(a.motion)],uint(a.animal)).w;
                 float2 r=p.xz-float2(.123,0.);
                 float inlet=(1.-smoothstep(.002,.0068,length(r)));
@@ -283,9 +283,9 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
                 p.xz+=r*inlet*(.14*part+.19*pull);
                 p.y+=inlet*(.00065*pull-.00028*part);
             }
-            float motion=(a.material==4. || a.material==36.) ? 0. : a.motion;
+            float motion=(a.material==ShoreAppendage || a.material==ShoreMouth) ? 0. : a.motion;
             float flap=motion*.0215;
-            if(a.material==31.){
+            if(a.material==ShoreLobeRoot){
                 // Both the body seam (0) and membrane seam (1) stay closed.
                 // Lift shortens and thickens the fleshy part of the lobe.
                 float r=a.uv.y*4.;
@@ -294,7 +294,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
                 n.z+=sign(p.z)*.24*(2.*r-1.)*swell*lift;
             }
             float cup=.12*power*max(0.,cos(phase));
-            if(pose.gaze.z>0. && (a.material==31. || a.material==32.)){
+            if(pose.gaze.z>0. && (a.material==ShoreLobeRoot || a.material==ShoreLobeBlade)){
                 // Sand start, matching rest::Launch::rim. Fold the rim
                 // on recovery and spread it out on the pressure stroke.
                 float age=pose.breathing.z-.52*u-.012*lateral;
@@ -331,7 +331,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
             // their blend. The head and tail continue the end frames.
             uint joint=uint(a.jawGill.x);
             float blend=a.jawGill.y;
-            if(a.material==4.){
+            if(a.material==ShoreAppendage){
                 uint bone=uint(a.uv.x);
                 LimbPose lo=appendagePose(p,n,poses+joint,bone);
                 if(a.uv.y>0.){
@@ -343,7 +343,7 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
                 n=lo.n;
             }
             float3 tangent=trunkTangent(a,poses);
-            if(a.material==30. && a.uv.x>0. && a.uv.x<13. && p.y>0.){
+            if(a.material==ShoreCuticle && a.uv.x>0. && a.uv.x<13. && p.y>0.){
                 float3 bend=poses[joint].attitude.xyz-poses[joint+1].attitude.xyz;
                 compression=flexCuticle(p,n,a.uv.x,bend,normalize(tangent));
             }
@@ -368,10 +368,10 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
     // Static enamel faces carry the signed station number.
     // Static vertices also keep the lateral road coordinate and heights
     // above the verge for edge wear, soil and the pole's texture wrap.
-    if(a.material==2.)local=float3(float2(a.uv),a.motion);
-    if(a.material==15. || a.material==0.)local.x=a.motion;
-    if(a.material==0.)local.yz=a.jawGill;
-    if(a.material==19. || a.material==11. || a.material==12. || a.material==29.)local.y=a.motion;
+    if(a.material==ShoreBark)local=float3(float2(a.uv),a.motion);
+    if(a.material==ShoreEnamel || a.material==ShorePavement)local.x=a.motion;
+    if(a.material==ShorePavement)local.yz=a.jawGill;
+    if(a.material==ShoreSoil || a.material==ShorePole || a.material==ShoreSteel || a.material==ShoreManhole)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis};
 }
 // xy is the quick bending of herbaceous stems, zw the slower response
@@ -381,19 +381,19 @@ Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
                    texture2d<half> wind,constant AquaFeet *feet=nullptr,constant AquaPlates *plates=nullptr){
     Surface v=deform(a,poses,f,feet,plates);
     float k=a.material;
-    if(k!=3. && k!=20. && k!=22. && k!=27. && k!=28.)return v;
+    if(!shoreWind(k))return v;
     float2 anchor=a.jawGill;
     constexpr sampler s(filter::linear,address::clamp_to_edge);
     float4 bend=float4(wind.sample(s,.5+anchor/windSpan,level(0.)));
     float t=f.eyeTime.w;
     float3 p=v.world;
-    if(k==20.){
+    if(k==ShoreSprig){
         // Atlas tile 2 is a woody crown. Both crossed faces of a clump
         // lean together, with no displacement along the bottom edge.
         bool woody=a.uv.x<.5 && a.uv.y>.5;
         float2 lean=woody?.030*bend.zw:.085*bend.xy;
         v.world.xz+=lean*a.motion;
-    }else if(k==3.){
+    }else if(k==ShoreButterbur){
         // Small-angle rotation around the butterbur root. Give each
         // leaf a slightly different load according to its reach.
         float2 arm=p.xz-anchor;
@@ -404,8 +404,8 @@ Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
         v.normal.y-=dot(lean,v.normal.xz);
         v.normal.xz+=lean*v.normal.y;
     }else{
-        if(k!=22.)v.world.xz+=.026*bend.zw*a.motion;
-        if(k!=28.){
+        if(k!=ShoreShootLeaf)v.world.xz+=.026*bend.zw*a.motion;
+        if(k!=ShoreTwig){
             // The blade flutters about the petiole before the shoot bends.
             float u=a.uv.y;
             float phase=dot(p,float3(5.,7.,4.));
@@ -414,7 +414,7 @@ Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
             float tilt=load*flutter*u;
             v.world.y+=.010*tilt*u;
             v.normal.x+=.16*tilt;
-            if(k==22.)v.world.xz+=.004*bend.xy*u;
+            if(k==ShoreShootLeaf)v.world.xz+=.004*bend.xy*u;
         }
     }
     return v;
@@ -425,7 +425,6 @@ Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
 float lobePath(float span,float incidence){
     return mix(9.,.56,smoothstep(.04,.63,span))/max(.38,abs(incidence));
 }
-bool freeBlade(float material){ return material==7. || material==32.; }
 vertex float4 sunVertex(uint id [[vertex_id]],texture2d<half> wind [[texture(0)]],device const AquaVertex* mesh [[buffer(0)]],
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]],
         constant AquaPlates& plates [[buffer(5)]]) {
@@ -435,7 +434,7 @@ vertex float4 sunVertex(uint id [[vertex_id]],texture2d<half> wind [[texture(0)]
     float3 q=shadowPosition(streetPose(a,poses,f,wind,&feet,&plates).world,f);
     // The street's 2.4 mm receiver bias can swallow the entire shadow
     // under a wet leaf. Recover 1.6 mm without displacing it laterally.
-    if(a.material==9.)q.z-=.091*.0016;
+    if(a.material==ShoreLitter)q.z-=.091*.0016;
     return float4(q,1.);
 }
 
@@ -1420,10 +1419,10 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     float3 sky=min(float3(1.4),skyLight(r,f,dawn,nextSky));
     float3 ambient=mix(float3(.26,.265,.22),sky,skyWeight);
     float shine=saturate(dot(normalize(light+view),n));
-    if(v.kind==13.){
+    if(v.kind==ShoreCable){
         return v.tint*(.56+.42*sun+.13*n.y)+ambient*(.026+.084*rim)+.095*pow(shine,32.);
     }
-    if(v.kind==14.){
+    if(v.kind==ShorePorcelain){
         // Dust settles on the upward-facing skirts. Keep a little of the
         // porcelain glaze, distinct from the chalked paint beside it.
         float dust=.06+.09*saturate(n.y)+.045*noise(p.xz*21.+p.y*8.);
@@ -1432,7 +1431,7 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     }
     float3 grain=stoneFace(p/.365,n,zinc);
     float facet=surfaceLuma(grain)-.685;
-    if(v.kind==15.){
+    if(v.kind==ShoreEnamel){
         // The sign sheet contains both faces. Keep the heavily minified
         // edge samples inside each half to avoid feeding blue into ivory.
         constexpr sampler ink(address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
@@ -1451,7 +1450,7 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
     }
     // Keep the fittings at eye level intact. A weathered surface picks
     // up broad skylight with only a trace of a distinct cloud reflection.
-    bool tank=v.kind==16.;
+    bool tank=v.kind==ShoreTransformer;
     float age=tank?1.:smoothstep(3.6,5.25,v.local.y);
     float dark=smoothstep(.27,.55,v.tint.g);
     float oxide=smoothstep(-.095,.08,-facet+.035*(noise(p.xz*9.+p.y*5.)-.5));
@@ -1621,9 +1620,9 @@ float3 shellPigment(Surface v,texture2d<float> tile){
     w/=max(1.e-6,w.x+w.y+w.z);
     float row=(float(v.restNormalId.w)-1.)*.21;
     float3 variation=pigmentLayer(tile,v.local/.45,w,row);
-    if(v.kind!=7. && v.kind!=32. && v.kind!=31. && v.kind!=33.){
+    if(v.kind!=ShoreTailBlade && v.kind!=ShoreLobeBlade && v.kind!=ShoreLobeRoot && v.kind!=ShoreTailRoot){
         // A second, finer population of flecks, at a different angle.
-        float fine=v.kind==30. ? mix(.60,.41,smoothstep(-.4,.5,v.uv.x)) : .60;
+        float fine=v.kind==ShoreCuticle ? mix(.60,.41,smoothstep(-.4,.5,v.uv.x)) : .60;
         variation+=fine*pigmentLayer(tile,v.local.zxy/.139,w.zxy,.08-row);
     }
     // Re-centre the amber pigment around the original pale, sandy grey.
@@ -1731,7 +1730,7 @@ float3 compoundEye(Surface v,float3 n,float3 sight,float3 light,float3 pigment){
 // The softly granulated field merges into a smoother, reinforced margin.
 // Keep the relief in the rest frame and filter it before taking slopes.
 float3 headShield(Surface v,float3 pigment,float3 n,float3 view,float3 light){
-    bool dorsal=v.kind==34.;
+    bool dorsal=v.kind==ShoreDorsalPlate;
     float2 q=v.uv;
     float r=length(q);
     float lip=smoothstep(.86,.922,r)*(1.-smoothstep(.954,.995,r));
@@ -1897,7 +1896,7 @@ float3 swimmingLobe(Surface v,float3 pigment,float diffuse,float spec,thread flo
     // Occlusion under the curled lip fades as the lobe clears the flank.
     base*=mix(.52,1.,seam)*(.68+.42*diffuse);
     base+=.12*tissue*pow(spec,28.)+.045*core*tissue;
-    if(v.kind==32.){
+    if(v.kind==ShoreLobeBlade){
         float film=.285+.32*edge+.15*fibres+.30*(1.-span)+.09*ribs;
         alpha=mix(1.,film,smoothstep(.25,.46+.24*core,span));
     }
@@ -1942,42 +1941,42 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float forward=saturate(-dot(sight,light));
     float incidence=dot(n,light);
     float facing=saturate(abs(dot(n,sight)));
-    if(v.kind==30.)n=gatheredSkin(v,n);
+    if(v.kind==ShoreCuticle)n=gatheredSkin(v,n);
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,normalize(light+view)));
-    if(v.kind==34. || v.kind==35.){
+    if(v.kind==ShoreDorsalPlate || v.kind==ShoreSidePlate){
         c=headShield(v,shellPigment(v,pigmentMap),n,view,light);
         float lip=smoothstep(.80,.96,length(v.uv));
         c+=transmittedLight(mix(40.,3.2,lip),incidence,forward,shadeAmount);
-    }else if(v.kind==36.){
+    }else if(v.kind==ShoreMouth){
         float plate=v.uv.x, visibility=v.uv.y;
         c+=shellPigment(v,pigmentMap)*visibility*(1.-.55*plate);
         c*=.69+.47*diffuse;
         c+=visibility*(.26*pow(spec,48.)+.082*pow(1.-abs(dot(view,n)),2.));
-    }else if(v.kind==30.){
+    }else if(v.kind==ShoreCuticle){
         c=cuticle(v,tissueRay(v,sight),pigmentMap,dot(n,light),spec,facing);
         // Shorter paths across the rolled edge and between muscle crowns.
         float flank=smoothstep(.63,1.,abs(v.uv.y));
         float crease=1.-smoothstep(.02,.13,abs(v.uv.x-round(v.uv.x)));
         float chord=mix(29.,13.,flank)*(.18+.82*facing)*(1.-.41*crease);
         c+=transmittedLight(chord,incidence,forward,shadeAmount);
-    }else if(v.kind==4.){
+    }else if(v.kind==ShoreAppendage){
         float thickness=max(0.,v.uv.x)*(.42+.58*facing);
         float thin=exp2(-.45*thickness);
         c+=shellPigment(v,pigmentMap)*(1.-.59*thin);
         c*=.69+.47*diffuse;
         c+=.19*pow(spec,32.)+.083*pow(1.-facing,2.);
         c+=transmittedLight(thickness,incidence,forward,shadeAmount);
-    }else if(v.kind==5.){
+    }else if(v.kind==ShoreEye){
         c=compoundEye(v,n,sight,light,shellPigment(v,pigmentMap));
         if(float(v.restNormalId.w)<float(AquaSwimWakes)){
             float stalk=smoothstep(1.,1.10,length(v.uv));
             c+=transmittedLight(mix(40.,1.6+10.*facing,stalk),incidence,forward,shadeAmount);
         }
-    }else if(v.kind==31. || v.kind==32.){
+    }else if(v.kind==ShoreLobeRoot || v.kind==ShoreLobeBlade){
         c=swimmingLobe(v,shellPigment(v,pigmentMap),diffuse,spec,alpha);
         // Soft light through the neighbouring lobes fills the shadow.
         shadeAmount*=1.-.48*smoothstep(.04,.39,v.uv.y);
-    }else if(v.kind==33. || v.kind==7.){
+    }else if(v.kind==ShoreTailRoot || v.kind==ShoreTailBlade){
         float u=v.uv.x, span=v.uv.y;
         float belly=4.*u*(1.-u);
         float rim=1.-smoothstep(.0,.085,min(min(u,1.-u),1.-span));
@@ -1991,12 +1990,12 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
         float seam=pow(abs(sin(u*13.+.52*span+.69*pigment.g)),8.);
         c+=.13*pow(spec,36.)+.056*belly*tissue+.045*seam*(1.-smoothstep(.25,.86,span));
         shadeAmount*=1.-.43*smoothstep(.07,.40,span);
-        if(v.kind==7.){
+        if(v.kind==ShoreTailBlade){
             float film=.35+.29*rim+.22*(1.-span)+.086*seam;
             alpha=mix(1.,film,smoothstep(.25,.52+.10*belly,span));
         }
     }
-    if(v.kind==7. || (v.kind>=31. && v.kind<=33.)){
+    if(freeBlade(v.kind) || v.kind==ShoreLobeRoot || v.kind==ShoreTailRoot){
         float path=lobePath(v.uv.y,incidence);
         c+=transmittedLight(path,incidence,forward,shadeAmount);
     }
@@ -2009,7 +2008,7 @@ float railIntegral(float x){
 }
 
 bool trilobitePart(Surface v){
-    return v.kind==6. || v.kind==8. || (v.kind==5. && v.restNormalId.w>=half(AquaSwimWakes));
+    return v.kind==ShoreTrilobite || v.kind==ShoreTrilobiteLimb || (v.kind==ShoreEye && v.restNormalId.w>=half(AquaSwimWakes));
 }
 
 // A solid pattern through the shell. Each height slice has its own lattice
@@ -2033,7 +2032,7 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float3 texture=pigmentLayer(tile,mm/77.,w,.193*id);
     float3 halfDir=normalize(view+light);
     float facing=saturate(abs(dot(view,n)));
-    if(v.kind==5.){
+    if(v.kind==ShoreEye){
         // The small crescent visual surface faces outwards under its brow.
         float4 lens=eyeFacet(v.uv*float2(49.,11.));
         float detail=1.-smoothstep(.038,.17,pixel);
@@ -2042,7 +2041,7 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
         return iris+.28*pow(glint,54.)+.082*pow(1.-facing,3.)+.055*texture;
     }
     float3 c=v.tint;
-    if(v.kind==8.){
+    if(v.kind==ShoreTrilobiteLimb){
         float membrane=step(32.,v.uv.x)*(1.-step(64.,v.uv.x));
         c+=.38*texture;
         c*=.54+.40*saturate(dot(n,light))+.18*(1.-facing);
@@ -2373,20 +2372,20 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float alpha=reflection?1.:p.y;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
-    if(v.kind==26.){
+    if(v.kind==ShoreUnderstorey){
         // Shaded ground through small gaps in the distant tree line.
         float3 grass=v.tint*(.76+.42*fbm(p.xz*.87)+.22*noise(p.xz*5.));
         return float4(mix(grass,float3(.81,.88,.955),morningHaze(p,f)),alpha);
     }
-    if(v.kind==1. || v.kind==23. || v.kind==24. || v.kind==25.){
+    if(v.kind==ShoreBuilding || v.kind==ShoreWindow || v.kind==ShoreRailing || v.kind==ShoreLaundry){
         // These blocks stand beyond the street shadow map. The atlas
         // carries recess shading, while the parapets catch direct sun.
         float sun=saturate(dot(n,light));
         float3 wall=v.tint*(float3(.705,.762,.825)+sun*float3(.48,.40,.32));
-        if(v.kind==23.){
+        if(v.kind==ShoreWindow){
             constexpr sampler panes(filter::linear,mip_filter::linear,address::clamp_to_edge);
             wall=v.tint*flats.sample(panes,v.uv).rgb*float3(.83,.86,.90);
-        }else if(v.kind==24.){
+        }else if(v.kind==ShoreRailing){
             // Integrate coverage over the pixel, including the coarser
             // reflection, instead of sampling each picket at its centre.
             float x=v.uv.x*24.;
@@ -2394,7 +2393,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
             float bars=(railIntegral(x+.5*w)-railIntegral(x-.5*w))/w;
             bars=mix(bars,.25,smoothstep(.35,.92,w));
             wall=mix(float3(.34,.35,.36)+.09*saturate(v.uv.y),wall,bars);
-        }else if(v.kind==1.){
+        }else if(v.kind==ShoreBuilding){
             wall*=agedPaint(p,n,v.uv);
         }
         float haze=morningHaze(p,f);
@@ -2404,16 +2403,16 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,halfway));
     float3 c=v.tint;
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
-    float shadeAmount=shade(p,n,v.kind==2. || v.kind==11.,shadow,f);
-    if(v.kind==27.){
+    float shadeAmount=shade(p,n,v.kind==ShoreBark || v.kind==ShorePole,shadow,f);
+    if(v.kind==ShoreCrownLeaf){
         c=crownLeaf(v,n,view,light,shadeAmount);
         return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),alpha);
-    }else if(v.kind==28.){
+    }else if(v.kind==ShoreTwig){
         float fibre=noise(v.local.xz*145.+v.local.y*87.)-.5;
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
-    }else if(v.kind==29.){
+    }else if(v.kind==ShoreManhole){
         c=ironCover(v,n,view,light,pixel,zinc);
-    }else if(v.kind==17.){
+    }else if(v.kind==ShoreCurb){
         // The kerb has a finer cast surface than the road and stays damp at its foot.
         float3 flecks=stoneFace(p/.82,n,poleColor)-float3(.683,.655,.62);
         float wet=1.-smoothstep(.006,.082,v.uv.x+.022*(noise(p.xz*32.)-.5));
@@ -2421,13 +2420,13 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
         c=kerbMoss(c,p,n,joint,flecks.g,humus);
-    }else if(v.kind==2.){
+    }else if(v.kind==ShoreBark){
         c=barkSurface(v,n,light,view,barkColor,barkDetail);
-    }else if(v.kind==22.){
+    }else if(v.kind==ShoreShootLeaf){
         float rib=1.-smoothstep(.0,.055+fwidth(v.uv.x),abs(v.uv.x-.5));
         c*=.71+.31*abs(dot(n,light))+.11*v.uv.y;
         c+=.083*rib+.047*(noise(v.local.xz*173.)-.5)+.038*pow(spec,21.);
-    }else if(v.kind==21.){
+    }else if(v.kind==ShoreCutWood){
         // Weathered end grain, radial checks and a raised dark bark collar.
         float2 q=v.uv;
         float r=length(q);
@@ -2440,18 +2439,19 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         float rim=smoothstep(.62,.80,r+.09*(grain-.5));
         c=mix(c*wood,float3(.315,.275,.208)*(.81+.32*grain),rim);
         c*=(.73+.37*diffuse)*(1.-.29*exp(-18.*abs(r-.69)));
-    }else if(v.kind==19.){
+    }else if(v.kind==ShoreSoil){
         c=forestFloor(p,n,light,v.uv,v.local.y,humus,soilDetail);
-    }else if(v.kind==3.){
+    }else if(v.kind==ShoreButterbur){
         float ribs=pow(saturate(1.-abs(sin(5.5*v.uv.x))),5.);
         c*=.66+.36*abs(dot(n,light))+.20*v.uv.y;
         c+=.08*ribs+.04*pow(spec,24.)+.08*(noise(v.local.xz*140.)-.5);
-    }else if(v.kind==11.){
+    }else if(v.kind==ShorePole){
         c=poleSurface(v,n,view,light,poleColor,poleDetail);
-    }else if(v.kind>=12. && v.kind<=16.){
+    }else if(v.kind==ShoreSteel || v.kind==ShoreCable || v.kind==ShorePorcelain ||
+             v.kind==ShoreEnamel || v.kind==ShoreTransformer){
         c=hardware(v,n,view,f,dawn,nextSky,zinc,plates);
-    }else if(v.kind==10. || v.kind==18.){
-        bool grit=v.kind==18.;
+    }else if(v.kind==ShoreStone || v.kind==ShoreGrit){
+        bool grit=v.kind==ShoreGrit;
         float3 q=p/(grit?.16:.21);
         float3 grain=stoneFace(q,n,asphalt)-roadMean;
         float3 face=stoneNormal(q,n,asphaltDetail);
@@ -2465,7 +2465,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         }
         c+=.044*glint;
         c*=.71+.29*smoothstep(.43,.81,v.uv.y);
-    }else if(v.kind==9.){
+    }else if(v.kind==ShoreLitter){
         // The serrated outline and the fold along the midrib are
         // part of the mesh, so the atlas needs no alpha test.
         float3 lamina=fallen.sample(leafSampler,v.uv).rgb;
@@ -2475,17 +2475,19 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c+=float3(.06,.068,.07)*pow(spec,35.);
     }else if(trilobitePart(v)){
         c=trilobiteColor(v,n,view,light,pigmentMap);
-    }else if(v.kind==4. || v.kind==5. || v.kind==7. || (v.kind>=30. && v.kind<=36.)){
+    }else if(v.kind==ShoreAppendage || v.kind==ShoreEye || freeBlade(v.kind) ||
+             v.kind==ShoreCuticle || v.kind==ShoreLobeRoot || v.kind==ShoreTailRoot ||
+             v.kind==ShoreDorsalPlate || v.kind==ShoreSidePlate || v.kind==ShoreMouth){
         c=radiodontColor(v,n,view,light,pigmentMap,true,alpha,shadeAmount);
-    }else if(v.kind==37.){
+    }else if(v.kind==ShorePikaia){
         c=pikaiaColor(v,n,view,light,alpha);
     }
     c+=caustic(p,f,pixel,curvature,line,packets);
-    bool bed=v.kind==9. || v.kind==10. || v.kind==18.;
+    bool bed=v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit;
     bool crawler=trilobitePart(v);
-    if(p.y<0. && (bed || crawler || v.kind==37.))
+    if(p.y<0. && (bed || crawler || v.kind==ShorePikaia))
         c*=swimmerLighting(p,f,swimmers,film,bed,shadeAmount);
-    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==3.?.43:.65));
+    c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==ShoreButterbur?.43:.65));
     c=mix(c,float3(.81,.88,.955),morningHaze(p,f));
     return float4(c,alpha);
 }

@@ -3,6 +3,7 @@
 // irregular lumen. The fit of the soft tissue, axial depth, plate counts
 // between the major plates and the orientation in life are inferred.
 use super::{DETAIL, HEAD, Mesh, SIDES, TAU, V, part};
+use crate::scene::Material as Mat;
 
 const CENTER: f32 = 123.; // mm from the body origin
 const FRONT: usize = 8 * DETAIL;
@@ -158,7 +159,7 @@ fn meridian(k: usize, ring: usize) -> (V, f32, f32) {
 }
 
 pub(super) fn cone(mesh: &mut Mesh, base: usize, id: usize, tint: V) {
-    let skin = part(id, 36, tint);
+    let skin = part(id, Mat::Mouth, tint);
     // Duplicate the rim with the mouth material and its own UV convention.
     let seam = mesh.vertices.len() as u32;
     for k in 0..EDGE {
@@ -207,7 +208,7 @@ pub(super) fn cone(mesh: &mut Mesh, base: usize, id: usize, tint: V) {
         v
     });
     let end = mesh.vertices.len() as u32;
-    mesh.vertices.push(part(id, 36, tint * 0.048).v(
+    mesh.vertices.push(part(id, Mat::Mouth, tint * 0.048).v(
         V(CENTER * 0.001, -0.01676, 0.),
         -V::UP,
         0.,
@@ -253,14 +254,14 @@ mod tests {
         let first = mesh
             .vertices
             .iter()
-            .position(|v| v.material == 36.)
+            .position(|v| v.material == Mat::Mouth.raw())
             .unwrap();
         let mouth = &mesh.vertices[first..];
         let mut rim = [0; EDGE];
         let mut seat = [0; EDGE];
         for tri in mesh.indices.chunks_exact(3) {
             let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[tri[i] as usize]);
-            if a.material == 36. {
+            if a.material == Mat::Mouth.raw() {
                 // One continuous, inward-tapering surface, even under the
                 // projecting nodes. It cannot double back across itself.
                 assert!((b.p - a.p).cross(c.p - a.p).1 < 0., "fold at {tri:?}");

@@ -3,6 +3,7 @@
 use super::cuticle::{INSERTION_COLS as COLS, collar, insertion, section};
 use super::{Mesh, PI, SEGMENTS, V, part, spine};
 use crate::abi::Vertex;
+use crate::scene::Material as Mat;
 
 const HEAD_ROWS: usize = 10;
 const ROOT_ROWS: usize = 6;
@@ -74,7 +75,15 @@ impl Lobe {
     }
 
     fn vertex(&self, p: V, n: V, u: f32, v: f32, muscle: bool) -> Vertex {
-        let skin = part(self.id, if muscle { 31 } else { 32 }, V(0.76, 0.7, 0.58));
+        let skin = part(
+            self.id,
+            if muscle {
+                Mat::LobeRoot
+            } else {
+                Mat::LobeBlade
+            },
+            V(0.76, 0.7, 0.58),
+        );
         // Compliance grows outwards from a stationary insertion. Make the
         // shortest lobes beat through a smaller arc than the long midbody ones.
         let motion = v * (0.36 + 0.64 * v) * (self.tip.2.abs() / 0.071).min(1.);
@@ -150,7 +159,7 @@ fn head_flap(id: usize, side: f32, j: usize, col: usize, row: usize) -> Vertex {
     let mut p = start.lerp(V(x, -0.005, side * reach), t);
     p.0 += (0.72 - u) * 0.013 * t * (1. - t * t).sqrt();
     let n = V(0.15 * (0.5 - u), 1., -side * 0.22).unit();
-    let skin = part(id, 32, V(0.76, 0.7, 0.58));
+    let skin = part(id, Mat::LobeBlade, V(0.76, 0.7, 0.58));
     let mut vertex = skin.v(p, n, u, t, t * t * (0.09 + 0.045 * j as f32));
     vertex.jaw_gill = spine::bind(id, p.0);
     vertex

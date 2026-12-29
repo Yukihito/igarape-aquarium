@@ -2,6 +2,7 @@
 //! (2024), fig. 3F–I. Cross sections, colour and living tissue are inferred.
 //! Work in mm. The axial coordinate increases from the head to the tail.
 use super::{Mesh, PREY_SLOT, TAU, V, gait::ease, part};
+use crate::scene::Material as Mat;
 
 const LENGTH: f32 = 34.;
 
@@ -72,7 +73,7 @@ fn surface(
     rows: usize,
     shape: impl Fn(f32, f32) -> (V, f32),
 ) {
-    let skin = part(PREY_SLOT, 37, tint);
+    let skin = part(PREY_SLOT, Mat::Pikaia, tint);
     let size = 0.001 * (1. - 0.095 * id as f32);
     m.patch(cols, rows, |u, v| {
         let a = TAU * u;

@@ -34,7 +34,7 @@ impl Joint {
     }
 }
 
-// Material 37 and the oral tissue address prey by swimmer ID. One fixed
+// Pikaia and the oral tissue address prey by swimmer ID. One fixed
 // array per lane means no fallback slot and no repeated writes for an ID.
 pub(super) fn pack_prey(prey: [(V, V, f32); SWIMMERS]) -> Pose {
     let mut out = Pose::default();

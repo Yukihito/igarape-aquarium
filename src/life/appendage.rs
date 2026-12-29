@@ -8,7 +8,7 @@ mod flex;
 pub use flex::Touch;
 pub(super) use flex::{Rotation, hooks, sample};
 
-// Material 4 uses uv for the proximal podomere (P1 = 0) and the
+// The appendage uses uv for the proximal podomere (P1 = 0) and the
 // contribution of its distal neighbour. Only blend across the folds.
 // The unused flap motion channel carries optical thickness in mm.
 fn binding(j: usize, u: f32) -> [f32; 2] {
@@ -429,6 +429,7 @@ pub(super) fn build(m: &mut Mesh, skin: Skin, side: f32, rim: &[Vertex; RIM]) {
 mod tests {
     use super::*;
     use crate::life::{carapace, cuticle, part};
+    use crate::scene::Material as Mat;
 
     #[test]
     fn teeth_taper_optically_from_base_to_tip() {
@@ -439,7 +440,7 @@ mod tests {
             bow: V(0., 0.001, 0.),
             radius: 0.0008,
         }
-        .draw(&mut mesh, part(0, 4, V::UP), V(0., 0., 1.), 10);
+        .draw(&mut mesh, part(0, Mat::Appendage, V::UP), V(0., 0., 1.), 10);
         let (tip, shaft) = mesh.vertices.split_last().unwrap();
         assert_eq!(tip.motion, 0.);
         let mut previous = f32::INFINITY;
@@ -454,7 +455,7 @@ mod tests {
     #[test]
     fn shaft_meets_the_head_and_first_spiny_segment() {
         let mut head = Mesh::default();
-        let skin = part(0, 4, V::UP);
+        let skin = part(0, Mat::Appendage, V::UP);
         cuticle::body(&mut head, 0, skin.tint);
         let mut plates = Mesh::default();
         carapace::build(&mut plates, 0, skin.tint);

@@ -1,5 +1,6 @@
 //! Six waterlogged leaves. Positions and bearings stay fixed after the rain.
-use super::{Mesh, PI, Rng, Skin, Stones, TAU, V, height};
+use super::{Mesh, PI, Rng, Stones, TAU, V, height};
+use crate::scene::Material as Mat;
 
 mod outline;
 
@@ -68,7 +69,7 @@ pub(super) fn build(m: &mut Mesh, stones: &Stones, rng: &mut Rng) {
         let side = along.cross(V::UP);
         let length = rng.range(0.043, 0.083);
         let tone = rng.range(0.72, 1.22);
-        let skin = Skin::new(9, V(1., 1., 1.) * (0.54 + 0.46 * tone));
+        let skin = Mat::Litter.skin(V(1., 1., 1.) * (0.54 + 0.46 * tone));
         let start = m.vertices.len();
         let phase = TAU * tone;
         m.grid(COLS, ROWS - 1, |i, j| {
@@ -111,7 +112,11 @@ mod tests {
     fn submerged_blades_follow_the_bed_and_clear_the_gravel() {
         let mut m = Mesh::default();
         let stones = super::super::drift(&mut m);
-        let leaves: Vec<_> = m.vertices.iter().filter(|v| v.material == 9.).collect();
+        let leaves: Vec<_> = m
+            .vertices
+            .iter()
+            .filter(|v| v.material == Mat::Litter.raw())
+            .collect();
         assert_eq!(leaves.len(), 6 * STRIDE * ROWS);
         let mut spans_stone = 0;
         for blade in leaves.chunks_exact(STRIDE * ROWS) {

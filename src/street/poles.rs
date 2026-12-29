@@ -1,6 +1,7 @@
 // The house side of the greenway carries the service drops. The street
 // side (+X) has stacked conductors on cantilever arms, leaving open sky.
 use super::{Mesh, Section, Skin, TAU, V, block, rod, turn};
+use crate::scene::Material as Mat;
 
 const STATIONS: [f32; 7] = [-56., -36., -16., 3.45, 23.5, 43., 63.];
 const POLE_X: f32 = -5.7;
@@ -9,7 +10,7 @@ const X: V = V(1., 0., 0.);
 const Y: V = V::UP;
 const Z: V = V(0., 0., 1.);
 const STEEL: Skin = Skin {
-    mat: 12,
+    mat: Mat::Steel as u8,
     animal: -1,
     tint: V(0.58, 0.615, 0.655),
 };
@@ -18,12 +19,12 @@ const DARK: Skin = Skin {
     ..STEEL
 };
 const JACKET: Skin = Skin {
-    mat: 13,
+    mat: Mat::Cable as u8,
     animal: -1,
     tint: V(0.122, 0.126, 0.143),
 };
 const GLAZE: Skin = Skin {
-    mat: 14,
+    mat: Mat::Porcelain as u8,
     animal: -1,
     tint: V(0.895, 0.88, 0.835),
 };
@@ -215,7 +216,7 @@ fn cooling_fin(m: &mut Mesh, paint: Skin, c: V, out: V) {
 // terminal bushings and two separately looped leads from the upper arm.
 fn transformer(m: &mut Mesh, p: V, lengths: [f32; 2]) {
     let c = p + V(0.522, 5.98, 0.);
-    let paint = Skin::new(16, V(0.65, 0.685, 0.709));
+    let paint = Mat::Transformer.skin(V(0.65, 0.685, 0.709));
     band(m, p, 5.92, 0.05);
     block(m, c - V(0.17, 0.046, 0.), V(0.35, 0.046, 0.098), DARK);
     metal(m, p + V(0.13, 5.62, 0.), c - Y * 0.06, 0.029);
@@ -341,7 +342,7 @@ fn plate(m: &mut Mesh, c: V, w: f32, h: f32, color: V, number: usize) {
     } else {
         number as f32
     };
-    let enamel = Skin::new(15, color);
+    let enamel = Mat::Enamel.skin(color);
     let face = c + X * 0.007;
     let point = |p: V| enamel.v(face + p, X, 0.5 - p.2 / (2. * w), 0.5 + p.1 / (2. * h), id);
     let contour = |i: usize| {
@@ -615,7 +616,7 @@ pub(super) fn build(m: &mut Mesh, homes: &[V]) {
         let shaft = m.vertices.len();
         rod(
             m,
-            Skin::new(11, V(0.625, 0.621, 0.605)),
+            Mat::Pole.skin(V(0.625, 0.621, 0.605)),
             p,
             p + Y * 9.46,
             radius(0.),
@@ -730,7 +731,7 @@ mod tests {
     #[test]
     fn cooling_fin_has_no_open_edges_outside_the_tank() {
         let mut m = Mesh::default();
-        cooling_fin(&mut m, Skin::new(16, V::default()), V::default(), X);
+        cooling_fin(&mut m, Mat::Transformer.skin(V::default()), V::default(), X);
         // The end caps share positions with the sides but have separate normals.
         let mut edges = Vec::new();
         for tri in m.indices.chunks_exact(3) {
@@ -777,10 +778,10 @@ mod tests {
                 .iter()
                 .filter(|v| (v.p.2 - foot.2).abs() < 0.25 && (v.p.0 - foot.0).abs() < 0.25)
             {
-                if v.material == 11. {
+                if v.material == Mat::Pole.raw() {
                     assert_eq!(*phase.get_or_insert(v.uv[1]), v.uv[1]);
                 }
-                if v.material == 15. {
+                if v.material == Mat::Enamel.raw() {
                     assert_eq!(v.motion.abs(), (i + 1) as f32);
                     assert!(v.uv.iter().all(|t| (-0.0001..=1.0001).contains(t)));
                     faces[usize::from(v.motion < 0.)] = true;
@@ -800,7 +801,7 @@ mod tests {
         for v in &m.vertices {
             assert!(v.p.len().is_finite() && (v.n.len() - 1.).abs() < 1e-4);
             assert!(v.animal < 0.);
-            if v.material == 13. {
+            if v.material == Mat::Cable.raw() {
                 assert!(v.p.1 > 3.5);
             }
         }

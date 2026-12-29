@@ -154,6 +154,7 @@ pub(in crate::life) fn hooks(frame: &Joint) -> [V; 2] {
 mod tests {
     use super::*;
     use crate::abi::{Pose, Vertex};
+    use crate::scene::Material as Mat;
     use crate::{
         Mesh,
         life::{appendage, cuticle, part},
@@ -228,7 +229,7 @@ mod tests {
     #[test]
     fn moving_shell_stays_attached_and_clear_of_opposite_teeth() {
         let mut head = Mesh::default();
-        let skin = part(0, 4, V::UP);
+        let skin = part(0, Mat::Appendage, V::UP);
         cuticle::body(&mut head, 0, skin.tint);
         for side in [-1., 1.] {
             let rim = cuticle::socket(&head, 0, side);
@@ -276,7 +277,7 @@ mod tests {
     fn posed_teeth_clear_the_road_stone_and_sand() {
         use crate::life::{Alarms, Spine, spine::Head};
         let mut head = Mesh::default();
-        let skin = part(0, 4, V::UP);
+        let skin = part(0, Mat::Appendage, V::UP);
         let mut touch = Touch::new(crate::street::drift(&mut Mesh::default()));
         cuticle::body(&mut head, 0, skin.tint);
         let alarms = Alarms::default();

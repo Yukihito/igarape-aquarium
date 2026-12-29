@@ -1,6 +1,7 @@
 // Daley & Edgecombe (2014), figs. 1, 4, 9: short, broad stalks and
 // suboval to pyriform eyes. The curved lip and its relief are inferred.
 use super::{Mesh, TAU, V, part};
+use crate::scene::Material as Mat;
 
 const SIDES: usize = 48;
 // Axial distance and radius in mm. Negative distances belong to the
@@ -58,7 +59,7 @@ pub(super) fn stalk(side: f32) -> (V, V) {
 }
 
 pub(super) fn build(mesh: &mut Mesh, id: usize, side: f32) {
-    let skin = part(id, 5, V(0.555, 0.49, 0.37));
+    let skin = part(id, Mat::Eye, V(0.555, 0.49, 0.37));
     let (origin, axis) = stalk(side);
     let forward = V::UP.cross(axis).unit() * side;
     let up = axis.cross(forward) * side;

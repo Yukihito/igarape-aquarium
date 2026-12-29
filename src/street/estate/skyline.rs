@@ -1,6 +1,7 @@
 //! Small groups of parallel flats on separate terraces. The breaks in the
 //! skyline suggest valley roads and the low ground along a stream.
 use super::{BAY, Mesh, Rng, STOREY, Skin, V, Wing, block, place, window};
+use crate::scene::Material as Mat;
 
 const DEPTH: f32 = 5.;
 const WHITE: V = V(0.865, 0.835, 0.77);
@@ -184,8 +185,8 @@ fn building(m: &mut Mesh, site: &Wing, court: &Court) {
     let start = m.vertices.len();
     let half = BAY * site.bays as f32 * 0.5;
     let top = STOREY * court.floors as f32;
-    let wall = Skin::new(1, court.paint);
-    let trim = Skin::new(1, court.paint * 0.88);
+    let wall = Mat::Building.skin(court.paint);
+    let trim = Mat::Building.skin(court.paint * 0.88);
     // The distant terraces have no ground mesh. Extend the foundation
     // down to the common datum without shifting the windows or roof.
     let base = site.centre.1;
@@ -228,14 +229,14 @@ fn building(m: &mut Mesh, site: &Wing, court: &Court) {
                 panel(m, wall, base + V(side * 1.48, 0., 1.1), 2.44, 1.05);
                 panel(
                     m,
-                    Skin::new(24, court.paint),
+                    Mat::Railing.skin(court.paint),
                     base + V(-side * 1.22, 0., 1.1),
                     2.96,
                     1.05,
                 );
             }
             if stairs {
-                let glass = Skin::new(1, V(0.36, 0.4, 0.45) * rng.range(0.92, 1.38));
+                let glass = Mat::Building.skin(V(0.36, 0.4, 0.45) * rng.range(0.92, 1.38));
                 let base = V(x, y, -DEPTH - 0.04);
                 for side in [-1., 1.] {
                     panel(m, glass, base + V(0.565 * side, 0.95, 0.), 0.99, 1.32);

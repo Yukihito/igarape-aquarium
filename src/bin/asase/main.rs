@@ -47,6 +47,7 @@ const SHADER: &str = concat!(
     "\n",
     include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
     "\n",
+    include_str!(concat!(env!("OUT_DIR"), "/shore-materials.metal")),
     include_str!("../../../assets/asase_sky.metal"),
     include_str!("../../../assets/asase.metal")
 );
@@ -605,11 +606,7 @@ unsafe extern "C" {
         vertices: *const Vertex,
         vertex_count: usize,
         indices: *const u32,
-        foliage_start: usize,
-        street_end: usize,
-        ground_end: usize,
-        solid_end: usize,
-        end: usize,
+        ranges: *const abi::ShoreRanges,
         images: *const abi::ShoreImages,
         shore: *const [u8; 2],
         width: usize,
@@ -662,15 +659,11 @@ fn run() -> Result<(), String> {
             _ => return Err(usage.into()),
         }
     }
-    let mut m = Mesh::default();
-    let foliage_start = street::greenway(&mut m);
-    let street_end = m.indices.len();
-    street::pavement(&mut m);
-    let ground_end = m.indices.len();
-    state.touch = life::Touch::new(street::drift(&mut m));
+    let (scene, stones) = igarape::scene::shore()?;
+    let m = scene.mesh;
+    state.touch = life::Touch::new(stones);
     state.alarms = life::Alarms::on_bed(&state.touch);
-    let shore = street::shoreline::build(&m);
-    let solid_end = life::geometry(&mut m);
+    let shore = street::shoreline::build(&m, scene.ranges.animals_start);
     state.visibility = visibility::Visibility::build(&m);
     let shader = CString::new(SHADER).unwrap();
     let status = unsafe {
@@ -680,11 +673,7 @@ fn run() -> Result<(), String> {
             m.vertices.as_ptr(),
             m.vertices.len(),
             m.indices.as_ptr(),
-            foliage_start,
-            street_end,
-            ground_end,
-            solid_end,
-            m.indices.len(),
+            &scene.ranges,
             &IMAGES,
             shore.as_ptr(),
             street::shoreline::WIDTH,

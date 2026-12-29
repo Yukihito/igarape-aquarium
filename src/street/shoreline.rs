@@ -1,6 +1,7 @@
 //! Static waterline for wave reflection. One centimetre per cell, centred
 //! at the origin, in the same XZ coordinates as the wave shaders.
 use super::{Mesh, V};
+use crate::scene::Material;
 
 pub const WIDTH: usize = 1200;
 pub const HEIGHT: usize = 2200;
@@ -77,12 +78,13 @@ fn sweep(nearest: &mut [usize], i: usize, neighbors: [usize; 4]) {
 
 // RG8: distance to the waterline in 2 mm units, then reflectivity.
 // The outermost row and column lie entirely on dry land.
-pub fn build(mesh: &Mesh) -> Vec<[u8; 2]> {
+pub fn build(mesh: &Mesh, scenery_end: usize) -> Vec<[u8; 2]> {
     let mut cells = vec![0; WIDTH * HEIGHT];
-    for face in mesh.indices.chunks_exact(3) {
-        let kind = mesh.vertices[face[0] as usize].material as u8;
-        let terrain = matches!(kind, 0 | 19);
-        if terrain || matches!(kind, 10 | 17 | 18) {
+    for face in mesh.indices[..scenery_end].chunks_exact(3) {
+        let kind = Material::decode(mesh.vertices[face[0] as usize].material)
+            .expect("validated shore mesh");
+        let terrain = matches!(kind, Material::Pavement | Material::Soil);
+        if terrain || matches!(kind, Material::Stone | Material::Curb | Material::Grit) {
             let points = [0, 1, 2].map(|k| mesh.vertices[face[k] as usize].p);
             if terrain || points.iter().any(|p| p.1 >= 0.) {
                 raster(&mut cells, points, terrain);
@@ -137,7 +139,7 @@ mod tests {
         super::super::verge::shoulder(&mut m, 1.);
         super::super::verge::shoulder(&mut m, -1.);
         super::super::pavement(&mut m);
-        let line = build(&m);
+        let line = build(&m, m.indices.len());
         let sample = |x: i32, z: i32| {
             let i = (x + (WIDTH / 2) as i32) as usize;
             let j = (z + (HEIGHT / 2) as i32) as usize;

@@ -3,6 +3,7 @@ use super::{
     mesh::Skin,
     street::{HOLLOWS, Hollow, height},
 };
+use crate::scene::Material as Mat;
 use std::f32::consts::{PI, TAU};
 
 mod alarm;
@@ -16,6 +17,7 @@ mod gait;
 mod hunt;
 mod lobes;
 mod olenoides;
+pub(crate) use olenoides::limb_plate;
 pub use olenoides::{Mount, mounted};
 mod packing;
 mod passage;
@@ -28,8 +30,9 @@ mod wake;
 pub use alarm::{Alarms, step_radius};
 use gait::{Swimmer, swimmer};
 pub use sediment::Sediment;
+pub(crate) use spine::SEGMENTS;
+use spine::Spine;
 pub use spine::{POSE_COUNT, PREY_SLOT, Poses};
-use spine::{SEGMENTS, Spine};
 pub use wake::WakeHistory;
 
 // The phase is continuous across the lip. A longer beat occasionally
@@ -126,15 +129,15 @@ impl Alarms {
         }
     }
 }
-fn part(id: usize, mat: u8, tint: V) -> Skin {
+fn part(id: usize, mat: Mat, tint: V) -> Skin {
     Skin {
         animal: id as i16,
-        mat,
+        mat: mat as u8,
         tint,
     }
 }
 fn radiodont(m: &mut Mesh, id: usize) {
-    let shell = part(id, 4, V(0.555, 0.49, 0.37));
+    let shell = part(id, Mat::Appendage, V(0.555, 0.49, 0.37));
     let head = m.vertices.len();
     cuticle::body(m, id, shell.tint);
     carapace::build(m, id, shell.tint);
@@ -160,7 +163,7 @@ fn build_geometry(m: &mut Mesh, swimmers: usize, crawlers: usize, exhibit: bool)
         for v in &mut m.vertices[start..] {
             v.jaw_gill = spine::bind(id, v.p.0);
             // Oral vertices follow the same transfer as the captured animal.
-            if v.material == 36. {
+            if v.material == Mat::Mouth.raw() {
                 v.motion = PREY_SLOT as f32;
             }
         }

@@ -1,4 +1,5 @@
 use super::{Mesh, V, math::Rng, mesh::Skin};
+use crate::scene::Material as Mat;
 use std::f32::consts::{PI, TAU};
 
 mod aggregate;
@@ -126,7 +127,7 @@ fn road(x: f32, z: f32) -> V {
     V(x, height(x, z), z)
 }
 pub fn pavement(m: &mut Mesh) {
-    let skin = Skin::new(0, WHITE);
+    let skin = Mat::Pavement.skin(WHITE);
     // Reuse the actual mesh heights for normals, including the broken rim.
 
     let mut grid = Vec::with_capacity((NX + 1) * (NZ + 1));
@@ -142,7 +143,7 @@ pub fn pavement(m: &mut Mesh) {
         let z = j as f32 * STEP - 11.;
         let dx = at(i.saturating_sub(1), j).y - at((i + 1).min(NX), j).y;
         let dz = at(i, j.saturating_sub(1)).y - at(i, (j + 1).min(NZ)).y;
-        let mut v = Skin::new(0, WHITE * cover::patch(x, z)).v(
+        let mut v = Mat::Pavement.skin(WHITE * cover::patch(x, z)).v(
             V(x, g.y, z),
             V(dx, 2. * STEP, dz).unit(),
             g.inset,
@@ -262,7 +263,7 @@ fn rubble(m: &mut Mesh) {
 }
 
 fn pebble(m: &mut Mesh, x: f32, z: f32, r: f32, color: V, tilt: f32, angle: f32) {
-    let skin = Skin::new(10, color);
+    let skin = Mat::Stone.skin(color);
     let base = V(x, height(x, z) - r * 0.12, z);
     aggregate::build(m, base, r, skin, tilt, angle);
 }
@@ -294,7 +295,7 @@ pub fn drift(m: &mut Mesh) -> Stones {
     // skip whole patches. Each chip's shape is seeded by its position.
     grit.sort_by_key(|(p, _, _)| ((p.2 * 2.).floor() as i32, (p.0 * 2.).floor() as i32));
     for (p, r, c) in grit {
-        aggregate::build(m, p, r, Skin::new(18, c), 0., 0.);
+        aggregate::build(m, p, r, Mat::Grit.skin(c), 0., 0.);
     }
     let stones = Stones::index(m, start);
     // Keep the original six bearings even if the number of wet grains changes.

@@ -133,6 +133,7 @@ pub(super) fn build(m: &mut Mesh, base: V, r: f32, skin: Skin, tilt: f32, angle:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Material as Mat;
     use std::collections::HashSet;
 
     #[test]
@@ -143,7 +144,7 @@ mod tests {
             .enumerate()
         {
             let mut mesh = Mesh::default();
-            let skin = Skin::new(if i < 2 { 18 } else { 10 }, super::super::WHITE);
+            let skin = (if i < 2 { Mat::Grit } else { Mat::Stone }).skin(super::super::WHITE);
             build(&mut mesh, base, r, skin, -0.43, 0.8);
             for v in &mesh.vertices {
                 assert!((v.n.len() - 1.).abs() < 1e-5);

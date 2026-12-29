@@ -105,13 +105,14 @@ pub struct Imprint {
 
 // Head, seven tergites and pygidium. (cos, sin, dx, dy) in model mm.
 pub const PLATE_COUNT: usize = 9;
+pub const PROBES: usize = 4;
 pub const PROBE_NODES: usize = 5;
 #[repr(C, align(16))]
 #[derive(Default, Clone, Copy)]
 pub struct Plates {
     pub frames: [[[f32; 4]; PLATE_COUNT]; CRAWLERS],
     // Root is fixed. Each subsequent node stores local displacement in mm and yaw.
-    pub probes: [[[[f32; 4]; PROBE_NODES]; 4]; CRAWLERS],
+    pub probes: [[[[f32; 4]; PROBE_NODES]; PROBES]; CRAWLERS],
 }
 
 // Asase only. Two groups of lobes on each side, two beats of history.
@@ -186,6 +187,19 @@ pub struct Tracks {
     pub patches: [[f32; 4]; CRAWLERS],
     pub imprints: *const Imprint,
     pub imprint_count: usize,
+}
+
+/// Section starts in the shore index buffer. The first section begins at
+/// zero. In the specimen viewer only the animal and translucent sections exist.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ShoreRanges {
+    pub foliage_start: usize,
+    pub pavement_start: usize,
+    pub details_start: usize,
+    pub animals_start: usize,
+    pub translucent_start: usize,
+    pub end: usize,
 }
 
 #[repr(C)]

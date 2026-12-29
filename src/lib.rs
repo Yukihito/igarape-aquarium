@@ -6,6 +6,7 @@ pub mod abi;
 pub mod life;
 pub mod math;
 pub mod mesh;
+pub mod scene;
 pub mod street;
 pub mod tracking;
 

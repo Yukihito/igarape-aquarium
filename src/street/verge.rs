@@ -3,6 +3,7 @@
 use super::{
     EDGE, Mesh, NZ, Rng, STEP, Skin, TAU, V, WHITE, block, ease, height, noise, rod, route,
 };
+use crate::scene::Material as Mat;
 
 mod crown;
 mod pruning;
@@ -40,7 +41,7 @@ pub(super) fn soil(s: f32, d: f32, z: f32) -> f32 {
 
 pub(super) fn shoulder(m: &mut Mesh, s: f32) {
     let start = m.vertices.len();
-    let skin = Skin::new(19, WHITE);
+    let skin = Mat::Soil.skin(WHITE);
     // Meet the actual edge vertices at the washout, including their Z spacing.
     let mut stations: Vec<_> = (-132..-22).map(|k| k as f32 * 0.5).collect();
     stations.extend((0..=NZ).map(|k| k as f32 * STEP - 11.));
@@ -64,7 +65,7 @@ pub(super) fn shoulder(m: &mut Mesh, s: f32) {
             continue;
         }
         let first = m.vertices.len();
-        let kerb = Skin::new(17, V(0.65, 0.635, 0.59) * rng.range(0.87, 1.02));
+        let kerb = Mat::Curb.skin(V(0.65, 0.635, 0.59) * rng.range(0.87, 1.02));
         let top = 0.086 + rng.range(-0.003, 0.003);
         block(
             m,
@@ -189,7 +190,7 @@ fn tree(
     h: f32,
     lean: V,
 ) {
-    let bark = Skin::new(2, V(0.39, 0.35, 0.28) * rng.range(0.77, 1.04));
+    let bark = Mat::Bark.skin(V(0.39, 0.35, 0.28) * rng.range(0.77, 1.04));
     let r = h * 0.028;
     // Keep a continuous leader. Secondary limbs leave it at different
     // heights and turn back up towards the light after reaching sideways.
@@ -374,7 +375,7 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
         let (a, b) = (start + i as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
         let across = right * a + front * b;
         let face = axis.cross(across);
-        let skin = Skin::new(20, tint * rng.range(0.93, 1.05));
+        let skin = Mat::Sprig.skin(tint * rng.range(0.93, 1.05));
         let curve = rng.range(-0.23, 0.23);
         let flip = rng.f() < 0.5;
         if width == 0. {
@@ -404,7 +405,7 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
 fn courtyard(m: &mut Mesh) -> Vec<Spray> {
     let mut rng = Rng::new(64416);
     let mut sprays = Vec::new();
-    let bark = Skin::new(2, V(0.31, 0.28, 0.23));
+    let bark = Mat::Bark.skin(V(0.31, 0.28, 0.23));
     for (x, z, h) in [
         (-18., -39., 5.4),
         (-9.6, -41., 7.6),
@@ -486,7 +487,7 @@ fn understorey(m: &mut Mesh) {
     const SEGMENTS: usize = 512;
     // Start below the existing shoulders and stay below the dry road
     // until past the bend. Negative heights would be treated as water.
-    let shade = Skin::new(26, V(0.24, 0.34, 0.145));
+    let shade = Mat::Understorey.skin(V(0.24, 0.34, 0.145));
     m.grid(SEGMENTS, 2, |i, j| {
         let a = TAU * (i % SEGMENTS) as f32 / SEGMENTS as f32;
         let (s, c) = a.sin_cos();
@@ -602,7 +603,7 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
         m.ellipsoid(
             p,
             V(1.17, 0.72, 1.) * r,
-            Skin::new(10, V(0.48, 0.41, 0.35) * rng.range(0.61, 1.29)),
+            Mat::Stone.skin(V(0.48, 0.41, 0.35) * rng.range(0.61, 1.29)),
             6,
         );
     }
@@ -632,7 +633,7 @@ mod tests {
     #[test]
     fn bark_keeps_the_same_fibres_through_a_bend_and_a_finite_axis_at_the_tip() {
         let mut m = Mesh::default();
-        let bark = Skin::new(2, WHITE);
+        let bark = Mat::Bark.skin(WHITE);
         let a = V::default();
         let b = V(0.17, 0.48, 0.12);
         let tip = V(0.12, 1., 0.2);
@@ -702,7 +703,7 @@ mod tests {
             let root = soil(1., x - EDGE, z) - 0.038;
             assert!((v.p.1 - v.motion - root).abs() < 1e-5);
         }
-        for kind in [27., 28.] {
+        for kind in [Mat::CrownLeaf.raw(), Mat::Twig.raw()] {
             assert!(shoot.iter().any(|v| v.material == kind));
         }
         for v in shoot {
@@ -718,7 +719,7 @@ mod tests {
         assert!(first > 0 && first < m.indices.len());
         for (i, &index) in m.indices.iter().enumerate() {
             let v = &m.vertices[index as usize];
-            assert_eq!(i >= first, v.material == 20.);
+            assert_eq!(i >= first, v.material == Mat::Sprig.raw());
             assert!(v.p.len().is_finite() && v.n.len() > 0.95);
             if i >= first {
                 assert!(v.uv.iter().all(|u| (0.0..1.0).contains(u)));
