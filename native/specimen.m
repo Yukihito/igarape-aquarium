@@ -18,6 +18,8 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     id<MTLRenderPipelineState> backdrop,solid,film,cast;
     id<MTLDepthStencilState> writeDepth,readDepth;
     CFTimeInterval previous;
+    FrameStatus _status;
+    BOOL _retryPending;
     NSWindow *panel;
     NSStackView *tools,*caption;
     NSTextField *nameLabel,*latin,*hint;
@@ -92,19 +94,31 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     return queue && vertices && indices && backdrop && cast && solid && film && shadow && writeDepth && readDepth;
 }
 - (id<MTLCommandBuffer>)render:(id<MTLTexture>)target delta:(float)dt capture:(AquaFrame *)out {
+    _status.stage="target";
+    id<MTLCommandBuffer> cmd=[self encode:target delta:dt capture:out];
+    frameResult(&_status,@"標本室",target,cmd!=nil);
+    return cmd;
+}
+- (id<MTLCommandBuffer>)encode:(id<MTLTexture>)target delta:(float)dt capture:(AquaFrame *)out {
     NSUInteger w=target.width,h=target.height;
     if(!w || !h)return nil;
     if(colorMS.width!=w || colorMS.height!=h || !depthMS){
-        colorMS=[self attachment:screen width:w height:h samples:4];
-        depthMS=[self attachment:depth width:w height:h samples:4];
-        if(!colorMS || !depthMS)return nil;
+        colorMS=nil;
+        depthMS=nil;
+        id<MTLTexture> color=FRAME_STAGE(_status,"colorMS",[self attachment:screen width:w height:h samples:4]);
+        if(!color)return nil;
+        id<MTLTexture> z=FRAME_STAGE(_status,"depthMS",[self attachment:depth width:w height:h samples:4]);
+        if(!z)return nil;
+        colorMS=color;
+        depthMS=z;
     }
+    id<MTLCommandBuffer> cmd=FRAME_STAGE(_status,"command",[queue commandBuffer]);
+    if(!cmd)return nil;
     AquaFrame frame;
     AquaFeet feet;
     AquaPlates plates;
     const AquaPose *poses=specimen_frame(state,dt,(float)w/h,&frame,&feet,&plates);
     if(out)*out=frame;
-    id<MTLCommandBuffer> cmd=[queue commandBuffer];
     for(int pass=0;pass<2;pass++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=pass ? depthMS : shadow;
@@ -117,7 +131,8 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
             p.colorAttachments[0].loadAction=MTLLoadActionDontCare;
             p.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
         }
-        id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:p];
+        id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,(pass?"specimen":"shadow"),[cmd renderCommandEncoderWithDescriptor:p]);
+        if(!e)return nil;
         [e setVertexBuffer:vertices offset:0 atIndex:0];
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:poses length:poseBytes atIndex:2];
@@ -145,14 +160,32 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     return cmd;
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size { [self setNeedsDisplay:YES]; }
+// A stationary specimen normally draws only when the user changes something.
+- (void)retryIfPaused {
+    if(!self.paused || _retryPending)return;
+    _retryPending=YES;
+    __weak SpecimenView *weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/4),dispatch_get_main_queue(),^{
+        SpecimenView *view=weakSelf;
+        if(!view)return;
+        view->_retryPending=NO;
+        if(view.window && view.paused)[view setNeedsDisplay:YES];
+    });
+}
 - (void)drawInMTKView:(MTKView *)view {
     @autoreleasepool {
         id<CAMetalDrawable> drawable=view.currentDrawable;
-        if(!drawable)return;
+        if(!drawable){[self retryIfPaused];return;}
         CFTimeInterval now=CACurrentMediaTime();
         float dt=previous ? now-previous : 0.;
         previous=now;
         id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:dt capture:NULL];
+        if(!cmd){[self retryIfPaused];return;}
+        [cmd addCompletedHandler:^(id<MTLCommandBuffer> done){
+            if(done.status!=MTLCommandBufferStatusError)return;
+            NSLog(@"標本室 GPU 描画失敗 %@",done.error);
+            dispatch_async(dispatch_get_main_queue(),^{[self retryIfPaused];});
+        }];
         [cmd presentDrawable:drawable];
         [cmd commit];
     }

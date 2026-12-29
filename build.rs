@@ -137,6 +137,11 @@ fn main() {
         Ok("x86_64") => "x86_64",
         _ => panic!("unsupported Mac architecture"),
     };
+    println!("cargo:rerun-if-env-changed=IGARAPE_TEST_RECOVERY");
+    let recovery = env::var("IGARAPE_TEST_RECOVERY").as_deref() == Ok("1");
+    if recovery {
+        println!("cargo:rerun-if-changed=tests/recovery.h");
+    }
     for (source, object) in [
         "native/angles.c",
         "native/pixels.m",
@@ -149,8 +154,9 @@ fn main() {
     {
         println!("cargo:rerun-if-changed={source}");
         run(Command::new("xcrun")
+            .arg("clang")
+            .args(recovery.then_some("-DAQUA_TEST_RECOVERY"))
             .args([
-                "clang",
                 "-arch",
                 arch,
                 "-fobjc-arc",
@@ -172,6 +178,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/abi.rs");
     println!("cargo:rerun-if-changed=src/math.rs");
     println!("cargo:rerun-if-changed=native/capture.h");
+    println!("cargo:rerun-if-changed=native/frame.h");
     println!("cargo:rerun-if-changed=native/gpu.h");
     println!("cargo:rerun-if-changed=native/scene.h");
     println!("cargo:rustc-link-search=native={}", out.display());

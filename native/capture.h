@@ -4,6 +4,8 @@
 #pragma once
 #import <MetalKit/MetalKit.h>
 #import "scene.h"
+typedef id<MTLCommandBuffer> (^CaptureDraw)(float dt,AquaFrame *frame,bool *cached);
+#import "frame.h"
 
 extern const char *capture_input(void *recorder,void *state,uint32_t tick,float aspect);
 extern bool capture_sample(void *recorder,void *state,uint32_t tick,const AquaFrame *frame,
@@ -23,10 +25,9 @@ static BOOL saveCapture(id<MTLTexture> target,NSString *path) {
     return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
 }
 
-typedef id<MTLCommandBuffer> (^CaptureDraw)(float dt,AquaFrame *frame,bool *cached);
 static BOOL captureFrames(void *recorder,void *state,NSString *dir,id<MTLTexture> target,
                           NSUInteger samples,NSUInteger mirrorSamples,CaptureDraw draw) {
-    if(!target)return NO;
+    if(!target){NSLog(@"観察用の描画先を確保できません");return NO;}
     NSProcessInfo *host=NSProcessInfo.processInfo;
     NSString *metadata=[NSString stringWithFormat:@"%lux%lu / MSAA %lu / mirror %lu / %@ / %@",
         target.width,target.height,samples,mirrorSamples,target.device.name,host.operatingSystemVersionString];
@@ -39,7 +40,12 @@ static BOOL captureFrames(void *recorder,void *state,NSString *dir,id<MTLTexture
         AquaFrame frame;
         bool cached=false;
         double start=CACurrentMediaTime();
-        id<MTLCommandBuffer> cmd=draw(i?1.f/60.f:0.f,&frame,&cached);
+        float dt=i?1.f/60.f:0.f;
+#ifdef AQUA_TEST_RECOVERY
+        id<MTLCommandBuffer> cmd=exerciseFailure(i,draw,dt,&frame,&cached);
+#else
+        id<MTLCommandBuffer> cmd=draw(dt,&frame,&cached);
+#endif
         double cpu=(CACurrentMediaTime()-start)*1000.;
         if(!cmd)return NO;
         [cmd commit];
