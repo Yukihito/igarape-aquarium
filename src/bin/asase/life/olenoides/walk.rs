@@ -257,9 +257,15 @@ pub(in crate::life) fn place(
             let shield = frames[if j < 2 { 0 } else { TAIL }];
             poses.plates.probes[i][j] = probe_chain(
                 j,
-                pose.breathing[1],
+                clock + i as f32 * 2.61,
                 posture.probe,
-                alarm.fold(t, j),
+                if j < 2 {
+                    0.23 * alarm.check(t, j) - 0.095 * posture.curl
+                } else {
+                    // Stiffer cerci trail the turn together, with a slight delay.
+                    let lag = 0.010 * pace;
+                    if j == 2 { -lag } else { lag }
+                },
                 shield,
                 |q| {
                     let p = center + (along * q.0 + up * q.1 + side * q.2) * mm;
@@ -277,7 +283,7 @@ fn probe_chain(
     j: usize,
     t: f32,
     searching: f32,
-    curl: f32,
+    bend: f32,
     shield: [f32; 4],
     floor: impl Fn(V) -> f32,
 ) -> [[f32; 4]; PROBE_NODES] {
@@ -296,31 +302,30 @@ fn probe_chain(
         let seg = rest - prev;
         let len = seg.0.hypot(seg.2);
         let angle = (seg.2 * side).atan2(seg.0 * f);
+        // Arrest the sweep in its current phase. Only the flexible
+        // distal links of the antennae draw in slightly during bracing.
         let sway = u
             * u
-            * if front { 8.2 } else { 4.5 }
-            * (0.48 + 0.52 * probe + 0.32 * search)
-            * ((clock - 2.31 * u).sin() + 0.43 * (2.74 * clock - 4.9 * u).sin());
-        let relaxed = angle + (sway - sway_prev) / len;
-        // Fold back beside the cheek / tail, following the rim.
-        let tucked = if front {
-            [0.83, 1.72, 2.62, 3.08, 3.17]
-        } else {
-            [0.54, 1.51, 2.41, 2.97, 3.05]
-        };
-        let furl = curl + 0.83 * curl * (1. - curl) * (2. * u - 1.);
-        let held = tucked[k] + u * (0.093 * (clock - 2.6 * u).sin() + 0.045 * side);
-        let dir = relaxed + (held - relaxed) * furl;
+            * if front {
+                8.2 * (0.48 + 0.52 * probe + 0.32 * search)
+                    * ((clock - 2.31 * u).sin() + 0.43 * (2.74 * clock - 4.9 * u).sin())
+            } else {
+                0.85 * (clock - 0.6 * u).sin()
+            };
+        let dir = angle + (sway - sway_prev) / len + u * u * bend;
         let (sn, cs) = dir.sin_cos();
         tip.0 += f * len * cs;
         tip.2 += side * len * sn;
-        tip.1 = rest.1
-            + u * u * (0.62 + 0.97 * (clock * 1.27 - 3.8 * u).cos() + 1.98 * probe) * (1. - curl)
-            - u * (shield[1] * f * 36.).clamp(0., 6.);
+        let lift = if front {
+            0.62 + 0.97 * (clock * 1.27 - 3.8 * u).cos() + 1.98 * probe + 2.6 * bend
+        } else {
+            0.30 * (clock - 0.6 * u).cos()
+        };
+        tip.1 = rest.1 + u * u * lift - u * (shield[1] * f * 36.).clamp(0., 6.);
         let gap = floor(apply(shield, tip));
         let skim = (0.45 + 0.28 * (clock - 2. * u).sin()).max(0.2);
         let correction = (gap + skim) * ease((u - 0.36) / 0.64) * search;
-        tip.1 += correction.max(gap + 0.29 + 1.45 * curl).min(13.) / shield[0];
+        tip.1 += correction.max(gap + 0.29).min(13.) / shield[0];
         prev = rest;
         sway_prev = sway;
         four(tip - rest, (dir - angle) * f * side)
@@ -494,8 +499,38 @@ mod tests {
             let tip = feeler(j < 2, if j % 2 == 0 { -1. } else { 1. }, 1.)
                 + xyz(poses.plates.probes[0][j][PROBE_NODES - 1]);
             assert!(
-                tip.0.abs() < 24. && tip.2.abs() < 36.,
+                if j < 2 { tip.0 > 68. } else { tip.0 < -70. },
                 "feeler {j}: {tip:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn alert_holds_the_current_sweep_then_tests_with_one_antenna() {
+        let mut poses = Poses::default();
+        let mut sample = |t| {
+            mounted(&mut poses, t, Mount::Alert);
+            poses.plates.probes[0]
+        };
+        let initial = sample(4.2);
+        let held = sample(4.85);
+        assert_eq!(held, sample(5.7));
+        let distance = |a: [f32; 4], b: [f32; 4]| (a[0] - b[0]).hypot(a[2] - b[2]);
+        for frame in 1..=60 {
+            let current = sample(4.2 + frame as f32 / 60.);
+            for j in 0..4 {
+                for k in 0..PROBE_NODES {
+                    assert!(distance(initial[j][k], current[j][k]) < 5.);
+                }
+            }
+        }
+        let test = sample(6.23);
+        for j in 0..4 {
+            let k = PROBE_NODES - 1;
+            let shift = distance(held[j][k], test[j][k]);
+            assert!(
+                if j == 1 { shift > 1. } else { shift < 0.5 },
+                "tip {j}: {shift}"
             );
         }
     }
