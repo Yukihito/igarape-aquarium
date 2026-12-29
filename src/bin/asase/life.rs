@@ -18,6 +18,7 @@ mod lobes;
 mod olenoides;
 #[allow(unused_imports)]
 pub use olenoides::{Mount, mounted};
+mod passage;
 mod pikaia;
 mod rest;
 mod sediment;

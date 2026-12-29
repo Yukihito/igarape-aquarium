@@ -201,6 +201,7 @@ impl State {
         if self.pad.zoom != 0. {
             self.event(9, dt * self.pad.zoom * 1.15, 0.);
         }
+        self.alarms.advance_encounters(t);
         let walking = self.walk.as_mut().map(|walk| {
             walk.turn(turn.0 * 2.45, -turn.2 * 1.72);
             let view = walk.advance(dt, input, t, self.frozen);

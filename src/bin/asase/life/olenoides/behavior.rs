@@ -11,6 +11,7 @@ pub(in crate::life) struct Startle {
     onset: f32,
     power: f32,
     prior: Drift,
+    extra_hold: f32,
 }
 const BRAKE: f32 = 0.09;
 const FIRST_STEP: f32 = 3.95;
@@ -32,6 +33,27 @@ impl Drift {
 }
 
 impl Startle {
+    fn recovering(self, t: f32) -> bool {
+        self.power > 0. && t >= self.onset && t < self.restart() + RAMP + 0.15
+    }
+
+    fn start(&mut self, t: f32, onset: f32, power: f32) {
+        // When two cues race, the first to arrive wins.
+        if self.power > 0. && t < self.onset && onset >= self.onset {
+            return;
+        }
+        *self = Self {
+            prior: if t < self.onset {
+                self.prior
+            } else {
+                self.drift()
+            },
+            onset,
+            power,
+            extra_hold: 0.,
+        };
+    }
+
     // Use the same expanding front as the surface and swimmer responses.
     // Check only at emission. Do not retrigger during recovery.
     pub(in crate::life) fn listen(
@@ -43,9 +65,7 @@ impl Startle {
         range: f32,
         radius: fn(f32) -> f32,
     ) {
-        if strength < 0.35
-            || (self.power > 0. && time >= self.onset && time < self.restart() + RAMP + 0.15)
-        {
+        if strength < 0.35 || self.recovering(time) {
             return;
         }
         for tick in 0..=48 {
@@ -66,28 +86,60 @@ impl Startle {
             let power = strength * (1. - ease(distance / range)) * (1. - 0.24 * ease(depth / 0.23));
             let onset = time + delay + 0.073 + 0.013 * (id % 4) as f32;
             if power > 0.35
-                && (self.power == 0. || time >= self.onset || onset < self.onset)
                 && (0..=16).all(|j| {
                     let q = source.lerp(p, j as f32 / 16.);
                     flooded(q.0, q.2)
                 })
             {
-                *self = Self {
-                    prior: if time < self.onset {
-                        self.prior
-                    } else {
-                        self.drift()
-                    },
-                    onset,
-                    power: ease((power - 0.35) / 0.48),
-                };
+                self.start(time, onset, ease((power - 0.35) / 0.48));
             }
             break;
         }
     }
 
+    pub(in crate::life) fn point(self, id: usize, t: f32) -> V {
+        crawler_path(id, self.clock(t)).0
+    }
+
+    // Motion is no longer informative after braking. A new sighting
+    // requires a measurable displacement again, even during recovery.
+    pub(in crate::life) fn still_since(self, t: f32) -> Option<f32> {
+        let stop = self.onset + BRAKE;
+        (self.power > 0. && t >= stop && t < self.restart()).then_some(stop)
+    }
+
+    // If a weak freeze ends during an inspection, don't snap the
+    // swimmer back onto a target it has already abandoned.
+    pub(in crate::life) fn lost_motion(self, start: f32, t: f32) -> f32 {
+        let stop = self.onset + BRAKE;
+        if self.power > 0. && start < stop {
+            (t - stop).max(0.)
+        } else {
+            0.
+        }
+    }
+
+    pub(in crate::life) fn passing(&mut self, t: f32, threat: f32, nearby: bool) {
+        if self.recovering(t) {
+            // Delay only the release, never rewind a tentatively extended antenna.
+            // Contact with a passing body can also prolong a player's ripple.
+            if nearby && self.release_age(t) < 1.6 {
+                self.extra_hold = self.extra_hold.max(t - self.onset - 0.69 * self.tempo());
+            }
+            return;
+        }
+        if threat > 0. {
+            self.start(t, t + 0.085, threat);
+        }
+    }
+
+    fn release_age(self, t: f32) -> f32 {
+        (t - self.onset - self.extra_hold) / self.tempo()
+    }
+
     pub(super) fn exhibit() -> Self {
         Self {
+            extra_hold: 0.,
             prior: Drift::default(),
             onset: 9.,
             power: 1.,
@@ -99,7 +151,7 @@ impl Startle {
     }
 
     fn restart(self) -> f32 {
-        self.onset + FIRST_STEP * self.tempo()
+        self.onset + self.extra_hold + FIRST_STEP * self.tempo()
     }
 
     fn drift(self) -> Drift {
@@ -115,7 +167,7 @@ impl Startle {
 
     // Integral of smoothstep. Scale travel and the leg cycle together:
     // a planted claw must not slide while the body slows or starts again.
-    pub(super) fn clock(self, t: f32) -> f32 {
+    pub(in crate::life) fn clock(self, t: f32) -> f32 {
         if self.power == 0. {
             return t;
         }
@@ -143,7 +195,7 @@ impl Startle {
 
     pub(super) fn curl(self, t: f32) -> f32 {
         let age = t - self.onset;
-        let u = age / self.tempo();
+        let u = self.release_age(t);
         // Ease the load off the middle legs, then uncurl as the other
         // pairs find their footing. Remain still briefly after settling.
         let release = 0.22 * ease((u - 2.04) / 0.50) + 0.78 * ease((u - 2.68) / 1.00);
@@ -156,7 +208,7 @@ impl Startle {
         if self.power == 0. || j >= 2 {
             return 0.;
         }
-        let u = (t - self.onset) / self.tempo();
+        let u = self.release_age(t);
         let reach = if j == 1 {
             0.42 * ease((u - 1.61) / 0.42) + 0.58 * ease((u - 2.34) / 0.78)
         } else {
@@ -175,7 +227,7 @@ impl Startle {
         let offset = 0.15 + pair as f32 * 0.006 + 0.028 * (slot % 2) as f32;
         let age = t - self.onset;
         let support = 2.26 + 0.035 * pair as f32 + 0.092 * (slot % 2) as f32;
-        let release = ease((age / self.tempo() - support) / 0.79);
+        let release = ease((self.release_age(t) - support) / 0.79);
         self.guard() * ease((age - offset) / 0.30) * (1. - release)
     }
 }

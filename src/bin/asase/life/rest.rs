@@ -169,6 +169,7 @@ pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Pose, look
     p.breathing[3] *= 1. - down;
     look.grounded = down;
     look.interest *= 1. - down;
+    look.verify *= 1. - down;
     look.yaw *= 1. - down;
     // The travelling launch strokes replace this low-amplitude ripple
     // at the rim until the ordinary swimming rhythm has resumed.

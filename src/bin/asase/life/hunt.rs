@@ -153,10 +153,11 @@ pub(super) fn observe(
     shift: f32,
     calm: f32,
     flights: [Option<f32>; 2],
+    crawlers: &super::alarm::Crawlers,
 ) -> (Pose, Look) {
     let time = t + shift;
     let Some(pass) = Pass::near(id, time) else {
-        return attention::observe(id, t, shift, calm);
+        return attention::observe(id, t, shift, calm, crawlers);
     };
     let age = time - pass.at;
     let alarm = flights
@@ -169,7 +170,7 @@ pub(super) fn observe(
     let active = seen.map_or(0., |start| ease((age - start) / 0.32))
         * ease((2.0 - age) / 0.25)
         * (1. - ease((age - alarm) / 0.24));
-    let (mut p, mut look) = attention::observe(id, t, shift, calm * (1. - active));
+    let (mut p, mut look) = attention::observe(id, t, shift, calm * (1. - active), crawlers);
     let caught = age >= 0. && seen.is_some() && alarm.is_infinite() && pass.caught();
     if active > 0. {
         pass.stalk(age, active, &mut p, &mut look);
@@ -268,7 +269,7 @@ mod tests {
                 counts[pass.caught() as usize] += 1;
                 for j in -10..=10 {
                     let t = pass.at + j as f32 * 0.2;
-                    let (p, look) = observe(id, t, 0., 1., [None; 2]);
+                    let (p, look) = observe(id, t, 0., 1., [None; 2], &Default::default());
                     let (bed, water) = crate::life::margins(&p, &Spine::trunk(id, &p, look));
                     assert!(bed > 0. && water > 0., "{id} at {t}");
                 }

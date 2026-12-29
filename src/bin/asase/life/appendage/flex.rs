@@ -81,7 +81,9 @@ fn chain(id: usize, time: f32, side: f32, carry: &Carry) -> [(Rotation, V); 13] 
         let close = carry.tuck * (1. - extend) * (1. - attention);
         let idle = 0.029 * (1.79 * clock - 1.2 * distal + side * 0.52).sin()
             + 0.018 * (3.04 * clock + side * 1.45 - 0.82 * distal).sin();
-        let normal = 0.167 * close - 0.226 * reach;
+        // A small unilateral flex, not the two-arm prey grip.
+        let check = carry.look.verify * (0.54 + 0.46 * near) * (0.35 + 0.65 * distal);
+        let normal = 0.167 * close - 0.226 * reach + 0.132 * check;
         // Open before accelerating. The tips start curling first, with
         // the near arm a fraction ahead, then the shaft draws inward.
         let open = carry.look.reach;

@@ -29,10 +29,10 @@ const RETURN: f32 = 2.8;
 impl Flight {
     // Scout a complete departure once, including both ends and the
     // outside lobes. Shorten the turn near the broken asphalt lip.
-    fn fit(mut self, id: usize) -> Self {
+    fn fit(mut self, id: usize, crawlers: &Crawlers) -> Self {
         for _ in 0..3 {
             if (1..=55).all(|i| {
-                let (p, look) = self.pose(id, self.start + i as f32 * 0.05);
+                let (p, look) = self.pose(id, self.start + i as f32 * 0.05, crawlers);
                 let spine = super::Spine::trunk(id, &p, look);
                 // The belly may still be lifting off before the turn.
                 super::margins(&p, &spine).0 > 0.005 * (1. - look.grounded)
@@ -68,11 +68,12 @@ impl Flight {
         a + (b - a) * ease(age / RETURN) - phase(self.progress(t).0)
     }
 
-    fn pose(self, id: usize, t: f32) -> (Pose, Look) {
+    fn pose(self, id: usize, t: f32, crawlers: &Crawlers) -> (Pose, Look) {
         let age = t - self.start;
         let (shift, pace) = self.progress(t);
         let flight = (self.gain > 0.).then_some(self.start + self.prior);
-        let observe = |calm| super::hunt::observe(id, t, shift, calm, [flight, self.previous]);
+        let observe =
+            |calm| super::hunt::observe(id, t, shift, calm, [flight, self.previous], crawlers);
         if self.gain == 0. || !(0.0..RETURN).contains(&age) {
             return observe(1.);
         }
@@ -106,11 +107,14 @@ impl Flight {
     }
 }
 
+pub(super) type Crawlers = [super::olenoides::Startle; crate::abi::CRAWLERS];
+
 #[derive(Default)]
 pub struct Alarms {
     flinches: [Flinch; SWIMMERS],
     flights: [Flight; SWIMMERS],
-    pub(super) crawlers: [super::olenoides::Startle; crate::abi::CRAWLERS],
+    pub(super) crawlers: Crawlers,
+    pub(super) passages: super::passage::History,
 }
 
 impl Alarms {
@@ -145,7 +149,7 @@ impl Alarms {
                     break;
                 }
                 let t = time + delay;
-                let (p, _) = old.pose(id, t);
+                let (p, _) = old.pose(id, t, &self.crawlers);
                 let [x, y, z, size] = p.center;
                 let [a, _, b, _] = p.attitude;
                 let forward = V(a, 0., b).unit();
@@ -205,7 +209,7 @@ impl Alarms {
                         skip,
                         turn,
                     }
-                    .fit(id);
+                    .fit(id, &self.crawlers);
                 }
                 break;
             }
@@ -223,7 +227,7 @@ impl Alarms {
 
     pub(super) fn pose(&self, id: usize, t: f32) -> (Pose, Look) {
         let flight = self.flights[id];
-        let (mut p, mut look) = flight.pose(id, t);
+        let (mut p, mut look) = flight.pose(id, t, &self.crawlers);
         // The escape strokes are additional work, outside the routine
         // gait. Coast briefly once the body has cleared the disturbance.
         if flight.gain > 0. {
