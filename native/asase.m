@@ -218,8 +218,8 @@ static const float SkyInterval=2.;
     id<MTLDepthStencilState> _write,_read,_sunWrite;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi,_cuticle,_fallen;
     id<MTLTexture> _shadow,_membranes,_mirror,_mirrorSamples,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
-    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_adapt;
-    id<MTLTexture> _slope,_curvature,_waterline;
+    id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_makeWaves,_bendPlants,_adapt;
+    id<MTLTexture> _slope,_curvature,_waterline,_wind;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     int _skyEpoch;
     uint32_t _rowsReady;
@@ -335,6 +335,12 @@ static const float SkyInterval=2.;
     _slope=[_device newTextureWithDescriptor:field];
     _curvature=[_device newTextureWithDescriptor:field];
     if(!_slope || !_curvature)return NO;
+    _bendPlants=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"plantWind"] error:&error];
+    if(!_bendPlants){NSLog(@"%@",error);return NO;}
+    field.width=128;
+    field.height=192;
+    _wind=[_device newTextureWithDescriptor:field];
+    if(!_wind)return NO;
     _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
     if(!_makeNoise){NSLog(@"%@",error);return NO;}
     _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
@@ -525,6 +531,7 @@ static const float SkyInterval=2.;
     id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:pass];
     if(!e){_stillFrames=0;return NO;}
     [e setRenderPipelineState:_pipes[BakeRoad]];
+    [e setVertexTexture:_wind atIndex:0];
     [e setDepthStencilState:_write];
     [e setVertexBuffer:_vertices offset:0 atIndex:0];
     [e setVertexBytes:f length:sizeof(*f) atIndex:1];
@@ -592,17 +599,21 @@ static const float SkyInterval=2.;
     // using direct evaluation there, including when looking up at the sky.
     float coverage=fminf(1.f,fmaxf(0.f,(-frame.forward[1]-.18f)/.11f));
     frame.focus[3]=coverage*coverage*(3.f-2.f*coverage);
+    // The canopy still moves when the water is entirely out of view.
+    id<MTLComputeCommandEncoder> wind=[cmd computeCommandEncoder];
+    if(!wind)return nil;
+    [wind setBytes:&frame length:sizeof(frame) atIndex:0];
+    [wind setComputePipelineState:_bendPlants];
+    [wind setTexture:_wind atIndex:0];
+    [wind dispatchThreadgroups:MTLSizeMake(_wind.width/8,_wind.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
     if(frame.focus[3]>0.f){
-        id<MTLComputeCommandEncoder> wind=[cmd computeCommandEncoder];
-        if(!wind)return nil;
         [wind setComputePipelineState:_makeWaves];
-        [wind setBytes:&frame length:sizeof(frame) atIndex:0];
         [wind setTexture:_slope atIndex:0];
         [wind setTexture:_curvature atIndex:1];
         [wind setTexture:_waterline atIndex:2];
         [wind dispatchThreadgroups:MTLSizeMake(_slope.width/8,_slope.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
-        [wind endEncoding];
     }
+    [wind endEncoding];
     BOOL cached=[self roadReady:cmd frame:&frame poses:poses];
     MTLRenderPassDescriptor *film=[MTLRenderPassDescriptor renderPassDescriptor];
     film.colorAttachments[0].texture=_membranes;
@@ -636,6 +647,7 @@ static const float SkyInterval=2.;
         }
         id<MTLRenderCommandEncoder> e=[cmd renderCommandEncoderWithDescriptor:p];
         if(!e)return nil;
+        [e setVertexTexture:_wind atIndex:0];
         [e setVertexBuffer:_vertices offset:0 atIndex:0];
         [e setVertexBytes:&frame length:sizeof(frame) atIndex:1];
         [e setVertexBytes:poses length:_poseBytes atIndex:2];

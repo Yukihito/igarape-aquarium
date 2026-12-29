@@ -45,16 +45,17 @@ pub(super) fn plants(m: &mut Mesh) {
                     canopy.push((hub, size));
                     let skin = Skin::new(3, tint * rng.range(0.84, 1.11));
                     let tilt = rng.range(-0.22, 0.74) - reach;
-                    rod(
-                        m,
-                        skin,
-                        base - V::UP * 0.038,
-                        hub,
-                        0.004 * age,
-                        0.0026 * age,
-                        5,
-                    );
+                    let first = m.vertices.len();
+                    let root = base - V::UP * 0.038;
+                    rod(m, skin, root, hub, 0.004 * age, 0.0026 * age, 5);
                     leaf(m, skin, hub, dir, size, tilt);
+                    // Rotate the stalk and its pleated blade about the same
+                    // point in the soil. Nearby stems share a rootstock.
+                    let anchor = super::wind_anchor(root);
+                    for v in &mut m.vertices[first..] {
+                        v.jaw_gill = anchor;
+                        v.motion = v.p.1 - root.1;
+                    }
                     break;
                 }
                 angle += 1.53;

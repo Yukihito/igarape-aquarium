@@ -96,6 +96,18 @@ struct Spray {
     tint: V,
 }
 
+// On street vegetation the two unused animation channels locate one
+// shared wind sample per shoot, even across separate leaf and stem meshes.
+fn wind_anchor(p: V) -> [f32; 2] {
+    // Courtyard and horizon trees already have world coordinates.
+    // They lie outside the wind grid and need no bend in the road.
+    if p.2.abs() > 24. || p.0.abs() > 16. {
+        return [p.0, p.2];
+    }
+    let p = route::Section::at(p.2).point(p);
+    [p.0, p.2]
+}
+
 #[derive(Clone, Copy)]
 enum Grain {
     Leader(V),
@@ -357,6 +369,7 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
     let front = axis.cross(right);
     let start = rng.range(0., TAU);
     let near = base.2.abs() < 16. && base.0.abs() < 9.;
+    let anchor = wind_anchor(base);
     for i in 0..2 {
         let (a, b) = (start + i as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
         let across = right * a + front * b;
@@ -372,13 +385,15 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
             let p = base + stem * v + (across * (u - 0.5) + face * bend) * width;
             let n = (axis + across * (u - 0.5) + V::UP * 0.38).unit();
             let x = if flip { 1. - u } else { u };
-            skin.v(
+            let mut vertex = skin.v(
                 p,
                 n,
                 ((tile % 2) as f32 + 0.008 + 0.984 * x) * 0.5,
                 ((tile / 2) as f32 + 0.992 - 0.984 * v) * 0.5,
                 v * stem.len().min(1.),
-            )
+            );
+            vertex.jaw_gill = anchor;
+            vertex
         });
     }
 }
@@ -661,6 +676,39 @@ mod tests {
         }
         assert!(!super::super::flooded(EDGE + 0.1, -2.));
         assert!(!super::super::flooded(-EDGE - 0.1, -5.28));
+    }
+
+    #[test]
+    fn stems_and_blades_sample_the_same_wind_at_each_joint() {
+        let mut m = Mesh::default();
+        washout::plants(&mut m);
+        let bank_end = m.vertices.len();
+        let base = V(-4.8, 2.5, -5.);
+        crown::shoot(
+            &mut m,
+            &mut Rng::new(25),
+            &Spray {
+                base,
+                stem: V(0.5, 0.3, 0.1),
+                width: 0.6,
+                tile: 2,
+                tint: WHITE,
+            },
+        );
+        let (bank, shoot) = m.vertices.split_at(bank_end);
+        assert!(bank.iter().any(|v| v.motion > 0.2));
+        for v in bank {
+            let [x, z] = v.jaw_gill;
+            let root = soil(1., x - EDGE, z) - 0.038;
+            assert!((v.p.1 - v.motion - root).abs() < 1e-5);
+        }
+        for kind in [27., 28.] {
+            assert!(shoot.iter().any(|v| v.material == kind));
+        }
+        for v in shoot {
+            assert_eq!(v.jaw_gill, [base.0, base.2]);
+            assert_eq!(v.motion, (v.p - base).len().min(1.));
+        }
     }
 
     #[test]

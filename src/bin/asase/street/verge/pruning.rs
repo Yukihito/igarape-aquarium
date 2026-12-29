@@ -179,25 +179,28 @@ impl Pruner {
             let side = dir.cross(V::UP).unit();
             let length = self.rng.range(0.066, 0.115);
             let leaf = Skin::new(22, V(0.49, 0.627, 0.21) * self.rng.range(0.82, 1.15));
+            let anchor = super::wind_anchor(p);
             m.patch(2, 8, |u, v| {
                 let x = 2. * u - 1.;
                 let w = (v * std::f32::consts::PI).sin().max(0.) * (0.15 + 0.13 * v);
                 let arc = 0.36 * v * (1. - v) + 0.26 * w * x.abs();
                 let n = (side.cross(dir) + dir * (0.72 * v - 0.36) - side * (0.26 * x)).unit();
-                leaf.v(
+                let mut vertex = leaf.v(
                     p + (dir * v + side * (x * w) + V::UP * arc) * length,
                     n,
                     u,
                     v,
                     v,
-                )
+                );
+                vertex.jaw_gill = anchor;
+                vertex
             });
         }
     }
 
     pub fn fit(&self, spray: &mut Spray) {
         // A sphere enclosing both bent leaf cards, with room for their
-        // maximum Metal wind offset (0.87 * length(float2(.033,.012))).
+        // maximum Metal wind offset (30 mm for woody sprays).
         for _ in 0..5 {
             let radius = (0.5 * spray.stem.len()).hypot(0.52 * spray.width);
             let center = spray.base + spray.stem * 0.5;

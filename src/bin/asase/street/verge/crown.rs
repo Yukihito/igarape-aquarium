@@ -157,7 +157,9 @@ pub(super) fn shoot(m: &mut Mesh, rng: &mut Rng, s: &Spray) {
         }
     }
     // A single displacement field keeps joints and petioles attached.
+    let anchor = super::wind_anchor(s.base);
     for v in &mut m.vertices[start..] {
+        v.jaw_gill = anchor;
         v.motion = (v.p - s.base).len().min(1.);
     }
 }

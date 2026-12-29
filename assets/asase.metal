@@ -364,20 +364,6 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
         trunkAxis=half3(basis[0]);
         p=pose.center.xyz+(offset+basis*p)*pose.center.w;
         n=basis*n;
-    } else if(a.material==20. || a.material==27. || a.material==28.){
-        float t=f.eyeTime.w;
-        float gust=.48+.39*sin(t*.93+dot(p.xz,float2(.53,.81)));
-        float2 amplitude=a.material==20.?float2(.033,.012):float2(.026,.009);
-        p.xz+=amplitude*a.motion*gust*sin(t*2.7+dot(p.xz,float2(1.4,2.3)));
-        if(a.material==27.){
-            float pulse=sin(5.7*t+dot(p,float3(4.,7.,5.)));
-            p.y+=.006*gust*a.uv.y*a.uv.y*pulse;
-            n.x+=.12*gust*a.uv.y*pulse;
-        }
-    } else if(a.material==22.){
-        p.xz+=float2(.004,.002)*a.motion*sin(f.eyeTime.w*3.2+p.y*7.+p.z*3.);
-    } else if(a.material==3.){
-        p.xz+=float2(.003,.002)*sin(f.eyeTime.w*2.3+dot(p.xz,float2(5,3)))*a.motion*.22;
     }
     // Static enamel faces carry the signed station number.
     // Static vertices also keep the lateral road coordinate and heights
@@ -387,19 +373,65 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
     if(a.material==19. || a.material==11. || a.material==12. || a.material==29.)local.y=a.motion;
     return {float4(0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis};
 }
+// xy is the quick bending of herbaceous stems, zw the slower response
+// of woody sprays. Apply once in the same space for sun, mirror and eye.
+constant float2 windSpan=float2(32.,48.);
+Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
+                   texture2d<half> wind,constant AquaFeet *feet=nullptr,constant AquaPlates *plates=nullptr){
+    Surface v=deform(a,poses,f,feet,plates);
+    float k=a.material;
+    if(k!=3. && k!=20. && k!=22. && k!=27. && k!=28.)return v;
+    float2 anchor=a.jawGill;
+    constexpr sampler s(filter::linear,address::clamp_to_edge);
+    float4 bend=float4(wind.sample(s,.5+anchor/windSpan,level(0.)));
+    float t=f.eyeTime.w;
+    float3 p=v.world;
+    if(k==20.){
+        // Atlas tile 2 is a woody crown. Both crossed faces of a clump
+        // lean together, with no displacement along the bottom edge.
+        bool woody=a.uv.x<.5 && a.uv.y>.5;
+        float2 lean=woody?.030*bend.zw:.085*bend.xy;
+        v.world.xz+=lean*a.motion;
+    }else if(k==3.){
+        // Small-angle rotation around the butterbur root. Give each
+        // leaf a slightly different load according to its reach.
+        float2 arm=p.xz-anchor;
+        float flex=sin(8.*t+dot(p,float3(8.,6.,-7.)));
+        float2 lean=(.053+.012*flex)*bend.xy+.024*bend.zw;
+        v.world.xz+=lean*a.motion;
+        v.world.y-=dot(lean,arm);
+        v.normal.y-=dot(lean,v.normal.xz);
+        v.normal.xz+=lean*v.normal.y;
+    }else{
+        if(k!=22.)v.world.xz+=.026*bend.zw*a.motion;
+        if(k!=28.){
+            // The blade flutters about the petiole before the shoot bends.
+            float u=a.uv.y;
+            float phase=dot(p,float3(5.,7.,4.));
+            float flutter=.68*sin(10.7*t+phase)+.32*sin(16.3*t-1.6*phase);
+            float load=.045+length(bend.xy);
+            float tilt=load*flutter*u;
+            v.world.y+=.010*tilt*u;
+            v.normal.x+=.16*tilt;
+            if(k==22.)v.world.xz+=.004*bend.xy*u;
+        }
+    }
+    return v;
+}
+
 // The same light path in mm drives backlighting and the shadow on the bed.
 // Limit grazing paths through curved tissue at the resolution of the mesh.
 float lobePath(float span,float incidence){
     return mix(9.,.56,smoothstep(.04,.63,span))/max(.38,abs(incidence));
 }
 bool freeBlade(float material){ return material==7. || material==32.; }
-vertex float4 sunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+vertex float4 sunVertex(uint id [[vertex_id]],texture2d<half> wind [[texture(0)]],device const AquaVertex* mesh [[buffer(0)]],
                         constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]],
         constant AquaPlates& plates [[buffer(5)]]) {
     AquaVertex a=mesh[id];
     // Keep Pikaia in the depth map even though it shares the blended draw.
     if(freeBlade(a.material))return float4(0,0,-1,1);
-    float3 q=shadowPosition(deform(a,poses,f,&feet,&plates).world,f);
+    float3 q=shadowPosition(streetPose(a,poses,f,wind,&feet,&plates).world,f);
     // The street's 2.4 mm receiver bias can swallow the entire shadow
     // under a wet leaf. Recover 1.6 mm without displacing it laterally.
     if(a.material==9.)q.z-=.091*.0016;
@@ -493,9 +525,9 @@ float swimmerLighting(float3 p,constant AquaFrame& f,constant AquaSwimmerShadow 
         return 1.-bellyContact(p,body);
     return 1.;
 }
-vertex MirrorSurface mirrorVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+vertex MirrorSurface mirrorVertex(uint id [[vertex_id]],texture2d<half> wind [[texture(0)]],device const AquaVertex* mesh [[buffer(0)]],
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
-    Surface o=deform(mesh[id],poses,f);
+    Surface o=streetPose(mesh[id],poses,f,wind);
     o.clip=project(o.world*float3(1,-1,1),f);
     return {o.clip,o.world,o.normal,o.tint,o.local,o.uv,o.kind,o.restNormalId,o.compression,o.trunkAxis,{o.world.y}};
 }
@@ -505,10 +537,10 @@ float4 submergedClip(float3 p,constant AquaFrame& f){
     p.y*=p.y<0.?mu*rsqrt(.7778+mu*mu):1.;
     return project(p,f);
 }
-vertex Surface worldVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+vertex Surface worldVertex(uint id [[vertex_id]],texture2d<half> wind [[texture(0)]],device const AquaVertex* mesh [[buffer(0)]],
                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]],constant AquaFeet& feet [[buffer(4)]],
         constant AquaPlates& plates [[buffer(5)]]) {
-    Surface o=deform(mesh[id],poses,f,&feet,&plates);
+    Surface o=streetPose(mesh[id],poses,f,wind,&feet,&plates);
     o.clip=submergedClip(o.world,f);
     return o;
 }
@@ -873,42 +905,95 @@ void wavePacket(thread WindSurface& water,Bank bank,float2 q,float elapsed,float
     }
 }
 
-// A gust sweeps across the street in world space, roughly with the clouds.
+// A gust sweeps across the street roughly with the clouds. The water
+// and both verges query the same arrival time, direction and streaks.
+constant float gustInterval=7.2;
+float windClock(float2 p,float t){return t+3.-dot(p,float2(.41,-.13));}
+struct Gust {
+    float age,duration,delay,power;
+    float2 direction,patch;
+};
+bool gustAt(float2 p,float clock,float id,thread Gust& g){
+    float3 seed=random3(float2(id,79.));
+    float2 shear=(random3(float2(id,71.)).xy-.5)*.13;
+    float delay=gustInterval*id+1.6+4.8*seed.x;
+    float age=clock-delay-dot(p,shear);
+    if(age<-.5 || age>6.)return false;
+    float2 patch=p*float2(.56,.86)+float2(7.4,-3.1)*id;
+    // Bow the front around sheltered patches.
+    age+=.86*(noise(patch)-.5);
+    g={age,1.25+2.15*seed.z,delay,seed.y,normalize(float2(.41,-.13)+shear),patch};
+    return true;
+}
+float gustStrength(Gust g){
+    float streak=noise(g.patch*2.1-float2(.63,-.25)*g.age);
+    return (.68+.64*g.power)*(.45+.87*streak);
+}
+
+// A street-fixed 25 cm grid amortizes the wind over the leaves and all
+// three vertex passes. Closed-form responses keep seeking and pausing
+// independent of display rate. No feedback from footsteps or wakes.
+kernel void plantWind(uint2 id [[thread_position_in_grid]],constant AquaFrame& f [[buffer(0)]],
+                      texture2d<half,access::write> field [[texture(0)]]){
+    float2 uv=(float2(id)+.5)/float2(field.get_width(),field.get_height())-.5;
+    float2 p=uv*windSpan;
+    float t=f.eyeTime.w;
+    float clock=windClock(p,t);
+    float slot=floor(clock/gustInterval);
+    float phase=dot(p,float2(1.7,2.6));
+    float2 quiet=.044*float2(sin(2.4*t-phase),.53*sin(3.1*t+phase));
+    float2 grass=quiet,twig=.82*quiet;
+    // The sheared front can arrive a slot early at the outer verges.
+    for(int i=-2;i<=1;i++){
+        Gust g;
+        if(!gustAt(p,clock,slot+float(i),g))continue;
+        float a=g.age,d=g.duration;
+        if(a<=0. || a>=d+1.65)continue;
+        float force=gustStrength(g);
+        float2 crosswind=float2(-g.direction.y,g.direction.x);
+        float gustPhase=phase+g.delay;
+        float fast=smoothstep(0.,.31,a)*(1.-smoothstep(.53*d,d+.37,a));
+        float slow=smoothstep(.09,.86,a)*(1.-smoothstep(.70*d,d+.96,a));
+        float flick=sin(8.7*a+gustPhase);
+        grass+=fast*force*(g.direction*(.74+.19*flick)+crosswind*(.17*sin(5.4*a-gustPhase)));
+        // Woody stems integrate the small streaks and spring back once
+        // as the gust dies. The last oscillation fades into the lull.
+        float tail=smoothstep(d+.23,d+.93,a)*(1.-smoothstep(d+.93,d+1.65,a));
+        float load=.47*force+.42*(.68+.64*g.power);
+        twig+=load*(g.direction*(slow*(.86+.15*sin(4.6*a+gustPhase))-.18*tail)
+                   +crosswind*(.14*slow*sin(3.7*a-gustPhase)));
+    }
+    // Ease the last few metres to stillness at the distant treeline.
+    float edge=1.-smoothstep(.36,.49,max(abs(uv.x),abs(uv.y)));
+    field.write(half4(edge*float4(grass/max(1.,length(grass)),twig/max(1.,length(twig)))),id);
+}
+
 // Sample the current and preceding time slots so tails can cross a boundary.
 // Within the flooded strip the front delay remains positive and even the
 // longest tail ends before the second boundary. No per-frame random state.
 WindSurface windWaves(float2 p,float t,texture2d<float> line){
-    constexpr float interval=7.2;
-    float clock=t+3.-dot(p,float2(.41,-.13));
-    float slot=floor(clock/interval);
+    float clock=windClock(p,t);
+    float slot=floor(clock/gustInterval);
     WindSurface water={float2(0.),float2(0.),float3(0.)};
     for(int i=0;i<2;i++){
         float id=slot-float(i);
-        float3 gust=random3(float2(id,79.));
-        float2 drift=random3(float2(id,71.)).xy;
-        float delay=interval*id+1.6+4.8*gust.x;
-        float age=clock-delay-dot(p,(drift-.5)*.13);
-        if(age<-.5 || age>6.)continue;
-        // The leading edge bows around sheltered patches. Short ripples
-        // rise first and die away before the longer waves have settled.
-        float2 patch=p*float2(.56,.86)+float2(7.4,-3.1)*id;
-        age+=.86*(noise(patch)-.5);
-        float duration=1.25+2.15*gust.z;
+        Gust g;
+        if(!gustAt(p,clock,id,g))continue;
+        float age=g.age,duration=g.duration;
         float ripple=smoothstep(0.,.48,age)*(1.-smoothstep(.56*duration,duration+.75,age));
         float swell=smoothstep(.06,.94,age)*(1.-smoothstep(.73*duration,duration+2.,age));
         if(ripple+swell==0.)continue;
         Bank bank=bankAt(line,p);
-        float streak=noise(patch*2.1-float2(.63,-.25)*age);
-        float strength=(.68+.64*gust.y)*(.45+.87*streak);
+        float strength=gustStrength(g);
         water.energy=max(water.energy,strength*float2(swell,ripple));
 
-        float elapsed=t+3.-delay;
-        float2 downwind=normalize(float2(.41,-.13)+(drift-.5)*.13);
+        float elapsed=t+3.-g.delay;
+        float2 downwind=g.direction;
         float3 eddies=noise3((p-downwind*(.085*elapsed))*2.95+id)-.5;
         float2 q=p+.021*eddies.xy+.012*(noise3(p*9.-.41*elapsed).yz-.5);
         // Two oblique trains can cross at the leading edge. Replace them
         // with a broader spread of short, overlapping crests behind it.
-        float front=1.-smoothstep(.42,1.18+.35*gust.y,age);
+        float front=1.-smoothstep(.42,1.18+.35*g.power,age);
         #pragma unroll
         for(int j=0;j<2;j++){
             float3 r=random3(float2(id,120+j));
@@ -1281,9 +1366,9 @@ float3 hardware(Surface v,float3 n,float3 view,constant AquaFrame& f,
 constexpr sampler leafSampler(address::clamp_to_edge,filter::linear,mip_filter::linear,
                               lod_clamp(0.,5.));
 struct LeafDepth { float4 clip [[position]]; float2 uv; };
-vertex LeafDepth leafSunVertex(uint id [[vertex_id]],device const AquaVertex* mesh [[buffer(0)]],
+vertex LeafDepth leafSunVertex(uint id [[vertex_id]],texture2d<half> wind [[texture(0)]],device const AquaVertex* mesh [[buffer(0)]],
                             constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
-    Surface v=deform(mesh[id],poses,f);
+    Surface v=streetPose(mesh[id],poses,f,wind);
     return {float4(shadowPosition(v.world,f),1.),v.uv};
 }
 fragment void leafShadow(LeafDepth v [[stage_in]],texture2d<float> atlas [[texture(1)]]) {
@@ -2156,7 +2241,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         c=crownLeaf(v,n,view,light,shadeAmount);
         return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),alpha);
     }else if(v.kind==28.){
-        float fibre=noise(p.xz*145.+p.y*87.)-.5;
+        float fibre=noise(v.local.xz*145.+v.local.y*87.)-.5;
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
     }else if(v.kind==0.){
         c=roadMaterial(v,n,view,light,pixel,asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
@@ -2176,7 +2261,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==22.){
         float rib=1.-smoothstep(.0,.055+fwidth(v.uv.x),abs(v.uv.x-.5));
         c*=.71+.31*abs(dot(n,light))+.11*v.uv.y;
-        c+=.083*rib+.047*(noise(p.xz*173.)-.5)+.038*pow(spec,21.);
+        c+=.083*rib+.047*(noise(v.local.xz*173.)-.5)+.038*pow(spec,21.);
     }else if(v.kind==21.){
         // Weathered end grain, radial checks and a raised dark bark collar.
         float2 q=v.uv;
@@ -2195,7 +2280,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==3.){
         float ribs=pow(saturate(1.-abs(sin(5.5*v.uv.x))),5.);
         c*=.66+.36*abs(dot(n,light))+.20*v.uv.y;
-        c+=.08*ribs+.04*pow(spec,24.)+.08*(noise(p.xz*140.)-.5);
+        c+=.08*ribs+.04*pow(spec,24.)+.08*(noise(v.local.xz*140.)-.5);
     }else if(v.kind==11.){
         c=poleSurface(v,n,view,light,poleColor,poleDetail);
     }else if(v.kind>=12. && v.kind<=16.){
