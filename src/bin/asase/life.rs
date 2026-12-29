@@ -125,7 +125,7 @@ impl Alarms {
                 i,
                 t,
                 touch.as_ref().map(|bed| &bed.crawl[i]),
-                self.crawlers[i],
+                &self.crawlers[i],
             );
         }
     }

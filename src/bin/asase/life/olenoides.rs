@@ -3,11 +3,12 @@
 //! surfaces. See docs/olenoides.md for fossil constraints vs reconstruction.
 use super::{Mesh, Pose, Skin, TAU, V, four, gait::ease, part};
 mod behavior;
+mod forage;
 mod limbs;
 mod shell;
 mod thorax;
 mod walk;
-pub(super) use behavior::Startle;
+pub(super) use forage::Walker;
 pub(super) use walk::{Bed, place};
 pub use walk::{Mount, mounted};
 const _: () =

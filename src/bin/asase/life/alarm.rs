@@ -107,7 +107,7 @@ impl Flight {
     }
 }
 
-pub(super) type Crawlers = [super::olenoides::Startle; crate::abi::CRAWLERS];
+pub(super) type Crawlers = [super::olenoides::Walker; crate::abi::CRAWLERS];
 
 #[derive(Default)]
 pub struct Alarms {
@@ -118,6 +118,13 @@ pub struct Alarms {
 }
 
 impl Alarms {
+    pub fn on_bed(touch: &super::Touch) -> Self {
+        Self {
+            crawlers: std::array::from_fn(|i| super::olenoides::Walker::new(i, &touch.crawl[i])),
+            ..Default::default()
+        }
+    }
+
     pub fn tap(&mut self, point: V, time: f32) {
         // Match ring() in asase.metal.
         self.disturb(point, time, 1., 0.68, |age| 0.44 * age);

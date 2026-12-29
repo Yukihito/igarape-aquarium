@@ -56,7 +56,12 @@ impl Alarms {
         // A late --time snapshot needs only the recent patrols. Don't
         // simulate a whole day of footsteps to reconstruct a few seconds.
         if self.passages.next > last + 1 {
+            let mut walkers = std::mem::take(&mut self.crawlers);
+            for walker in &mut walkers {
+                walker.alarm = Default::default();
+            }
             *self = Self::default();
+            self.crawlers = walkers;
         }
         let first = (last - 8 * 180).max(0);
         self.passages.next = self.passages.next.max(first);
@@ -76,7 +81,9 @@ impl Alarms {
                     // scene opens, or every stroke during the same pass.
                     let entered = tick != first && !self.passages.inside[i];
                     self.passages.inside[i] = threat > 0. || (near && self.passages.inside[i]);
-                    crawler.passing(at, if entered { threat } else { 0. }, near);
+                    crawler
+                        .alarm
+                        .passing(at, if entered { threat } else { 0. }, near);
                 }
             }
         }
@@ -88,9 +95,16 @@ mod tests {
     use super::*;
     use crate::life::{Spine, attention, crawler_path};
 
+    fn world() -> Alarms {
+        static TOUCH: std::sync::OnceLock<crate::life::Touch> = std::sync::OnceLock::new();
+        Alarms::on_bed(TOUCH.get_or_init(|| {
+            crate::life::Touch::new(crate::street::drift(&mut crate::Mesh::default()))
+        }))
+    }
+
     #[test]
     fn the_moving_crawler_draws_a_look_then_freezes_until_the_swimmer_passes() {
-        let mut a = Alarms::default();
+        let mut a = world();
         a.advance_encounters(36.75);
         let before = a.crawlers[2].point(2, 36.75);
         let (_, look) = a.pose(0, 36.75);
@@ -116,19 +130,19 @@ mod tests {
 
     #[test]
     fn a_crawler_already_frozen_by_a_ripple_is_not_a_moving_target() {
-        let mut a = Alarms::default();
+        let mut a = world();
         a.advance_encounters(34.9);
         let q = a.crawlers[2].point(2, 34.9);
         a.crawlers[2].listen(2, q, 34.9, 1., 0.68, |t| t * 0.44);
         a.advance_encounters(36.75);
-        assert!(a.crawlers[2].still_since(36.75).is_some());
+        assert!(a.crawlers[2].alarm.still_since(36.75).is_some());
         let (_, look) = a.pose(0, 36.75);
         assert_eq!((look.interest, look.verify), (0., 0.));
     }
 
     #[test]
     fn snapshot_and_slow_frames_agree_and_do_not_interrupt_the_opening_crossing() {
-        let mut live = Alarms::default();
+        let mut live = world();
         for frame in 0..=156 {
             let t = frame as f32 * 0.24;
             live.advance_encounters(t);
@@ -138,7 +152,7 @@ mod tests {
         }
         for t in [37.5, 37.5, 42., 47., 37.5] {
             live.advance_encounters(t);
-            let mut seek = Alarms::default();
+            let mut seek = world();
             seek.advance_encounters(t);
             for i in 0..CRAWLERS.len() {
                 assert_eq!(live.crawlers[i].point(i, t), seek.crawlers[i].point(i, t));
@@ -152,7 +166,7 @@ mod tests {
 
     #[test]
     fn all_pools_react_locally_and_crawlers_do_not_jump_or_reverse() {
-        let mut alarms = Alarms::default();
+        let mut alarms = world();
         let mut seen = [false; SWIMMERS];
         let mut checked = [false; SWIMMERS];
         let mut last = [V::default(); CRAWLERS.len()];
@@ -162,16 +176,16 @@ mod tests {
             let t = frame as f32 * 0.125;
             alarms.advance_encounters(t);
             for (i, &(pool, _, _)) in CRAWLERS.iter().enumerate() {
-                let crawler = alarms.crawlers[i];
+                let crawler = &alarms.crawlers[i];
                 let q = crawler.point(i, t);
                 if frame > 0 {
                     peak = peak.max((last[i] - q).len());
                 }
-                let phase = crawler.clock(t);
+                let phase = crawler.alarm.clock(t);
                 assert!(phase >= clock[i], "backward step {i} at {t}");
                 clock[i] = phase;
                 last[i] = q;
-                seen[pool] |= crawler.still_since(t).is_some();
+                seen[pool] |= crawler.alarm.still_since(t).is_some();
             }
             for (id, check) in checked.iter_mut().enumerate() {
                 let (p, look) = alarms.pose(id, t);

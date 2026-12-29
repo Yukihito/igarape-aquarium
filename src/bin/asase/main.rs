@@ -530,6 +530,7 @@ fn run() -> Result<(), String> {
     street::pavement(&mut m);
     let ground_end = m.indices.len();
     state.touch = life::Touch::new(street::drift(&mut m));
+    state.alarms = life::Alarms::on_bed(&state.touch);
     let shore = street::shoreline::build(&m);
     let solid_end = life::geometry(&mut m);
     let shader = CString::new(SHADER).unwrap();

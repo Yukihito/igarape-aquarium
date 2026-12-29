@@ -3,17 +3,19 @@
 use super::{
     Pose, TAIL, TAU, V,
     behavior::{Posture, Startle},
-    ease, four,
+    ease,
+    forage::Walker,
+    four,
     limbs::{PAIRS, feeler, limb, plate},
     thorax::{EXTEND, FLEX, hinge},
 };
 use crate::{
     abi::{PLATE_COUNT, PROBE_NODES},
-    life::{Poses, SWIMMERS, TRACK_X, TRACK_Z, crawler_at, crawler_center, crawler_path},
+    life::{Poses, SWIMMERS, crawler_center},
     street::{Stones, height},
 };
 
-const N: usize = 105;
+const N: usize = 155;
 const MID: f32 = (N / 2) as f32;
 const CELL: f32 = 0.003;
 
@@ -47,6 +49,22 @@ impl Bed {
         }
         b
     }
+    pub(super) fn landmarks(&self) -> Vec<V> {
+        let mut crests: Vec<_> = self
+            .peaks
+            .iter()
+            .map(|&p| V(p.0, p.1 - self.interpolate(&self.substrate, p), p.2))
+            .filter(|q| q.1 > 0.0021)
+            .collect();
+        crests.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut stones = Vec::new();
+        for p in crests {
+            if stones.iter().all(|&q| (p - q).len() > 0.018) {
+                stones.push(p);
+            }
+        }
+        stones
+    }
     fn floor(&self, p: V) -> f32 {
         self.interpolate(&self.samples, p)
     }
@@ -61,11 +79,6 @@ impl Bed {
         let row = |i: usize| grid[i] + u.fract() * (grid[i + 1] - grid[i]);
         row(k) + v.fract() * (row(k + N) - row(k))
     }
-}
-
-fn heading(theta: f32) -> V {
-    let (s, c) = theta.sin_cos();
-    V(-TRACK_X * s, 0., TRACK_Z * c).unit()
 }
 
 type Frames = [[f32; 4]; PLATE_COUNT];
@@ -200,16 +213,19 @@ pub(in crate::life) fn place(
     i: usize,
     t: f32,
     bed: Option<&Bed>,
-    alarm: Startle,
+    walker: &Walker,
 ) {
+    let alarm = walker.alarm;
     let clock = alarm.clock(t);
-    let (point, theta) = crawler_path(i, clock);
-    let pace = (theta - crawler_path(i, alarm.clock(t - 0.14)).1) / 0.012;
+    let (at, theta, search) = walker.sample(i, clock);
+    let point = at.point;
+    let (previous, phase, _) = walker.sample(i, alarm.clock(t - 0.14));
+    let pace = (theta - phase) / 0.012;
     // A defensive halt is not a foraging pause.
-    let forage = (theta - crawler_path(i, clock - 0.14).1) / 0.012;
+    let forage = (theta - walker.sample(i, clock - 0.14).1) / 0.012;
     let mut posture = Posture::new(i, clock, forage, alarm.curl(t));
     let size = 1. - (i % 3) as f32 * 0.12;
-    let forward = heading(theta);
+    let forward = at.forward;
     let (center, up, frames) = match bed {
         Some(b) => stance(point, forward, size, b, &mut posture),
         None => (
@@ -237,11 +253,12 @@ pub(in crate::life) fn place(
             let (at, lift) = step(theta, slot);
             let tuck = alarm.tuck(t, slot);
             let lift = lift * (0.006 + 0.994 * activity) * (1. - tuck);
-            let dir = heading(at);
+            let anchor = walker.anchor(i, at);
+            let dir = anchor.forward;
             let mut foot = leg.foot;
             foot.2 -= (foot.2 - leg.root.2) * 0.34 * tuck;
             foot.0 -= (foot.0 - leg.root.0) * 0.39 * tuck;
-            let mut toe = crawler_at(i, at) + (dir * foot.0 + dir.cross(V::UP) * foot.2) * mm;
+            let mut toe = anchor.point + (dir * foot.0 + dir.cross(V::UP) * foot.2) * mm;
             let clearance = lift * 2.48 + tuck * (2.15 + 1.3 * (1. - tuck));
             toe.1 = b.floor(toe) + mm * (0.046 + clearance * leg.size.sqrt());
             let q = (toe - center) / mm;
@@ -260,10 +277,10 @@ pub(in crate::life) fn place(
                 clock + i as f32 * 2.61,
                 posture.probe,
                 if j < 2 {
-                    0.23 * alarm.check(t, j) - 0.095 * posture.curl
+                    search[j] + 0.23 * alarm.check(t, j) - 0.095 * posture.curl
                 } else {
                     // Stiffer cerci trail the turn together, with a slight delay.
-                    let lag = 0.010 * pace;
+                    let lag = 0.83 * forward.dot(previous.forward.cross(V::UP));
                     if j == 2 { -lag } else { lag }
                 },
                 shield,
@@ -355,7 +372,9 @@ pub fn mounted(poses: &mut Poses, t: f32, mount: Mount) {
     } else {
         (t, Startle::default())
     };
-    place(poses, 0, t, Some(bed), alarm);
+    let mut walker = Walker::default();
+    walker.alarm = alarm;
+    place(poses, 0, t, Some(bed), &walker);
     let pose = &mut poses.animals[SWIMMERS];
     let [x, y, z, _] = pose.center;
     pose.pelvic[3] = y - bed.interpolate(&bed.substrate, V(x, 0., z));
@@ -370,7 +389,7 @@ mod tests {
         V(x, y, z)
     }
     #[test]
-    fn planted_claws_stay_at_the_same_spot_while_crossing_the_chip() {
+    fn planted_claws_stay_put_across_the_chip_and_through_exploratory_turns() {
         let stones = street::drift(&mut Mesh::default());
         let bed = Bed::new(0, &stones);
         let mut poses = Poses::default();
@@ -381,9 +400,10 @@ mod tests {
         let mut speed = 0.0_f32;
         let mut previous = None;
         let mut greatest = 0.0_f32;
-        for frame in 0..960 {
+        let walker = Walker::new(0, &bed);
+        for frame in 0..80 * 60 {
             let t = frame as f32 / 60.;
-            place(&mut poses, 0, t, Some(&bed), Startle::default());
+            place(&mut poses, 0, t, Some(&bed), &walker);
             let pose = poses.animals[SWIMMERS];
             let center = xyz(pose.center);
             let frames = poses.plates.frames[0];
@@ -439,7 +459,7 @@ mod tests {
     fn inspecting_and_anticipating_have_opposite_head_pitch() {
         let mut poses = Poses::default();
         let flat = Bed::default();
-        place(&mut poses, 0, 7.95, Some(&flat), Startle::default());
+        place(&mut poses, 0, 7.95, Some(&flat), &Walker::default());
         let head = poses.plates.frames[0][0];
         assert!(head[1] < -0.05);
         for j in 0..2 {

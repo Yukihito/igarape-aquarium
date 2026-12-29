@@ -58,8 +58,8 @@ fn sighting(id: usize, t: f32, shift: f32, crawlers: &Crawlers) -> Option<usize>
         if pool != id {
             continue;
         }
-        let crawler = crawlers[i];
-        if crawler.still_since(t).is_some() {
+        let crawler = &crawlers[i];
+        if crawler.alarm.still_since(t).is_some() {
             continue;
         }
         let point = crawler.point(i, t);
@@ -159,7 +159,7 @@ fn inspect(
     let side = (first.2 / 0.095).tanh();
     // Don't reacquire a stopped animal. Briefly check its last location
     // with the nearer comb, then release the turn before resuming patrol.
-    let lost = crawlers[i].lost_motion(start, t);
+    let lost = crawlers[i].alarm.lost_motion(start, t);
     let follow = 1. - gait::ease((lost - 0.29) / 0.67);
     let approach = attention
         * follow

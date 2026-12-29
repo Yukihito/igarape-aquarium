@@ -1,10 +1,7 @@
 //! Reconstructed postures, not a claim about the timing of fossil behaviour.
 //! All clocks are sampled analytically so a pause or a seek cannot change a step.
-use super::{V, ease};
-use crate::{
-    life::crawler_path,
-    street::{flooded, height},
-};
+use super::{V, ease, forage::Walker};
+use crate::street::{flooded, height};
 
 #[derive(Clone, Copy, Default)]
 pub(in crate::life) struct Startle {
@@ -53,7 +50,8 @@ impl Startle {
             extra_hold: 0.,
         };
     }
-
+}
+impl Walker {
     // Use the same expanding front as the surface and swimmer responses.
     // Check only at emission. Do not retrigger during recovery.
     pub(in crate::life) fn listen(
@@ -65,7 +63,7 @@ impl Startle {
         range: f32,
         radius: fn(f32) -> f32,
     ) {
-        if strength < 0.35 || self.recovering(time) {
+        if strength < 0.35 || self.alarm.recovering(time) {
             return;
         }
         for tick in 0..=48 {
@@ -74,7 +72,7 @@ impl Startle {
             if r > range {
                 break;
             }
-            let p = crawler_path(id, self.clock(time + delay)).0;
+            let p = self.point(id, time + delay);
             let distance = (p - source).len();
             if distance > range + 0.08 {
                 break;
@@ -91,16 +89,13 @@ impl Startle {
                     flooded(q.0, q.2)
                 })
             {
-                self.start(time, onset, ease((power - 0.35) / 0.48));
+                self.alarm.start(time, onset, ease((power - 0.35) / 0.48));
             }
             break;
         }
     }
-
-    pub(in crate::life) fn point(self, id: usize, t: f32) -> V {
-        crawler_path(id, self.clock(t)).0
-    }
-
+}
+impl Startle {
     // Motion is no longer informative after braking. A new sighting
     // requires a measurable displacement again, even during recovery.
     pub(in crate::life) fn still_since(self, t: f32) -> Option<f32> {
@@ -276,21 +271,21 @@ impl Posture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::life::Alarms;
+    use crate::life::{Alarms, crawler_path};
     #[test]
     fn only_a_near_wet_impulse_can_interrupt_a_stride() {
         let t = 1.5;
         let at = crawler_path(0, t).0;
         let mut alarm = Alarms::default();
         alarm.step(at, t, 0.2);
-        assert_eq!(alarm.crawlers[0].power, 0.);
+        assert_eq!(alarm.crawlers[0].alarm.power, 0.);
         alarm.tap(at, t);
-        let a = alarm.crawlers[0];
+        let a = alarm.crawlers[0].alarm;
         assert!(a.onset > t && a.power > 0.9);
         assert_eq!(a.curl(t), 0.);
-        assert_eq!(alarm.crawlers[6].power, 0.);
+        assert_eq!(alarm.crawlers[6].alarm.power, 0.);
         alarm.tap(at, t + 0.45);
-        assert_eq!(a.onset, alarm.crawlers[0].onset);
+        assert_eq!(a.onset, alarm.crawlers[0].alarm.onset);
         let mut last = t;
         for n in 1..=1440 {
             let time = t + n as f32 / 60.;
@@ -304,7 +299,7 @@ mod tests {
         let next = t + 8.;
         let here = crawler_path(0, a.clock(next)).0;
         alarm.step(here, next, 1.);
-        let b = alarm.crawlers[0];
+        let b = alarm.crawlers[0].alarm;
         assert!(b.onset > next);
         assert_eq!(b.clock(next), a.clock(next));
         assert!((b.clock(b.onset) - a.clock(b.onset)).abs() < 1e-5);
@@ -356,7 +351,7 @@ mod tests {
         let p = crawler_path(2, t).0;
         let mut alarms = Alarms::default();
         alarms.tap(p + V(0.2, 0., 0.), t);
-        let response = alarms.crawlers[2];
+        let response = alarms.crawlers[2].alarm;
         assert!(response.onset > t + 0.40 && response.onset < t + 0.7);
         assert_eq!(response.clock(t + 0.38), t + 0.38);
         let stop = response.clock(response.onset + BRAKE);
