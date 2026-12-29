@@ -94,6 +94,7 @@ bool shore_effect_enabled(const void *, uint32_t);
 float shore_focus_mix(const void *);
 float shore_focus_distance(const void *);
 uint32_t specimen_species(const void *);
+bool specimen_ivory(const void *);
 bool specimen_event(void *, uint32_t, float, float, float, float);
 
 int shore_run(void *state, const char *shader, const AquaVertex *vertices, size_t vertexCount,

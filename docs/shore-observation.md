@@ -144,6 +144,17 @@ cargo test --offline --locked --test layout
 
 [#105](https://github.com/Yukihito/igarape-aquarium/issues/105) では変更前後の作業用コピーで、各フレームの `setBytes`、`setVertexBytes`、`setFragmentBytes`、`newBufferWithBytes` に渡す長さを合計した。6シーンの助走を含む896フレームで各フレームの値が一致し、どちらも合計36,893,364バイトだった。これは Metal API に渡すデータ量の比較であり、GPU 内の実メモリ帯域や Rust から描画側への CPU 内コピーは含まない。
 
+## 標本室の背景と表示色を確認する
+
+`--snapshot` と観察シーンの PNG には AppKit の文字やボタンが入らない。次の2通りで標本室を起動し、ウィンドウを閉じてから次を試す。
+
+```sh
+cargo run --release --offline --locked --bin specimen
+cargo run --release --offline --locked --bin specimen -- --ivory
+```
+
+通常起動では暗い背景に明るい文字、`--ivory` では白い背景に濃い文字で、左上の和名と学名、右上の種別、下端の操作説明が読めることを確認する。`B` を2回押すと背景と文字が一緒に切り替わって元に戻る。`8` で標本を替えても配色は保たれ、`R` でどちらの起動方法からも暗い背景に戻る。
+
 ## 標本室の変形後の形を検査する
 
 Metal を使える Mac で、ウィンドウを開かずに検査する。

@@ -331,6 +331,11 @@ unsafe extern "C" fn specimen_species(state: *const Viewer) -> u32 {
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn specimen_ivory(state: *const Viewer) -> bool {
+    unsafe { (*state).ivory }
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn specimen_frame(
     state: *mut Viewer,
     dt: f32,
@@ -576,6 +581,34 @@ mod tests {
             ]
         );
         assert!(!SHADER.contains("shoreWind"));
+    }
+
+    #[test]
+    fn window_paper_matches_the_metal_backdrop_from_launch_through_reset() {
+        fn check(viewer: &mut Viewer, ivory: bool) {
+            assert_eq!(unsafe { specimen_ivory(viewer) }, ivory);
+            assert_eq!(viewer.frame(0., 1.6).focus[0], f32::from(ivory));
+        }
+
+        for ivory in [false, true] {
+            let mut viewer = Viewer {
+                ivory,
+                ..Default::default()
+            };
+            check(&mut viewer, ivory);
+            for (action, x, expected) in [
+                (8, 0., !ivory), // Toggle twice, then change specimens.
+                (8, 0., ivory),
+                (17, 1., ivory),
+                (17, 2., ivory),
+                (16, 0., ivory), // Feeding switches back to Anomalocaris.
+                (10, 0., false), // Reset restores the dark background.
+                (8, 0., true),
+            ] {
+                unsafe { specimen_event(&mut viewer, action, x, 0., 0., 1.6) };
+                check(&mut viewer, expected);
+            }
+        }
     }
 
     #[test]

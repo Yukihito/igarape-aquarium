@@ -22,7 +22,6 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     NSTextField *nameLabel,*latin,*hint;
     NSButton *playButton,*tailButton,*headButton,*sceneButton,*guardButton;
     NSSegmentedControl *species;
-    BOOL ivory;
     NSPoint last;
 }
 @end
@@ -205,6 +204,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 }
 
 - (void)appearanceForPaper {
+    const BOOL ivory=specimen_ivory(state);
     nameLabel.textColor=[NSColor colorWithWhite:ivory ? .14 : .95 alpha:1];
     latin.textColor=ivory ? [NSColor colorWithRed:.25 green:.31 blue:.33 alpha:1]
                          : [NSColor colorWithRed:.68 green:.77 blue:.8 alpha:1];
@@ -224,6 +224,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     tailButton.title=i==0 ? @"尾扇" : @"尾部";
     tailButton.toolTip=i==0 ? @"3　尾扇に寄る" : @"3　尾部に寄る";
     headButton.toolTip=@[@"2　複眼と前部付属肢に寄る",@"2　頭部と鰓に寄る",@"2　頭部と複眼に寄る"][i];
+    [self appearanceForPaper];
 }
 - (void)makeControls {
     species=[NSSegmentedControl segmentedControlWithLabels:@[@"アノマロカリス",@"ピカイア",@"三葉虫"]
@@ -291,7 +292,6 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         [tools.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [tools.bottomAnchor constraintEqualToAnchor:hint.topAnchor constant:-13]
     ]];
-    [self appearanceForPaper];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     NSMenu *menu=[NSMenu new];
@@ -330,10 +330,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     if(self.bounds.size.height<=0)return;
     BOOL playing=specimen_event(state,action,x,y,z,self.bounds.size.width/self.bounds.size.height);
     if(action==Feed || action==Species)[self displaySpecies];
-    if(action==Reset || action==Paper){
-        ivory=(action==Paper && !ivory);
-        [self appearanceForPaper];
-    }
+    else if(action==Reset || action==Paper)[self appearanceForPaper];
     if(playing==self.paused){
         previous=0;
         self.paused=!playing;
