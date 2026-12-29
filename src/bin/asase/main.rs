@@ -510,7 +510,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut state = State::default();
     let mut png = None;
-    let usage = "asase [--snapshot PATH] [--view 0..13] [--time SECONDS] \
+    let usage = "asase [--snapshot PATH] [--view 0..14] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     while let Some(s) = args.next() {
         match s.to_str() {
@@ -529,13 +529,13 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 13)
+                    .filter(|&v| v <= 14)
                     .ok_or(usage)?;
                 state.walk = match index {
                     5 => Some(walk::Walk::default()),
                     6 => Some(walk::Walk::sky_view()),
                     7 => Some(walk::Walk::pole_view()),
-                    8..=12 => Some(walk::Walk::verge_view(index)),
+                    8..=12 | 14 => Some(walk::Walk::verge_view(index)),
                     _ => None,
                 };
                 state.camera.preset(index);

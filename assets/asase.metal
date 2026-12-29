@@ -2597,6 +2597,32 @@ kernel void adaptEye(constant AquaFrame& f [[buffer(0)]],device float4& history 
         }
     }
 }
+// A thin layer of drifting air across the sightline to the distant flats.
+// Sample it in world space so a pan doesn't drag the ripples along.
+float2 skylineRefraction(float2 uv,float3 dir,float z,constant AquaFrame& f,
+                         depth2d<float> sceneZ){
+    float axial=dot(dir,f.forward.xyz);
+    if(dir.y<.01 || dir.y>.24 || (z+depthBias)*axial>depthScale/105.)return uv;
+    float3 p=f.eyeTime.xyz+dir*62.;
+    float t=f.eyeTime.w;
+    float2 a=float2(dot(p.xz,float2(.84,.54)),p.y);
+    float2 b=float2(dot(p.xz,float2(-.54,.84)),p.y);
+    float2 drift=1.42*(noise3(a*float2(.65,1.45)-t*float2(.63,.49)).xy-.5)
+                +.78*(noise3(b*float2(1.51,3.18)+t*float2(.86,-1.37)).yz-.5);
+    float2 size=float2(sceneZ.get_width(),sceneZ.get_height());
+    float2 offset=drift*float2(.46,1.)*min(.68,.00038*size.y/f.upTan.w);
+
+    // Check all four texels of the displaced bilinear footprint. Reversed
+    // Z selects the nearest one, including a wire silhouetted on the roof.
+    constexpr sampler nearest(address::clamp_to_edge,filter::nearest);
+    float4 depths=sceneZ.gather(nearest,uv+offset/size);
+    float closest=max(z,max(max(depths.x,depths.y),max(depths.z,depths.w)));
+    if(closest==0.)return uv;
+    float distance=depthScale/((closest+depthBias)*axial);
+    float strength=smoothstep(105.,191.,distance)*smoothstep(.01,.05,dir.y);
+    return uv+offset*strength/size;
+}
+
 // Four symmetric bilinear taps form a normalized 3x3 binomial filter.
 // Vary only the fraction of fine detail removed, never the sample centre
 // or the height channel used to distinguish water, land and sky.
@@ -2635,6 +2661,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     float4 scene=world.sample(samp,in.uv);
     float3 c=scene.rgb;
     float3 dir=ray(in.uv,f);
+    float z=sceneZ.read(uint2(in.clip.xy));
     if(scene.a<0. && dir.y<-.001) {
         float distance=-f.eyeTime.y/dir.y;
         float2 p=f.eyeTime.xz+distance*dir.xz;
@@ -2677,7 +2704,9 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         color+=float3(1.,.96,.89)*glitter;
         c=mix(c,color,coverage);
     }else{
-        c=focusDetail(world,in.uv,c,focusMix);
+        float2 uv=skylineRefraction(in.uv,dir,z,f,sceneZ);
+        if(any(uv!=in.uv))c=world.sample(samp,uv,level(0.)).rgb;
+        c=focusDetail(world,uv,c,focusMix);
     }
     float mu=dot(dir,f.light.xyz);
     float bloom=0.;
@@ -2702,7 +2731,6 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     if(f.lightRight.y>0. && dir.y>0. && scene.a<skyHeight-1. && bloom<.15){
         c=skySpill(c,in.uv,dir,bloom,f,world,a,b);
     }
-    float z=sceneZ.read(uint2(in.clip.xy));
     if(mu>.12){
         float light=shaftLight(in.uv,airLength(z,dir,f),air);
         c+=saturate(1.-c)*float3(1.,.955,.815)*(1.-exp(-light));
