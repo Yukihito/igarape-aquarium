@@ -942,7 +942,7 @@ struct WindSurface {
 // Each packet keeps its heading and spacing until it dies. Use a
 // different projection of the same eddies to break up each long crest.
 void wavePacket(thread WindSurface& water,Bank bank,float2 q,float elapsed,float3 eddies,
-                AquaWindPacket packet,float amplitude){
+                AquaWindPacket packet,float amplitude,float spacing){
     if(amplitude<=0.)return;
     float2 dir=packet.direction;
     float k=packet.k,phase=packet.phase;
@@ -952,7 +952,12 @@ void wavePacket(thread WindSurface& water,Bank bank,float2 q,float elapsed,float
     water.slope+=dir*(a*sin(crest));
     // Differentiate the same crests for the caustics, treating the
     // much slower modulation of the amplitude as locally constant.
-    water.curvature+=float3(dir.x*dir.x,dir.x*dir.y,dir.y*dir.y)*(a*k*cos(crest));
+    // Bilinear reconstruction attenuates a sinusoid by about
+    // 1 - (k*spacing)^2/12 averaged over a grid cell. Compensate its
+    // curvature only. The analytic path passes zero spacing.
+    float kh=k*spacing;
+    float curvatureK=k*(1.+kh*kh/12.);
+    water.curvature+=float3(dir.x*dir.x,dir.x*dir.y,dir.y*dir.y)*(a*curvatureK*cos(crest));
 
     // Mirror each incoming crest across the local tangent. At contact the
     // phases coincide, but the normal component of the slope reverses.
@@ -962,7 +967,7 @@ void wavePacket(thread WindSurface& water,Bank bank,float2 q,float elapsed,float
         float echo=crest+2.*k*bank.distance*incidence;
         float b=a*bank.gain*smoothstep(0.,.35,incidence)*exp(-.055*k*bank.distance);
         water.slope+=back*(b*sin(echo));
-        water.curvature+=float3(back.x*back.x,back.x*back.y,back.y*back.y)*(b*k*cos(echo));
+        water.curvature+=float3(back.x*back.x,back.x*back.y,back.y*back.y)*(b*curvatureK*cos(echo));
     }
 }
 
@@ -1063,7 +1068,7 @@ kernel void prepareWind(uint lane [[thread_position_in_grid]],constant AquaFrame
 // Within the flooded strip the front delay remains positive and even the
 // longest tail ends before the second boundary. No per-frame random state.
 WindSurface windWaves(float2 p,float t,texture2d<float> line,
-                      constant AquaWindPacket* table){
+                      constant AquaWindPacket* table,float spacing){
     float clock=windClock(p,t);
     float slot=floor(clock/gustInterval);
     WindSurface water={float2(0.),float2(0.),float3(0.)};
@@ -1090,7 +1095,7 @@ WindSurface windWaves(float2 p,float t,texture2d<float> line,
         constant AquaWindPacket* packets=table+index*AquaPacketsPerGust;
         #pragma unroll
         for(int j=0;j<2;j++){
-            wavePacket(water,bank,q,elapsed,eddies,packets[j],.007*strength*ripple*front);
+            wavePacket(water,bank,q,elapsed,eddies,packets[j],.007*strength*ripple*front,spacing);
         }
         #pragma unroll
         for(int j=0;j<4;j++){
@@ -1103,7 +1108,7 @@ WindSurface windWaves(float2 p,float t,texture2d<float> line,
             for(int generation=0;generation<2;generation++){
                 float fade=generation==0?1.-blend:blend;
                 float a=strength*rise*(fine?.006:.010)*fade;
-                wavePacket(water,bank,q,elapsed,eddies,packets[2+j+4*generation],a);
+                wavePacket(water,bank,q,elapsed,eddies,packets[2+j+4*generation],a,spacing);
             }
         }
     }
@@ -1137,16 +1142,24 @@ bool waveVisible(float2 p,constant AquaFrame& f){
     return all(xy-span<=margin+halfDepth*abs(vertical-fall)) &&
            all(-xy-span<=margin+halfDepth*abs(vertical+fall));
 }
+// The envelope varies much more slowly than the crests. Store it next
+// to the curvature so all receivers share the same moving modulation.
+float causticGain(float2 p,float t,float2 energy){
+    float peak=max(energy.x,energy.y);
+    if(peak<=0.)return 0.;
+    return peak*(.24+noise(p*3.+.14*t));
+}
 kernel void waveField(uint2 id [[thread_position_in_grid]],constant AquaFrame& f [[buffer(0)]],
                       constant AquaWindPacket* packets [[buffer(1)]],
                       texture2d<half,access::write> slope [[texture(0)]],
                       texture2d<half,access::write> curvature [[texture(1)]],
                       texture2d<float> line [[texture(2)]]){
-    float2 p=gridCenter(f)+(float2(id)-.5*float(slope.get_width()))*gridStep(f);
+    float spacing=gridStep(f);
+    float2 p=gridCenter(f)+(float2(id)-.5*float(slope.get_width()))*spacing;
     if(!waveVisible(p,f))return;
-    WindSurface w=windWaves(p,f.eyeTime.w,line,packets);
+    WindSurface w=windWaves(p,f.eyeTime.w,line,packets,spacing);
     slope.write(half4(float4(w.slope,w.energy)),id);
-    curvature.write(half4(float4(w.curvature,max(w.energy.x,w.energy.y))),id);
+    curvature.write(half4(float4(w.curvature,causticGain(p,f.eyeTime.w,w.energy))),id);
 }
 // Catmull-Rom interpolation. Combine the two middle weights of each
 // axis into a hardware linear sample and omit the tiny corner terms.
@@ -1165,7 +1178,8 @@ float4 interpolateWind(float2 texel,texture2d<half> field){
     return c+mid.y*(low.x*u+high.x*v)+mid.x*(low.y*x+high.y*y);
 }
 // The surface reads xy (slope) and w (ripples). The bed reads xyz
-// (curvature) and w (stronger of ripples and swell).
+// (curvature) and w (modulated light intensity). Keep cubic sampling
+// for reflections, where subpixel wires reveal even small slope errors.
 float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,texture2d<float> line,
                   constant AquaWindPacket* packets,bool bed){
     float2 offset=(p-gridCenter(f))/gridStep(f);
@@ -1175,23 +1189,26 @@ float4 windSample(float2 p,constant AquaFrame& f,texture2d<half> field,texture2d
     // and as the view tilts toward the horizon.
     float blend=smoothstep(2.,10.,inside)*f.focus.w;
     float4 cached=0.;
-    if(blend>0.)cached=interpolateWind(offset+radius,field);
+    if(blend>0.){
+        constexpr sampler tap(coord::pixel,filter::linear,address::clamp_to_edge);
+        cached=bed?float4(field.sample(tap,offset+radius+.5)):interpolateWind(offset+radius,field);
+    }
     if(blend>=1.)return cached;
-    WindSurface w=windWaves(p,f.eyeTime.w,line,packets);
-    float4 exact=bed?float4(w.curvature,max(w.energy.x,w.energy.y)):float4(w.slope,w.energy);
+    WindSurface w=windWaves(p,f.eyeTime.w,line,packets,0.);
+    float4 exact=bed?float4(w.curvature,causticGain(p,f.eyeTime.w,w.energy)):float4(w.slope,w.energy);
     return mix(exact,cached,blend);
 }
-float caustic(float2 p,constant AquaFrame& f,float pixel,texture2d<half> field,texture2d<float> line,
+float caustic(float3 p,constant AquaFrame& f,float pixel,texture2d<half> field,texture2d<float> line,
                constant AquaWindPacket* packets){
-    float t=f.eyeTime.w;
-    if(pixel>=.009)return 0.;
-    float4 wind=windSample(p,f,field,line,packets,true);
+    const float onset=.004;
+    if(p.y>=-onset || pixel>=.009)return 0.;
+    float4 wind=windSample(p.xz,f,field,line,packets,true);
     float strength=wind.w*(1.-smoothstep(.002,.009,pixel));
     if(strength<=0.)return 0.;
     float3 h=wind.xyz*1.42;
     float area=abs((1.+h.x)*(1.+h.z)-h.y*h.y);
     float fold=1.-smoothstep(0.,.24+pixel*16.,area);
-    return (fold*fold*.176-.019)*(.24+noise(p*3.+.14*t))*strength;
+    return (fold*fold*.176-.019)*strength*smoothstep(onset,.064,-p.y);
 }
 // Feather the outer 6% into the opposite border before differentiating.
 // The generated image is diffuse colour, not a measured displacement scan.
@@ -2284,7 +2301,7 @@ float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
     float3 p=v.world;
     c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
     float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
-    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line,packets)*smoothstep(.004,.064,-p.y);
+    c+=caustic(p,f,pixel,curvature,line,packets);
     if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
     return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
@@ -2463,7 +2480,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==37.){
         c=pikaiaColor(v,n,view,light,alpha);
     }
-    if(p.y<0.)c+=caustic(p.xz,f,pixel,curvature,line,packets)*smoothstep(.004,.064,-p.y);
+    c+=caustic(p,f,pixel,curvature,line,packets);
     bool bed=v.kind==9. || v.kind==10. || v.kind==18.;
     bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==37.))
