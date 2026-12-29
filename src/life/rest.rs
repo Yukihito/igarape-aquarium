@@ -182,6 +182,7 @@ pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Swimmer, l
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::life::alarm::origin;
     use crate::life::{Alarms, Spine, attention::sample, margins};
 
     #[test]
@@ -233,7 +234,7 @@ mod tests {
         let (resting, look) = alarms.pose(0, t);
         assert_eq!(look.grounded, 1.);
         let V(x, y, z) = resting.center;
-        alarms.tap(V(x, 0., z), t);
+        alarms.tap(origin(V(x, 0., z)), t);
         assert_eq!(alarms.pose(0, t).0.center, resting.center);
         let (lift, look) = alarms.pose(0, t + 0.35);
         assert!(look.grounded < 0.05 && lift.center.1 > y + 0.026);

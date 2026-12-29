@@ -115,6 +115,8 @@ fn sample_height(x: f32, z: f32, ground: impl Fn(f32, f32) -> Ground) -> f32 {
         ground(x0 + STEP, z0 + STEP).y * (u + v - 1.) + b * (1. - v) + c * (1. - u)
     }
 }
+/// Is the underlying road or soil below the still water level? This
+/// intentionally ignores objects on the bed. Use Waterline for wave sources.
 pub fn flooded(x: f32, z: f32) -> bool {
     if x.abs() <= EDGE {
         z.abs() < 11. && height(x, z) < 0.

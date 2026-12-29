@@ -1,7 +1,7 @@
 //! Reconstructed postures, not a claim about the timing of fossil behaviour.
 //! All clocks are sampled analytically so a pause or a seek cannot change a step.
-use super::{V, ease, forage::Walker};
-use crate::street::{flooded, height};
+use super::{ease, forage::Walker};
+use crate::street::{height, shoreline::Source};
 
 #[derive(Clone, Copy, Default)]
 pub(in crate::life) struct Startle {
@@ -57,7 +57,7 @@ impl Walker {
     pub(in crate::life) fn listen(
         &mut self,
         id: usize,
-        source: V,
+        source: Source<'_>,
         time: f32,
         strength: f32,
         range: f32,
@@ -73,7 +73,7 @@ impl Walker {
                 break;
             }
             let p = self.point(id, time + delay);
-            let distance = (p - source).len();
+            let distance = (p - source.point()).len();
             if distance > range + 0.08 {
                 break;
             }
@@ -83,12 +83,7 @@ impl Walker {
             let depth = -height(p.0, p.2);
             let power = strength * (1. - ease(distance / range)) * (1. - 0.24 * ease(depth / 0.23));
             let onset = time + delay + 0.073 + 0.013 * (id % 4) as f32;
-            if power > 0.35
-                && (0..=16).all(|j| {
-                    let q = source.lerp(p, j as f32 / 16.);
-                    flooded(q.0, q.2)
-                })
-            {
+            if power > 0.35 && source.reaches(p) {
                 self.alarm.start(time, onset, ease((power - 0.35) / 0.48));
             }
             break;
@@ -271,20 +266,24 @@ impl Posture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::life::{Alarms, crawler_path};
+    use crate::life::alarm::origin;
+    use crate::{
+        life::{Alarms, crawler_path},
+        math::V,
+    };
     #[test]
     fn only_a_near_wet_impulse_can_interrupt_a_stride() {
         let t = 1.5;
         let at = crawler_path(0, t).0;
         let mut alarm = Alarms::default();
-        alarm.step(at, t, 0.2);
+        alarm.step(origin(at), t, 0.2);
         assert_eq!(alarm.crawlers[0].alarm.power, 0.);
-        alarm.tap(at, t);
+        alarm.tap(origin(at), t);
         let a = alarm.crawlers[0].alarm;
         assert!(a.onset > t && a.power > 0.9);
         assert_eq!(a.curl(t), 0.);
         assert_eq!(alarm.crawlers[6].alarm.power, 0.);
-        alarm.tap(at, t + 0.45);
+        alarm.tap(origin(at), t + 0.45);
         assert_eq!(a.onset, alarm.crawlers[0].alarm.onset);
         let mut last = t;
         for n in 1..=1440 {
@@ -298,7 +297,7 @@ mod tests {
         // the old route phase has been reached, without a position jump.
         let next = t + 8.;
         let here = crawler_path(0, a.clock(next)).0;
-        alarm.step(here, next, 1.);
+        alarm.step(origin(here), next, 1.);
         let b = alarm.crawlers[0].alarm;
         assert!(b.onset > next);
         assert_eq!(b.clock(next), a.clock(next));
@@ -350,7 +349,7 @@ mod tests {
         let t = 4.;
         let p = crawler_path(2, t).0;
         let mut alarms = Alarms::default();
-        alarms.tap(p + V(0.2, 0., 0.), t);
+        alarms.tap(origin(p + V(0.2, 0., 0.)), t);
         let response = alarms.crawlers[2].alarm;
         assert!(response.onset > t + 0.40 && response.onset < t + 0.7);
         assert_eq!(response.clock(t + 0.38), t + 0.38);

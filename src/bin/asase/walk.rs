@@ -2,6 +2,7 @@
 //! or a point on the road. All distances are in metres.
 use super::{V, abi, street};
 use std::f32::consts::{PI, TAU};
+use street::shoreline::{Source, Waterline};
 
 // Each landing sends out a local ripple and a broader bow wave pushed
 // ahead by the shoe. Keep both in world space when the walker turns.
@@ -26,12 +27,12 @@ pub struct Walk {
     sway: f32,
 }
 
-pub struct View {
+pub struct View<'a> {
     pub eye: V,
     pub right: V,
     pub forward: V,
     pub tan: f32,
-    pub landing: Option<Footfall>,
+    pub landing: Option<(Source<'a>, Footfall)>,
 }
 
 impl Default for Walk {
@@ -111,7 +112,14 @@ impl Walk {
         1.24 - 0.79 * self.crouch
     }
 
-    fn land(&mut self, foot: V, velocity: V, time: f32) -> Option<Footfall> {
+    fn land<'a>(
+        &mut self,
+        foot: V,
+        velocity: V,
+        time: f32,
+        water: &'a Waterline,
+    ) -> Option<(Source<'a>, Footfall)> {
+        let source = water.contact(foot)?;
         let depth = -street::height(foot.0, foot.2);
         if depth <= 0. {
             return None;
@@ -124,10 +132,17 @@ impl Walk {
             time,
             strength: wet * (0.32 + 0.68 * (velocity.len() / 1.32).min(1.)),
         };
-        Some(self.steps[0])
+        Some((source, self.steps[0]))
     }
 
-    pub fn advance(&mut self, dt: f32, input: V, time: f32, frozen: bool) -> View {
+    pub fn advance<'a>(
+        &mut self,
+        dt: f32,
+        input: V,
+        time: f32,
+        frozen: bool,
+        water: &'a Waterline,
+    ) -> View<'a> {
         let (s, c) = self.yaw.sin_cos();
         let right = V(c, 0., s);
         let ahead = V::UP.cross(right);
@@ -170,7 +185,7 @@ impl Walk {
                 + right * (if self.stride < PI { 0.093 } else { -0.093 })
                 + direction * (stride * 0.54 - over);
             let speed = distance / dt;
-            self.land(foot, direction * speed, time - over / speed)
+            self.land(foot, direction * speed, time - over / speed, water)
         } else {
             None
         };
@@ -251,6 +266,7 @@ mod tests {
 
     #[test]
     fn diagonal_is_not_faster_and_looking_down_does_not_dive() {
+        let water = Waterline::default();
         let travel = |fps: u32, input: V, pitch: f32| {
             let mut w = Walk {
                 pitch,
@@ -258,7 +274,7 @@ mod tests {
             };
             let start = w.position;
             for _ in 0..fps {
-                w.advance(1. / fps as f32, input, 0., false);
+                w.advance(1. / fps as f32, input, 0., false, &water);
             }
             let delta = w.position - start;
             V(delta.0, 0., delta.2).len()
@@ -271,6 +287,7 @@ mod tests {
 
     #[test]
     fn crouching_keeps_the_ground_point_in_view() {
+        let water = Waterline::default();
         let mut w = Walk {
             pitch: 1.1,
             ..Walk::default()
@@ -279,7 +296,7 @@ mod tests {
         let before = sight(&w);
         w.crouch();
         for _ in 0..100 {
-            let v = w.advance(0.02, V::default(), 0., false);
+            let v = w.advance(0.02, V::default(), 0., false, &water);
             assert!((sight(&w) - before).abs() < 0.001);
             assert!(v.eye.1 > 0.3);
         }
@@ -288,13 +305,14 @@ mod tests {
 
     #[test]
     fn wet_footprints_overlap_then_fade_without_following_the_camera() {
+        let water = Waterline::default();
         let mut w = Walk::default();
         let v = V(0., 0., -1.32);
-        w.land(w.position, v, 0.);
+        w.land(w.position, v, 0., &water);
         assert_eq!(waves(Some(&w), 0.1).ring[0], 0.);
-        w.land(V(-3.2, 0., 0.6), v, 1.);
+        w.land(V(-3.2, 0., 0.6), v, 1., &water);
         let first = waves(Some(&w), 1.3);
-        w.land(V(-3., 0., 0.), v, 1.5);
+        w.land(V(-3., 0., 0.), v, 1.5, &water);
         w.turn(1.82, 0.39);
         w.stop();
         let both = waves(Some(&w), 1.7);
@@ -343,11 +361,12 @@ mod tests {
 
     #[test]
     fn bow_wave_reaches_the_default_view_while_walking() {
+        let water = Waterline::default();
         let mut w = Walk::default();
         let mut visible = false;
         for i in 1..=600 {
             let t = i as f32 / 60.;
-            let view = w.advance(1. / 60., V(0., 0., 1.), t, false);
+            let view = w.advance(1. / 60., V(0., 0., 1.), t, false, &water);
             let bottom = view.forward - view.right.cross(view.forward) * view.tan;
             let point = view.eye - bottom * (view.eye.1 / bottom.1);
             let ahead = V::UP.cross(view.right);
@@ -366,10 +385,11 @@ mod tests {
 
     #[test]
     fn footsteps_reach_water_and_stop_at_the_path_boundary() {
+        let water = Waterline::default();
         let mut w = Walk::default();
         let mut wet = false;
         for i in 0..700 {
-            let view = w.advance(0.05, V(0., 0., 1.), i as f32 * 0.05, false);
+            let view = w.advance(0.05, V(0., 0., 1.), i as f32 * 0.05, false, &water);
             wet |= w.steps[0].strength > 0.;
             assert!(view.eye.1 > 1. && view.eye.0.abs() < 4.4 && view.eye.2.abs() < 11.);
         }

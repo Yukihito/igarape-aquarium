@@ -131,6 +131,7 @@ impl Sediment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::life::alarm::origin;
 
     fn peak(alarms: &Alarms, id: usize, from: i32, until: i32) -> f32 {
         (from * HZ as i32..until * HZ as i32)
@@ -180,7 +181,7 @@ mod tests {
         let mut alarms = Alarms::default();
         let normal = peak(&alarms, 0, 19, 21);
         let V(x, _, z) = alarms.pose(0, 18.).0.center;
-        alarms.tap(V(x, 0., z), 18.);
+        alarms.tap(origin(V(x, 0., z)), 18.);
         assert!(peak(&alarms, 0, 18, 19) > 2. * normal);
         let mut history = Sediment::default();
         let mut data = [Plume::default(); SILT_CAPACITY];
@@ -208,7 +209,7 @@ mod tests {
         for t in [15., 16., 17.6, 18., 18., 18.4, 19.3, 22., 27., 19.7] {
             if t == 18. {
                 let V(x, _, z) = alarms.pose(0, t).0.center;
-                alarms.tap(V(x, 0., z), t);
+                alarms.tap(origin(V(x, 0., z)), t);
             }
             let n = history.sample(&alarms, t, &mut live);
             let m = Sediment::default().sample(&alarms, t, &mut fresh);

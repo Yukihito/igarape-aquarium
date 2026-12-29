@@ -176,6 +176,7 @@ impl Alarms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::life::alarm::origin;
     use crate::life::swimmer;
 
     #[test]
@@ -188,7 +189,7 @@ mod tests {
             alarms.sample(&mut poses, t);
             if j == 70 {
                 let V(x, _, z) = poses.swimmers[0].center;
-                alarms.tap(V(x + 0.1, 0., z), t);
+                alarms.tap(origin(V(x + 0.1, 0., z)), t);
             }
             let expected = alarms.wakes(&poses, t);
             assert_eq!(history.sample(&alarms, &poses, t), expected);

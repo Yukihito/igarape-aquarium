@@ -170,6 +170,7 @@ struct State {
     history: life::WakeHistory,
     sediment: life::Sediment,
     touch: life::Touch,
+    water: street::shoreline::Waterline,
     time: f64,
     keys: u32,
     pad: Pad,
@@ -275,9 +276,9 @@ impl State {
         self.alarms.advance_encounters(t, &self.touch);
         let walking = self.walk.as_mut().map(|walk| {
             walk.turn(turn.0 * 2.45, -turn.2 * 1.72);
-            let view = walk.advance(dt, input, t, self.frozen);
-            if let Some(step) = view.landing {
-                self.alarms.step(step.point, step.time, step.strength);
+            let view = walk.advance(dt, input, t, self.frozen, &self.water);
+            if let Some((source, step)) = view.landing {
+                self.alarms.step(source, step.time, step.strength);
             }
             (view, walk.stance())
         });
@@ -492,9 +493,9 @@ impl State {
                 if dir.1 < -0.01 {
                     let [ex, ey, ez, t] = f.eye_time;
                     let p = V(ex, ey, ez) - dir * (ey / dir.1);
-                    if street::flooded(p.0, p.2) {
+                    if let Some(source) = self.water.tap(V(ex, ey, ez), p) {
                         self.ring = [p.0, p.2, t, 1.];
-                        self.alarms.tap(p, t);
+                        self.alarms.tap(source, t);
                     }
                 }
             }
@@ -661,7 +662,7 @@ fn run() -> Result<(), String> {
     let m = scene.mesh;
     state.touch = life::Touch::new(stones);
     state.alarms = life::Alarms::on_bed(&state.touch);
-    let shore = street::shoreline::build(&m, scene.ranges.animals_start);
+    state.water = street::shoreline::build(&m, scene.ranges.animals_start);
     state.visibility = visibility::Visibility::build(&m);
     let shader = CString::new(SHADER).unwrap();
     let status = unsafe {
@@ -673,7 +674,7 @@ fn run() -> Result<(), String> {
             m.indices.as_ptr(),
             &scene.ranges,
             &IMAGES,
-            shore.as_ptr(),
+            state.water.pixels().as_ptr(),
             street::shoreline::WIDTH,
             street::shoreline::HEIGHT,
             png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
@@ -1099,6 +1100,51 @@ mod tests {
         assert!(s.poses.animals[0].center[0] - here[0] > 0.08);
         let [x, _, z, _] = s.poses.animals[0].center;
         assert!((x - s.camera.target.0).hypot(z - s.camera.target.2) < 0.10);
+    }
+
+    #[test]
+    fn kerb_taps_are_silent_and_the_washout_remains_open() {
+        let (scene, stones) = igarape::scene::shore().unwrap();
+        let water = street::shoreline::build(&scene.mesh, scene.ranges.animals_start);
+        // The middle tap would land on *open* water behind the block.
+        let behind = V(4.550892, 0., -6.144435);
+        assert!(water.contact(behind).is_some());
+        let kerb = V(4.425, 0., -6.115);
+        assert!(street::flooded(kerb.0, kerb.2));
+        assert!(water.contact(kerb).is_none());
+
+        // The same submerged chip still supports the trilobite's feet.
+        let chip = V(-3.126, 0., 0.662);
+        let top = stones.top(chip).unwrap();
+        assert!(street::height(chip.0, chip.2) < top && top < 0.);
+        assert!(water.tap(chip + V::UP, chip).is_some());
+        let grit = V(3.145, 0., -8.665);
+        assert!(street::flooded(grit.0, grit.2) && stones.top(grit).unwrap() > 0.);
+        assert!(water.contact(grit).is_none());
+        let shallow = V(-0.165, 0., -9.525);
+        assert!((-0.002..0.).contains(&street::height(shallow.0, shallow.2)));
+        assert!(water.tap(shallow + V::UP, shallow).is_some());
+
+        let tape =
+            capture::Tape::parse(include_str!("../../../scenes/shore-input/kerb.scene")).unwrap();
+        let mut s = State {
+            water,
+            time: tape.time.unwrap(),
+            ..State::default()
+        };
+        s.start_view(tape.view);
+        for i in 0..=35 {
+            tape.apply(i, &mut s, 16. / 9.);
+            s.advance(if i == 0 { 0. } else { 1. / 60. }, 16. / 9.);
+            if i < 35 {
+                assert_eq!(s.ring, [0.; 4]);
+            }
+        }
+        let [x, z, _, active] = s.ring;
+        assert!(active == 1. && (x - 4.455).hypot(z + 5.055) < 0.0001);
+        let prior = s.ring;
+        s.event(12, -0.5906173, 0.2530237);
+        assert_eq!(prior, s.ring);
     }
 
     #[test]

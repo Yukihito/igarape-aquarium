@@ -200,6 +200,7 @@ pub(super) fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::life::alarm::origin;
     use crate::life::{Alarms, Poses};
 
     #[test]
@@ -247,7 +248,7 @@ mod tests {
     fn a_nearby_wave_breaks_off_pursuit() {
         let mut alarms = Alarms::default();
         let V(x, _, z) = alarms.pose(0, 25.55).0.center;
-        alarms.tap(V(x, 0., z), 25.55);
+        alarms.tap(origin(V(x, 0., z)), 25.55);
         let look = alarms.pose(0, 26.1).1;
         assert!(look.veer.abs() > 0.01);
         assert_eq!((look.grasp, look.draw), (0., [0.; 2]));

@@ -105,6 +105,7 @@ impl Alarms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::life::alarm::origin;
     use crate::life::{Spine, attention, crawler_path};
 
     fn bed() -> &'static crate::life::Touch {
@@ -145,7 +146,7 @@ mod tests {
         let mut a = Alarms::on_bed(bed());
         a.advance_encounters(34.9, bed());
         let q = a.crawlers[2].point(2, 34.9);
-        a.crawlers[2].listen(2, q, 34.9, 1., 0.68, |t| t * 0.44);
+        a.crawlers[2].listen(2, origin(q), 34.9, 1., 0.68, |t| t * 0.44);
         a.advance_encounters(36.75, bed());
         assert!(a.crawlers[2].alarm.still_since(36.75).is_some());
         let (_, look) = a.pose(0, 36.75);

@@ -1,7 +1,7 @@
 //! A short defensive response to a pressure front. The latency, thresholds
 //! and motion are animation choices, not measured radiodont behaviour.
 use super::{SWIMMERS, Swimmer, V, attention::Look, gait::ease, wake};
-use crate::street::flooded;
+use crate::street::shoreline::Source;
 
 pub fn step_radius(age: f32) -> f32 {
     0.075 + 0.74 * age
@@ -138,19 +138,26 @@ impl Alarms {
         }
     }
 
-    pub fn tap(&mut self, point: V, time: f32) {
+    pub fn tap(&mut self, origin: Source<'_>, time: f32) {
         // Match ring() in asase.metal.
-        self.disturb(point, time, 1., 0.68, |age| 0.44 * age);
+        self.disturb(origin, time, 1., 0.68, |age| 0.44 * age);
     }
 
-    pub fn step(&mut self, point: V, time: f32, strength: f32) {
-        self.disturb(point, time, strength, 1.12, step_radius);
+    pub fn step(&mut self, origin: Source<'_>, time: f32, strength: f32) {
+        self.disturb(origin, time, strength, 1.12, step_radius);
     }
 
-    fn disturb(&mut self, point: V, time: f32, strength: f32, range: f32, radius: fn(f32) -> f32) {
-        let source = V(point.0, 0., point.2);
+    fn disturb(
+        &mut self,
+        origin: Source<'_>,
+        time: f32,
+        strength: f32,
+        range: f32,
+        radius: fn(f32) -> f32,
+    ) {
+        let source = origin.point();
         for (i, animal) in self.crawlers.iter_mut().enumerate() {
-            animal.listen(i, source, time, strength, range, radius);
+            animal.listen(i, origin, time, strength, range, radius);
         }
         for id in 0..SWIMMERS {
             let old = self.flights[id];
@@ -184,12 +191,7 @@ impl Alarms {
                 }
                 let power =
                     strength * (1. - ease(r / range)) * (1. - 0.23 * ease((-y - 0.05) / 0.17));
-                if power < 0.16
-                    || !(1..=16).all(|k| {
-                        let q = source + nearest * (k as f32 / 16.);
-                        flooded(q.0, q.2)
-                    })
-                {
+                if power < 0.16 || !origin.reaches(source + nearest) {
                     break;
                 }
                 let start = t + 0.095 + 0.017 * id as f32;
@@ -273,6 +275,13 @@ impl Alarms {
 }
 
 #[cfg(test)]
+pub(super) fn origin(p: V) -> Source<'static> {
+    static WATER: std::sync::LazyLock<crate::street::shoreline::Waterline> =
+        std::sync::LazyLock::new(Default::default);
+    WATER.contact(p).expect("test ripple must start in water")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::life::{Spine, margins, swimmer};
@@ -287,7 +296,7 @@ mod tests {
     fn a_wave_has_to_arrive_and_a_soft_step_only_interrupts_the_stroke() {
         let t = 18.;
         let mut alarms = Alarms::default();
-        alarms.step(flank(t, 0.25), t, 0.42);
+        alarms.step(origin(flank(t, 0.25)), t, 0.42);
         assert_eq!(alarms.pose(0, t + 0.15).1.flinch, 0.);
         let (p, look) = alarms.pose(0, t + 0.56);
         assert!(look.flinch > 0.5);
@@ -297,7 +306,7 @@ mod tests {
         assert_eq!(alarms.clock(0, t + 2.), t + 2.);
         assert!(alarms.flinches[1..].iter().all(|f| f.strength == 0.));
         let mut slow = Alarms::default();
-        slow.tap(flank(t, 0.25), t);
+        slow.tap(origin(flank(t, 0.25)), t);
         assert!(slow.flinches[0].start > alarms.flinches[0].start + 0.16);
     }
 
@@ -307,7 +316,7 @@ mod tests {
         for side in [-1., 1.] {
             let mut alarms = Alarms::default();
             let at = flank(t, 0.13 * side);
-            alarms.tap(at, t);
+            alarms.tap(origin(at), t);
             let start = alarms.flights[0].start;
             assert!(start > t && start < t + 0.4);
             let (p, look) = alarms.pose(0, start + 0.50);
@@ -315,7 +324,7 @@ mod tests {
             let V(x, _, z) = p.center;
             let V(a, _, b) = swimmer(0, start + 0.50).center;
             assert!((V(x, 0., z) - at).len() > (V(a, 0., b) - at).len());
-            alarms.step(at, start + 0.5, 1.);
+            alarms.step(origin(at), start + 0.5, 1.);
             assert_eq!(alarms.flights[0].start, start);
             let (gone, look) = alarms.pose(0, start + RETURN);
             assert!(look.veer.abs() < 1e-6);
@@ -328,7 +337,7 @@ mod tests {
     fn cutting_short_a_hover_does_not_fast_forward_the_flaps() {
         let t = 17.65;
         let mut alarms = Alarms::default();
-        alarms.tap(flank(t, 0.13), t);
+        alarms.tap(origin(flank(t, 0.13)), t);
         let mut prior = alarms.pose(0, t).0.phase;
         for i in 1..=210 {
             let now = t + i as f32 / 60.;
@@ -346,7 +355,7 @@ mod tests {
         let t = 6.5;
         alarms.sample(&mut poses, t);
         let prior = alarms.wakes(&poses, t);
-        alarms.tap(flank(t, 0.12), t);
+        alarms.tap(origin(flank(t, 0.12)), t);
         assert_eq!(prior, alarms.wakes(&poses, t));
         let at = |t| {
             let mut poses = super::super::Poses::default();
@@ -375,7 +384,7 @@ mod tests {
                 let V(a, _, b) = swimmer(id, t).forward;
                 for side in [-1., 1.] {
                     let mut alarms = Alarms::default();
-                    alarms.step(V(x, 0., z) + V(-b, 0., a) * (0.09 * side), t, 1.);
+                    alarms.step(origin(V(x, 0., z) + V(-b, 0., a) * (0.09 * side)), t, 1.);
                     for j in 0..=56 {
                         let age = j as f32 * 0.05;
                         let (p, look) = alarms.pose(id, t + age);
