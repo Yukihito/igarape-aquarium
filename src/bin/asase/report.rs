@@ -152,8 +152,16 @@ fn first_change<'a>(a: &'a str, b: &'a str) -> Option<&'a str> {
     }
 }
 
+// Repeated M2 captures varied by up to 193 pixels and 12 channel levels
+// across repeated captures. Keep raw results visible even below these gates.
+fn review_image(count: u64, peak: u8, strict: bool) -> bool {
+    (strict && count > 0) || count > 256 || peak > 16
+}
+
 #[derive(Default)]
 struct Report {
+    strict: bool,
+    flagged: usize,
     shots: usize,
     changed: usize,
     behavior: usize,
@@ -280,6 +288,8 @@ impl Report {
             if let Some(base) = base {
                 let (count, peak) = pixels(&base.join(&png), &path)?;
                 self.changed += usize::from(count > 0);
+                let review = review_image(count, peak, self.strict);
+                self.flagged += usize::from(review);
                 let url = file_url(&base.join(&png));
                 out += &format!(
                     r#"<img class=old src="{url}" alt="変更前"><i></i><input type=range aria-label="前後の境界" oninput="this.previousElementSibling.style.left=this.value+'%';this.parentNode.querySelector('.old').style.clipPath='inset(0 '+(100-this.value)+'% 0 0)'">"#
@@ -287,7 +297,12 @@ impl Report {
                 caption += &format!("<a href='{url}'>前</a>");
                 if count > 0 {
                     println!("  #{i} {count} px peak {peak}");
-                    caption += &format!("<b>{count} px　最大差 {peak}</b>");
+                    caption += if review {
+                        "<b>要確認</b>　"
+                    } else {
+                        "微差　"
+                    };
+                    caption += &format!("{count} px　最大差 {peak}");
                 } else {
                     caption += "全画素一致"
                 }
@@ -354,7 +369,7 @@ fn file_url(path: &Path) -> String {
     }
     url
 }
-fn generate(root: &Path, base: Option<&Path>) -> io::Result<bool> {
+fn generate(root: &Path, base: Option<&Path>, strict: bool) -> io::Result<bool> {
     let names = scenes(root)?;
     let mut page = include_str!("report.html").to_owned();
     let version = |p: &Path| read(p, "revision.txt").map(|s| html(s.trim()));
@@ -370,7 +385,10 @@ fn generate(root: &Path, base: Option<&Path>) -> io::Result<bool> {
     } else {
         page += &format!("<p>{}</p>", version(root)?)
     }
-    let mut report = Report::default();
+    let mut report = Report {
+        strict,
+        ..Report::default()
+    };
     let mut nav = String::new();
     for name in &names {
         report.scene(name, root, base)?;
@@ -379,11 +397,16 @@ fn generate(root: &Path, base: Option<&Path>) -> io::Result<bool> {
     page += &format!("{} シーン　{} 枚", names.len(), report.shots);
     if base.is_some() {
         let summary = format!(
-            "挙動差 {} シーン　画像差 {} / {} 枚",
-            report.behavior, report.changed, report.shots
+            "挙動差 {} シーン　画像差 {} / {} 枚　うち要確認 {} 枚",
+            report.behavior, report.changed, report.shots, report.flagged
         );
         println!("{summary}");
         page += &format!("　{summary}");
+        page += if strict {
+            "<br>厳密比較。1画素から要確認。"
+        } else {
+            "<br>画像差が256画素以内かつ最大差16以内のものを微差として表示。"
+        };
     }
     page += &format!(
         "<br>単位は ms。計測値は助走を除外。差の番号は最初に変化したフレーム。<nav>{nav}</nav>"
@@ -397,13 +420,18 @@ fn generate(root: &Path, base: Option<&Path>) -> io::Result<bool> {
     });
     fs::write(&path, page)?;
     println!("{}", path.display());
-    Ok(report.behavior != 0 || report.changed != 0)
+    Ok(report.behavior != 0 || report.flagged != 0)
 }
 pub fn run() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(2).map(PathBuf::from).collect();
     let result = match args.as_slice() {
-        [dir] => generate(dir, None),
-        [dir, base] => base.canonicalize().and_then(|p| generate(dir, Some(&p))),
+        [dir] => generate(dir, None, false),
+        [dir, base] => base
+            .canonicalize()
+            .and_then(|p| generate(dir, Some(&p), false)),
+        [dir, base, option] if option == Path::new("--strict") => base
+            .canonicalize()
+            .and_then(|p| generate(dir, Some(&p), true)),
         _ => Err(Error::other("--report DIR [BEFORE]")),
     };
     match result {
@@ -425,6 +453,14 @@ mod tests {
         assert_eq!(first_change(a, a), None);
         assert_eq!(first_change(a, "tick,id\n0,1\n1,2\n"), Some("1"));
         assert_eq!(first_change(a, "tick,id\n0,1\n"), Some("1"));
+    }
+    #[test]
+    fn small_deltas_are_still_reportable_in_strict_mode() {
+        assert!(!review_image(0, 0, true));
+        assert!(review_image(1, 1, true));
+        assert!(!review_image(256, 16, false));
+        assert!(review_image(257, 1, false));
+        assert!(review_image(1, 17, false));
     }
     #[test]
     fn nearest_rank_preserves_spikes() {

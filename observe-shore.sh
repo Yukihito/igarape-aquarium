@@ -4,19 +4,23 @@ set -eu
 export LC_ALL=C
 bin=${CARGO_TARGET_DIR:-target}/release
 usage() {
-    echo "usage: $0 capture NEW_DIR [PATH.scene ...] | report DIR | compare BEFORE AFTER" >&2
+    echo "usage: $0 capture NEW_DIR [PATH.scene ...] | report DIR | compare BEFORE AFTER [--strict]" >&2
     exit 2
 }
 case ${1:-} in
     capture) [ "$#" -ge 2 ] || usage ;;
     report) [ "$#" -eq 2 ] || usage ;;
-    compare) [ "$#" -eq 3 ] || usage ;;
+    compare) [ "$#" -eq 3 ] || { [ "$#" -eq 4 ] && [ "$4" = --strict ]; } || usage ;;
     *) usage ;;
 esac
 cargo build --release --offline --locked --bin asase --bin specimen
 case $1 in
     report) exec "$bin/asase" --report "$2" ;;
-    compare) exec "$bin/asase" --report "$3" "$2" ;;
+    compare)
+        before=$2
+        after=$3
+        shift 3
+        exec "$bin/asase" --report "$after" "$before" "$@" ;;
 esac
 out=$2
 shift 2
