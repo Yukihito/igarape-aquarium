@@ -206,7 +206,22 @@ fn pixels(bytes: &[u8], key: u64, area: Area) -> Result<&[u8], String> {
     Ok(&bytes[HEADER..])
 }
 
-// Merge on the Mac so the shader needs just one texture binding. Keep unused
+// Exact aliases for the bundled bakes only. tools/gpu/compare-bakes.rs checked
+// every exported triangle against the arm64 macOS release bake input. The
+// material, receiver flag, tint and lightmap coordinates must match bitwise.
+// Keep exports and user-specified files on their own original keys.
+fn bundled_key(area: Area, geometry: u64) -> u64 {
+    match (area, geometry) {
+        // arm64 macOS debug
+        (Area::Bank, 0x49116d06852e40ad) => 0xb04b29fc1991be8f,
+        (Area::Estate, 0x108ed13af71bae3d) => 0x4d33c55987365686,
+        // arm64 macOS debug and x64 Windows release respectively
+        (Area::Street, 0xc91d40ed27fd67be | 0xa0902a8a8d0e9f26) => 0xa92b315611df7dd0,
+        _ => geometry,
+    }
+}
+
+// Merge on the CPU so the shader needs just one texture binding. Keep unused
 // rows transparent, including the entire region if its geometry has changed.
 const MAPS: [(Area, &[u8]); 3] = [
     (
@@ -251,6 +266,7 @@ pub fn bundled(m: &mut Mesh, end: usize) -> (Option<Vec<u8>>, &'static [u8]) {
     for (area, file) in MAPS {
         let (w, h) = area.size();
         match geometry(m, end, area, None).and_then(|key| {
+            let key = bundled_key(area, key);
             if area == Area::Street {
                 match cube_pixels(CUBES, key) {
                     Ok(bytes) => probes = bytes,
@@ -289,6 +305,7 @@ mod tests {
         let (mut scene, _) = igarape::scene::shore().unwrap();
         for (area, file) in MAPS {
             let key = geometry(&mut scene.mesh, scene.ranges.animals_start, area, None).unwrap();
+            let key = bundled_key(area, key);
             pixels(file, key, area).unwrap();
             if area == Area::Street {
                 let rgba = cube_pixels(CUBES, key).unwrap();
@@ -297,6 +314,17 @@ mod tests {
                 assert!(cube_pixels(&CUBES[..HEADER], key).is_err());
             }
         }
+    }
+    #[test]
+    fn validated_geometry_is_specific_to_the_bake_and_region() {
+        let windows = 0xa0902a8a8d0e9f26;
+        let key = bundled_key(Area::Street, windows);
+        let (_, street) = MAPS[1];
+        assert!(pixels(street, key, Area::Street).is_ok());
+        assert!(cube_pixels(CUBES, key).is_ok());
+        assert_eq!(bundled_key(Area::Bank, windows), windows);
+        assert!(pixels(street, bundled_key(Area::Street, windows ^ 1), Area::Street).is_err());
+        assert!(pixels(street, windows, Area::Street).is_err());
     }
     #[test]
     fn disjoint_charts_with_padding() {
