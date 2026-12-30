@@ -163,13 +163,6 @@ fn main() {
     write_layout_checks(&out);
     println!("cargo:rerun-if-changed=src/scene/material.rs");
     write_shore_materials(&out);
-    if env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu") {
-        build_specimen_windows(&out);
-        return;
-    }
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
-        return;
-    }
     println!("cargo:rerun-if-changed=src/bin/asase/action.rs");
     let mut header = String::from("typedef enum {\n");
     for &action in action::Action::ALL {
@@ -177,7 +170,11 @@ fn main() {
     }
     header.push_str("} ShoreAction;\n");
     std::fs::write(out.join("shore_actions.h"), header).unwrap();
-    build_macos(&out);
+    if env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu") {
+        build_windows(&out);
+    } else if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        build_macos(&out);
+    }
 }
 
 fn write_shore_materials(out: &std::path::Path) {
@@ -278,7 +275,7 @@ fn build_macos(out: &std::path::Path) {
     }
 }
 
-fn build_specimen_windows(out: &std::path::Path) {
+fn build_windows(out: &std::path::Path) {
     for path in [
         "native/windows",
         "native/scene.h",
@@ -299,38 +296,42 @@ fn build_specimen_windows(out: &std::path::Path) {
             .unwrap()
             .success()
     );
-    let obj = out.join("specimen.o");
-    assert!(
-        Command::new(env::var_os("ZIG").expect("use tools/gpu/build-windows.sh"))
-            .args([
-                "cc",
-                "-target",
-                "x86_64-windows-gnu",
-                "-std=c++17",
-                "-fno-exceptions",
-                "-fno-rtti",
-                "-fms-extensions",
-                "-O2",
-                "-g0",
-                "-I"
-            ])
-            .arg(out)
-            .args(["-c", "native/windows/specimen.cpp", "-o"])
-            .arg(&obj)
-            .status()
-            .unwrap()
-            .success()
-    );
-    println!("cargo:rustc-link-arg-bin=specimen={}", obj.display());
-    for lib in [
-        "user32",
-        "dxgi",
-        "d3d12",
-        "d3dcompiler_47",
-        "ole32",
-        "windowscodecs",
-        "uuid",
-    ] {
-        println!("cargo:rustc-link-arg-bin=specimen=-l{lib}");
+    for app in ["specimen", "asase"] {
+        let obj = out.join(format!("{app}.o"));
+        assert!(
+            Command::new(env::var_os("ZIG").expect("use tools/gpu/build-windows.sh"))
+                .args([
+                    "cc",
+                    "-target",
+                    "x86_64-windows-gnu",
+                    "-std=c++17",
+                    "-fno-exceptions",
+                    "-fno-rtti",
+                    "-fms-extensions",
+                    "-O2",
+                    "-g0",
+                    "-I"
+                ])
+                .arg(out)
+                .arg("-c")
+                .arg(format!("native/windows/{app}.cpp"))
+                .arg("-o")
+                .arg(&obj)
+                .status()
+                .unwrap()
+                .success()
+        );
+        println!("cargo:rustc-link-arg-bin={app}={}", obj.display());
+        for lib in [
+            "user32",
+            "dxgi",
+            "d3d12",
+            "d3dcompiler_47",
+            "ole32",
+            "windowscodecs",
+            "uuid",
+        ] {
+            println!("cargo:rustc-link-arg-bin={app}=-l{lib}");
+        }
     }
 }

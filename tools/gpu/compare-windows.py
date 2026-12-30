@@ -20,13 +20,10 @@ def pixels(path):
     return data
 
 
-def compare(a, b):
-    for file in ("input.scene", "selection.csv", "camera.csv"):
-        if (a / file).read_text() != (b / file).read_text():
-            raise ValueError(f"Replay mismatch: {file}")
-    for folder in (a, b):
+def timings(folders, format_prefix):
+    for folder in folders:
         device = (folder / "device.txt").read_text().strip()
-        if not device.startswith("1600x1000 / MSAA 4 /"):
+        if not device.startswith(format_prefix):
             raise ValueError(device)
         rows = read(folder, "frames")
         if len(rows) != len(read(folder, "camera")):
@@ -37,6 +34,47 @@ def compare(a, b):
         print(device)
         print(f"{len(times)} frames, GPU median {statistics.median(times):.4f} ms, "
               f"p95 {times[math.ceil(.95 * len(times)) - 1]:.4f} ms")
+
+
+def street(mac, win, full):
+    # Stage 1 compares camera motion across CPUs. Only compare images on
+    # the same GPU, with identical shading and two visibility strategies.
+    for file in ("input.scene", "selection.csv"):
+        if any((mac / file).read_text() != (p / file).read_text() for p in (win, full)):
+            raise ValueError(f"Replay mismatch: {file}")
+    tape = [line.partition("#")[0].split() for line in (mac / "input.scene").read_text().splitlines()]
+    header = next(row for row in tape if row)
+    count = int(header[3]) + int(header[4])
+    left, right = read(mac, "camera"), read(win, "camera")
+    if len(left) != count or right != read(full, "camera"):
+        raise ValueError("Missing frames or inconsistent Windows replay")
+    delta = [0., 0.]
+    for i, (a, b) in enumerate(zip(left, right, strict=True)):
+        if a["tick"] != str(i) or b["tick"] != str(i) or a["time"] != b["time"]:
+            raise ValueError(f"Timeline mismatch at {i}")
+        for j, prefix in enumerate(("", "forward_")):
+            for axis in "xyz":
+                name = prefix + axis
+                diff = abs(float(a[name]) - float(b[name]))
+                if not math.isfinite(diff) or diff > 1e-5:
+                    raise ValueError(f"Camera mismatch at {i}: {name} {diff}")
+                delta[j] = max(delta[j], diff)
+    print(f"{count} frames, max position delta {delta[0]:.6g} m, direction delta {delta[1]:.6g}")
+    marks = [f"{int(row[0]):04d}.png" for row in tape if row[1:] == ["mark"]]
+    if not marks:
+        raise ValueError("No marked frames")
+    for name in marks:
+        if not (mac / name).is_file() or (win / name).read_bytes() != (full / name).read_bytes():
+            raise ValueError(f"Missing reference or culling mismatch: {name}")
+    print(f"{len(marks)} identical Windows pictures with culling enabled and disabled")
+    timings((mac, win, full), "2304x1296 / MSAA 2 /")
+
+
+def compare(a, b):
+    for file in ("input.scene", "selection.csv", "camera.csv"):
+        if (a / file).read_text() != (b / file).read_text():
+            raise ValueError(f"Replay mismatch: {file}")
+    timings((a, b), "1600x1000 / MSAA 4 /")
     # Rust's math functions can round differently on arm64 and x86_64.
     # Report that separately from the six visible lanes of each pose.
     changes, delta = 0, 0
@@ -58,4 +96,9 @@ def compare(a, b):
 
 
 if __name__ == "__main__":
-    compare(Path(sys.argv[1]), Path(sys.argv[2]))
+    if len(sys.argv) == 5 and sys.argv[1] == "--street":
+        street(*map(Path, sys.argv[2:]))
+    elif len(sys.argv) == 3:
+        compare(Path(sys.argv[1]), Path(sys.argv[2]))
+    else:
+        sys.exit("usage: compare-windows.py [--street] METAL WINDOWS [UNCULLED]")

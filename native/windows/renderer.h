@@ -5,6 +5,15 @@ using State = D3D12_RESOURCE_STATES;
 using PSO = ID3D12PipelineState;
 constexpr DXGI_FORMAT screen = DXGI_FORMAT_B8G8R8A8_UNORM, depth = DXGI_FORMAT_D32_FLOAT;
 constexpr UINT shadowSize = 2048;
+#define FIELD(s, i, t, m)                                                                                    \
+    {s, i, DXGI_FORMAT_##t, 0, offsetof(AquaVertex, m), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}
+static const D3D12_INPUT_ELEMENT_DESC layout[] = {
+    FIELD("POSITION", 0, R32G32B32_FLOAT, position), FIELD("NORMAL", 0, R32G32B32_FLOAT, normal),
+    FIELD("TEXCOORD", 0, R32G32_FLOAT, uv),          FIELD("TEXCOORD", 1, R32_FLOAT, material),
+    FIELD("TEXCOORD", 2, R32_FLOAT, animal),         FIELD("COLOR", 0, R32G32B32_FLOAT, tint),
+    FIELD("TEXCOORD", 3, R32_FLOAT, motion),         FIELD("TEXCOORD", 4, R32G32_FLOAT, jawGill)};
+#undef FIELD
+
 struct Renderer {
     Images images;
     Ref<IDXGIFactory4> factory;
@@ -16,10 +25,11 @@ struct Renderer {
     Ref<ID3D12QueryHeap> timers;
     Ref<ID3D12DescriptorHeap> rtv, dsv, srv;
     Ref<ID3D12RootSignature> root;
-    Ref<PSO> sky, cast, solid, film;
+    const UINT samples;
+    explicit Renderer(UINT count) : samples(count) {}
     Ref<Resource> vertex, index, model, pigment, shadow, color, z, staging, result, clockData;
     Ref<IDXGISwapChain3> chain;
-    UINT w = 0, h = 0, split = 0, end = 0;
+    UINT w = 0, h = 0, end = 0;
     UINT64 serial = 0, hz = 0;
     HANDLE done = nullptr;
     char name[512] = {};
@@ -147,6 +157,13 @@ struct Renderer {
         transition(dst.p, D3D12_RESOURCE_STATE_COPY_DEST, state);
         submit();
     }
+    void geometry(const AquaVertex *v, size_t bytes, const uint32_t *ix, size_t count) {
+        if (!bytes || bytes % sizeof(AquaVertex) || bytes > UINT_MAX || !count || count > UINT_MAX / 4)
+            fail("mesh size", E_INVALIDARG);
+        end = UINT(count);
+        upload(vertex, v, UINT(bytes), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        upload(index, ix, end * 4, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    }
     void textures(const AquaPng &png) {
         UINT x, y;
         BYTE *pixels;
@@ -228,69 +245,16 @@ struct Renderer {
         CHECK(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
                                        IID_PPV_ARGS(root.put())));
     }
-    void pipelines(const char *source) {
-        signature();
-#define FIELD(s, i, t, m)                                                                                    \
-    {s, i, DXGI_FORMAT_##t, 0, offsetof(AquaVertex, m), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}
-        D3D12_INPUT_ELEMENT_DESC layout[] = {
-            FIELD("POSITION", 0, R32G32B32_FLOAT, position), FIELD("NORMAL", 0, R32G32B32_FLOAT, normal),
-            FIELD("TEXCOORD", 0, R32G32_FLOAT, uv),          FIELD("TEXCOORD", 1, R32_FLOAT, material),
-            FIELD("TEXCOORD", 2, R32_FLOAT, animal),         FIELD("COLOR", 0, R32G32B32_FLOAT, tint),
-            FIELD("TEXCOORD", 3, R32_FLOAT, motion),         FIELD("TEXCOORD", 4, R32G32_FLOAT, jawGill)};
-#undef FIELD
-        Ref<ID3DBlob> vs, ps;
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
-        d.pRootSignature = root.p;
-        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-        d.RasterizerState.DepthClipEnable = TRUE;
-        d.SampleMask = UINT_MAX;
-        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        d.DSVFormat = depth;
-        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-        auto &blend = d.BlendState.RenderTarget[0];
-        blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        auto make = [&](Ref<PSO> &pipeline, const char *v, const char *p) {
-            compile(source, v, "vs_5_0", vs);
-            d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-            if (p) {
-                compile(source, p, "ps_5_0", ps);
-                d.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
-            } else
-                d.PS = {};
-            CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(pipeline.put())));
-        };
-        d.NumRenderTargets = 1;
-        d.RTVFormats[0] = screen;
-        d.SampleDesc.Count = 4;
-        make(sky, "fullScreen", "specimenBackdrop");
-        d.InputLayout = {layout, 8};
-        d.DepthStencilState.DepthEnable = TRUE;
-        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-        make(solid, "specimenVertex", "specimenFragment");
-        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-        blend.BlendEnable = TRUE;
-        blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-        blend.SrcBlendAlpha = D3D12_BLEND_ONE;
-        blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-        blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(film.put())));
-        blend.BlendEnable = FALSE;
-        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-        d.NumRenderTargets = 0;
-        d.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
-        d.SampleDesc.Count = 1;
-        make(cast, "specimenShadow", nullptr);
-    }
     void resize(UINT width, UINT height, HWND window = nullptr) {
         if (w == width && h == height)
             return;
         w = width;
         h = height;
-        image(color, w, h, screen, 4, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        image(color, w, h, screen, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
               D3D12_RESOURCE_STATE_RENDER_TARGET);
         dev->CreateRenderTargetView(color.p, nullptr, slot(rtv.p));
-        image(z, w, h, depth, 4, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        image(z, w, h, depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+              D3D12_RESOURCE_STATE_DEPTH_WRITE);
         dev->CreateDepthStencilView(z.p, nullptr, slot(dsv.p, 1));
         if (!window) {
             image(result, w, h, screen, 1, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_RESOLVE_DEST);
@@ -319,7 +283,7 @@ struct Renderer {
         cmd->RSSetViewports(1, &vp);
         cmd->RSSetScissorRects(1, &sc);
     }
-    void render(const AquaModelDraw &draw, Resource *dst) {
+    void begin(const AquaModelDraw &draw) {
         memcpy(map(model.p), &draw, sizeof(draw));
         model->Unmap(0, nullptr);
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0);
@@ -331,25 +295,8 @@ struct Renderer {
         D3D12_INDEX_BUFFER_VIEW ib = {index->GetGPUVirtualAddress(), end * 4, DXGI_FORMAT_R32_UINT};
         cmd->IASetVertexBuffers(0, 1, &vb);
         cmd->IASetIndexBuffer(&ib);
-        auto light = slot(dsv.p), view = slot(dsv.p, 1), rt = slot(rtv.p);
-        viewport(shadowSize, shadowSize);
-        cmd->OMSetRenderTargets(0, nullptr, FALSE, &light);
-        cmd->ClearDepthStencilView(light, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
-        cmd->SetPipelineState(cast.p);
-        cmd->DrawIndexedInstanced(split, 1, 0, 0, 0);
-        transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        viewport(w, h);
-        cmd->OMSetRenderTargets(1, &rt, FALSE, &view);
-        cmd->ClearDepthStencilView(view, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
-        cmd->SetDescriptorHeaps(1, &srv.p);
-        cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
-        cmd->SetPipelineState(sky.p);
-        cmd->DrawInstanced(3, 1, 0, 0);
-        cmd->SetPipelineState(solid.p);
-        cmd->DrawIndexedInstanced(split, 1, 0, 0, 0);
-        cmd->SetPipelineState(film.p);
-        cmd->DrawIndexedInstanced(end - split, 1, split, 0, 0);
-        transition(shadow.p, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    }
+    void finish(Resource *dst) {
         transition(color.p, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
         if (chain.p)
             transition(dst, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RESOLVE_DEST);

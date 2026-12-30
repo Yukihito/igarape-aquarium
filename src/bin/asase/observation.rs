@@ -8,7 +8,7 @@ use super::{
 };
 
 pub(super) fn apparent(eye: V, mut p: V) -> V {
-    // Match submergedClip in asase.metal, including grazing angles.
+    // Match submergedClip in shore_projection.h, including grazing angles.
     if p.1 < 0. {
         let mu = (eye - p).unit().1.abs();
         p.1 *= mu / (0.7778 + mu * mu).sqrt();

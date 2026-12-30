@@ -1,4 +1,4 @@
-"""Adapt only the inspection shaders. Keep the deformation and BRDF in one place."""
+"""Adapt the inspection shaders and emit shared bindings for the street. Keep the deformation and BRDF in one place."""
 import re
 import sys
 from pathlib import Path
@@ -74,3 +74,8 @@ for prefix, kind in [("float4(p*", "Screen"), ("p,n", "LimbPose"), ("p+2.", "Lim
     src = re.sub(r"return (\{" + re.escape(prefix) + r".*?\});",
                  r"{ "+kind+r" result=\1; return result; }", src, flags=re.S)
 (out/"specimen.hlsl").write_text(bindings+"\n"+src)
+
+# The street has separate entry points. Only emit checked declarations and
+# material IDs here. The projection functions compile directly in both APIs.
+ids = "".join((out / f"{name}-materials.metal").read_text() for name in ("animal", "shore"))
+(out / "street-base.hlsl").write_text(bindings + "\n" + ids.replace("constant float ", "static const float "))

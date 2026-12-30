@@ -6,7 +6,9 @@ mod capture;
 mod charts;
 mod input;
 mod observation;
+#[cfg(not(windows))]
 mod report;
+#[cfg(not(windows))]
 mod shader;
 mod texture;
 mod transfer;
@@ -53,10 +55,18 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     relief: raw_map(RELIEF),
     probes: raw_map(&[]),
 };
+#[cfg(windows)]
+const SHADER: &str = concat!(
+    include_str!(concat!(env!("OUT_DIR"), "/street-base.hlsl")),
+    include_str!("../../../assets/shore_projection.h"),
+    include_str!("../../../native/windows/asase.hlsl"),
+);
+#[cfg(not(windows))]
 const SHADER: &str = concat!(
     shader::animals!(),
     include_str!(concat!(env!("OUT_DIR"), "/shore-materials.metal")),
     include_str!("../../../assets/asase_sky.metal"),
+    include_str!("../../../assets/shore_projection.h"),
     include_str!("../../../assets/asase.metal"),
 );
 
@@ -314,12 +324,18 @@ unsafe extern "C" fn shore_accept_view(state: *mut State) {
     unsafe { &mut *state }.accept_view();
 }
 
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_walking(state: *const State) -> bool {
+    unsafe { &*state }.walk.is_some()
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_can_resume(state: *const State) -> bool {
     unsafe { &*state }.observation.back.is_some()
 }
 
-// The Cocoa run loop is synchronous on the main thread. The host copies
+// The native run loop is synchronous on the main thread. The host copies
 // geometry once, and the frame/pose bytes before returning to the run loop.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32) -> bool {
@@ -469,6 +485,11 @@ fn run() -> Result<(), String> {
     let mut recorder = capture::from_args(&mut args)?;
     let usage = "asase [--no-probes] [--no-micro] [--no-bounce | --bank-light FILE] [--snapshot PATH] [--view 0..20] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
+    // The geometry study opens on the road. Keep snapshots and tapes independent.
+    #[cfg(windows)]
+    if std::env::args_os().len() == 1 {
+        state.start_view(5);
+    }
     if let Some(r) = &recorder {
         state.start_view(r.tape.view);
         state.time = r.tape.time.unwrap();
@@ -561,6 +582,7 @@ fn run() -> Result<(), String> {
     }
 }
 fn main() -> ExitCode {
+    #[cfg(not(windows))]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--report")) {
         return report::run();
     }

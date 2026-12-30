@@ -1,0 +1,17 @@
+# Compare the actual geometry before materials. Walk along the road,
+# stop at the middle washout, crouch, then look back up the incline.
+asase 5 0 24 516
+0 look 147 -102
+0 mark
+1 keys 8
+100 mark
+225 mark
+320 mark
+361 keys 0
+365 look 0 198
+376 crouch
+421 mark
+452 crouch
+470 look 601 -221
+472 look 607 0
+539 mark

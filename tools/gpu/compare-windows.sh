@@ -1,28 +1,45 @@
 #!/bin/sh
-# Capture a matched turn on both GPUs. Only the standalone EXE and tape
+# Capture a matched turn or walk on both GPUs. Only the standalone EXE and tape
 # cross the LAN. Leave the executable under the dedicated Windows account.
 set -eu
 cd "$(dirname "$0")/../.."
 cfg=$HOME/.ssh/igarape_config
 host=igarape-gpu
-tape=scenes/specimen/swim.scene
-cargo build --locked --offline --release --bin specimen
-tools/gpu/build-windows.sh
+app=${1:-specimen}
+case "$app" in
+    specimen) tape=scenes/specimen/swim.scene ;;
+    asase) tape=scenes/shore-input/route.scene ;;
+    *) echo "usage: $0 [specimen|asase]" >&2; exit 2 ;;
+esac
+cargo build --locked --offline --release --bin "$app"
+tools/gpu/build-windows.sh "$app"
 mkdir -p target/windows-link
-dir=$(mktemp -d target/windows-link/specimen-dx12-XXXXXXXX)
+dir=$(mktemp -d "target/windows-link/$app-dx12-XXXXXXXX")
 job=$(basename "$dir")
 echo "Local results: $dir"
-target/release/specimen --observe "$tape" "$dir/metal"
+git rev-parse HEAD > "$dir/revision.txt"
+if ! git diff --quiet HEAD --; then echo '+ modified' >> "$dir/revision.txt"; fi
+"target/release/$app" --observe "$tape" "$dir/metal"
 /usr/bin/sftp -F "$cfg" -b - "$host" <<END
 mkdir $job
 cd $job
-put target/x86_64-pc-windows-gnu/release/specimen.exe
+put target/x86_64-pc-windows-gnu/release/$app.exe
 put $tape
 END
-/usr/bin/ssh -T -F "$cfg" "$host" "cd $job && specimen.exe --observe swim.scene windows && set \"IGARAPE_TEST_WINDOW=1\" && specimen.exe"
+/usr/bin/ssh -T -F "$cfg" "$host" "cd $job && $app.exe --observe ${tape##*/} windows && set \"IGARAPE_TEST_WINDOW=1\" && $app.exe"
 /usr/bin/sftp -F "$cfg" -b - "$host" <<END
 cd $job
 lcd $dir
 get -R windows
 END
-python3 tools/gpu/compare-windows.py "$dir/metal" "$dir/windows"
+if [ "$app" = asase ]; then
+    /usr/bin/ssh -T -F "$cfg" "$host" "cd $job && set \"IGARAPE_DRAW_ALL=1\" && asase.exe --observe route.scene full"
+    /usr/bin/sftp -F "$cfg" -b - "$host" <<END
+cd $job
+lcd $dir
+get -R full
+END
+    python3 tools/gpu/compare-windows.py --street "$dir/metal" "$dir/windows" "$dir/full"
+else
+    python3 tools/gpu/compare-windows.py "$dir/metal" "$dir/windows"
+fi

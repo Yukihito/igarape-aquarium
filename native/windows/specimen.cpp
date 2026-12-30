@@ -1,132 +1,102 @@
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <windowsx.h>
-#include <dxgi1_4.h>
-#include <d3d12.h>
-#include <d3dcompiler.h>
-#include <wincodec.h>
-#include <stdio.h>
-extern "C" {
-#include "../scene.h"
-bool specimen_playing(const void *);
-const char *capture_input(void *, void *, uint32_t, float);
-bool capture_sample(void *, void *, uint32_t, const AquaFrame *, double, double, int32_t, bool);
-}
-#include <stdlib.h>
-#include <string.h>
-static bool interactive = false;
-static void fail(const char *op, HRESULT hr) {
-    fprintf(stderr, "%s failed (0x%08lx)\n", op, (unsigned long)hr);
-    if (interactive) {
-        char message[1024];
-        snprintf(message, sizeof(message), "%s failed (0x%08lx)", op, (unsigned long)hr);
-        MessageBoxA(nullptr, message, "Specimen / Direct3D 12", MB_ICONERROR);
+#include "host.h"
+extern "C" bool specimen_playing(const void *);
+struct Specimen : Renderer {
+    Ref<PSO> sky, cast, solid, film;
+    UINT split = 0;
+    Specimen() : Renderer(4) {}
+    void pipelines(const char *source) {
+        signature();
+        Ref<ID3DBlob> vs, ps;
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
+        d.pRootSignature = root.p;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.DepthClipEnable = TRUE;
+        d.SampleMask = UINT_MAX;
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.DSVFormat = depth;
+        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        auto &blend = d.BlendState.RenderTarget[0];
+        blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        auto make = [&](Ref<PSO> &pipeline, const char *v, const char *p) {
+            compile(source, v, "vs_5_0", vs);
+            d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+            if (p) {
+                compile(source, p, "ps_5_0", ps);
+                d.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            } else
+                d.PS = {};
+            CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(pipeline.put())));
+        };
+        d.NumRenderTargets = 1;
+        d.RTVFormats[0] = screen;
+        d.SampleDesc.Count = 4;
+        make(sky, "fullScreen", "specimenBackdrop");
+        d.InputLayout = {layout, 8};
+        d.DepthStencilState.DepthEnable = TRUE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        make(solid, "specimenVertex", "specimenFragment");
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        blend.BlendEnable = TRUE;
+        blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+        blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(film.put())));
+        blend.BlendEnable = FALSE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        d.NumRenderTargets = 0;
+        d.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+        d.SampleDesc.Count = 1;
+        make(cast, "specimenShadow", nullptr);
     }
-    exit(1);
-}
-#define CHECK(op)                                                                                            \
-    do {                                                                                                     \
-        HRESULT result_ = (op);                                                                              \
-        if (FAILED(result_))                                                                                 \
-            fail(#op, result_);                                                                              \
-    } while (0)
-
-template <class T> struct Ref {
-    T *p = nullptr;
-    Ref() = default;
-    Ref(const Ref &) = delete;
-    Ref &operator=(const Ref &) = delete;
-    ~Ref() { reset(); }
-    void reset() {
-        if (p)
-            p->Release();
-        p = nullptr;
+    void render(const AquaModelDraw &draw, Resource *dst) {
+        begin(draw);
+        auto light = slot(dsv.p), view = slot(dsv.p, 1), rt = slot(rtv.p);
+        viewport(shadowSize, shadowSize);
+        cmd->OMSetRenderTargets(0, nullptr, FALSE, &light);
+        cmd->ClearDepthStencilView(light, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+        cmd->SetPipelineState(cast.p);
+        cmd->DrawIndexedInstanced(split, 1, 0, 0, 0);
+        transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        viewport(w, h);
+        cmd->OMSetRenderTargets(1, &rt, FALSE, &view);
+        cmd->ClearDepthStencilView(view, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+        cmd->SetDescriptorHeaps(1, &srv.p);
+        cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
+        cmd->SetPipelineState(sky.p);
+        cmd->DrawInstanced(3, 1, 0, 0);
+        cmd->SetPipelineState(solid.p);
+        cmd->DrawIndexedInstanced(split, 1, 0, 0, 0);
+        cmd->SetPipelineState(film.p);
+        cmd->DrawIndexedInstanced(end - split, 1, split, 0, 0);
+        transition(shadow.p, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        finish(dst);
     }
-    T *operator->() const { return p; }
-    T **put() {
-        reset();
-        return &p;
-    }
-};
-
-static void compile(const char *shader, const char *name, const char *target, Ref<ID3DBlob> &blob) {
-    Ref<ID3DBlob> errors;
-    HRESULT hr = D3DCompile(shader, strlen(shader), "specimen.hlsl", nullptr, nullptr, name, target,
-                            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.put(), errors.put());
-    if (FAILED(hr) && errors.p)
-        fprintf(stderr, "%s\n", (const char *)errors->GetBufferPointer());
-    if (FAILED(hr))
-        fail(name, hr);
-}
-#include "images.h"
-#include "renderer.h"
-static double now() {
-    LARGE_INTEGER t, f;
-    QueryPerformanceCounter(&t);
-    QueryPerformanceFrequency(&f);
-    return double(t.QuadPart) / f.QuadPart;
-}
-static int replay(Renderer &r, void *state, void *rec, const char *path) {
-    r.resize(1600, 1000);
-    if (rec) {
-        wchar_t file[32768];
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, file, 32750))
-            return 1;
-        wcscat(file, L"/device.txt");
-        FILE *out = _wfopen(file, L"wb");
-        if (!out)
-            return 1;
-        fprintf(out, "%ux%u / MSAA 4 / mirror 0 / %s / Direct3D 12\n", r.w, r.h, r.name);
-        fclose(out);
-    }
-    float aspect = float(r.w) / r.h;
-    for (uint32_t i = 0;; i++) {
-        const char *png = rec ? capture_input(rec, state, i, aspect) : path;
-        if (!png)
-            return 0;
+    bool encode(void *state, float dt, Resource *dst, AquaFrame &frame) {
         AquaModelDraw draw;
-        double t = now();
-        if (!specimen_frame(state, i ? 1.f / 60.f : 0.f, aspect, &draw, sizeof(draw)))
-            return 1;
-        r.render(draw, r.result.p);
-        double cpu = (now() - t) * 1000.;
-        if (*png)
-            r.copy();
-        r.submit();
-        double gpu = r.gpuMS();
-        if (*png) {
-            r.images.save(png, r.w, r.h, r.stride(), Renderer::map(r.staging.p, true));
-            r.staging->Unmap(0, nullptr);
-        }
-        if (!rec)
-            return 0;
-        if (!capture_sample(rec, state, i, &draw.frame, cpu, gpu, -1, false))
-            return 1;
+        if (!specimen_frame(state, dt, float(w) / h, &draw, sizeof(draw)))
+            return false;
+        frame = draw.frame;
+        render(draw, dst);
+        return true;
     }
-}
+    void accept(void *) {}
+};
+#include "specimen_controls.h"
 #include "window.h"
 int specimen_run(void *state, const char *shader, const AquaVertex *v, size_t len, const uint32_t *ix,
                  const AquaShoreRanges *ranges, const AquaPng *png, const char *path, void *rec) {
-    bool test = GetEnvironmentVariableW(L"IGARAPE_TEST_WINDOW", nullptr, 0) > 0;
-    interactive = !path && !test;
-    if (interactive)
-        FreeConsole();
-    struct Apartment {
-        Apartment() { CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED)); }
-        ~Apartment() { CoUninitialize(); }
-    } apartment;
-    Renderer r;
+    Host host(path);
+    Specimen r;
     r.start();
     r.pipelines(shader);
     r.textures(*png);
     r.split = (UINT)ranges->translucentStart;
-    r.end = (UINT)ranges->end;
-    r.upload(r.vertex, v, (UINT)len, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-    r.upload(r.index, ix, 4 * r.end, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    r.geometry(v, len, ix, ranges->end);
     if (path)
-        return replay(r, state, rec, path);
+        return replay(r, state, rec, path, 1600, 1000);
 
-    Window window{state, specimen_playing(state)};
-    return window.run(r, test);
+    Window<SpecimenControls> window({state, specimen_playing(state)});
+    return window.run(r, host.test);
 }
