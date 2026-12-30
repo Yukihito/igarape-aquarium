@@ -1,5 +1,6 @@
 //! 朝の浅瀬 — metres, Y up, water surface at zero.
 mod action;
+mod bank;
 mod camera;
 mod capture;
 mod input;
@@ -183,7 +184,7 @@ impl State {
             5 => Some(walk::Walk::default()),
             6 => Some(walk::Walk::sky_view()),
             7 => Some(walk::Walk::pole_view()),
-            8..=12 | 14..=16 => Some(walk::Walk::verge_view(index)),
+            8..=12 | 14..=16 | 18 => Some(walk::Walk::verge_view(index)),
             _ => None,
         };
         self.camera.preset(index);
@@ -191,7 +192,7 @@ impl State {
 
     const APP: &'static str = "asase";
     fn valid_start(view: u32, time: Option<f64>) -> bool {
-        view <= 17 && time.is_some()
+        view <= 18 && time.is_some()
     }
     fn trace(&mut self) -> capture::Trace<'_> {
         let subject = match self.camera.follow.filter(|_| self.walk.is_none()) {
@@ -397,16 +398,31 @@ unsafe extern "C" {
         shore: *const [u8; 2],
         width: usize,
         height: usize,
+        bounce: *const u8,
+        bounce_bytes: usize,
         png: *const c_char,
         recorder: *mut std::ffi::c_void,
     ) -> i32;
 }
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1).peekable();
+    let mut bounce = None;
+    if args.peek().is_some_and(|a| a == "--bank-light") {
+        args.next();
+        bounce = Some(args.next().ok_or("--bank-light FILE")?);
+    } else if args.peek().is_some_and(|a| a == "--export-bank") {
+        args.next();
+        let file = args.next().ok_or("--export-bank NEW_FILE")?;
+        if args.next().is_some() {
+            return Err("--export-bank NEW_FILE".into());
+        }
+        let (mut scene, _) = igarape::scene::shore()?;
+        return bank::export(&mut scene.mesh, scene.ranges.animals_start, file.as_ref());
+    }
     let mut state = State::default();
     let mut png = None;
     let mut recorder = capture::from_args(&mut args)?;
-    let usage = "asase [--snapshot PATH] [--view 0..17] [--time SECONDS] \
+    let usage = "asase [--bank-light FILE] [--snapshot PATH] [--view 0..18] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     if let Some(r) = &recorder {
         state.start_view(r.tape.view);
@@ -430,7 +446,7 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 17)
+                    .filter(|&v| v <= 18)
                     .ok_or(usage)?;
                 state.start_view(index);
             }
@@ -446,12 +462,19 @@ fn run() -> Result<(), String> {
         }
     }
     let (scene, stones) = igarape::scene::shore()?;
-    let m = scene.mesh;
+    let mut m = scene.mesh;
+    let lightmap = bounce
+        .map(|p| bank::load(&mut m, scene.ranges.animals_start, p.as_ref()))
+        .transpose()?;
     state.touch = life::Touch::new(stones);
     state.alarms = life::Alarms::on_bed(&state.touch);
     state.water = street::shoreline::build(&m, scene.ranges.animals_start);
     state.visibility = visibility::Visibility::build(&m);
-    let shader = CString::new(SHADER).unwrap();
+    let shader = if lightmap.is_some() {
+        CString::new(format!("#define BANK_LIGHT 1\n{SHADER}")).unwrap()
+    } else {
+        CString::new(SHADER).unwrap()
+    };
     let status = unsafe {
         shore_run(
             (&raw mut state).cast(),
@@ -464,6 +487,8 @@ fn run() -> Result<(), String> {
             state.water.pixels().as_ptr(),
             street::shoreline::WIDTH,
             street::shoreline::HEIGHT,
+            lightmap.as_ref().map_or(std::ptr::null(), |b| b.as_ptr()),
+            lightmap.as_ref().map_or(0, Vec::len),
             png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             capture::context(&mut recorder),
         )

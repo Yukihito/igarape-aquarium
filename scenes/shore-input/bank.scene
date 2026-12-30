@@ -1,0 +1,15 @@
+# Walk from the open channel to the slipped block and crouch beside it.
+asase 16 10 24 216
+0 look 1900 -95
+22 mark
+26 keys 8
+54 mark
+77 keys 0
+83 look 0 220
+98 mark
+103 crouch
+145 mark
+151 tap 0 0
+173 mark
+203 mark
+239 mark

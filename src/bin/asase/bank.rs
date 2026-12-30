@@ -1,0 +1,182 @@
+//! Optional offline diffuse bounce at the east washout. No data on the normal path.
+use super::{Mesh, V, camera};
+use igarape::scene::Material as Mat;
+use std::{fs, io::Write, path::Path};
+
+pub const WIDTH: usize = 768;
+pub const HEIGHT: usize = 640;
+const HEADER: usize = 28;
+const MAGIC: &[u8; 8] = b"ASBANK02";
+const CELL: usize = 20;
+const LEFT: usize = 320;
+const COLS: usize = (WIDTH - LEFT) / CELL;
+
+// Ground shares a 1 cm x/z grid across the asphalt/soil seam. Each chipped
+// triangle has its own padded chart, including vertical and overhanging sides.
+fn chart(i: usize) -> Result<[[f32; 2]; 3], String> {
+    if i >= COLS * (HEIGHT / CELL) {
+        return Err("bank atlas full".into());
+    }
+    let x = (LEFT + i % COLS * CELL) as f32;
+    let y = (i / COLS * CELL) as f32;
+    Ok([[x + 3., y + 3.], [x + 17., y + 3.], [x + 3., y + 17.]])
+}
+
+fn ground(p: V) -> [f32; 2] {
+    [(p.0 - 3.) * 100. + 10., (p.2 + 8.5) * 100. + 20.]
+}
+
+// Only used to invalidate stale maps. Check in small batches at startup
+// without materialising the entire offline mesh a second time.
+fn geometry(m: &mut Mesh, end: usize, mut export: Option<&mut Vec<u8>>) -> Result<u64, String> {
+    let mut key = 0xcbf29ce484222325u64;
+    let mut append = |bytes: &[u8]| {
+        if let Some(out) = export.as_mut() {
+            out.extend_from_slice(bytes);
+        }
+        for &b in bytes {
+            key = (key ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+    };
+    use Mat::*;
+    let mut data = Vec::new();
+    for x in [WIDTH as u32, HEIGHT as u32] {
+        data.extend(x.to_le_bytes());
+    }
+    let sun = camera::sun();
+    for x in [sun.0, sun.1, sun.2] {
+        data.extend(x.to_le_bytes());
+    }
+    // Pass names with the mesh. Numeric shader IDs are private to the Rust scene.
+    let kinds = [
+        Pavement, Soil, Curb, Butterbur, Sprig, Grit, Stone, Litter, ShootLeaf,
+    ];
+    data.push(kinds.len() as u8);
+    for kind in kinds {
+        let name = format!("{kind:?}");
+        data.extend([kind as u8, name.len() as u8]);
+        data.extend(name.as_bytes());
+    }
+    let mut chips = 0;
+    for tri in m.indices[..end].chunks_exact(3) {
+        if data.len() >= 65536 {
+            append(&data);
+            data.clear();
+        }
+        let ids = [tri[0], tri[1], tri[2]].map(|i| i as usize);
+        let mut vs = ids.map(|i| m.vertices[i]);
+        let at = (vs[0].p + vs[1].p + vs[2].p) * (1. / 3.);
+        if !(2.0..6.9).contains(&at.0) || (at.2 + 5.5).abs() > 4. || at.1 > 1.5 {
+            continue;
+        }
+        let Some(mat) = Mat::decode(vs[0].material).filter(|mat| kinds.contains(mat)) else {
+            continue;
+        };
+        let cross = (vs[1].p - vs[0].p).cross(vs[2].p - vs[0].p);
+        if cross.dot(cross) < 1e-20 {
+            continue;
+        }
+        let mut uv = [[0.; 2]; 3];
+        let receive = match mat {
+            Pavement | Soil if (3.0..6.0).contains(&at.0) && (at.2 + 5.5).abs() < 3. => {
+                uv = vs.map(|v| ground(v.p));
+                true
+            }
+            Curb if (at.2 + 5.5).abs() < 2. => {
+                uv = chart(chips)?;
+                chips += 1;
+                for (i, coord) in ids.into_iter().zip(uv) {
+                    let slot = &mut m.vertices[i].jaw_gill;
+                    if *slot != [0.; 2] {
+                        return Err("expected split kerb corners".into());
+                    }
+                    *slot = coord;
+                }
+                true
+            }
+            _ => false,
+        };
+        if cross.dot(vs[0].n + vs[1].n + vs[2].n) < 0. {
+            vs.swap(1, 2);
+            uv.swap(1, 2);
+        }
+        // Little endian: material ID, receiver flag, three corners of
+        // (position, tint, leaf UV, lightmap pixel). No native padding.
+        data.extend([mat as u8, u8::from(receive)]);
+        for (v, [s, t]) in vs.into_iter().zip(uv) {
+            for x in [
+                v.p.0, v.p.1, v.p.2, v.tint.0, v.tint.1, v.tint.2, v.uv[0], v.uv[1], s, t,
+            ] {
+                data.extend(x.to_le_bytes());
+            }
+        }
+    }
+    if chips == 0 {
+        return Err("missing washout".into());
+    }
+    append(&data);
+    for &b in include_bytes!("../../../assets/asase_sprigs.png") {
+        key = (key ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    Ok(key)
+}
+
+pub fn export(m: &mut Mesh, end: usize, path: &Path) -> Result<(), String> {
+    let mut data = Vec::new();
+    let key = geometry(m, end, Some(&mut data))?;
+    let mut file = fs::File::create_new(path).map_err(|e| e.to_string())?;
+    file.write_all(MAGIC)
+        .and_then(|_| file.write_all(&key.to_le_bytes()))
+        .and_then(|_| file.write_all(&data))
+        .map_err(|e| e.to_string())
+}
+
+fn pixels(bytes: &[u8], key: u64) -> Result<&[u8], String> {
+    if bytes.len() != HEADER + WIDTH * HEIGHT * 4
+        || &bytes[..8] != MAGIC
+        || bytes[8..16] != key.to_le_bytes()
+        || bytes[16..20] != (WIDTH as u32).to_le_bytes()
+        || bytes[20..24] != (HEIGHT as u32).to_le_bytes()
+        || &bytes[24..28] != b"RGBA"
+    {
+        return Err("invalid or stale bank lightmap, rerun tools/gpu/test-optix.sh --bank".into());
+    }
+    Ok(&bytes[HEADER..])
+}
+
+pub fn load(m: &mut Mesh, end: usize, path: &Path) -> Result<Vec<u8>, String> {
+    let key = geometry(m, end, None)?;
+    let file = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(pixels(&file, key)?.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn disjoint_charts_with_padding() {
+        assert_eq!(ground(V(3., 0., -8.5)), [10., 20.]);
+        assert_eq!(ground(V(6., 0., -2.5)), [310., 620.]);
+        let count = COLS * (HEIGHT / CELL);
+        for i in 0..count {
+            for [x, y] in chart(i).unwrap() {
+                assert!(x >= LEFT as f32 + 3. && x <= WIDTH as f32 - 3.);
+                assert!(y >= 3. && y <= HEIGHT as f32 - 3.);
+            }
+        }
+        assert!(chart(count).is_err());
+    }
+    #[test]
+    fn reject_truncated_or_stale_bakes() {
+        let mut b = MAGIC.to_vec();
+        b.extend(32u64.to_le_bytes());
+        b.extend((WIDTH as u32).to_le_bytes());
+        b.extend((HEIGHT as u32).to_le_bytes());
+        b.extend(b"RGBA");
+        b.resize(HEADER + WIDTH * HEIGHT * 4, 0);
+        assert!(pixels(&b, 32).is_ok());
+        assert!(pixels(&b, 33).is_err());
+        assert!(pixels(&b[1..], 32).is_err());
+        assert!(pixels(&[], 32).is_err());
+    }
+}

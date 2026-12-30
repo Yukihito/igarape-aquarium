@@ -1,6 +1,10 @@
 //! Update the camera on wall time, then pack an immutable view for Metal.
 use super::{Camera, Frame, State, V, View, four, input::Motion, life, observation};
 
+pub(super) fn sun() -> V {
+    V(-0.74, 0.65, 0.06).unit()
+}
+
 impl State {
     pub(super) fn update_camera(&mut self, controls: Motion, dt: f32, scene_dt: f32, aspect: f32) {
         let Motion {
@@ -96,7 +100,7 @@ impl State {
             ..
         } = self.view?;
         let up = right.cross(forward);
-        let sun = V(-0.74, 0.65, 0.06).unit();
+        let sun = sun();
         // Keep the bloom pass while any part of its angular footprint can
         // reach the frame. Test against the four normalized frustum planes.
         let bloom_cos = 0.962_f32;

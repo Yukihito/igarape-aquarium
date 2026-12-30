@@ -43,6 +43,9 @@ Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
     // Static enamel faces carry the signed station number.
     // Static vertices also keep the lateral road coordinate and heights
     // above the verge for edge wear, soil and the pole's texture wrap.
+#ifdef BANK_LIGHT
+    if(a.material==ShoreCurb)v.local.xy=a.jawGill;
+#endif
     if(a.material==ShoreBark)v.local=float3(float2(a.uv),a.motion);
     if(a.material==ShoreEnamel || a.material==ShorePavement)v.local.x=a.motion;
     if(a.material==ShorePavement)v.local.yz=a.jawGill;
@@ -1371,9 +1374,38 @@ float3 trackedSand(float3 c,Surface v,float pixel,float3 light,
     return c;
 }
 
+#ifdef BANK_LIGHT
+// Only diffuse bounce from the small east bank study. The map contains
+// neither direct lighting nor sky occlusion. Keep wind, ripples and the
+// camera out of the UVs, and taper to the ordinary fill before the border.
+float3 bankFill(Surface v, float3 base, float shadow, texture2d<half> bank) {
+    float2 q=v.world.xz-float2(4.5,-5.5);
+    float2 edge=float2(1.5,3.)-abs(q);
+    bool kerb=v.kind==ShoreCurb;
+    if(min(edge.x,edge.y)<=.08 || (kerb && v.local.x<320.))return 0.;
+    float2 xy=kerb?v.local.xy:q*100.+float2(160,320);
+    constexpr sampler s(filter::linear,address::clamp_to_edge);
+    half4 value=bank.sample(s,xy/float2(768,640),level(0.));
+    float3 energy=float3(value.rgb*value.rgb);
+    float fade=smoothstep(.08,.70,min(edge.x,edge.y))*float(value.a);
+    // Replace a small neutral part of the hand-tuned sky fill. The compressed
+    // response is in the same display-like units as the pavement and soil.
+    float3 gain=(energy-.008)/(energy+.085);
+    return base*gain*fade*mix(.34,.48,shadow);
+}
+#define BANK_ARGUMENT texture2d<half> bank [[texture(25)]],
+#define BANK_ROAD bank,
+#else
+#define BANK_ARGUMENT
+#define BANK_ROAD
+#endif
+
 // Keep the moving camera's pavement out of the much larger, general
 // material shader. Both the live surface and the cached one use this light.
 float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
+#ifdef BANK_LIGHT
+                      texture2d<half> bank,
+#endif
                       constant AquaSwimmerShadow *swimmers,texture2d<half> film,
                       constant float4 *patches,texture2d<half> tracks,
                       depth2d<float> shadow,texture2d<half> curvature,texture2d<float> line,
@@ -1381,13 +1413,20 @@ float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
     float3 p=v.world;
     c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
     float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
+#ifdef BANK_LIGHT
+    float3 bounce=bankFill(v,c,shadeAmount,bank);
+#endif
     c+=caustic(p,f,pixel,curvature,line,packets);
     if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
+#ifdef BANK_LIGHT
+    c+=bounce;
+#endif
     return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
 }
 
 fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                        BANK_ARGUMENT
                          constant AquaWindPacket* packets [[buffer(7)]],
                          texture2d<float> cracks [[texture(24)]],
                          constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
@@ -1401,11 +1440,12 @@ fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     float3 c=roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
                           asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
-    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line,packets);
+    return illuminateRoad(c,v,f,pixel,BANK_ROAD swimmers,film,patches,tracks,shadow,curvature,line,packets);
 }
 
 // Match the original MSAA coverage even on the broken edge of a hollow.
 fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
+                        BANK_ARGUMENT
                         constant AquaWindPacket* packets [[buffer(7)]],
                         uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
@@ -1426,10 +1466,11 @@ fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
     }
     float3 c=float3(cached.rgb);
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
-    return illuminateRoad(c,v,f,pixel,swimmers,film,patches,tracks,shadow,curvature,line,packets);
+    return illuminateRoad(c,v,f,pixel,BANK_ROAD swimmers,film,patches,tracks,shadow,curvature,line,packets);
 }
 
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
+                        BANK_ARGUMENT
                         constant AquaWindPacket* packets [[buffer(7)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant uint& reflection [[buffer(4)]],
@@ -1563,12 +1604,19 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==ShorePikaia){
         c=pikaiaColor(v,n,view,light,alpha);
     }
+#ifdef BANK_LIGHT
+    float3 bounce=0.;
+    if(v.kind==ShoreCurb || v.kind==ShoreSoil)bounce=bankFill(v,c,shadeAmount,bank);
+#endif
     c+=caustic(p,f,pixel,curvature,line,packets);
     bool bed=v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit;
     bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==ShorePikaia))
         c*=swimmerLighting(p,f,swimmers,film,bed,shadeAmount);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*(v.kind==ShoreButterbur?.43:.65));
+#ifdef BANK_LIGHT
+    c+=bounce;
+#endif
     c=mix(c,float3(.81,.88,.955),morningHaze(p,f));
     return float4(c,alpha);
 }

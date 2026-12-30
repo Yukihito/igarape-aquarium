@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>水際の間接光 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{background:#121b1a;color:#f0f1e9;font:15px/1.7 system-ui,sans-serif;margin:0}
+main{width:min(94%,1440px,139vh);margin:3vh auto}
+header,nav,footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.65rem}
+h1{font:normal clamp(1.6rem,3vw,2.1rem) serif;letter-spacing:.07em;margin:.12em 0}
+small,footer{font-size:13px;color:#b1c7bb}
+small{letter-spacing:.18em}
+a{color:#daebcb}
+nav{margin:1rem 0}
+button,select{font:inherit;color:inherit;background:#1d2a27;border:1px solid #476159;border-radius:7px;padding:.4em .85em;cursor:pointer}
+button[aria-pressed=true]{background:#dcebc7;color:#162d26}
+figure{isolation:isolate;margin:0 0 .65rem;position:relative;background:#111;aspect-ratio:16/9;cursor:pointer}
+img{display:block;position:absolute;inset:0;width:100%;user-select:none}
+.off img+img{visibility:hidden}
+.diff{filter:brightness(8)}
+.diff img+img{mix-blend-mode:difference}
+footer{margin-top:1em}
+p{margin:.6em 0;color:#d3dcd4}
+@media(max-width:760px){button,select{font-size:14px;padding:.38rem}}
+</style>
+<main>
+<header><div><small>浅瀬　／　光の実験　03</small><h1>草むらと水たまりの境目</h1></div>
+<a href="on/compare.html">左右のスライダー比較と計測記録 ↗</a></header>
+<nav><select id="scene" aria-label="観察する場面">
+<option value="0022">岸を見渡す</option><option value="0054">歩いて近づく</option>
+<option value="0098">縁石の前に立つ</option><option value="0145" selected>しゃがんで見る</option>
+<option value="0173">水面に波紋が広がる</option><option value="0203">波が石に届く</option>
+<option value="0239">波を見送る</option></select>
+<div><button data-mode="off">間接光 OFF</button> <button data-mode="on">ON</button> <button data-mode="diff">差の絶対値 ×8</button></div></nav>
+<figure id="view" role="button" tabindex="0" aria-label="間接光のオンとオフを切り替える">
+<img id="off" alt="通常の浅瀬" draggable="false"><img id="on" alt="水際の間接光あり" draggable="false">
+</figure>
+<p>草の根元の土、欠けた石の側面と水の中の小さな破片を見比べてください。画像をクリックするか、スペースキーで同じ瞬間の光を切り替えられます。</p>
+<footer><span>Mac での実際の描画　／　差の表示は変化の大きさを強調しています。</span>
+<span>原寸で開く　<a id="before" target="_blank">OFF</a>　<a id="after" target="_blank">ON</a></span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id), view=el('view'), menu=el('scene');
+const buttons=document.querySelectorAll('button[data-mode]');
+function show(mode){
+  view.className=mode;
+  for(const b of buttons)b.setAttribute('aria-pressed',b.dataset.mode===mode);
+}
+menu.onchange=()=>{
+  const file='/bank/'+menu.value+'.png';
+  el('on').src=el('after').href='on'+file;
+  el('off').src=el('before').href='off'+file;
+};
+for(const b of buttons)b.onclick=()=>show(b.dataset.mode);
+view.onclick=()=>show(view.className==='on'?'off':'on');
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'&&e.target!==menu){
+    e.preventDefault();
+    if(!e.repeat)view.click();
+  }else if(e.code==='Enter'&&e.target===view)view.click();
+});
+menu.onchange();
+show('on');
+</script>
+</html>

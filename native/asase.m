@@ -14,7 +14,8 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
        indices:(const uint32_t *)indices ranges:(const AquaShoreRanges *)ranges
         images:(const AquaShoreImages *)images
-     waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height;
+     waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height
+        bounce:(const uint8_t *)bounce length:(size_t)bounceBytes;
 - (BOOL)save:(NSString *)path;
 @end
 
@@ -247,7 +248,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi,_cuticle,_fallen;
     id<MTLTexture> _shadow,_membranes,_mirror,_mirrorSamples,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_prepareWind,_makeWaves,_bendPlants,_adapt;
-    id<MTLTexture> _slope,_curvature,_waterline,_wind;
+    id<MTLTexture> _slope,_curvature,_waterline,_wind,_bankLight,_black;
+    BOOL _bankOff;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     ShoreCache _cache;
     FrameStatus _status,_roadStatus;
@@ -335,7 +337,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
        indices:(const uint32_t *)indices ranges:(const AquaShoreRanges *)ranges
         images:(const AquaShoreImages *)images
-     waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height {
+     waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height
+        bounce:(const uint8_t *)bounce length:(size_t)bounceBytes {
     _device=MTLCreateSystemDefaultDevice();
     _queue=[_device newCommandQueue];
     if(!_queue)return NO;
@@ -346,6 +349,17 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _waterline=[_device newTextureWithDescriptor:bank];
     if(!_waterline)return NO;
     [_waterline replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:line bytesPerRow:2*width];
+    if(bounce || bounceBytes){
+        const NSUInteger w=768,h=640;
+        if(!bounce || bounceBytes!=4*w*h)return NO;
+        MTLTextureDescriptor *map=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                      width:w height:h mipmapped:NO];
+        map.usage=MTLTextureUsageShaderRead;
+        map.storageMode=MTLStorageModeShared;
+        _bankLight=[_device newTextureWithDescriptor:map];
+        if(!_bankLight)return NO;
+        [_bankLight replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:bounce bytesPerRow:4*w];
+    }
     _ranges=*ranges;
     _vertices=[_device newBufferWithBytes:v length:n*sizeof(*v) options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:indices length:_ranges.end*sizeof(*indices) options:MTLResourceStorageModeShared];
@@ -804,6 +818,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             [e setFragmentTexture:_detail[Bark] atIndex:17];
             [e setFragmentTexture:_cuticle atIndex:18];
             [e setFragmentTexture:_fallen atIndex:23];
+            if(_bankLight)[e setFragmentTexture:(_bankOff?_black:_bankLight) atIndex:25];
             [e setFragmentBuffer:_windPackets offset:0 atIndex:7];
             [e setFragmentTexture:_curvature atIndex:14];
             [e setFragmentTexture:_waterline atIndex:15];
@@ -968,6 +983,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 }
 - (BOOL)record:(void *)recorder directory:(NSString *)dir {
     id<MTLTexture> target=[self texture:screen w:2304 h:1296 samples:1];
+    NSLog(@"Shore Metal allocated %llu bytes, bank %llu bytes",
+          (unsigned long long)_device.currentAllocatedSize,(unsigned long long)_bankLight.allocatedSize);
     return captureFrames(recorder,_state,dir,target,_aa,_mirrorAA,
         ^id<MTLCommandBuffer>(float dt,AquaFrame *frame,bool *cached){
             return [self render:target delta:dt capture:frame cached:cached];
@@ -1005,6 +1022,11 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         }];
         [cmd presentDrawable:drawable];[cmd commit];
     }
+}
+- (void)toggleBankLight:(NSMenuItem *)item {
+    if(NSApp.currentEvent.type==NSEventTypeKeyDown && NSApp.currentEvent.isARepeat)return;
+    _bankOff=!_bankOff;
+    item.state=_bankOff?NSControlStateValueOff:NSControlStateValueOn;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     GCController.shouldMonitorBackgroundEvents=NO;
@@ -1056,6 +1078,17 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     add(ShoreAdaptation,@"明暗順応",@"e");
     add(ShoreFocusDrift,@"ピントの微細な変動",@"p");
     add(ShoreDepthOfField,@"被写界深度",@"o");
+    if(_bankLight){
+        // A zero coverage texel switches off only this experiment. It also
+        // works with a stationary camera and its cached pavement colours.
+        _black=[self texture:screen w:1 h:1 samples:1];
+        if(_black){
+            const uint32_t zero=0;
+            [_black replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:&zero bytesPerRow:4];
+            NSMenuItem *item=[camera addItemWithTitle:@"水際の間接光" action:@selector(toggleBankLight:) keyEquivalent:@"i"];
+            item.target=self;item.keyEquivalentModifierMask=0;item.state=NSControlStateValueOn;
+        }
+    }
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
@@ -1071,12 +1104,13 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 
 int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const uint32_t *indices,
               const AquaShoreRanges *ranges,
-              const AquaShoreImages *images,const uint8_t *line,size_t width,size_t height,const char *png,void *recorder) {
+              const AquaShoreImages *images,const uint8_t *line,size_t width,size_t height,
+              const uint8_t *bounce,size_t bounceBytes,const char *png,void *recorder) {
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];
         shore.state=state;
         if(![shore prepare:@(shader) vertices:v count:n indices:indices ranges:ranges
-                   images:images waterline:line width:width height:height])return 1;
+                   images:images waterline:line width:width height:height bounce:bounce length:bounceBytes])return 1;
         if(recorder)return [shore record:recorder directory:@(png)]?0:1;
         if(png)return [shore save:@(png)]?0:1;
         [NSApplication sharedApplication];

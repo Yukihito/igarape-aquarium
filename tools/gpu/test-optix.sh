@@ -21,6 +21,9 @@ render() {
             echo "put $out/mesh.bin"
             echo "put assets/asase_cuticle.png"
             echo "put scenes/specimen-landmarks.csv"
+        elif [ "$study" = bank ]; then
+            echo "put $out/geometry.bin"
+            echo "put assets/asase_sprigs.png"
         fi
     } | transfer
     # Send the commands on stdin rather than changing PowerShell execution policy.
@@ -38,8 +41,17 @@ render() {
         printf 'get %s\n' render.log cycles.log gpu.csv report.json
         echo "get probe.png $image"
         if [ "$study" = specimen ]; then echo "get control.png"; fi
+        if [ "$study" = bank ]; then echo "get light.bank"; fi
     } | transfer
     test -s "$out/$image" && test -s "$out/report.json" || exit 1
+    if [ "$study" = bank ]; then
+        test -s "$out/light.bank"
+        if ! sed -n '/BANK_BAKE_BEGIN GPU/,/BANK_BAKE_END/p' "$out/render.log" |
+             grep -i -E 'Path tracing on:.*4070 Ti SUPER.*OptiX'; then
+            echo "Could not verify the bake itself on OptiX. Remote job retained: $job" >&2
+            exit 1
+        fi
+    fi
     for stage in "Path tracing" "Denoising"; do
         if ! grep -i -E "$stage on:.*4070 Ti SUPER.*OptiX" "$out/render.log" "$out/cycles.log"; then
             echo "Could not verify $stage on OptiX. Remote job folder retained: $job" >&2
@@ -50,6 +62,8 @@ render() {
         echo "cd $job"
         if [ "$study" = specimen ]; then
             printf 'rm %s\n' scene.json mesh.bin asase_cuticle.png specimen-landmarks.csv control.png
+        elif [ "$study" = bank ]; then
+            printf 'rm %s\n' geometry.bin asase_sprigs.png light.bank
         fi
         printf 'rm %s\n' optix_job.py study.py render.log cycles.log gpu.csv report.json probe.png
         echo "cd .."
@@ -67,6 +81,21 @@ specimen() {
 case "$*" in
     '') root=$(mktemp -d target/windows-link/optix-XXXXXXXX)
         render "$root" "${root##*/}" optix_probe probe.png ;;
+    --bank)
+        cargo build --locked --offline --release --bin asase
+        root=$(mktemp -d target/windows-link/bank-XXXXXXXX)
+        target/release/asase --export-bank "$root/geometry.bin"
+        render "$root" "${root##*/}" bank preview.png
+        cp target/release/asase "$root/asase"
+        cat > "$root/水際の間接光.command" <<'SH'
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+exec ./asase --bank-light light.bank --view 18 --time 10
+SH
+        chmod +x "$root/水際の間接光.command"
+        echo "$PWD/$root/light.bank"
+        echo "./tools/gpu/compare-bank.sh $root" ;;
     --specimen)
         cargo build --locked --offline --release --bin specimen
         target/release/specimen --check-landmarks
@@ -77,5 +106,5 @@ case "$*" in
         specimen profile --view 5 --time 59.90
         cp tools/gpu/specimen.html "$root/index.html"
         echo "$PWD/$root/index.html" ;;
-    *) echo "Usage: $0 [--specimen]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--specimen | --bank]" >&2; exit 2 ;;
 esac
