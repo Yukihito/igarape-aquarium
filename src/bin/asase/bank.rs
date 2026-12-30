@@ -223,14 +223,42 @@ const MAPS: [(Area, &[u8]); 3] = [
     ),
 ];
 
-pub fn bundled(m: &mut Mesh, end: usize) -> Option<Vec<u8>> {
+fn cube_pixels(bytes: &[u8], key: u64) -> Result<&[u8], String> {
+    let dims = [71u32, 105, 4];
+    if bytes.len() != HEADER + 71 * 105 * 4 * 6 * 4
+        || &bytes[..8] != b"ASCUBE01"
+        || bytes[8..16] != key.to_le_bytes()
+        || bytes[16..HEADER]
+            .chunks_exact(4)
+            .zip(dims)
+            .any(|(b, d)| b != d.to_le_bytes())
+    {
+        return Err(
+            "invalid or stale swimmer probes, rerun tools/gpu/test-optix.sh --probes".into(),
+        );
+    }
+    Ok(&bytes[HEADER..])
+}
+
+const CUBES: &[u8] = include_bytes!("../../../assets/light/swimmers.bounce");
+
+pub fn bundled(m: &mut Mesh, end: usize) -> (Option<Vec<u8>>, &'static [u8]) {
+    let mut probes: &[u8] = &[];
     const STRIDE: usize = charts::SIZE * 4;
     let mut atlas = vec![0; STRIDE * (HEIGHT + charts::SIZE * 2)];
     let mut offset = 0;
     let mut loaded = false;
     for (area, file) in MAPS {
         let (w, h) = area.size();
-        match geometry(m, end, area, None).and_then(|key| pixels(file, key, area)) {
+        match geometry(m, end, area, None).and_then(|key| {
+            if area == Area::Street {
+                match cube_pixels(CUBES, key) {
+                    Ok(bytes) => probes = bytes,
+                    Err(reason) => eprintln!("asase: skipping probes: {reason}"),
+                }
+            }
+            pixels(file, key, area)
+        }) {
             Ok(bytes) => {
                 for (row, src) in atlas[offset..]
                     .chunks_exact_mut(STRIDE)
@@ -244,7 +272,7 @@ pub fn bundled(m: &mut Mesh, end: usize) -> Option<Vec<u8>> {
         }
         offset += STRIDE * h;
     }
-    loaded.then_some(atlas)
+    (loaded.then_some(atlas), probes)
 }
 
 pub fn load(m: &mut Mesh, end: usize, path: &Path) -> Result<Vec<u8>, String> {
@@ -262,6 +290,12 @@ mod tests {
         for (area, file) in MAPS {
             let key = geometry(&mut scene.mesh, scene.ranges.animals_start, area, None).unwrap();
             pixels(file, key, area).unwrap();
+            if area == Area::Street {
+                let rgba = cube_pixels(CUBES, key).unwrap();
+                assert!(rgba.chunks_exact(4).all(|c| c[3] == 255));
+                assert!(cube_pixels(CUBES, key ^ 1).is_err());
+                assert!(cube_pixels(&CUBES[..HEADER], key).is_err());
+            }
         }
     }
     #[test]

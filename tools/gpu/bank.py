@@ -131,6 +131,12 @@ def build(receiver):
             base = albedo.get(kind, (r*r,g*g,b*b))
             if kind in ("Pavement", "Curb", "Soil") and y < .012:
                 base = tuple(c*.60 for c in base)
+            if __name__ == "probe_scene" and kind == "Pavement" and u > 0:
+                # At swimming distance the exposed sand dominates the lower
+                # hemisphere. Follow the apron in Metal's fracture shader.
+                t = max(0., min(1., (u-.028)/.11))
+                t = t*t*(3-2*t)
+                base = tuple(a*(1-t)+b*t for a,b in zip(base,(.228,.145,.072)))
             colors.extend(base)
     mesh = bpy.data.meshes.new("Receivers" if receiver else "Surroundings")
     count = 3*len(kinds)
@@ -159,47 +165,48 @@ def build(receiver):
 
 surroundings = build(False)
 bank = build(True)
-bpy.ops.object.select_all(action="DESELECT")
-bank.select_set(True)
-bpy.context.view_layer.objects.active = bank
-start = time.monotonic()
-print("BANK_BAKE_BEGIN", scene.cycles.device, scene.cycles.samples, flush=True)
-status = bpy.ops.object.bake(type="DIFFUSE", pass_filter={"INDIRECT"}, use_clear=True,
-                             margin=2, margin_type="EXTEND", target="IMAGE_TEXTURES")
-elapsed = time.monotonic()-start
-print("BANK_BAKE_END", status, elapsed, flush=True)
-if "FINISHED" not in status:
-    raise RuntimeError(str(status))
-values = array("f", [0])*(width*height*4)
-atlas.pixels.foreach_get(values)
-if not all(math.isfinite(x) for x in values):
-    raise ValueError("Non-finite bake")
-# Square-root encode RGB to retain precision in dim crevices. Alpha marks
-# coverage only. Never put the direct sun, sky visibility or AO into the map.
-packed = bytearray(len(values))
-split, other = {"bank": (320, "kerb"), "street": (608, "wood_and_kerb"),
-                "estate": (0, "walls")}[area]
-regions = {"ground": [], other: []} if split else {other: []}
-for i in range(0,len(values),4):
-    if values[i+3] < .5:
-        continue
-    rgb = values[i:i+3]
-    x = (i//4)%width
-    zone = "ground" if x < split else other
-    regions[zone].append(sum(rgb)/3)
-    for channel, light in enumerate(rgb):
-        packed[i+channel] = round(255*math.sqrt(min(1,max(0,light))))
-    packed[i+3] = 255
-stats = {}
-for name, samples in regions.items():
-    samples.sort()
-    if not samples or samples[-1] < .001:
-        raise ValueError(f"Empty indirect pass on {name}")
-    stats[name] = [round(samples[int(len(samples)*q)],5) for q in (.1,.5,.9)]
-(out / "light.bank").write_bytes(data[:24]+b"RGBA"+packed)
-details = dict(area=area, bake_seconds=round(elapsed,3), bake_samples=scene.cycles.samples,
-               receivers=len(bank.data.polygons), surroundings=len(surroundings.data.polygons),
-               irradiance_deciles=stats)
+if __name__ != "probe_scene":
+    bpy.ops.object.select_all(action="DESELECT")
+    bank.select_set(True)
+    bpy.context.view_layer.objects.active = bank
+    start = time.monotonic()
+    print("BANK_BAKE_BEGIN", scene.cycles.device, scene.cycles.samples, flush=True)
+    status = bpy.ops.object.bake(type="DIFFUSE", pass_filter={"INDIRECT"}, use_clear=True,
+                                 margin=2, margin_type="EXTEND", target="IMAGE_TEXTURES")
+    elapsed = time.monotonic()-start
+    print("BANK_BAKE_END", status, elapsed, flush=True)
+    if "FINISHED" not in status:
+        raise RuntimeError(str(status))
+    values = array("f", [0])*(width*height*4)
+    atlas.pixels.foreach_get(values)
+    if not all(math.isfinite(x) for x in values):
+        raise ValueError("Non-finite bake")
+    # Square-root encode RGB to retain precision in dim crevices. Alpha marks
+    # coverage only. Never put the direct sun, sky visibility or AO into the map.
+    packed = bytearray(len(values))
+    split, other = {"bank": (320, "kerb"), "street": (608, "wood_and_kerb"),
+                    "estate": (0, "walls")}[area]
+    regions = {"ground": [], other: []} if split else {other: []}
+    for i in range(0,len(values),4):
+        if values[i+3] < .5:
+            continue
+        rgb = values[i:i+3]
+        x = (i//4)%width
+        zone = "ground" if x < split else other
+        regions[zone].append(sum(rgb)/3)
+        for channel, light in enumerate(rgb):
+            packed[i+channel] = round(255*math.sqrt(min(1,max(0,light))))
+        packed[i+3] = 255
+    stats = {}
+    for name, samples in regions.items():
+        samples.sort()
+        if not samples or samples[-1] < .001:
+            raise ValueError(f"Empty indirect pass on {name}")
+        stats[name] = [round(samples[int(len(samples)*q)],5) for q in (.1,.5,.9)]
+    (out / "light.bank").write_bytes(data[:24]+b"RGBA"+packed)
+    details = dict(area=area, bake_seconds=round(elapsed,3), bake_samples=scene.cycles.samples,
+                   receivers=len(bank.data.polygons), surroundings=len(surroundings.data.polygons),
+                   irradiance_deciles=stats)
 # Simple diagnostic render to see the cropped geometry and verify the OptiX
 # configuration in the same process. This does not supply the lightmap.
 scene.cycles.samples = 48

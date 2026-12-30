@@ -1686,9 +1686,33 @@ int guidePlant(int material,float pigment) {
     return AquaNoPlant;
 }
 
+#ifdef HABITAT_PROBES
+#define AMBIENT_TEXTURE texture3d<half> ambientField [[texture(12)]],
+#define AMBIENT_PASS ,ambientField
+#define AMBIENT_PARAM texture3d<half> ambientField,
+float4 tankHemisphere(texture3d<half> field,float3 p,float side){
+    constexpr sampler sampleField(address::clamp_to_edge,filter::linear);
+    float3 dims=float3(field.get_width(),field.get_height(),field.get_depth()/6);
+    float3 uv=(p+float3(11.5,1.5,9.5))/dims;
+    uv.z=(clamp(uv.z,.5/dims.z,1.-.5/dims.z)+side)/6.;
+    return float4(field.sample(sampleField,uv,level(0.)));
+}
+float3 tankBounce(texture3d<half> field,float3 p,float3 n){
+    float3 w=n*n;
+    float4 colour=w.x*tankHemisphere(field,p,n.x<0.?1.:0.)+
+                  w.y*tankHemisphere(field,p,n.y<0.?3.:2.)+
+                  w.z*tankHemisphere(field,p,n.z<0.?5.:4.);
+    return colour.rgb-.32*colour.a;
+}
+#else
+#define AMBIENT_TEXTURE
+#define AMBIENT_PASS
+#define AMBIENT_PARAM
+#endif
+
 template<bool thinPass>
 float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
-                    depth2d<float> shadow, texture3d<half> volume, texture3d<half> canopy,
+                    depth2d<float> shadow, texture3d<half> volume, texture3d<half> canopy, AMBIENT_PARAM
                     float2 pigment=0.,float screenVisibility=1.,float2 bed=0.) {
     float3 p=in.world, n=normalize(in.normal+float3(0.,.000001,0.));
     float3 view=normalize(f.eyeTime.xyz-p), l=f.light.xyz, h=normalize(view+l);
@@ -2106,6 +2130,13 @@ float4 habitatColor(Surface in, constant Frame& f, constant AquaWaves& waves,
         }
         if(m>=5&&m<=7) amb*=1.32;
     }
+#ifdef HABITAT_PROBES
+    // The thin shell and driftwood keep their original direct light and
+    // transmitted background. Tint the existing diffuse fill only.
+    if(m==2 || m==13 || m==19 || m==23 || m==24){
+        fill*=1.+(white?.61:.42)*tankBounce(ambientField,p,n);
+    }
+#endif
     float3 diffuseColor=base*(fill*amb+key*visibility*diffuse*direct);
     float4 tailRoot=0.;
     bool tetra=m==5 || m==6;
@@ -2170,9 +2201,9 @@ fragment float4 habitatFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                 depth2d<float> shadow [[texture(0)]],
                                 texture2d_array<float> shells [[texture(4)]],
                                 constant AquaWaves& waves [[buffer(3)]],
-                                texture3d<half> canopy [[texture(10)]],
+                                texture3d<half> canopy [[texture(10)]], AMBIENT_TEXTURE
                                 texture3d<half> volume [[texture(6)]]) {
-    return habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells),1.,bedCoverage(in,f,bands,penumbra));
+    return habitatColor<false>(in,f,waves,shadow,volume,canopy AMBIENT_PASS,shellPigment(in,shells),1.,bedCoverage(in,f,bands,penumbra));
 }
 
 // The camera depth pass reserves its upper half for the nearest tetra fan.
@@ -2280,7 +2311,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
                                          texture2d<half,access::read> ao [[texture(5)]],
                                          constant float2& viewport [[buffer(2)]],
                                          constant AquaWaves& waves [[buffer(3)]],
-                                         texture3d<half> canopy [[texture(10)]],
+                                         texture3d<half> canopy [[texture(10)]], AMBIENT_TEXTURE
                                          texture3d<half> volume [[texture(6)]]) {
     int2 size=int2(ao.get_width(),ao.get_height());
     float2 q=in.position.xy/viewport*float2(size)-.5,frac=fract(q);
@@ -2292,7 +2323,7 @@ fragment float4 occludedHabitatFragment(Surface in [[stage_in]],constant Frame& 
         float w=(x?frac.x:1.-frac.x)*(y?frac.y:1.-frac.y);
         amount+=w*(1.-sample.x)*(1.-smoothstep(.015,.055+.01*z,abs(z-sample.y)));
     }
-    return habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells),1.-amount,bedCoverage(in,f,bands,penumbra));
+    return habitatColor<false>(in,f,waves,shadow,volume,canopy AMBIENT_PASS,shellPigment(in,shells),1.-amount,bedCoverage(in,f,bands,penumbra));
 }
 
 // Where no shell needs the split, composite the nearest fan over the light
@@ -2325,7 +2356,7 @@ fragment float4 layeredShellFragment(Surface in [[stage_in]],constant Frame& f [
                                     depth2d<float,access::read> shellDepth [[texture(1)]],
                                     texture2d_array<float> shells [[texture(4)]],
                                     constant AquaWaves& waves [[buffer(3)]],
-                                    texture3d<half> canopy [[texture(10)]],
+                                    texture3d<half> canopy [[texture(10)]], AMBIENT_TEXTURE
                                     texture3d<half> volume [[texture(6)]]) {
     float3 opticalNormal=cuticleNormal(in);
     float tolerance=2.*fwidth(in.position.z)+.000015;
@@ -2334,7 +2365,7 @@ fragment float4 layeredShellFragment(Surface in [[stage_in]],constant Frame& f [
     bool buried=in.position.z>cuticleDepth(shellDepth.read(uint2(in.position.xy)))+tolerance;
     if(distant ? weight<=0. : (!buried || weight>=1.)) discard_fragment();
     in.normal=opticalNormal;
-    float4 surface=habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells));
+    float4 surface=habitatColor<false>(in,f,waves,shadow,volume,canopy AMBIENT_PASS,shellPigment(in,shells));
     // The buried base blends into the tissue under the carapace.
     if(buried && (in.material==23. || in.material==24.)) surface.a*=smoothstep(.06,.49,in.uv.x);
     surface.a=distant ? surface.a*weight : remainingOpacity(surface.a,weight);
@@ -2347,7 +2378,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
                               depth2d<float,access::read> opaqueDepth [[texture(3)]],
                               texture2d_array<float> shells [[texture(4)]],
                               constant AquaWaves& waves [[buffer(3)]],
-                              texture3d<half> canopy [[texture(10)]],
+                              texture3d<half> canopy [[texture(10)]], AMBIENT_TEXTURE
                               texture3d<half> volume [[texture(6)]]) {
     float3 n=normalize(in.normal);
     float3 opticalNormal=cuticleNormal(in);
@@ -2383,7 +2414,7 @@ fragment float4 shellFragment(Surface in [[stage_in]],constant Frame& f [[buffer
     }
     float3 behind=total>.001 ? sum/max(total,.001) : scene.read(uint2(in.position.xy)).rgb;
     in.normal=opticalNormal;
-    float4 cuticle=habitatColor<false>(in,f,waves,shadow,volume,canopy,shellPigment(in,shells));
+    float4 cuticle=habitatColor<false>(in,f,waves,shadow,volume,canopy AMBIENT_PASS,shellPigment(in,shells));
     // Fade the local tissue filter too, leaving just the lens at full blur.
     if(farWeight>0.) behind=mix(behind,scene.read(uint2(in.position.xy)).rgb,farWeight);
     cuticle.a=remainingOpacity(cuticle.a,farWeight);
@@ -2411,11 +2442,11 @@ fragment float4 transmitFragment(Surface in [[stage_in]], constant Frame& f [[bu
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& passIndex [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
-                                 texture3d<half> canopy [[texture(10)]],
+                                 texture3d<half> canopy [[texture(10)]], AMBIENT_TEXTURE
                                  texture3d<half> volume [[texture(6)]]) {
     float weight=thinCoverage(in,f,shellDepth,passIndex);
     if(weight<=0.) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume,canopy));
+    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume,canopy AMBIENT_PASS));
     layer.a*=weight;
     float3 light=layer.a*layer.rgb;
     return float4((1.-layer.a)/max(1.-light,float3(.0001)),1.);
@@ -2425,11 +2456,11 @@ fragment float4 scatterFragment(Surface in [[stage_in]], constant Frame& f [[buf
                                  depth2d<float,access::read> shellDepth [[texture(1)]],
                                  constant uint& passIndex [[buffer(0)]],
                                  constant AquaWaves& waves [[buffer(3)]],
-                                 texture3d<half> canopy [[texture(10)]],
+                                 texture3d<half> canopy [[texture(10)]], AMBIENT_TEXTURE
                                  texture3d<half> volume [[texture(6)]]) {
     float weight=thinCoverage(in,f,shellDepth,passIndex);
     if(weight<=0.) discard_fragment();
-    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume,canopy));
+    float4 layer=saturate(habitatColor<true>(in,f,waves,shadow,volume,canopy AMBIENT_PASS));
     layer.a*=weight;
     // Limit the blur of opaque markings to the layer's own depth. Clear
     // parts transmit the softer image behind them. Alpha is free until

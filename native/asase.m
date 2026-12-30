@@ -249,7 +249,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLTexture> _shadow,_membranes,_mirror,_mirrorSamples,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_prepareWind,_makeWaves,_bendPlants,_adapt;
     id<MTLTexture> _slope,_curvature,_waterline,_wind,_bankLight,_black;
-    BOOL _bankOff;
+    BOOL _bankOff,_probeOff,_microOff;
+    id<MTLTexture> _probes,_micro,_flatMicro;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
     ShoreCache _cache;
     FrameStatus _status,_roadStatus;
@@ -275,6 +276,54 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     } error:&error];
     if(!src)NSLog(@"%@",error);
     return src;
+}
+// Keep each signed direction in four adjacent depth slices. Unlike the
+// material array below this volume needs filtering between slices.
+- (BOOL)uploadProbes:(AquaRawMap)map {
+    if(!map.len)return YES;
+    const NSUInteger w=71,h=105,d=4*6;
+    if(!map.data || map.len!=w*h*d*4)return NO;
+    MTLTextureDescriptor *desc=[MTLTextureDescriptor new];
+    desc.textureType=MTLTextureType3D;
+    desc.pixelFormat=MTLPixelFormatRGBA8Unorm;
+    desc.width=w;desc.height=h;desc.depth=d;
+    desc.storageMode=MTLStorageModeShared;
+    desc.usage=MTLTextureUsageShaderRead;
+    _probes=[_device newTextureWithDescriptor:desc];
+    if(!_probes)return NO;
+    [_probes replaceRegion:MTLRegionMake3D(0,0,0,w,h,d) mipmapLevel:0 slice:0
+                  withBytes:map.data bytesPerRow:w*4 bytesPerImage:w*h*4];
+    return YES;
+}
+- (BOOL)uploadRelief:(AquaRawMap)map {
+    MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+        width:1 height:1 mipmapped:NO];
+    desc.textureType=MTLTextureType2DArray;
+    desc.arrayLength=3;
+    desc.storageMode=MTLStorageModeShared;
+    desc.usage=MTLTextureUsageShaderRead;
+    _flatMicro=[_device newTextureWithDescriptor:desc];
+    if(!_flatMicro)return NO;
+    if(!map.len)return YES;
+    const NSUInteger w=512,layer=w*w*4;
+    if(!map.data || map.len!=3*layer)return NO;
+    desc.width=w;desc.height=w;desc.mipmapLevelCount=10;
+    _micro=[_device newTextureWithDescriptor:desc];
+    if(!_micro)return NO;
+    for(NSUInteger i=0;i<3;i++)
+        [_micro replaceRegion:MTLRegionMake2D(0,0,w,w) mipmapLevel:0 slice:i
+                    withBytes:map.data+i*layer bytesPerRow:w*4 bytesPerImage:layer];
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
+    if(!blit)return NO;
+    [blit generateMipmapsForTexture:_micro];
+    [blit endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    return cmd.status==MTLCommandBufferStatusCompleted;
+}
+- (void)bindRelief:(id<MTLRenderCommandEncoder>)e {
+    [e setFragmentTexture:(_micro && !_microOff ? _micro : _flatMicro) atIndex:27];
 }
 // Bake once so filtering at grazing angles averages the micro-relief too.
 - (BOOL)bakeSurface:(AquaPng)data index:(NSUInteger)i pipeline:(id<MTLComputePipelineState>)bake {
@@ -382,6 +431,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _danchi=[self surfaceImage:images->danchi];
     _cuticle=[self surfaceImage:images->cuticle];
     _fallen=[self surfaceImage:images->fallen];
+    if(![self uploadProbes:images->probes] || ![self uploadRelief:images->relief])return NO;
     id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
         [lib newFunctionWithName:@"bakeRelief"] error:&error];
     if(!bake){NSLog(@"%@",error);return NO;}
@@ -657,6 +707,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     frameResult(&_roadStatus,@"浅瀬 路面",_world,e!=nil);
     if(!e)return NO;
     [self bind:BakeRoad encoder:e];
+    [self bindRelief:e];
     [e setFragmentTexture:_cracks atIndex:24];
     [e setVertexTexture:_wind atIndex:0];
     [e setVertexBuffer:_vertices offset:0 atIndex:0];
@@ -819,6 +870,12 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             [e setFragmentTexture:_detail[Bark] atIndex:17];
             [e setFragmentTexture:_cuticle atIndex:18];
             [e setFragmentTexture:_fallen atIndex:23];
+            [self bindRelief:e];
+            if(_probes){
+                const uint32_t enabled=!_bankOff && !_probeOff;
+                [e setFragmentTexture:_probes atIndex:26];
+                [e setFragmentBytes:&enabled length:sizeof(enabled) atIndex:8];
+            }
             if(_bankLight)[e setFragmentTexture:(_bankOff?_black:_bankLight) atIndex:25];
             [e setFragmentBuffer:_windPackets offset:0 atIndex:7];
             [e setFragmentTexture:_curvature atIndex:14];
@@ -1024,6 +1081,13 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         [cmd presentDrawable:drawable];[cmd commit];
     }
 }
+- (void)toggleDetail:(NSMenuItem *)item {
+    if(NSApp.currentEvent.type==NSEventTypeKeyDown && NSApp.currentEvent.isARepeat)return;
+    BOOL *off=item.tag==1 ? &_probeOff : &_microOff;
+    *off=!*off;
+    if(item.tag==2)_cache.stillFrames=0;
+    item.state=*off?NSControlStateValueOff:NSControlStateValueOn;
+}
 - (void)toggleBankLight:(NSMenuItem *)item {
     if(NSApp.currentEvent.type==NSEventTypeKeyDown && NSApp.currentEvent.isARepeat)return;
     _bankOff=!_bankOff;
@@ -1089,6 +1153,12 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             NSMenuItem *item=[camera addItemWithTitle:@"間接光" action:@selector(toggleBankLight:) keyEquivalent:@"i"];
             item.target=self;item.keyEquivalentModifierMask=0;item.state=NSControlStateValueOn;
         }
+    }
+    for(NSInteger tag=1;tag<=2;tag++){
+        if(tag==1 ? !_probes : !_micro)continue;
+        NSMenuItem *detail=[camera addItemWithTitle:(tag==1?@"生物への照り返し":@"接写の微細な凹凸")
+            action:@selector(toggleDetail:) keyEquivalent:(tag==1?@"l":@"m")];
+        detail.target=self;detail.keyEquivalentModifierMask=0;detail.tag=tag;detail.state=NSControlStateValueOn;
     }
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])

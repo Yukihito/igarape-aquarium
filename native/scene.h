@@ -3,10 +3,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "gpu.h"
+typedef struct { const uint8_t *data; size_t len; } AquaRawMap;
 
 typedef struct {
     const uint8_t *canopy;
     size_t canopyBytes;
+    AquaRawMap ambient;
     void *state;
     const AquaVertex *vertices;
     size_t vertexBytes;
@@ -40,7 +42,7 @@ typedef struct {
     AquaMeasurement frames[35];
 } AquaBenchmark;
 typedef struct { const uint8_t *data; size_t len; } AquaPng;
-typedef struct { AquaPng concrete, zinc, plates, asphalt, silt, humus, bark, sprigs, danchi, cuticle, fallen; } AquaShoreImages;
+typedef struct { AquaPng concrete, zinc, plates, asphalt, silt, humus, bark, sprigs, danchi, cuticle, fallen; AquaRawMap probes, relief; } AquaShoreImages;
 
 // The host owns the fixed-size result. Upload its fields separately, never
 // the entire packet. Only plumes[0..plumeCount) are active.

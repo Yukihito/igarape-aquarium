@@ -61,6 +61,13 @@ fn native_compiler_rejects_layout_drift() {
         ("humus, bark", "bark, humus", "AquaShoreImages"),
         ("sprigs, danchi", "danchi, sprigs", "AquaShoreImages"),
         ("danchi, cuticle", "cuticle, danchi", "AquaShoreImages"),
+        ("AquaRawMap ambient;", "AquaRawMap ambient[2];", "AquaScene"),
+        ("probes, relief", "relief, probes", "AquaShoreImages"),
+        (
+            "size_t len; } AquaRawMap",
+            "uint8_t pad; size_t len; } AquaRawMap",
+            "AquaRawMap",
+        ),
         (
             "size_t len; } AquaPng",
             "uint8_t pad; size_t len; } AquaPng",

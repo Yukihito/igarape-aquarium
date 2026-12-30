@@ -2,9 +2,7 @@
 //! in tank space so neither the camera nor another fish changes the tint.
 use crate::{math::V, mesh::Mesh};
 
-const WIDTH: usize = 23;
-const HEIGHT: usize = 8;
-const DEPTH: usize = 16;
+use crate::abi::{BOUNCE_X as WIDTH, BOUNCE_Y as HEIGHT, BOUNCE_Z as DEPTH};
 
 #[derive(Clone, Copy, Default)]
 struct Cell {
@@ -50,6 +48,32 @@ impl BounceLight {
             }
         }
         Self(cells)
+    }
+
+    // Offset the existing smooth colour kernel towards each hemisphere.
+    // This is a local approximation, without visibility rays. Premultiply by
+    // coverage before interpolation so empty water cannot bleed black.
+    pub fn directional(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(WIDTH * HEIGHT * DEPTH * 6 * 4);
+        for dir in [
+            V(1., 0., 0.),
+            V(-1., 0., 0.),
+            V::UP,
+            V(0., -1., 0.),
+            V(0., 0., 1.),
+            V(0., 0., -1.),
+        ] {
+            for z in -9..=6 {
+                for y in -1..=6 {
+                    for x in -11..=11 {
+                        let [r, g, b, w] =
+                            self.sample(V(x as f32, y as f32, z as f32) + dir * 0.68);
+                        bytes.extend([r * w, g * w, b * w, w].map(|c| (c * 255.).round() as u8));
+                    }
+                }
+            }
+        }
+        bytes
     }
 
     // A quadratic B-spline keeps both tint and its rate of change continuous.
@@ -113,6 +137,19 @@ mod tests {
             assert!((a - b).abs() < 1e-5);
         }
         assert_eq!(coarse.sample(V(0., 3., 0.)), [0.; 4]);
+    }
+
+    #[test]
+    fn cube_looks_towards_the_leaf() {
+        let mut mesh = Mesh::default();
+        patch(&mut mesh, 1., Skin::new(3, V::UP), 2);
+        let cube = BounceLight::new(&mesh).directional();
+        let stride = WIDTH * HEIGHT * DEPTH * 4;
+        assert_eq!(cube.len(), 6 * stride);
+        let i = index(0, 0, 0).unwrap() * 4;
+        assert!(cube[i + 1] > cube[i] && cube[i + 1] > cube[i + 2]);
+        assert!(cube[i + 3] > cube[i + stride + 3]);
+        assert_eq!(&cube[..4], &[0; 4]);
     }
 
     #[test]

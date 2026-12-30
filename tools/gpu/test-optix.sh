@@ -22,7 +22,8 @@ render() {
             echo "put $out/mesh.bin"
             echo "put assets/asase_cuticle.png"
             echo "put scenes/specimen-landmarks.csv"
-        elif [ "$study" = bank ]; then
+        elif [ "$study" = bank ] || [ "$study" = probes ]; then
+            if [ "$study" = probes ]; then echo "put tools/gpu/bank.py"; fi
             echo "put $out/geometry.bin"
             if [ "$area" != estate ]; then echo "put assets/asase_sprigs.png"; fi
         fi
@@ -42,10 +43,10 @@ render() {
         printf 'get %s\n' render.log cycles.log gpu.csv report.json
         echo "get probe.png $image"
         if [ "$study" = specimen ]; then echo "get control.png"; fi
-        if [ "$study" = bank ]; then echo "get light.bank"; fi
+        if [ "$study" = bank ] || [ "$study" = probes ]; then echo "get light.bank"; fi
     } | transfer
     test -s "$out/$image" && test -s "$out/report.json" || exit 1
-    if [ "$study" = bank ]; then
+    if [ "$study" = bank ] || [ "$study" = probes ]; then
         test -s "$out/light.bank"
         if ! sed -n '/BANK_BAKE_BEGIN GPU/,/BANK_BAKE_END/p' "$out/render.log" |
              grep -i -E 'Path tracing on:.*4070 Ti SUPER.*OptiX'; then
@@ -63,7 +64,8 @@ render() {
         echo "cd $job"
         if [ "$study" = specimen ]; then
             printf 'rm %s\n' scene.json mesh.bin asase_cuticle.png specimen-landmarks.csv control.png
-        elif [ "$study" = bank ]; then
+        elif [ "$study" = bank ] || [ "$study" = probes ]; then
+            if [ "$study" = probes ]; then echo "rm bank.py"; fi
             printf 'rm %s\n' geometry.bin light.bank
             if [ "$area" != estate ]; then echo "rm asase_sprigs.png"; fi
         fi
@@ -83,6 +85,13 @@ specimen() {
 case "$*" in
     '') root=$(mktemp -d target/windows-link/optix-XXXXXXXX)
         render "$root" "${root##*/}" optix_probe probe.png ;;
+    --probes)
+        area=street
+        cargo build --locked --offline --release --bin asase
+        root=$(mktemp -d "target/windows-link/probes-XXXXXXXX")
+        target/release/asase --export-light street "$root/geometry.bin"
+        render "$root" "${root##*/}" probes preview.png
+        echo "$PWD/$root/light.bank" ;;
     "--light street"|"--light estate")
         area=$2
         cargo build --locked --offline --release --bin asase
@@ -115,5 +124,5 @@ SH
         specimen profile --view 5 --time 59.90
         cp tools/gpu/specimen.html "$root/index.html"
         echo "$PWD/$root/index.html" ;;
-    *) echo "Usage: $0 [--specimen | --bank | --light street | --light estate]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--specimen | --bank | --probes | --light street | --light estate]" >&2; exit 2 ;;
 esac

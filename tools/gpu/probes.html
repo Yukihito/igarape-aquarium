@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>泳ぐ体に返る光 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{background:#121b1a;color:#f0f1e9;font:15px/1.7 system-ui,sans-serif;margin:0}
+main{width:min(94%,1440px,139vh);margin:3vh auto}
+header,nav,footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.65rem}
+h1{font:normal clamp(1.6rem,3vw,2.1rem) serif;letter-spacing:.07em;margin:.12em 0}
+small,footer{font-size:13px;color:#b1c7bb}
+small{letter-spacing:.18em}
+a{color:#daebcb}
+nav{margin:1rem 0}
+button,select{font:inherit;color:inherit;background:#1d2a27;border:1px solid #476159;border-radius:7px;padding:.4em .85em;cursor:pointer}
+button[aria-pressed=true]{background:#dcebc7;color:#162d26}
+figure{isolation:isolate;margin:0 0 .65rem;position:relative;background:#111;aspect-ratio:16/9;cursor:pointer}
+img{display:block;position:absolute;inset:0;width:100%;user-select:none}
+.off img+img{visibility:hidden}
+.diff{filter:brightness(8)}
+.diff img+img{mix-blend-mode:difference}
+footer{margin-top:1em}
+p{margin:.6em 0;color:#d3dcd4}
+@media(max-width:760px){button,select{font-size:14px;padding:.38rem}}
+</style>
+<main>
+<header><div><small>浅瀬　／　光の実験　05</small><h1>砂の色をまとう、薄い外皮</h1></div>
+<a href="on/compare.html">左右のスライダー比較と計測記録 ↗</a></header>
+<nav><select id="scene" aria-label="観察する場面">
+<option value="dive/0015">薄く水をかぶった舗装</option>
+<option value="dive/0195">砂底へ続く斜面</option>
+<option value="dive/0300">くぼみの縁を潜る</option>
+<option value="dive/0494">砂地を泳ぐ</option>
+<option value="folds/0014" selected>砂底で休む外皮</option>
+<option value="folds/0047">逃げ出す瞬間</option>
+<option value="folds/0081">旋回中の皺</option>
+<option value="tracks/0018">三葉虫の背中</option>
+<option value="bank/0145">水に浸かった縁石の苔</option>
+</select>
+<div><button data-mode="off">段階4</button> <button data-mode="probes">照り返し</button> <button data-mode="relief">凹凸</button> <button data-mode="on">両方</button>
+<label><input id="diff" type="checkbox">差 ×8</label></div></nav>
+<figure id="view" role="button" tabindex="0" aria-label="段階4と選択した効果を切り替える">
+<img id="off" alt="段階4" draggable="false"><img id="on" alt="段階5" draggable="false">
+</figure>
+<p>照り返しはヒレの色、凹凸は節の際や苔にご注目ください。クリックかスペースキーで選んだ効果と段階4を切り替えます。</p>
+<footer><span>Mac での実際の描画　／　差の表示は変化の大きさを強調しています。</span>
+<span>原寸で開く　<a id="before" target="_blank">段階4</a>　<a id="after" target="_blank">選択中の効果</a></span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id), view=el('view'), menu=el('scene');
+const buttons=document.querySelectorAll('button[data-mode]');
+let mode='on', choice='on';
+function show(next){
+  mode=next;
+  if(mode!=='off')choice=mode;
+  const file='/'+menu.value+'.png';
+  el('off').src=el('before').href='off'+file;
+  el('on').src=el('after').href=choice+file;
+  view.className=mode==='off'?'off':el('diff').checked?'diff':'on';
+  for(const b of buttons)b.setAttribute('aria-pressed',b.dataset.mode===mode);
+}
+menu.onchange=()=>show(mode);
+el('diff').onchange=()=>show(choice);
+for(const b of buttons)b.onclick=()=>show(b.dataset.mode);
+view.onclick=()=>show(mode==='off'?choice:'off');
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'&&!e.target.matches('select,input,button')){
+    e.preventDefault();
+    if(!e.repeat)view.click();
+  }else if(e.code==='Enter'&&e.target===view)view.click();
+});
+show('on');
+</script>
+</html>

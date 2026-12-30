@@ -1194,7 +1194,54 @@ float3 forestFloor(float3 p,float3 n,float3 light,float2 st,float slope,
 
 // A thin mat on long-submerged concrete. Measure from the still water
 // plane, before refraction, so waves and the camera cannot move the growth.
-float3 kerbMoss(float3 c,float3 p,float3 n,float joint,float pore,texture2d<float> humus){
+// Linear data. Red and green hold the mean tangent normal, blue the
+// horizon obstruction and alpha the displacement around the local mean.
+constexpr sampler microSampler(address::repeat, filter::linear, mip_filter::linear, max_anisotropy(4));
+float3 skinRelief(Surface v,float3 n,texture2d_array<half> micro){
+    float u=v.uv.x;
+    // Follow segment length and wrap around the undeformed trunk. The
+    // seam stays on the underside, away from the dorsal muscle crowns.
+    float2 st=float2(u*.337,atan2(v.local.z,v.local.y)*(.47746483));
+    float2 dx=dfdx(st),dy=dfdy(st);
+    float fade=(1.-smoothstep(.017,.055,max(length(dx),length(dy))))*smoothstep(-.25,.1,u);
+    if(fade<=0.)return n;
+    float2 slope=float2(micro.sample(microSampler,st,2,gradient2d(dx,dy)).rg)*2.-1.;
+    float3 forward=float3(v.trunkAxis);
+    float3 side=cross(forward,n);
+    float3 along=cross(n,side);
+    float crease=1.-smoothstep(.05,.32,abs(u-round(u)));
+    float amount=.36+crease*(.32+.67*saturate(float(v.compression)));
+    return normalize(n+amount*fade*(side*slope.y-along*slope.x));
+}
+
+#ifdef PROBE_LIGHT
+// Six directional irradiances per point. Never interpolate across the
+// boundary between signed directions in the packed 3D texture.
+float3 incidentCube(texture3d<half> probes,float3 at,float face){
+    constexpr sampler linearCube(filter::linear,address::clamp_to_edge);
+    float3 coord=float3(at.xy,(face*4.+at.z+.5)/24.);
+    float3 rgb=float3(probes.sample(linearCube,coord,level(0.)).rgb);
+    return rgb*rgb;
+}
+float3 swimmerFill(texture3d<half> probes,float3 p,float3 n,float3 base,float tissue){
+    float3 at=float3((p.xz*8.+float2(35.5,56.5))/float2(71.,105.),clamp(-10.*p.y,0.,3.));
+    float3 weight=n*n;
+    float3 x=incidentCube(probes,at,n.x<0.?1.:0.);
+    float3 y=incidentCube(probes,at,n.y<0.?3.:2.);
+    float3 z=incidentCube(probes,at,n.z<0.?5.:4.);
+    float3 floorLight=n.y<0.?y:incidentCube(probes,at,3.);
+    // Warm reflected light also travels through the thin flaps. Replace
+    // part of the old neutral fill, preserving pigment and the direct sun.
+    float3 e=weight.x*x+weight.y*y+weight.z*z;
+    e=mix(e,floorLight,tissue);
+    float neutral=mix(.048,mix(.004,.096,step(n.y,0.)),weight.y);
+    neutral=mix(neutral,.091,tissue);
+    return base*.42*(e-neutral)/(.089+e);
+}
+#endif
+
+float3 kerbMoss(float3 c,float3 p,float3 n,float joint,float pore,texture2d<float> humus,
+                 float3 light,texture2d_array<half> micro){
     float2 st=p.zy+p.x*float2(.63,.82);
     float footprint=length(fwidth(st));
     float colonies=mix(fbm(11.*st),.5,smoothstep(.012,.055,footprint));
@@ -1207,6 +1254,16 @@ float3 kerbMoss(float3 c,float3 p,float3 n,float joint,float pore,texture2d<floa
     float cover=submerged*smoothstep(.37,.65,patch);
     float tips=saturate(.35+2.8*detail+.6*fine*flecks+.34*(colonies-.5));
     float3 moss=mix(float3(.40,.56,.23),float3(.85,1.01,.42),tips);
+    float2 coord=st/.069;
+    float2 dx=dfdx(coord),dy=dfdy(coord);
+    if(micro.get_width()>1 && fine>0. && cover>0.){
+        float4 leaf=float4(micro.sample(microSampler,coord,1,gradient2d(dx,dy)));
+        float2 tangent=leaf.rg*2.-1.;
+        float3 slope=float3(dot(tangent,float2(.63,.82)),tangent.yx);
+        float3 normal=normalize(n+.84*(slope-n*dot(slope,n)));
+        float edge=dot(normal-n,light);
+        moss*=1.+fine*(.6*edge+.34*(leaf.a-.5)-.46*leaf.b);
+    }
     return mix(c,c*moss,.78*cover);
 }
 
@@ -1259,7 +1316,7 @@ float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
                     texture2d<float> cracks,
                     texture2d<float> asphalt,texture2d<float> asphaltDetail,
                     texture2d<float> silt,texture2d<float> siltDetail,
-                    texture2d<float> humus,texture2d<float> soilDetail){
+                    texture2d<float> humus,texture2d<float> soilDetail,texture2d_array<half> micro){
     float3 p=v.world;
     // Worn differs from inset by at most .0165 m. Beyond that, a
     // 12 mm drop completely replaces the asphalt. Skip its fractured
@@ -1268,6 +1325,17 @@ float3 roadMaterial(Surface v,float3 n,float3 view,float3 light,float pixel,
     if(simd_all(v.uv.x>.017 && v.uv.y>.012 && p.x<3.48))
         return fracture(p,n,light,v.uv,v.local.y,asphalt,silt,siltDetail);
     Grain road=groundGrain(p.xz/.49,roadMean,asphalt,asphaltDetail);
+    // Keep the binder, fine aggregate and paint in the same coordinate frame.
+    float2 coord=p.xz/.193;
+    float2 dx=dfdx(coord),dy=dfdy(coord);
+    float fine=1.-smoothstep(.0012,.0045,pixel);
+    if(micro.get_width()>1 && fine>0.){
+        float4 chip=float4(micro.sample(microSampler,coord,0,gradient2d(dx,dy)));
+        float resolve=fine*smoothstep(.11,.75,road.color.a);
+        road.detail.rg+=.62*(.5-chip.rg)*resolve;
+        road.detail.a*=1.-.49*chip.b*resolve;
+        road.color.a=saturate(road.color.a+.29*(chip.a-.5)*resolve);
+    }
     float3 c=pavement(p,v.local.x,n,view,light,pixel,road,v.uv.x,v.local.z,cracks)*v.tint;
     float fill=v.local.y;
     if(v.uv.x>-.075 || fill>0.){
@@ -1299,11 +1367,12 @@ fragment float4 bakeRoad(Surface v [[stage_in]],uint face [[primitive_id]],const
                          texture2d<float> cracks [[texture(24)]],
                          texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
                          texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
-                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]]){
+                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]],
+                         texture2d_array<half> micro [[texture(27)]]){
     float3 view=normalize(f.eyeTime.xyz-v.world);
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     return float4(roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
-                               asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail),float(face&2047u));
+                               asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail,micro),float(face&2047u));
 }
 
 // One fixed patch per animal. The relief is independent of the camera,
@@ -1456,11 +1525,12 @@ fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1
                          texture2d<half> curvature [[texture(14)]],texture2d<float> line [[texture(15)]],
                          texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
                          texture2d<float> silt [[texture(10)]],texture2d<float> siltDetail [[texture(11)]],
-                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]]){
+                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]],
+                         texture2d_array<half> micro [[texture(27)]]){
     float3 view=normalize(f.eyeTime.xyz-v.world);
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     float3 c=roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
-                          asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail);
+                          asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail,micro);
     return illuminateRoad(c,v,f,pixel,BANK_ROAD swimmers,film,patches,tracks,shadow,curvature,line,packets);
 }
 
@@ -1508,6 +1578,10 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> barkColor [[texture(16)]],
                         texture2d<float> barkDetail [[texture(17)]],
                         texture2d<float> pigmentMap [[texture(18)]],
+#ifdef PROBE_LIGHT
+                        texture3d<half> probes [[texture(26)]],constant uint& probeOn [[buffer(8)]],
+#endif
+                        texture2d_array<half> micro [[texture(27)]],
                         texture2d<float> fallen [[texture(23)]]) {
     float3 p=v.world;
     // Only the direct view needs physical height. In the mirror, opaque
@@ -1515,6 +1589,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float alpha=reflection?1.:p.y;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
+    float3 indirect=0.;
     if(v.kind==ShoreUnderstorey){
         // Shaded ground through small gaps in the distant tree line.
         float3 grass=v.tint*(.76+.42*fbm(p.xz*.87)+.22*noise(p.xz*5.));
@@ -1566,7 +1641,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         float joint=1.-smoothstep(0.,.014,abs(fract(v.uv.y)-.5));
         c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
-        c=kerbMoss(c,p,n,joint,flecks.g,humus);
+        c=kerbMoss(c,p,n,joint,flecks.g,humus,light,micro);
     }else if(v.kind==ShoreBark){
         c=barkSurface(v,n,light,view,barkColor,barkDetail);
     }else if(v.kind==ShoreShootLeaf){
@@ -1625,6 +1700,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==ShoreAppendage || v.kind==ShoreEye || freeBlade(v.kind) ||
              v.kind==ShoreCuticle || v.kind==ShoreLobeRoot || v.kind==ShoreTailRoot ||
              v.kind==ShoreDorsalPlate || v.kind==ShoreSidePlate || v.kind==ShoreMouth){
+        if(v.kind==ShoreCuticle && micro.get_width()>1)n=skinRelief(v,n,micro);
         c=radiodontColor(v,n,view,light,pigmentMap,true,alpha,shadeAmount);
     }else if(v.kind==ShorePikaia){
         c=pikaiaColor(v,n,view,light,alpha);
@@ -1633,6 +1709,15 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float3 bounce=0.;
     if(v.kind==ShoreSoil)bounce=c*groundGain(p.xz,bank)*mix(.34,.48,shadeAmount);
     else if(v.kind==ShoreCurb || v.kind==ShoreBark)bounce=c*chartGain(v,bank)*mix(.34,.48,shadeAmount);
+#endif
+#ifdef PROBE_LIGHT
+    if(probeOn && (trilobitePart(v) || v.kind==ShorePikaia || v.kind==ShoreCuticle ||
+       v.kind==ShoreAppendage || v.kind==ShoreMouth || v.kind==ShoreDorsalPlate ||
+       v.kind==ShoreSidePlate || v.kind==ShoreLobeRoot || v.kind==ShoreTailRoot || freeBlade(v.kind))
+       && v.kind!=ShoreEye){
+        float tissue=freeBlade(v.kind)?.40:(v.kind==ShorePikaia?.31:(trilobitePart(v)?.035:.115));
+        indirect=swimmerFill(probes,p,n,c,tissue);
+    }
 #endif
     c+=caustic(p,f,pixel,curvature,line,packets);
     bool bed=v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit;
@@ -1643,7 +1728,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
 #ifdef BANK_LIGHT
     c+=bounce;
 #endif
-    c=mix(c,float3(.81,.88,.955),morningHaze(p,f));
+    c=mix(c+indirect,float3(.81,.88,.955),morningHaze(p,f));
     return float4(c,alpha);
 }
 

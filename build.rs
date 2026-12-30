@@ -91,9 +91,10 @@ fn write_layout_checks(out: &std::path::Path) {
 
     header.push_str("AQUA_CHECK(sizeof(AquaFrame) <= 4096);\n#ifndef __METAL_VERSION__\n");
     check!(Png, data => data, len => len);
+    check!(RawMap, data => data, len => len);
     check!(ShoreImages, concrete => concrete, zinc => zinc, plates => plates,
         asphalt => asphalt, silt => silt, humus => humus, bark => bark, sprigs => sprigs,
-        danchi => danchi, cuticle => cuticle, fallen => fallen);
+        danchi => danchi, cuticle => cuticle, fallen => fallen, probes => probes, relief => relief);
     compare!(abi::SHORE_POSES, "AquaShorePoses");
     check!(ModelDraw, frame => frame, poses => poses, feet => feet, plates => plates);
     check!(ShoreDraw, model => model, waves => waves, wakes => wakes, shadows => shadows,
@@ -118,8 +119,16 @@ fn write_layout_checks(out: &std::path::Path) {
         abi::CANOPY_Y
     )
     .unwrap();
+    writeln!(
+        header,
+        "enum {{ BounceX = {}, BounceY = {}, BounceZ = {} }};",
+        abi::BOUNCE_X,
+        abi::BOUNCE_Y,
+        abi::BOUNCE_Z
+    )
+    .unwrap();
     check!(Scene,
-        canopy => canopy, canopy_bytes => canopyBytes,
+        canopy => canopy, canopy_bytes => canopyBytes, ambient => ambient,
         state => state, vertices => vertices, vertex_bytes => vertexBytes, indices => indices,
         index_count => indexCount, sand_end => sandEnd, opaque_end => opaqueEnd,
         shell_start => shellStart, translucent_start => translucentStart,

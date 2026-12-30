@@ -9,6 +9,13 @@ pub struct Png {
     pub len: usize,
 }
 
+/// Headerless, uncompressed RGBA8 maps borrowed for the upload.
+#[repr(C)]
+pub struct RawMap {
+    pub data: *const u8,
+    pub len: usize,
+}
+
 #[repr(C)]
 pub struct ShoreImages {
     pub concrete: Png,
@@ -22,6 +29,8 @@ pub struct ShoreImages {
     pub danchi: Png,
     pub cuticle: Png,
     pub fallen: Png,
+    pub probes: RawMap,
+    pub relief: RawMap,
 }
 
 #[repr(C, align(16))]
@@ -246,6 +255,9 @@ pub struct Selection {
     pub count: u32,
 }
 
+pub const BOUNCE_X: usize = 23;
+pub const BOUNCE_Y: usize = 8;
+pub const BOUNCE_Z: usize = 16;
 pub const CANOPY_X: usize = 176;
 pub const CANOPY_Z: usize = 120;
 pub const CANOPY_Y: usize = 56;
@@ -254,6 +266,7 @@ pub const CANOPY_Y: usize = 56;
 pub struct Scene {
     pub canopy: *const u8,
     pub canopy_bytes: usize,
+    pub ambient: RawMap,
     pub state: *mut c_void,
     pub vertices: *const Vertex,
     pub vertex_bytes: usize,

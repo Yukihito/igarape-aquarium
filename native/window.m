@@ -32,7 +32,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     id<MTLComputePipelineState> _classifyShadows, _resolvePenumbra;
     id<MTLTexture> _bedDepth, _shadowBands, _penumbra;
     AquaFloat4 _bedLight;
-    id<MTLTexture> _volume, _canopy;
+    id<MTLTexture> _volume, _canopy, _ambient;
     id<MTLRenderPipelineState> _reflection;
     id<MTLTexture> _mirror, _mirrorDepth, _glass, _glassDepth;
     id<MTLRenderPipelineState> _occludedWorld, _blendedWorld, _occludedBlendedWorld;
@@ -154,6 +154,19 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     if(!_canopy){report(@"水草の陰を記録するテクスチャを作成できません。");return nil;}
     [_canopy replaceRegion:MTLRegionMake3D(0,0,0,CanopyX,CanopyZ,CanopyY) mipmapLevel:0 slice:0
                  withBytes:scene->canopy bytesPerRow:CanopyX bytesPerImage:CanopyX*CanopyZ];
+    if(scene->ambient.len){
+        const NSUInteger depth=6*BounceZ;
+        if(!scene->ambient.data || scene->ambient.len!=4*BounceX*BounceY*depth)return nil;
+        MTLTextureDescriptor *field=[MTLTextureDescriptor new];
+        field.textureType=MTLTextureType3D;
+        field.pixelFormat=MTLPixelFormatRGBA8Unorm;
+        field.width=BounceX;field.height=BounceY;field.depth=depth;
+        field.usage=MTLTextureUsageShaderRead;
+        _ambient=[_device newTextureWithDescriptor:field];
+        if(!_ambient)return nil;
+        [_ambient replaceRegion:MTLRegionMake3D(0,0,0,BounceX,BounceY,depth) mipmapLevel:0 slice:0
+                 withBytes:scene->ambient.data bytesPerRow:4*BounceX bytesPerImage:4*BounceX*BounceY];
+    }
     _transmit=[self pipeline:lib vertex:@"habitatVertex" fragment:@"transmitFragment" blend:Transmit];
     _scatter=[self pipeline:lib vertex:@"habitatVertex" fragment:@"scatterFragment" blend:Scatter];
     _sky=[self pipeline:lib vertex:@"skyVertex" fragment:@"skyFragment" blend:Replace];
@@ -266,6 +279,7 @@ typedef NS_ENUM(NSUInteger, BlendMode) { Replace, SourceOver, Transmit, Scatter 
     [enc setFragmentTexture:_shadowBands atIndex:8];
     [enc setFragmentTexture:_penumbra atIndex:9];
     [enc setFragmentTexture:_canopy atIndex:10];
+    if(_ambient)[enc setFragmentTexture:_ambient atIndex:12];
     [enc setVertexTexture:_volume atIndex:6];
 }
 - (void)draw:(id<MTLRenderCommandEncoder>)enc from:(NSUInteger)first to:(NSUInteger)end {

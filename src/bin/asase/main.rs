@@ -26,6 +26,18 @@ use std::{
 };
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+const fn raw_map(bytes: &'static [u8]) -> abi::RawMap {
+    abi::RawMap {
+        data: bytes.as_ptr(),
+        len: bytes.len(),
+    }
+}
+
+const RELIEF: &[u8] = include_bytes!("../../../assets/light/surface.relief");
+const _: () = assert!(
+    RELIEF.len() == 512 * 512 * 3 * 4,
+    "missing surface relief, run git lfs pull"
+);
 const IMAGES: abi::ShoreImages = abi::ShoreImages {
     concrete: texture::png!("asase_concrete.png"),
     zinc: texture::png!("asase_zinc.png"),
@@ -38,6 +50,8 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     sprigs: texture::png!("asase_sprigs.png"),
     cuticle: texture::png!("asase_cuticle.png"),
     fallen: texture::png!("asase_fallen.png"),
+    relief: raw_map(RELIEF),
+    probes: raw_map(&[]),
 };
 const SHADER: &str = concat!(
     shader::animals!(),
@@ -407,6 +421,16 @@ unsafe extern "C" {
 }
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1).peekable();
+    let mut enable_probes = true;
+    let mut micro = true;
+    while let Some(arg) = args.peek() {
+        match arg.to_str() {
+            Some("--no-probes") => enable_probes = false,
+            Some("--no-micro") => micro = false,
+            _ => break,
+        }
+        args.next();
+    }
     let mut bounce = None;
     let no_bounce = args.peek().is_some_and(|a| a == "--no-bounce");
     if no_bounce {
@@ -443,7 +467,7 @@ fn run() -> Result<(), String> {
     let mut state = State::default();
     let mut png = None;
     let mut recorder = capture::from_args(&mut args)?;
-    let usage = "asase [--no-bounce | --bank-light FILE] [--snapshot PATH] [--view 0..20] [--time SECONDS] \
+    let usage = "asase [--no-probes] [--no-micro] [--no-bounce | --bank-light FILE] [--snapshot PATH] [--view 0..20] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     if let Some(r) = &recorder {
         state.start_view(r.tape.view);
@@ -485,10 +509,10 @@ fn run() -> Result<(), String> {
     let (scene, stones) = igarape::scene::shore()?;
     let mut m = scene.mesh;
     let end = scene.ranges.animals_start;
-    let lightmap = if no_bounce {
-        None
+    let (lightmap, probes) = if no_bounce {
+        (None, &[] as &[u8])
     } else if let Some(p) = bounce {
-        Some(bank::load(&mut m, end, p.as_ref())?)
+        (Some(bank::load(&mut m, end, p.as_ref())?), &[] as &[u8])
     } else {
         bank::bundled(&mut m, end)
     };
@@ -496,11 +520,19 @@ fn run() -> Result<(), String> {
     state.alarms = life::Alarms::on_bed(&state.touch);
     state.water = street::shoreline::build(&m, scene.ranges.animals_start);
     state.visibility = visibility::Visibility::build(&m);
-    let shader = if lightmap.is_some() {
-        CString::new(format!("#define BANK_LIGHT 1\n{SHADER}")).unwrap()
-    } else {
-        CString::new(SHADER).unwrap()
-    };
+    let mut images = IMAGES;
+    let mut defines = String::new();
+    if lightmap.is_some() {
+        defines.push_str("#define BANK_LIGHT 1\n");
+    }
+    if enable_probes && !probes.is_empty() {
+        images.probes = raw_map(probes);
+        defines.push_str("#define PROBE_LIGHT 1\n");
+    }
+    if !micro {
+        images.relief = raw_map(&[]);
+    }
+    let shader = CString::new(format!("{defines}{SHADER}")).unwrap();
     let status = unsafe {
         shore_run(
             (&raw mut state).cast(),
@@ -509,7 +541,7 @@ fn run() -> Result<(), String> {
             m.vertices.len(),
             m.indices.as_ptr(),
             &scene.ranges,
-            &IMAGES,
+            &images,
             state.water.pixels().as_ptr(),
             street::shoreline::WIDTH,
             street::shoreline::HEIGHT,

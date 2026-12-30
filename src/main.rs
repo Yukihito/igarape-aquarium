@@ -606,6 +606,7 @@ fn run() -> std::io::Result<ExitCode> {
     let mut lighting = None;
     let mut initial_view = View::Tank;
     let mut outside = false;
+    let mut habitat_probes = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some(flag @ ("--replay" | "--record" | "--trace")) => {
@@ -635,6 +636,7 @@ fn run() -> std::io::Result<ExitCode> {
                 };
                 benchmark = Some((PathBuf::from(dir), mode == "--benchmark-lightweight"));
             }
+            Some("--habitat-probes") => habitat_probes = true,
             Some("--lightweight") if samples == 0 => lightweight = true,
             Some("--msaa") if !lightweight => {
                 samples = match args.next().as_deref().and_then(|s| s.to_str()) {
@@ -764,17 +766,31 @@ fn run() -> std::io::Result<ExitCode> {
     habitat::outer_banks(&mut mesh);
     mesh.vertices.extend(sites);
     validate_mesh(&mesh, &session.state.poses)?;
-    let shader = CString::new(concat!(
+    let ambient = if habitat_probes {
+        session.state.bounce.directional()
+    } else {
+        Vec::new()
+    };
+    let source = concat!(
         include_str!("../native/gpu.h"),
         include_str!(concat!(env!("OUT_DIR"), "/layout.h")),
         include_str!("../assets/water.metal"),
         include_str!("../assets/exterior.metal"),
-    ))
+    );
+    let shader = if habitat_probes {
+        CString::new(format!("#define HABITAT_PROBES 1\n{source}"))
+    } else {
+        CString::new(source)
+    }
     .unwrap();
     let pigment = shrimp::pigment::generate();
     let scene = Scene {
         canopy: canopy.as_ptr(),
         canopy_bytes: canopy.len(),
+        ambient: abi::RawMap {
+            data: ambient.as_ptr(),
+            len: ambient.len(),
+        },
         vertices: mesh.vertices.as_ptr(),
         vertex_bytes: std::mem::size_of_val(&mesh.vertices[..]),
         indices: mesh.indices.as_ptr(),
@@ -817,7 +833,7 @@ fn run() -> std::io::Result<ExitCode> {
 }
 fn usage() -> std::io::Result<ExitCode> {
     eprintln!(
-        "igarape --benchmark NEW_DIR\nigarape --benchmark-lightweight NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--lightweight | --msaa 1|4] [--lighting white|evening] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--outside | --shrimp-view | --fish-view 1|2|3]"
+        "igarape --benchmark NEW_DIR\nigarape --benchmark-lightweight NEW_DIR\nigarape --compare-benchmarks BEFORE AFTER\nigarape [--habitat-probes] [--lightweight | --msaa 1|4] [--lighting white|evening] [--ssao | --no-ssao] [--snapshot image.png] [--time seconds] [--record file | --replay file [--trace file.csv]] [--outside | --shrimp-view | --fish-view 1|2|3]"
     );
     Ok(ExitCode::from(2))
 }
