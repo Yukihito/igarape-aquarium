@@ -24,8 +24,17 @@
 
 ### 1. Mac から Windows に計算を依頼する
 
-- [ ] 家庭内 LAN で Windows 標準の OpenSSH を使う案を試す。専用の一般ユーザーで、必要な入力だけを送り、処理結果とログを Mac に戻す。Windows 側に Codex や GitHub の認証情報は持たせない。
-- [ ] 小さなテストシーンを Blender の Cycles で描画し、OptiX で RTX が使われたことと、Mac から一連の操作ができることを確認する。
+- [x] 家庭内 LAN で Windows 標準の OpenSSH と専用の一般ユーザーを使う。標本室の21点の座標を送り、3姿勢で左右の付属肢の先端間の距離を計算した。入力の往復は全バイト一致、計算結果も Mac と丸め誤差の範囲で一致した。Windows 側に Codex や GitHub の認証情報は渡していない。
+- [x] Mac から Blender 5.2.6 LTS の Cycles で巻き貝とガラス玉を描画。光線追跡、ノイズ除去の両方で RTX 4070 Ti SUPER の OptiX 使用をログで確認し、画像と計測記録を回収した。
+
+#### もう一度試すには
+
+設定済みの Mac からリポジトリ直下で `./tools/gpu/test-optix.sh` を実行する。Windows 側は手動起動のため、PC 再起動後は管理者 PowerShell で `Start-Service sshd` を実行する。Wi-Fi のアドレスが変わったら、待ち受け、接続元制限、受信規則と Mac の接続先を確認する。
+
+- Mac の専用設定は `~/.ssh/igarape_config`、接続名は `igarape-gpu`。鍵・ホストの照合情報・IP アドレスはリポジトリ外で管理する。Windows 側のホスト秘密鍵は生成後に所有者とアクセス権を確認する。個人アカウントの権限を外し、SYSTEM と Administrators に限定するとサービスが起動した。
+- Windows では専用ユーザーの `%LOCALAPPDATA%\Igarape\tools\blender-5.2.6-windows-x64` に公式 ZIP を展開した。導入時に配布元の SHA-256 と実行ファイルの署名を照合した。通常のアプリのビルドと実行には使わない。
+- [Mac の送受信](../tools/gpu/test-optix.sh) → [Windows の実行と計測](../tools/gpu/run-optix.ps1) → [テストシーン](../tools/gpu/optix_probe.py)。画像とログは `target/windows-link/optix-*/` に保存する。成功時は Windows の一時作業フォルダーを削除し、失敗時は調査用に残す。
+- 2026年12月30日の最終試行は 1600×900、96サンプルで描画呼び出しから PNG 保存まで1.849秒。アプリ起動、シーン生成、転送を含まない。GPU 使用率の観測最大値は96%。描画デバイスの判定には使用率に加え、Cycles の `Path tracing on` と `Denoising on` を使う。
 
 ### 2. 「標本室」のアノマロカリスをパストレーシングで見る
 
