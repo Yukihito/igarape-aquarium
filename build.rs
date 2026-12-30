@@ -163,6 +163,10 @@ fn main() {
     write_layout_checks(&out);
     println!("cargo:rerun-if-changed=src/scene/material.rs");
     write_shore_materials(&out);
+    if env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu") {
+        build_specimen_windows(&out);
+        return;
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
@@ -271,5 +275,62 @@ fn build_macos(out: &std::path::Path) {
     println!("cargo:rustc-link-lib=static=aquaview");
     for framework in ["AppKit", "Foundation", "Metal", "MetalKit", "QuartzCore"] {
         println!("cargo:rustc-link-lib=framework={framework}");
+    }
+}
+
+fn build_specimen_windows(out: &std::path::Path) {
+    for path in [
+        "native/windows",
+        "native/scene.h",
+        "native/gpu.h",
+        "assets/specimen.metal",
+        "assets/animal_surface.metal",
+        "assets/animal_pose.metal",
+        "assets/animal_material.metal",
+    ] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    println!("cargo:rerun-if-env-changed=ZIG");
+    assert!(
+        Command::new("python3")
+            .arg("native/windows/shaders.py")
+            .arg(out)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let obj = out.join("specimen.o");
+    assert!(
+        Command::new(env::var_os("ZIG").expect("use tools/gpu/build-windows.sh"))
+            .args([
+                "cc",
+                "-target",
+                "x86_64-windows-gnu",
+                "-std=c++17",
+                "-fno-exceptions",
+                "-fno-rtti",
+                "-fms-extensions",
+                "-O2",
+                "-g0",
+                "-I"
+            ])
+            .arg(out)
+            .args(["-c", "native/windows/specimen.cpp", "-o"])
+            .arg(&obj)
+            .status()
+            .unwrap()
+            .success()
+    );
+    println!("cargo:rustc-link-arg-bin=specimen={}", obj.display());
+    for lib in [
+        "user32",
+        "dxgi",
+        "d3d12",
+        "d3dcompiler_47",
+        "ole32",
+        "windowscodecs",
+        "uuid",
+    ] {
+        println!("cargo:rustc-link-arg-bin=specimen=-l{lib}");
     }
 }

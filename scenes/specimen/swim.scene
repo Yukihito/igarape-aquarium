@@ -1,0 +1,8 @@
+# Same pose clock, camera and lighting for both GPU backends.
+specimen 1 3.6 30 180
+0 play
+30 mark
+78 mark
+114 mark
+150 mark
+209 mark

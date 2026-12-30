@@ -1,7 +1,10 @@
 //! Orthographic inspection of the same mesh, materials and rig as 浅瀬.
 mod capture;
+#[cfg(not(windows))]
 mod export;
+#[cfg(not(windows))]
 mod landmarks;
+#[cfg(not(windows))]
 mod shader;
 mod texture;
 mod transfer;
@@ -17,6 +20,9 @@ use std::{
 };
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 
+#[cfg(windows)]
+const SHADER: &str = include_str!(concat!(env!("OUT_DIR"), "/specimen.hlsl"));
+#[cfg(not(windows))]
 const SHADER: &str = concat!(
     shader::animals!(),
     include_str!("../../../assets/specimen.metal"),
@@ -322,7 +328,13 @@ impl Viewer {
     }
 }
 
-// The AppKit bridge calls these callbacks synchronously on the main thread.
+// The native bridge calls these callbacks synchronously on the main thread.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn specimen_playing(state: *const Viewer) -> bool {
+    unsafe { (*state).playing }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn specimen_species(state: *const Viewer) -> u32 {
     unsafe { (*state).species as u32 }
@@ -448,6 +460,7 @@ unsafe extern "C" {
 fn run() -> Option<i32> {
     let mut viewer = Viewer::default();
     let mut snapshot = None;
+    #[cfg(not(windows))]
     let mut export_dir = None;
     let mut view = 1;
     let mut args = std::env::args().skip(1).peekable();
@@ -461,6 +474,7 @@ fn run() -> Option<i32> {
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            #[cfg(not(windows))]
             "--export" if export_dir.is_none() => export_dir = Some(args.next()?),
             "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
             "--view" => {
@@ -513,6 +527,7 @@ fn run() -> Option<i32> {
         }
     };
     viewer.mesh = scene.mesh;
+    #[cfg(not(windows))]
     if let Some(dir) = export_dir {
         if viewer.species != Species::Anomalocaris || snapshot.is_some() {
             return None;
@@ -522,6 +537,12 @@ fn run() -> Option<i32> {
             return Some(1);
         }
         snapshot = Some(CString::new(format!("{dir}/metal.png")).ok()?);
+    }
+    // The Windows demo opens in motion. Explicit poses and replays stay deterministic.
+    #[cfg(windows)]
+    if snapshot.is_none() && viewer.time.is_none() && viewer.species == Species::Anomalocaris {
+        viewer.time = Some(3.6);
+        viewer.playing = true;
     }
     let shader = CString::new(SHADER).unwrap();
     // The bridge copies both buffers before any callbacks, and releases
@@ -545,6 +566,7 @@ fn run() -> Option<i32> {
     Some(result)
 }
 fn main() -> ExitCode {
+    #[cfg(not(windows))]
     if let Some(mode @ ("--landmarks" | "--check-landmarks")) = std::env::args().nth(1).as_deref() {
         return landmarks::run(mode == "--check-landmarks");
     }
@@ -565,6 +587,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(not(windows))]
     fn inspection_shader_only_builds_the_exhibit_passes() {
         let stages: Vec<_> = SHADER
             .lines()
