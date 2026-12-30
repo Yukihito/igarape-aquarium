@@ -71,9 +71,9 @@ def discovery(mac, win, tape, camera, marks):
             raise ValueError(f"Invalid inspection images at {name}")
 
 
-def street(mac, win, full):
+def street(mac, win, full, morning=False):
     # Compare camera motion across CPUs. Only compare images on
-    # the same GPU, with identical shading and two visibility strategies.
+    # the same GPU, varying one optimization at a time.
     for file in ("input.scene", "selection.csv"):
         if any((mac / file).read_text() != (p / file).read_text() for p in (win, full)):
             raise ValueError(f"Replay mismatch: {file}")
@@ -98,10 +98,19 @@ def street(mac, win, full):
     marks = [f"{int(row[0]):04d}.png" for row in tape if row[1:] == ["mark"]]
     if not marks:
         raise ValueError("No marked frames")
+    feature = "road reuse" if morning else "culling"
+    if morning:
+        cached = {f"{int(row['tick']):04d}.png" for row in read(win, "frames")
+                  if row["road_reused"] == "1"}
+        if not cached.intersection(marks) or not set(marks).difference(cached):
+            raise ValueError("Need both cached and live road pictures")
+        if any(row["road_reused"] != "0" for row in read(full, "frames")):
+            raise ValueError("Reference must draw the road every frame")
+        print(f"{len(cached)} frames reused pavement, including {len(cached.intersection(marks))} marks")
     for name in marks:
         if not (mac / name).is_file() or (win / name).read_bytes() != (full / name).read_bytes():
-            raise ValueError(f"Missing reference or culling mismatch: {name}")
-    print(f"{len(marks)} identical Windows pictures with culling enabled and disabled")
+            raise ValueError(f"Missing reference or {feature} mismatch: {name}")
+    print(f"{len(marks)} identical Windows pictures with {feature} enabled and disabled")
     if any(row[1:] == ["swimmer"] for row in tape):
         discovery(mac, win, tape, right, marks)
     timings((mac, win, full), "2304x1296 / MSAA 2 /")
@@ -133,9 +142,9 @@ def compare(a, b):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--street":
-        street(*map(Path, sys.argv[2:]))
+    if len(sys.argv) == 5 and sys.argv[1] in ("--street", "--morning"):
+        street(*map(Path, sys.argv[2:]), morning=sys.argv[1] == "--morning")
     elif len(sys.argv) == 3:
         compare(Path(sys.argv[1]), Path(sys.argv[2]))
     else:
-        sys.exit("usage: compare-windows.py [--street] METAL WINDOWS [UNCULLED]")
+        sys.exit("usage: compare-windows.py [--street|--morning] METAL WINDOWS [REFERENCE]")

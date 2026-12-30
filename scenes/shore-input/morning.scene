@@ -1,0 +1,21 @@
+# Start on the pavement. Hold long enough to reuse it, then walk and look
+# up past the wires. Pause and resume across several sky map boundaries.
+asase 5 0 24 396
+0 look 80 36
+4 mark
+12 mark
+30 keys 8
+105 mark
+134 keys 0
+145 look -222 -153
+182 mark
+198 look -125 -250
+217 mark
+239 mark
+240 mark
+265 pause
+280 mark
+300 pause
+329 look 349 370
+357 mark
+409 mark

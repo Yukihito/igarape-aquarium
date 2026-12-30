@@ -278,6 +278,8 @@ fn build_macos(out: &std::path::Path) {
 fn build_windows(out: &std::path::Path) {
     for path in [
         "native/windows",
+        "assets/asase.metal",
+        "assets/asase_sky.metal",
         "native/scene.h",
         "native/gpu.h",
         "assets/specimen.metal",

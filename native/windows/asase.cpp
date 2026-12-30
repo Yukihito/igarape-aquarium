@@ -3,19 +3,26 @@
 #include "shore_actions.h"
 #include "window.h"
 #include "water.h"
+#include "daylight.h"
 extern "C" bool shore_walking(const void *);
 #include "shore_controls.h"
 
 // The street uses reversed Z. The sun map keeps near=0.
-struct Shore : Water {
+struct Shore : Daylight {
     Ref<PSO> sky, cast, leafCast, world, leaves, body, fins, animalCast;
-    Ref<Resource> sprigs, sand, asphalt;
+    Ref<PSO> roadLive, roadBake, roadLit;
+    Ref<Resource> road;
+    AquaFrame last = {};
+    static constexpr UINT cacheAfter = 8;
+    UINT still = 0;
+    bool reuse = !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0);
     AquaShoreRanges ranges;
     bool cull;
     Shore(const AquaShoreRanges &spans)
         : ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
     void pipelines(const char *source) {
         signature(multisample);
+        bakePipelines(source);
         waterPipelines(source);
         D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
         d.pRootSignature = root.p;
@@ -46,7 +53,10 @@ struct Shore : Water {
         d.DepthStencilState.DepthEnable = TRUE;
         d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
         make(world, "street", "surface");
-        make(leaves, "street", "foliage");
+        make(roadLive, "street", "liveRoad");
+        make(roadBake, "street", "bakeRoad");
+        make(roadLit, "street", "litRoad");
+        make(leaves, "street", "leafWorld");
         make(body, "swimmer", "shell");
         auto &blend = d.BlendState.RenderTarget[0];
         blend.BlendEnable = TRUE;
@@ -101,6 +111,50 @@ struct Shore : Water {
             cursor = span[1];
         }
     }
+    void resize(UINT width, UINT height, HWND hwnd = nullptr) {
+        if (width == w && height == h)
+            return;
+        Water::resize(width, height, hwnd);
+        still = 0;
+        road.reset();
+        // Bind a null MSAA view until the first stationary frame.
+        D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
+        sd.Format = scene;
+        sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        dev->CreateShaderResourceView(nullptr, &sd, slot(srv.p, 22));
+    }
+    // Cache only pavement colour. Every visible pixel still receives
+    // the current shadow and illumination on every frame.
+    bool prepareRoad(void *state, const AquaFrame &f) {
+        if (!reuse || f.forward[1] > f.upTan[3] ||
+            memcmp(last.eyeTime, f.eyeTime, 3 * sizeof(float)) ||
+            memcmp(last.forward, f.forward, sizeof(f.forward)) ||
+            memcmp(last.upTan, f.upTan, sizeof(f.upTan)) ||
+            memcmp(last.rightAspect, f.rightAspect, sizeof(f.rightAspect)) ||
+            memcmp(last.light, f.light, 3 * sizeof(float))) {
+            last = f;
+            still = 0;
+            return false;
+        }
+        if (still >= cacheAfter)
+            return true;
+        if (++still < cacheAfter)
+            return false;
+        if (!road.p) {
+            image(road, w, h, scene, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
+            dev->CreateRenderTargetView(road.p, nullptr, slot(rtv.p, 2));
+            dev->CreateShaderResourceView(road.p, nullptr, slot(srv.p, 22));
+        }
+        transition(road.p, sample, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto rt = slot(rtv.p, 2), camera = slot(dsv.p, 1);
+        cmd->OMSetRenderTargets(1, &rt, FALSE, &camera);
+        cmd->ClearDepthStencilView(camera, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
+        cmd->SetPipelineState(roadBake.p);
+        draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
+        transition(road.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
+        return true;
+    }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
         if (!shore_tick(state, dt, float(w) / h, &packet, sizeof(packet)))
@@ -111,8 +165,10 @@ struct Shore : Water {
         float pitch = 2.f * lightFrame.lightRight[3] / shadowSize;
         lightFrame.lightRight[0] = roundf(lightFrame.lightRight[0] / pitch) * pitch;
         lightFrame.lightRight[2] = roundf(lightFrame.lightRight[2] / pitch) * pitch;
-        begin(packet.model);
+        startTiming();
         cmd->SetDescriptorHeaps(1, &srv.p);
+        updateSky(lightFrame);
+        begin(packet.model);
         cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
         auto light = slot(dsv.p), camera = slot(dsv.p, 1), rt = slot(rtv.p);
         viewport(shadowSize, shadowSize);
@@ -127,13 +183,19 @@ struct Shore : Water {
         draw(state, lightFrame, AquaViewShadow, ranges.foliageStart, ranges.pavementStart);
         transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         viewport(w, h);
+        const bool ready = still >= cacheAfter;
+        const bool useRoad = prepareRoad(state, f);
+        roadReused = ready && useRoad;
         cmd->OMSetRenderTargets(1, &rt, FALSE, &camera);
         cmd->ClearDepthStencilView(camera, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
         cmd->SetPipelineState(sky.p);
         cmd->DrawInstanced(3, 1, 0, 0);
         cmd->SetPipelineState(world.p);
         draw(state, f, AquaViewWorld, 0, ranges.foliageStart);
-        draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.animalsStart);
+        cmd->SetPipelineState(useRoad ? roadLit.p : roadLive.p);
+        draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
+        cmd->SetPipelineState(world.p);
+        draw(state, f, AquaViewWorld, ranges.detailsStart, ranges.animalsStart);
         cmd->SetPipelineState(body.p);
         draw(state, f, AquaViewWorld, ranges.animalsStart, ranges.translucentStart);
         cmd->SetPipelineState(leaves.p);
@@ -151,7 +213,7 @@ struct Shore : Water {
 
 int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, const uint32_t *ix,
               const AquaShoreRanges *ranges, const AquaShoreImages *images, const uint8_t *, size_t, size_t,
-              const uint8_t *, size_t, const char *path, void *rec) {
+              const uint8_t *bank, size_t bankSize, const char *path, void *rec) {
     if (!state || !shader || !v || !ix || !ranges || !images || n > UINT_MAX / sizeof(AquaVertex) ||
         ranges->foliageStart > ranges->pavementStart || ranges->pavementStart > ranges->detailsStart ||
         ranges->detailsStart > ranges->animalsStart || ranges->animalsStart > ranges->translucentStart ||
@@ -161,12 +223,9 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         return 1;
     Host host(path);
     Shore r(*ranges);
-    r.start(Water::descriptors);
+    r.start(Daylight::heapSize);
     r.pipelines(shader);
-    r.textures(images->cuticle);
-    r.texture(images->sprigs, r.sprigs, 2);
-    r.texture(images->silt, r.sand, 3);
-    r.texture(images->asphalt, r.asphalt, 4);
+    r.landscape(*images, {bank, bankSize});
     r.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
            r.cull ? "on" : "off");

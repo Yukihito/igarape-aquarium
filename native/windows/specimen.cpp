@@ -51,6 +51,7 @@ struct Specimen : Renderer {
         make(cast, "specimenShadow", nullptr);
     }
     void render(const AquaModelDraw &draw, Resource *dst) {
+        startTiming();
         begin(draw);
         auto light = slot(dsv.p), view = slot(dsv.p, 1), rt = slot(rtv.p);
         viewport(shadowSize, shadowSize);

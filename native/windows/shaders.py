@@ -82,3 +82,11 @@ if not sep or "Surface deform(" not in shared or "float3 radiodontColor(" not in
     raise ValueError("Review the shared animal shader boundary")
 ids = (out / "shore-materials.metal").read_text().replace("constant float ", "static const float ")
 (out / "street-base.hlsl").write_text(bindings + "\n" + ids + "\n" + shared)
+
+# Make the GPU interfaces explicit and keep shared arithmetic at its source.
+sys.dont_write_bytecode = True
+from environment import environment
+scenery = (native / "windows/scenery.hlsl").read_text()
+for key, source in environment(read("asase"), read("asase_sky")).items():
+    scenery = replace(scenery, "// @" + key, source)
+(out / "scenery.hlsl").write_text(scenery)

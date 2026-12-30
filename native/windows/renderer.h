@@ -78,7 +78,7 @@ struct Renderer {
         CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
         buffer(clockData, 16, D3D12_HEAP_TYPE_READBACK);
         buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
-        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2);
+        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 3);
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2);
         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }
@@ -136,9 +136,9 @@ struct Renderer {
             D3D12_TEXTURE_LAYOUT_UNKNOWN,       flags};
         create(obj, d, D3D12_HEAP_TYPE_DEFAULT, state);
     }
-    void transition(Resource *obj, State a, State b) {
+    void transition(Resource *obj, State a, State b, UINT part = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
         D3D12_RESOURCE_BARRIER bar = {};
-        bar.Transition = {obj, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, a, b};
+        bar.Transition = {obj, part, a, b};
         cmd->ResourceBarrier(1, &bar);
     }
     static BYTE *map(Resource *obj, bool read = false) {
@@ -168,40 +168,53 @@ struct Renderer {
         UINT x, y;
         BYTE *pixels;
         images.load(png, x, y, pixels);
-        image(dstImage, x, y, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE,
-              D3D12_RESOURCE_STATE_COPY_DEST, 0);
-        auto d = dstImage->GetDesc();
-        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[16] = {};
+        rgba(pixels, x, y, 1, dstImage, binding);
+        free(pixels);
+    }
+    // Generate mips in the owned scratch copy, restarting for each array slice.
+    void rgba(BYTE *data, UINT width, UINT height, UINT layers, Ref<Resource> &dstImage, UINT binding,
+              bool mips = true) {
+        D3D12_RESOURCE_DESC d = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, width, height, UINT16(layers),
+                                 UINT16(mips ? 0 : 1), DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}};
+        create(dstImage, d, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        d = dstImage->GetDesc();
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[48] = {};
+        if (!data || d.MipLevels * layers > 48)
+            fail("texture array", E_INVALIDARG);
         UINT64 bytes;
-        dev->GetCopyableFootprints(&d, 0, d.MipLevels, 0, fp, nullptr, nullptr, &bytes);
+        dev->GetCopyableFootprints(&d, 0, d.MipLevels * layers, 0, fp, nullptr, nullptr, &bytes);
         Ref<Resource> tmp;
         buffer(tmp, bytes, D3D12_HEAP_TYPE_UPLOAD);
         BYTE *base = map(tmp.p);
-        for (UINT i = 0; i < d.MipLevels; i++) {
-            for (UINT j = 0; j < y; j++)
-                memcpy(base + fp[i].Offset + j * fp[i].Footprint.RowPitch, pixels + j * x * 4, x * 4);
-            D3D12_TEXTURE_COPY_LOCATION src = {}, dst = {};
-            src.pResource = tmp.p;
-            src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-            src.PlacedFootprint = fp[i];
-            dst.pResource = dstImage.p;
-            dst.SubresourceIndex = i;
-            cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-            if (i + 1 == d.MipLevels)
-                break;
-            UINT nx = x > 1 ? x / 2 : 1, ny = y > 1 ? y / 2 : 1;
-            for (UINT v = 0; v < ny; v++)
-                for (UINT u = 0; u < nx; u++)
-                    for (UINT c = 0; c < 4; c++) {
-                        BYTE *a = pixels + 4 * (2 * v * x + 2 * u) + c;
-                        BYTE *b = y > 1 ? a + 4 * x : a;
-                        UINT step = x > 1 ? 4 : 0;
-                        pixels[4 * (v * nx + u) + c] = (a[0] + a[step] + b[0] + b[step] + 2) / 4;
-                    }
-            x = nx;
-            y = ny;
+        for (UINT layer = 0; layer < layers; layer++) {
+            BYTE *pixels = data + size_t(layer) * width * height * 4;
+            UINT x = width, y = height;
+            for (UINT i = 0; i < d.MipLevels; i++) {
+                UINT id = layer * d.MipLevels + i;
+                for (UINT j = 0; j < y; j++)
+                    memcpy(base + fp[id].Offset + j * fp[id].Footprint.RowPitch, pixels + j * x * 4, x * 4);
+                D3D12_TEXTURE_COPY_LOCATION src = {}, dst = {};
+                src.pResource = tmp.p;
+                src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                src.PlacedFootprint = fp[id];
+                dst.pResource = dstImage.p;
+                dst.SubresourceIndex = id;
+                cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+                if (i + 1 == d.MipLevels)
+                    break;
+                UINT nx = x > 1 ? x / 2 : 1, ny = y > 1 ? y / 2 : 1;
+                for (UINT v = 0; v < ny; v++)
+                    for (UINT u = 0; u < nx; u++)
+                        for (UINT c = 0; c < 4; c++) {
+                            BYTE *a = pixels + 4 * (2 * v * x + 2 * u) + c;
+                            BYTE *b = y > 1 ? a + 4 * x : a;
+                            UINT step = x > 1 ? 4 : 0;
+                            pixels[4 * (v * nx + u) + c] = (a[0] + a[step] + b[0] + b[step] + 2) / 4;
+                        }
+                x = nx;
+                y = ny;
+            }
         }
-        free(pixels);
         tmp->Unmap(0, nullptr);
         transition(dstImage.p, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         submit();
@@ -229,7 +242,7 @@ struct Renderer {
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].DescriptorTable = {1, &range};
-        D3D12_STATIC_SAMPLER_DESC samplers[3] = {};
+        D3D12_STATIC_SAMPLER_DESC samplers[4] = {};
         for (UINT i = 0; i < 2; i++) {
             auto &s = samplers[i];
             s.Filter = i ? D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_ANISOTROPIC;
@@ -244,7 +257,10 @@ struct Renderer {
         samplers[2] = samplers[0];
         samplers[2].ShaderRegister = 2;
         samplers[2].AddressU = samplers[2].AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
-        D3D12_ROOT_SIGNATURE_DESC desc = {2, params, 3, samplers,
+        samplers[3] = samplers[0];
+        samplers[3].ShaderRegister = 3;
+        samplers[3].AddressU = samplers[3].AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        D3D12_ROOT_SIGNATURE_DESC desc = {2, params, 4, samplers,
                                           D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         Ref<ID3DBlob> blob;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr));
@@ -296,10 +312,10 @@ struct Renderer {
         cmd->RSSetViewports(1, &vp);
         cmd->RSSetScissorRects(1, &sc);
     }
+    void startTiming() { cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0); }
     void begin(const AquaModelDraw &draw) {
         memcpy(map(model.p), &draw, sizeof(draw));
         model->Unmap(0, nullptr);
-        cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0);
         cmd->SetGraphicsRootSignature(root.p);
         cmd->SetGraphicsRootConstantBufferView(0, model->GetGPUVirtualAddress());
         cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -323,6 +339,7 @@ struct Renderer {
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 1);
         cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, clockData.p, 0);
     }
+    bool roadReused = false;
     void diagnostics(const char *) {}
     void save(const char *file) {
         images.save(file, w, h, stride(), map(staging.p, true));

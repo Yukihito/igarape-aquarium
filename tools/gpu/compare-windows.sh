@@ -9,8 +9,8 @@ app=${1:-specimen}
 case "$app/${2:-}" in
     specimen/) tape=scenes/specimen/swim.scene ;;
     asase/|asase/route) tape=scenes/shore-input/route.scene ;;
-    asase/discovery) tape=scenes/shore-input/discovery.scene ;;
-    *) echo "usage: $0 [specimen|asase [route|discovery]]" >&2; exit 2 ;;
+    asase/discovery|asase/morning) tape=scenes/shore-input/$2.scene ;;
+    *) echo "usage: $0 [specimen|asase [route|discovery|morning]]" >&2; exit 2 ;;
 esac
 cargo build --locked --offline --release --bin "$app"
 tools/gpu/build-windows.sh "$app"
@@ -36,13 +36,19 @@ lcd $dir
 get -R windows
 END
 if [ "$app" = asase ]; then
-    /usr/bin/ssh -T -F "$cfg" "$host" "cd $job && set \"IGARAPE_DRAW_ALL=1\" && asase.exe --observe ${tape##*/} full"
+    mode=--street
+    flag=IGARAPE_DRAW_ALL
+    if [ "${2:-}" = morning ]; then
+        mode=--morning
+        flag=IGARAPE_LIVE_ROAD
+    fi
+    /usr/bin/ssh -T -F "$cfg" "$host" "cd $job && set \"$flag=1\" && asase.exe --observe ${tape##*/} full"
     /usr/bin/sftp -F "$cfg" -b - "$host" <<END
 cd $job
 lcd $dir
 get -R full
 END
-    python3 tools/gpu/compare-windows.py --street "$dir/metal" "$dir/windows" "$dir/full"
+    python3 tools/gpu/compare-windows.py "$mode" "$dir/metal" "$dir/windows" "$dir/full"
 else
     python3 tools/gpu/compare-windows.py "$dir/metal" "$dir/windows"
 fi

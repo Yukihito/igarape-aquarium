@@ -59,6 +59,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
 const SHADER: &str = concat!(
     include_str!(concat!(env!("OUT_DIR"), "/street-base.hlsl")),
     include_str!("../../../assets/shore_projection.h"),
+    include_str!(concat!(env!("OUT_DIR"), "/scenery.hlsl")),
     include_str!("../../../native/windows/asase.hlsl"),
 );
 #[cfg(not(windows))]

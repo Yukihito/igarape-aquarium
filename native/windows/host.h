@@ -113,7 +113,7 @@ template <class Scene> int replay(Scene &r, void *state, void *rec, const char *
         }
         if (!rec)
             return 0;
-        if (!capture_sample(rec, state, i, &frame, cpu, gpu, -1, false))
+        if (!capture_sample(rec, state, i, &frame, cpu, gpu, -1, r.roadReused))
             return 1;
     }
 }
