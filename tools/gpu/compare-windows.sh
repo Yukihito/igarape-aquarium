@@ -6,10 +6,11 @@ cd "$(dirname "$0")/../.."
 cfg=$HOME/.ssh/igarape_config
 host=igarape-gpu
 app=${1:-specimen}
-case "$app" in
-    specimen) tape=scenes/specimen/swim.scene ;;
-    asase) tape=scenes/shore-input/route.scene ;;
-    *) echo "usage: $0 [specimen|asase]" >&2; exit 2 ;;
+case "$app/${2:-}" in
+    specimen/) tape=scenes/specimen/swim.scene ;;
+    asase/|asase/route) tape=scenes/shore-input/route.scene ;;
+    asase/discovery) tape=scenes/shore-input/discovery.scene ;;
+    *) echo "usage: $0 [specimen|asase [route|discovery]]" >&2; exit 2 ;;
 esac
 cargo build --locked --offline --release --bin "$app"
 tools/gpu/build-windows.sh "$app"
@@ -26,14 +27,16 @@ cd $job
 put target/x86_64-pc-windows-gnu/release/$app.exe
 put $tape
 END
-/usr/bin/ssh -T -F "$cfg" "$host" "cd $job && $app.exe --observe ${tape##*/} windows && set \"IGARAPE_TEST_WINDOW=1\" && $app.exe"
+layers=''
+if [ "${2:-}" = discovery ]; then layers='set "IGARAPE_WATER_LAYERS=1" && '; fi
+/usr/bin/ssh -T -F "$cfg" "$host" "cd $job && ${layers}$app.exe --observe ${tape##*/} windows && set \"IGARAPE_TEST_WINDOW=1\" && $app.exe"
 /usr/bin/sftp -F "$cfg" -b - "$host" <<END
 cd $job
 lcd $dir
 get -R windows
 END
 if [ "$app" = asase ]; then
-    /usr/bin/ssh -T -F "$cfg" "$host" "cd $job && set \"IGARAPE_DRAW_ALL=1\" && asase.exe --observe route.scene full"
+    /usr/bin/ssh -T -F "$cfg" "$host" "cd $job && set \"IGARAPE_DRAW_ALL=1\" && asase.exe --observe ${tape##*/} full"
     /usr/bin/sftp -F "$cfg" -b - "$host" <<END
 cd $job
 lcd $dir

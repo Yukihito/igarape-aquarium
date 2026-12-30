@@ -37,7 +37,7 @@ struct Renderer {
         if (done)
             CloseHandle(done);
     }
-    void start() {
+    void start(UINT descriptors = 2) {
         CHECK(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())));
         Ref<IDXGIAdapter1> adapter;
         SIZE_T best = 0;
@@ -78,9 +78,9 @@ struct Renderer {
         CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
         buffer(clockData, 16, D3D12_HEAP_TYPE_READBACK);
         buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
-        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2);
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2);
-        heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2);
+        heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }
     void submit() {
         CHECK(cmd->Close());
@@ -164,13 +164,13 @@ struct Renderer {
         upload(vertex, v, UINT(bytes), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         upload(index, ix, end * 4, D3D12_RESOURCE_STATE_INDEX_BUFFER);
     }
-    void textures(const AquaPng &png) {
+    void texture(const AquaPng &png, Ref<Resource> &dstImage, UINT binding) {
         UINT x, y;
         BYTE *pixels;
         images.load(png, x, y, pixels);
-        image(pigment, x, y, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE,
+        image(dstImage, x, y, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE,
               D3D12_RESOURCE_STATE_COPY_DEST, 0);
-        auto d = pigment->GetDesc();
+        auto d = dstImage->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[16] = {};
         UINT64 bytes;
         dev->GetCopyableFootprints(&d, 0, d.MipLevels, 0, fp, nullptr, nullptr, &bytes);
@@ -184,7 +184,7 @@ struct Renderer {
             src.pResource = tmp.p;
             src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
             src.PlacedFootprint = fp[i];
-            dst.pResource = pigment.p;
+            dst.pResource = dstImage.p;
             dst.SubresourceIndex = i;
             cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
             if (i + 1 == d.MipLevels)
@@ -203,9 +203,12 @@ struct Renderer {
         }
         free(pixels);
         tmp->Unmap(0, nullptr);
-        transition(pigment.p, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        transition(dstImage.p, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         submit();
-        dev->CreateShaderResourceView(pigment.p, nullptr, slot(srv.p));
+        dev->CreateShaderResourceView(dstImage.p, nullptr, slot(srv.p, binding));
+    }
+    void textures(const AquaPng &png) {
+        texture(png, pigment, 0);
         image(shadow, shadowSize, shadowSize, DXGI_FORMAT_R32_TYPELESS, 1,
               D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
@@ -219,14 +222,14 @@ struct Renderer {
         sd.Texture2D.MipLevels = 1;
         dev->CreateShaderResourceView(shadow.p, &sd, slot(srv.p, 1));
     }
-    void signature() {
-        D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0};
+    void signature(UINT textures = 2) {
+        D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 0, 0, 0};
         D3D12_ROOT_PARAMETER params[2] = {};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].DescriptorTable = {1, &range};
-        D3D12_STATIC_SAMPLER_DESC samplers[2] = {};
+        D3D12_STATIC_SAMPLER_DESC samplers[3] = {};
         for (UINT i = 0; i < 2; i++) {
             auto &s = samplers[i];
             s.Filter = i ? D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_ANISOTROPIC;
@@ -238,26 +241,36 @@ struct Renderer {
             s.ShaderRegister = i;
             s.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
-        D3D12_ROOT_SIGNATURE_DESC desc = {2, params, 2, samplers,
+        samplers[2] = samplers[0];
+        samplers[2].ShaderRegister = 2;
+        samplers[2].AddressU = samplers[2].AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        D3D12_ROOT_SIGNATURE_DESC desc = {2, params, 3, samplers,
                                           D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         Ref<ID3DBlob> blob;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr));
         CHECK(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
                                        IID_PPV_ARGS(root.put())));
     }
-    void resize(UINT width, UINT height, HWND window = nullptr) {
+    State resultState = D3D12_RESOURCE_STATE_RESOLVE_DEST;
+    void resize(UINT width, UINT height, HWND window = nullptr, DXGI_FORMAT sceneFormat = screen) {
         if (w == width && h == height)
             return;
         w = width;
         h = height;
-        image(color, w, h, screen, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        bool post = sceneFormat != screen;
+        image(color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
               D3D12_RESOURCE_STATE_RENDER_TARGET);
         dev->CreateRenderTargetView(color.p, nullptr, slot(rtv.p));
-        image(z, w, h, depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+        image(z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
               D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        dev->CreateDepthStencilView(z.p, nullptr, slot(dsv.p, 1));
+        D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
+        dd.Format = depth;
+        dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
+        dev->CreateDepthStencilView(z.p, &dd, slot(dsv.p, 1));
         if (!window) {
-            image(result, w, h, screen, 1, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+            resultState = post ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_RESOLVE_DEST;
+            image(result, w, h, screen, 1, post ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                                                 : D3D12_RESOURCE_FLAG_NONE, resultState);
             buffer(staging, UINT64(h) * stride(), D3D12_HEAP_TYPE_READBACK);
         } else if (chain.p) {
             CHECK(chain->ResizeBuffers(2, w, h, screen, 0));
@@ -304,18 +317,26 @@ struct Renderer {
         if (chain.p)
             transition(dst, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_PRESENT);
         transition(color.p, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        endTiming();
+    }
+    void endTiming() {
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 1);
         cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, clockData.p, 0);
     }
+    void diagnostics(const char *) {}
+    void save(const char *file) {
+        images.save(file, w, h, stride(), map(staging.p, true));
+        staging->Unmap(0, nullptr);
+    }
     void copy() {
-        transition(result.p, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(result.p, resultState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
         dst.pResource = staging.p;
         dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         dst.PlacedFootprint.Footprint = {screen, w, h, 1, stride()};
         src.pResource = result.p;
         cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-        transition(result.p, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+        transition(result.p, D3D12_RESOURCE_STATE_COPY_SOURCE, resultState);
     }
     double gpuMS() {
         auto ptr = (UINT64 *)map(clockData.p, true);

@@ -5,12 +5,12 @@ struct ShoreControls {
     bool walking;
     bool playing = true, dirty = true;
     UINT width = 0, height = 0, held = 0;
-    bool locked = false;
+    bool locked = false, resumePointer = false;
     int lastX = 0, lastY = 0;
     float initialHeight = 0;
     static constexpr const wchar_t *title =
         L"浅瀬    /    %ls    ·    DirectX 12       |       F  歩行・鑑賞     WASD  移動     クリック  "
-        L"見回す     C  しゃがむ     Esc  戻る";
+        L"見回す     C  しゃがむ     1  アノマロカリス     Esc  戻る";
     static constexpr int ratioW = 16, ratioH = 9;
     void release(HWND hwnd) {
         if (locked)
@@ -25,10 +25,27 @@ struct ShoreControls {
         shore_event(state, ShoreClearControls, 0, 0);
     }
     void command(HWND hwnd, ShoreAction action) {
+        bool fromWalk = shore_can_resume(state);
         bool next = shore_event(state, action, 0, 0);
+        if (walking && !next)
+            resumePointer = locked && action == ShoreSwimmer;
         if (next != walking || action == ShoreReset)
             clear(hwnd);
         walking = next;
+        if (walking && fromWalk && action == ShoreWalk && resumePointer)
+            capture(hwnd);
+        if (!shore_can_resume(state))
+            resumePointer = false;
+    }
+    void capture(HWND hwnd) {
+        if (GetForegroundWindow() != hwnd)
+            return;
+        SetCapture(hwnd);
+        locked = GetCapture() == hwnd;
+        if (locked) {
+            SetCursor(nullptr);
+            center(hwnd);
+        }
     }
     void center(HWND hwnd) {
         POINT p = {LONG(width / 2), LONG(height / 2)};
@@ -57,6 +74,7 @@ struct ShoreControls {
         case WM_KILLFOCUS:
         case WM_CANCELMODE:
         case WM_ENTERSIZEMOVE:
+            resumePointer = false;
             clear(hwnd);
             return 0;
         case WM_CAPTURECHANGED:
@@ -76,7 +94,16 @@ struct ShoreControls {
                 return 0;
             switch (wp) {
             case VK_ESCAPE:
-                command(hwnd, walking ? ShoreWalk : ShoreReset);
+                command(hwnd, walking || shore_can_resume(state) ? ShoreWalk : ShoreReset);
+                break;
+            case '1':
+                command(hwnd, ShoreSwimmer);
+                break;
+            case VK_OEM_4:
+                command(hwnd, ShorePrevious);
+                break;
+            case VK_OEM_6:
+                command(hwnd, ShoreNext);
                 break;
             case 'F':
                 command(hwnd, ShoreWalk);
@@ -115,10 +142,7 @@ struct ShoreControls {
         case WM_LBUTTONDBLCLK:
         case WM_RBUTTONDOWN:
             if (walking && msg != WM_RBUTTONDOWN && GetForegroundWindow() == hwnd) {
-                locked = true;
-                SetCapture(hwnd);
-                SetCursor(nullptr);
-                center(hwnd);
+                capture(hwnd);
             } else if (!locked) {
                 lastX = x;
                 lastY = y;
@@ -191,7 +215,17 @@ struct ShoreControls {
         case 10:
             if (!walking)
                 return false;
-            puts("Win32 walk / crouch / focus / resize (offscreen) OK");
+            SendMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
+            SendMessageW(hwnd, WM_KEYDOWN, '1', 0);
+            break;
+        case 11:
+            if (walking)
+                return false;
+            SendMessageW(hwnd, WM_KEYDOWN, VK_OEM_6, 0);
+            SendMessageW(hwnd, WM_KEYDOWN, VK_OEM_4, 0);
+            break;
+        case 12:
+            puts("Win32 walk / crouch / focus / resize / swimmer controls (offscreen) OK");
             DestroyWindow(hwnd);
         }
         return true;

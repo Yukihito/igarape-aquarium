@@ -1,0 +1,19 @@
+# Walk into the middle hollow, lower the eye, acquire the swimmer in
+# the refracted view, orbit a little, then return to the same crouch.
+asase 5 0 24 756
+0 look 147 -102
+1 keys 8
+80 mark
+331 mark
+361 keys 0
+365 look 0 198
+376 crouch
+421 mark
+424 swimmer
+444 mark
+508 mark
+536 look -71 48
+635 mark
+676 walk
+697 mark
+751 mark

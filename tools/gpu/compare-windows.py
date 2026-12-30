@@ -36,8 +36,43 @@ def timings(folders, format_prefix):
               f"p95 {times[math.ceil(.95 * len(times)) - 1]:.4f} ms")
 
 
+def discovery(mac, win, tape, camera, marks):
+    enter, = (int(row[0]) for row in tape if row[1:] == ["swimmer"])
+    leave, = (int(row[0]) for row in tape if row[1:] == ["walk"])
+    for i, (view, selection) in enumerate(zip(camera, read(win, "selection"), strict=True)):
+        want = ("orbit", "swimmer-2") if enter <= i < leave else ("walk", "")
+        if (selection["mode"], selection["subject"]) != want or selection["tick"] != view["tick"]:
+            raise ValueError(f"Unexpected inspection at {i}")
+    for axis in ("x", "y", "z", "forward_x", "forward_y", "forward_z"):
+        if abs(float(camera[-1][axis]) - float(camera[enter-1][axis])) > .003:
+            raise ValueError(f"Failed to resume crouched view: {axis}")
+    # Compare visible components, not bit patterns of rig data computed
+    # with different math libraries. Check all three pools throughout.
+    def swimmers(folder):
+        return (row for row in read(folder, "pose") if int(row["id"]) < 3)
+
+    expected = ((str(i), str(j)) for i in range(len(camera)) for j in range(3))
+    delta = [0., 0.]
+    for key, a, b in zip(expected, swimmers(mac), swimmers(win), strict=True):
+        if any((p["tick"], p["id"]) != key for p in (a, b)):
+            raise ValueError(f"Pose mismatch at {key}")
+        for j, prefix in enumerate(("", "attitude_")):
+            for axis in "xyz":
+                diff = abs(float(a[prefix+axis]) - float(b[prefix+axis]))
+                if not math.isfinite(diff) or diff > 1e-5:
+                    raise ValueError(f"Swimmer mismatch at {key}: {prefix}{axis} {diff}")
+                delta[j] = max(delta[j], diff)
+    print(f"Swimmer 2 from tick {enter} to {leave-1}, resumed crouch; "
+          f"max swimmer position delta {delta[0]:.6g} m, attitude delta {delta[1]:.6g}")
+    for name in marks:
+        layers = [(win / f"{name}.{layer}.png").read_bytes()
+                  for layer in ("before", "water", "distance")]
+        if len(set(layers)) != 3 or not all(layers):
+            raise ValueError(f"Invalid inspection images at {name}")
+
+
 def street(mac, win, full):
-    # Stage 1 compares camera motion across CPUs. Only compare images on
+    # Compare camera motion across CPUs. Only compare images on
     # the same GPU, with identical shading and two visibility strategies.
     for file in ("input.scene", "selection.csv"):
         if any((mac / file).read_text() != (p / file).read_text() for p in (win, full)):
@@ -67,6 +102,8 @@ def street(mac, win, full):
         if not (mac / name).is_file() or (win / name).read_bytes() != (full / name).read_bytes():
             raise ValueError(f"Missing reference or culling mismatch: {name}")
     print(f"{len(marks)} identical Windows pictures with culling enabled and disabled")
+    if any(row[1:] == ["swimmer"] for row in tape):
+        discovery(mac, win, tape, right, marks)
     timings((mac, win, full), "2304x1296 / MSAA 2 /")
 
 

@@ -75,7 +75,10 @@ for prefix, kind in [("float4(p*", "Screen"), ("p,n", "LimbPose"), ("p+2.", "Lim
                  r"{ "+kind+r" result=\1; return result; }", src, flags=re.S)
 (out/"specimen.hlsl").write_text(bindings+"\n"+src)
 
-# The street has separate entry points. Only emit checked declarations and
-# material IDs here. The projection functions compile directly in both APIs.
-ids = "".join((out / f"{name}-materials.metal").read_text() for name in ("animal", "shore"))
-(out / "street-base.hlsl").write_text(bindings + "\n" + ids.replace("constant float ", "static const float "))
+# The street keeps the moving world pose. Reuse the exact converted animal
+# shaders, cutting before the inspection camera and its stationary mount.
+shared, sep, _ = src.partition("float4 specimenBackdrop(")
+if not sep or "Surface deform(" not in shared or "float3 radiodontColor(" not in shared:
+    raise ValueError("Review the shared animal shader boundary")
+ids = (out / "shore-materials.metal").read_text().replace("constant float ", "static const float ")
+(out / "street-base.hlsl").write_text(bindings + "\n" + ids + "\n" + shared)

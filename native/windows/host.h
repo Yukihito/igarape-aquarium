@@ -108,8 +108,8 @@ template <class Scene> int replay(Scene &r, void *state, void *rec, const char *
         r.accept(state);
         double gpu = r.gpuMS();
         if (*png) {
-            r.images.save(png, r.w, r.h, r.stride(), Renderer::map(r.staging.p, true));
-            r.staging->Unmap(0, nullptr);
+            r.save(png);
+            r.diagnostics(png);
         }
         if (!rec)
             return 0;
