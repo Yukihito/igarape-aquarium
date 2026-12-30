@@ -4,7 +4,7 @@ $exe = Join-Path $env:LOCALAPPDATA 'Igarape\tools\blender-5.2.6-windows-x64\blen
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Portable Blender is missing.' }
 $job = Get-Location
 $arguments = @('--background','--factory-startup','--disable-autoexec','--debug-cycles',
-               '--python-exit-code','21','--python','optix_probe.py','--','--cycles-device','OPTIX','--cycles-print-stats')
+               '--python-exit-code','21','--python','optix_job.py','--','--cycles-device','OPTIX','--cycles-print-stats')
 $gpu = (Get-Command nvidia-smi.exe -CommandType Application).Source
 $sample = '--query-gpu=timestamp,utilization.gpu,memory.used,temperature.gpu,power.draw'
 & $gpu $sample '--format=csv,nounits' | Set-Content -Encoding Ascii 'gpu.csv'

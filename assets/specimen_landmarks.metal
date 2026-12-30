@@ -1,5 +1,5 @@
 // Offline only. Sample the exact surface passed to the inspection camera.
-kernel void specimenLandmarks(constant AquaVertex *points [[buffer(0)]],
+kernel void specimenLandmarks(device const AquaVertex *points [[buffer(0)]],
                               constant AquaFrame& frame [[buffer(1)]],
                               constant AquaPose *poses [[buffer(2)]],
                               device float *out [[buffer(3)]],

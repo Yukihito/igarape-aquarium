@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>標本室　アノマロカリスの光</title>
+<style>
+*{box-sizing:border-box}
+body{color:#ebe9df;background:#101519;margin:0;font:15px/1.7 system-ui,sans-serif}
+main{width:94%;max-width:1900px;margin:3vh auto}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:normal clamp(22px,3vw,38px) serif;letter-spacing:.06em;margin:0}
+small,footer,p{color:#b2bfc4}
+small{letter-spacing:.16em;font-size:12px}
+nav{margin:20px 0 12px}
+button,select{background:#1c252a;color:inherit;border:1px solid #374248;border-radius:6px;padding:7px 13px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{color:#171717;background:#ddc8a0;border-color:#ddc8a0}
+section{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:2px}
+figure{margin:0;position:relative}
+img{display:block;width:100%;aspect-ratio:1.6}
+figcaption{position:absolute;left:2%;top:3%;font-size:13px;background:#101519bc;padding:2px 10px;border-radius:5px}
+figure+figure figcaption{left:auto;right:2%}
+section.overlay{display:block;max-width:min(117vh,1600px);margin:auto;cursor:ew-resize;touch-action:pan-y}
+.overlay figure+figure{position:absolute;inset:0;clip-path:inset(0 0 0 var(--x))}
+.overlay:after{content:"";position:absolute;top:0;bottom:0;left:var(--x);border-left:1px solid #fff9}
+input{accent-color:#dbc39a;width:100%;margin:12px 0 0}
+a{color:#dec9a8}
+@media(max-width:850px){section{grid-template-columns:1fr}button,select{padding:5px 8px;font-size:14px}}
+</style>
+<main>
+<header><div><small>標本室　／　ANOMALOCARIS CANADENSIS</small>
+<h1>アノマロカリスの光</h1></div><small>METAL　×　CYCLES　　1600 × 1000</small></header>
+<nav><div id="poses"><button>全身</button> <button>旋回・逆光</button> <button>捕食</button> <button>側面</button></div>
+<div><select aria-label="比較対象" id="mode"><option>Metal と Cycles</option><option>照り返しの比較</option></select>
+<button id="toggle" aria-pressed="false">重ねて比較</button></div></nav>
+<section id="stage">
+<figure><img id="a" alt="左の標本"><figcaption id="label"></figcaption></figure>
+<figure><img id="b" alt="右の標本"><figcaption>Cycles　明るい反射板</figcaption></figure>
+</section>
+<input id="slider" type="range" min="0" max="100" value="50" aria-label="画像の境界" hidden>
+<footer><span id="hint"></span><span>原寸で開く　<a id="left" target="_blank">左</a>　<a id="right" target="_blank">右</a>　<a id="report" target="_blank">計測記録</a></span></footer>
+<p>同じ姿勢、正投影カメラ、主光源の方向で比較しています。外皮の内部やヒレの光の通し方は、各描画方式での近似です。照り返しの比較では、Cycles で腹側の反射板の色だけを変えました。</p>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const poses=[
+  ['straight','斜め上から、胴節の起伏と左右のヒレの付け根を見比べます。'],
+  ['turn','背側からの逆光。薄い膜が何枚も重なる場所に注目してください。'],
+  ['feeding','ピカイアを捉えた瞬間。眼柄の根元と付属肢の内側に影が落ちます。'],
+  ['profile','体の下側とヒレの間に、下からの反射光が届きます。']
+];
+const stage=el('stage'),slider=el('slider'),buttons=[...el('poses').children];
+let current=0;
+function show(i) {
+  current=i;
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
+  const [dir,hint]=poses[i], control=el('mode').selectedIndex===1;
+  el('a').src=el('left').href=dir+(control?'/control.png':'/metal.png');
+  el('b').src=el('right').href=dir+'/cycles.png';
+  el('report').href=dir+'/report.json';
+  el('label').textContent=control?'Cycles　暗い反射板':'Metal　標本室';
+  el('hint').textContent=hint;
+}
+buttons.forEach((b,i)=>b.onclick=()=>show(i));
+el('mode').onchange=()=>show(current);
+el('toggle').onclick=()=>{
+  const on=stage.classList.toggle('overlay');
+  el('toggle').setAttribute('aria-pressed',on);
+  slider.hidden=!on;
+};
+slider.oninput=()=>stage.style.setProperty('--x',slider.value+'%');
+function slide(e){
+  if(slider.hidden)return;
+  const rect=stage.getBoundingClientRect();
+  slider.value=100*(e.clientX-rect.left)/rect.width;
+  slider.oninput();
+}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);slide(e)};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))slide(e)};
+stage.ondragstart=()=>false;
+slider.oninput();
+show(0);
+</script>
+</html>

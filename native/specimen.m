@@ -429,11 +429,11 @@ int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len
     }
 }
 
-// Only the offline landmark check waits for a readback. No view or drawable.
+// Only offline checks and exports wait for a readback. No view or drawable.
 bool specimen_landmarks(const char *source, const AquaModelDraw *model, const AquaVertex *points,
                         size_t count, float *out, size_t floats) {
     if (!source || !model || !points || !out || !count ||
-        count > 4096/sizeof(AquaVertex) || floats != count*6) return false;
+        count > 4*1024*1024 || floats != count*6) return false;
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         NSError *error = nil;
@@ -446,19 +446,22 @@ bool specimen_landmarks(const char *source, const AquaModelDraw *model, const Aq
             return false;
         }
         size_t bytes = floats*sizeof(float);
+        id<MTLBuffer> input = [device newBufferWithBytes:points length:count*sizeof(AquaVertex)
+                                               options:MTLResourceStorageModeShared];
         id<MTLBuffer> buffer = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         id<MTLCommandQueue> queue = [device newCommandQueue];
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-        if (!buffer || !enc) return false;
+        if (!input || !buffer || !enc) return false;
         [enc setComputePipelineState:pipeline];
-        [enc setBytes:points length:count*sizeof(AquaVertex) atIndex:0];
+        [enc setBuffer:input offset:0 atIndex:0];
         [enc setBytes:&model->frame length:sizeof(model->frame) atIndex:1];
         [enc setBytes:model->poses length:sizeof(model->poses) atIndex:2];
         [enc setBuffer:buffer offset:0 atIndex:3];
         [enc setBytes:&model->feet length:sizeof(model->feet) atIndex:4];
         [enc setBytes:&model->plates length:sizeof(model->plates) atIndex:5];
-        [enc dispatchThreadgroups:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(1,1,1)];
+        [enc dispatchThreads:MTLSizeMake(count,1,1)
+          threadsPerThreadgroup:MTLSizeMake(MIN(pipeline.maxTotalThreadsPerThreadgroup,128),1,1)];
         [enc endEncoding];
         [cmd commit];
         [cmd waitUntilCompleted];

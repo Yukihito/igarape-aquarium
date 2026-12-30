@@ -1,5 +1,6 @@
 //! Orthographic inspection of the same mesh, materials and rig as 浅瀬.
 mod capture;
+mod export;
 mod landmarks;
 mod shader;
 mod texture;
@@ -447,6 +448,7 @@ unsafe extern "C" {
 fn run() -> Option<i32> {
     let mut viewer = Viewer::default();
     let mut snapshot = None;
+    let mut export_dir = None;
     let mut view = 1;
     let mut args = std::env::args().skip(1).peekable();
     let mut recorder = capture::from_args(&mut args)
@@ -459,6 +461,7 @@ fn run() -> Option<i32> {
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--export" if export_dir.is_none() => export_dir = Some(args.next()?),
             "--snapshot" => snapshot = Some(CString::new(args.next()?).ok()?),
             "--view" => {
                 view = args
@@ -510,6 +513,16 @@ fn run() -> Option<i32> {
         }
     };
     viewer.mesh = scene.mesh;
+    if let Some(dir) = export_dir {
+        if viewer.species != Species::Anomalocaris || snapshot.is_some() {
+            return None;
+        }
+        if let Err(e) = export::write(&mut viewer, std::path::Path::new(&dir)) {
+            eprintln!("specimen export failed: {e}");
+            return Some(1);
+        }
+        snapshot = Some(CString::new(format!("{dir}/metal.png")).ok()?);
+    }
     let shader = CString::new(SHADER).unwrap();
     // The bridge copies both buffers before any callbacks, and releases
     // the window and stops drawing before returning to Rust.
@@ -540,7 +553,7 @@ fn main() -> ExitCode {
         Some(_) => ExitCode::FAILURE,
         None => {
             eprintln!(
-                "specimen [--snapshot FILE.png] [--view 0..7|9] [--pikaia | --trilobite] [--time SECONDS] [--ivory] [--backlight]"
+                "specimen [--snapshot FILE.png | --export NEW_DIR] [--view 0..7|9] [--pikaia | --trilobite] [--time SECONDS] [--ivory] [--backlight]"
             );
             ExitCode::from(2)
         }

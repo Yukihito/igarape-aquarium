@@ -26,6 +26,29 @@ const POINTS: [(&str, Mat, V); 7] = [
     ("hook_neg", Mat::Appendage, V(0.19, -0.035, -0.008)),
     ("hook_pos", Mat::Appendage, V(0.19, -0.035, 0.008)),
 ];
+pub(super) fn deform(draw: &abi::ModelDraw, points: &[Vertex]) -> Result<Vec<[f32; 6]>, String> {
+    let shader = CString::new(format!(
+        "{SHADER}\n{}",
+        include_str!("../../../assets/specimen_landmarks.metal")
+    ))
+    .unwrap();
+    let mut values = vec![[f32::NAN; 6]; points.len()];
+    // SAFETY: synchronous call, matching C layouts, output has six floats per vertex.
+    if !unsafe {
+        specimen_landmarks(
+            shader.as_ptr(),
+            draw,
+            points.as_ptr(),
+            points.len(),
+            values.as_mut_ptr().cast(),
+            values.len() * 6,
+        )
+    } {
+        return Err("Metal specimen readback failed".into());
+    }
+    Ok(values)
+}
+
 fn sample() -> Result<String, String> {
     let mut viewer = Viewer {
         mesh: igarape::scene::specimen()?.mesh,
@@ -49,11 +72,6 @@ fn sample() -> Result<String, String> {
         ids.push(id);
         points.push(v);
     }
-    let shader = CString::new(format!(
-        "{SHADER}\n{}",
-        include_str!("../../../assets/specimen_landmarks.metal")
-    ))
-    .unwrap();
     let mut csv = String::from("case,seconds,point,vertex,x,y,z,nx,ny,nz\n");
     for (case, time) in CASES {
         viewer.time = Some(time);
@@ -74,20 +92,7 @@ fn sample() -> Result<String, String> {
         if !matches {
             return Err(format!("unexpected behaviour at {case}/{time} s"));
         }
-        let mut values = [[f32::NAN; 6]; POINTS.len()];
-        // SAFETY: synchronous call, matching C layouts, output has six floats per vertex.
-        if !unsafe {
-            specimen_landmarks(
-                shader.as_ptr(),
-                &draw,
-                points.as_ptr(),
-                points.len(),
-                values.as_mut_ptr().cast(),
-                values.len() * 6,
-            )
-        } {
-            return Err(format!("Metal specimen probe failed for {case}"));
-        }
+        let values = deform(&draw, &points)?;
         for (((name, _, _), id), row) in POINTS.into_iter().zip(&ids).zip(values) {
             if !row.iter().all(|x| x.is_finite())
                 || (V(row[3], row[4], row[5]).len() - 1.).abs() > 0.0001
