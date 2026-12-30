@@ -70,6 +70,9 @@ impl Walk {
             16 => (2.8, -4.8, -1.48, 0.71, 0.52),
             // Face the washout as in the first frame of bank.scene.
             18 => (2.8, -4.8, 1.0888, 0.58156, 0.52),
+            // Inspection views for the trunk charts and distant balconies.
+            19 => (-3.96, -8.1, -1.94, 0.13, 0.63),
+            20 => (2.3, -10.4, 0.30, -0.064, 0.18),
             _ => (-2.12, -2.3, -0.75, 0.03, 0.94),
         };
         Self {

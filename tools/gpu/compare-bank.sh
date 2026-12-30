@@ -13,7 +13,7 @@ result=$(mktemp -d "$root/compare-XXXXXXXX")
 for mode in off on; do
     dest=$result/$mode
     mkdir "$dest"
-    set --
+    set -- --no-bounce
     title="間接光 OFF"
     if [ "$mode" = on ]; then
         set -- --bank-light "$root/light.bank"

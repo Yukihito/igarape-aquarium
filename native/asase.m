@@ -350,7 +350,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     if(!_waterline)return NO;
     [_waterline replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:line bytesPerRow:2*width];
     if(bounce || bounceBytes){
-        const NSUInteger w=768,h=640;
+        const BOOL study=bounceBytes==4*768*640;
+        const NSUInteger w=study?768:1024,h=study?640:2688;
         if(!bounce || bounceBytes!=4*w*h)return NO;
         MTLTextureDescriptor *map=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
                                                                       width:w height:h mipmapped:NO];
@@ -1085,7 +1086,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         if(_black){
             const uint32_t zero=0;
             [_black replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:&zero bytesPerRow:4];
-            NSMenuItem *item=[camera addItemWithTitle:@"水際の間接光" action:@selector(toggleBankLight:) keyEquivalent:@"i"];
+            NSMenuItem *item=[camera addItemWithTitle:@"間接光" action:@selector(toggleBankLight:) keyEquivalent:@"i"];
             item.target=self;item.keyEquivalentModifierMask=0;item.state=NSControlStateValueOn;
         }
     }

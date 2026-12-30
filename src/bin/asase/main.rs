@@ -3,6 +3,7 @@ mod action;
 mod bank;
 mod camera;
 mod capture;
+mod charts;
 mod input;
 mod observation;
 mod report;
@@ -184,7 +185,7 @@ impl State {
             5 => Some(walk::Walk::default()),
             6 => Some(walk::Walk::sky_view()),
             7 => Some(walk::Walk::pole_view()),
-            8..=12 | 14..=16 | 18 => Some(walk::Walk::verge_view(index)),
+            8..=12 | 14..=16 | 18..=20 => Some(walk::Walk::verge_view(index)),
             _ => None,
         };
         self.camera.preset(index);
@@ -192,7 +193,7 @@ impl State {
 
     const APP: &'static str = "asase";
     fn valid_start(view: u32, time: Option<f64>) -> bool {
-        view <= 18 && time.is_some()
+        view <= 20 && time.is_some()
     }
     fn trace(&mut self) -> capture::Trace<'_> {
         let subject = match self.camera.follow.filter(|_| self.walk.is_none()) {
@@ -407,22 +408,42 @@ unsafe extern "C" {
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1).peekable();
     let mut bounce = None;
-    if args.peek().is_some_and(|a| a == "--bank-light") {
+    let no_bounce = args.peek().is_some_and(|a| a == "--no-bounce");
+    if no_bounce {
+        args.next();
+    } else if args.peek().is_some_and(|a| a == "--bank-light") {
         args.next();
         bounce = Some(args.next().ok_or("--bank-light FILE")?);
-    } else if args.peek().is_some_and(|a| a == "--export-bank") {
-        args.next();
-        let file = args.next().ok_or("--export-bank NEW_FILE")?;
+    } else if args
+        .peek()
+        .is_some_and(|a| a == "--export-bank" || a == "--export-light")
+    {
+        let area = if args.next().unwrap() == "--export-bank" {
+            bank::Area::Bank
+        } else {
+            match args.next().as_deref().and_then(|s| s.to_str()) {
+                Some("street") => bank::Area::Street,
+                Some("estate") => bank::Area::Estate,
+                _ => return Err("expected street or estate".into()),
+            }
+        };
+        let usage = "--export-bank NEW_FILE or --export-light street|estate NEW_FILE";
+        let file = args.next().ok_or(usage)?;
         if args.next().is_some() {
-            return Err("--export-bank NEW_FILE".into());
+            return Err(usage.into());
         }
         let (mut scene, _) = igarape::scene::shore()?;
-        return bank::export(&mut scene.mesh, scene.ranges.animals_start, file.as_ref());
+        return bank::export(
+            &mut scene.mesh,
+            scene.ranges.animals_start,
+            file.as_ref(),
+            area,
+        );
     }
     let mut state = State::default();
     let mut png = None;
     let mut recorder = capture::from_args(&mut args)?;
-    let usage = "asase [--bank-light FILE] [--snapshot PATH] [--view 0..18] [--time SECONDS] \
+    let usage = "asase [--no-bounce | --bank-light FILE] [--snapshot PATH] [--view 0..20] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     if let Some(r) = &recorder {
         state.start_view(r.tape.view);
@@ -446,7 +467,7 @@ fn run() -> Result<(), String> {
                 let index = args
                     .next()
                     .and_then(|v| v.to_str()?.parse().ok())
-                    .filter(|&v| v <= 18)
+                    .filter(|&v| v <= 20)
                     .ok_or(usage)?;
                 state.start_view(index);
             }
@@ -463,9 +484,14 @@ fn run() -> Result<(), String> {
     }
     let (scene, stones) = igarape::scene::shore()?;
     let mut m = scene.mesh;
-    let lightmap = bounce
-        .map(|p| bank::load(&mut m, scene.ranges.animals_start, p.as_ref()))
-        .transpose()?;
+    let end = scene.ranges.animals_start;
+    let lightmap = if no_bounce {
+        None
+    } else if let Some(p) = bounce {
+        Some(bank::load(&mut m, end, p.as_ref())?)
+    } else {
+        bank::bundled(&mut m, end)
+    };
     state.touch = life::Touch::new(stones);
     state.alarms = life::Alarms::on_bed(&state.touch);
     state.water = street::shoreline::build(&m, scene.ranges.animals_start);

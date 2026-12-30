@@ -44,7 +44,9 @@ Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
     // Static vertices also keep the lateral road coordinate and heights
     // above the verge for edge wear, soil and the pole's texture wrap.
 #ifdef BANK_LIGHT
-    if(a.material==ShoreCurb)v.local.xy=a.jawGill;
+    if(a.material==ShoreCurb || a.material==ShoreBuilding ||
+       a.material==ShoreWindow || a.material==ShoreRailing)v.local.xy=a.jawGill;
+    if(a.material==ShoreBark)v.trunkAxis.xy=half2(float2(a.jawGill));
 #endif
     if(a.material==ShoreBark)v.local=float3(float2(a.uv),a.motion);
     if(a.material==ShoreEnamel || a.material==ShorePavement)v.local.x=a.motion;
@@ -1375,23 +1377,42 @@ float3 trackedSand(float3 c,Surface v,float pixel,float3 light,
 }
 
 #ifdef BANK_LIGHT
-// Only diffuse bounce from the small east bank study. The map contains
-// neither direct lighting nor sky occlusion. Keep wind, ripples and the
-// camera out of the UVs, and taper to the ordinary fill before the border.
-float3 bankFill(Surface v, float3 base, float shadow, texture2d<half> bank) {
-    float2 q=v.world.xz-float2(4.5,-5.5);
-    float2 edge=float2(1.5,3.)-abs(q);
-    bool kerb=v.kind==ShoreCurb;
-    if(min(edge.x,edge.y)<=.08 || (kerb && v.local.x<320.))return 0.;
-    float2 xy=kerb?v.local.xy:q*100.+float2(160,320);
+// One texture binding for the bank study or the three stacked regions.
+// Sample in world/rest space so camera motion, refraction and wind do not
+// change the lighting coordinates. Alpha zero means no correction.
+float3 bounceGain(texture2d<half> bank,float2 xy,float neutral,float knee) {
     constexpr sampler s(filter::linear,address::clamp_to_edge);
-    half4 value=bank.sample(s,xy/float2(768,640),level(0.));
+    half4 value=bank.sample(s,xy/float2(bank.get_width(),bank.get_height()),level(0.));
     float3 energy=float3(value.rgb*value.rgb);
-    float fade=smoothstep(.08,.70,min(edge.x,edge.y))*float(value.a);
-    // Replace a small neutral part of the hand-tuned sky fill. The compressed
-    // response is in the same display-like units as the pavement and soil.
-    float3 gain=(energy-.008)/(energy+.085);
-    return base*gain*fade*mix(.34,.48,shadow);
+    return float(value.a)*(energy-neutral)/(energy+knee);
+}
+float bankWeight(float2 q){
+    float2 edge=float2(1.5,3.)-abs(q);
+    return smoothstep(.08,.70,min(edge.x,edge.y));
+}
+// Keep the hot road shaders independent of mesh kinds and chart varyings.
+// Only the narrow border of the 1 cm washout samples both ground maps.
+float3 groundGain(float2 p,texture2d<half> bank){
+    if(bank.get_width()==1)return 0.;
+    float2 q=p-float2(4.5,-5.5);
+    float fine=bankWeight(q);
+    float3 gain=0.;
+    if(fine>0.)gain=fine*bounceGain(bank,q*100.+float2(160,320),.008,.085);
+    if(bank.get_width()==1024 && fine<1.){
+        float outer=smoothstep(0.,3.,min(12.-abs(p.x),20.-abs(p.y)));
+        if(outer>0.)gain+=(1.-fine)*outer*bounceGain(bank,p*24.+float2(304,1152),.008,.085);
+    }
+    return gain;
+}
+float3 chartGain(Surface v,texture2d<half> bank){
+    bool kerb=v.kind==ShoreCurb;
+    float2 uv=kerb?v.local.xy:float2(v.trunkAxis.xy);
+    if(uv.x<=0. || bank.get_width()==1)return 0.;
+    float2 q=v.world.xz-float2(4.5,-5.5);
+    if(kerb && v.world.x>0. && abs(q.y)<2.)
+        return bounceGain(bank,uv,.008,.085)*bankWeight(q);
+    if(bank.get_width()!=1024)return 0.;
+    return bounceGain(bank,uv+float2(0,640),.008,.085);
 }
 #define BANK_ARGUMENT texture2d<half> bank [[texture(25)]],
 #define BANK_ROAD bank,
@@ -1414,7 +1435,7 @@ float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
     c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
     float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
 #ifdef BANK_LIGHT
-    float3 bounce=bankFill(v,c,shadeAmount,bank);
+    float3 bounce=c*groundGain(p.xz,bank)*mix(.34,.48,shadeAmount);
 #endif
     c+=caustic(p,f,pixel,curvature,line,packets);
     if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
@@ -1518,6 +1539,10 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         }else if(v.kind==ShoreBuilding){
             wall*=agedPaint(p,n,v.uv);
         }
+#ifdef BANK_LIGHT
+        if(bank.get_width()==1024 && v.kind!=ShoreLaundry && v.local.x>0.)
+            wall+=wall*.19*bounceGain(bank,v.local.xy+float2(0,1664),.041,.16);
+#endif
         float haze=morningHaze(p,f);
         return float4(mix(wall,float3(.81,.88,.955),haze),alpha);
     }
@@ -1606,7 +1631,8 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }
 #ifdef BANK_LIGHT
     float3 bounce=0.;
-    if(v.kind==ShoreCurb || v.kind==ShoreSoil)bounce=bankFill(v,c,shadeAmount,bank);
+    if(v.kind==ShoreSoil)bounce=c*groundGain(p.xz,bank)*mix(.34,.48,shadeAmount);
+    else if(v.kind==ShoreCurb || v.kind==ShoreBark)bounce=c*chartGain(v,bank)*mix(.34,.48,shadeAmount);
 #endif
     c+=caustic(p,f,pixel,curvature,line,packets);
     bool bed=v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit;

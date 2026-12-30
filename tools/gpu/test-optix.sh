@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 cfg=$HOME/.ssh/igarape_config
 host=igarape-gpu
+area=bank
 mkdir -p target/windows-link
 transfer() {
     /usr/bin/sftp -F "$cfg" -b - "$host"
@@ -23,7 +24,7 @@ render() {
             echo "put scenes/specimen-landmarks.csv"
         elif [ "$study" = bank ]; then
             echo "put $out/geometry.bin"
-            echo "put assets/asase_sprigs.png"
+            if [ "$area" != estate ]; then echo "put assets/asase_sprigs.png"; fi
         fi
     } | transfer
     # Send the commands on stdin rather than changing PowerShell execution policy.
@@ -63,7 +64,8 @@ render() {
         if [ "$study" = specimen ]; then
             printf 'rm %s\n' scene.json mesh.bin asase_cuticle.png specimen-landmarks.csv control.png
         elif [ "$study" = bank ]; then
-            printf 'rm %s\n' geometry.bin asase_sprigs.png light.bank
+            printf 'rm %s\n' geometry.bin light.bank
+            if [ "$area" != estate ]; then echo "rm asase_sprigs.png"; fi
         fi
         printf 'rm %s\n' optix_job.py study.py render.log cycles.log gpu.csv report.json probe.png
         echo "cd .."
@@ -81,6 +83,13 @@ specimen() {
 case "$*" in
     '') root=$(mktemp -d target/windows-link/optix-XXXXXXXX)
         render "$root" "${root##*/}" optix_probe probe.png ;;
+    "--light street"|"--light estate")
+        area=$2
+        cargo build --locked --offline --release --bin asase
+        root=$(mktemp -d "target/windows-link/$area-XXXXXXXX")
+        target/release/asase --export-light "$area" "$root/geometry.bin"
+        render "$root" "${root##*/}" bank preview.png
+        echo "$PWD/$root/light.bank" ;;
     --bank)
         cargo build --locked --offline --release --bin asase
         root=$(mktemp -d target/windows-link/bank-XXXXXXXX)
@@ -106,5 +115,5 @@ SH
         specimen profile --view 5 --time 59.90
         cp tools/gpu/specimen.html "$root/index.html"
         echo "$PWD/$root/index.html" ;;
-    *) echo "Usage: $0 [--specimen | --bank]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--specimen | --bank | --light street | --light estate]" >&2; exit 2 ;;
 esac

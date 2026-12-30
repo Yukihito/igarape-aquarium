@@ -1,5 +1,5 @@
-//! Optional offline diffuse bounce at the east washout. No data on the normal path.
-use super::{Mesh, V, camera};
+//! Offline indirect diffuse transport. Keep the original bank bake compatible.
+use super::{Mesh, V, camera, charts};
 use igarape::scene::Material as Mat;
 use std::{fs, io::Write, path::Path};
 
@@ -7,6 +7,29 @@ pub const WIDTH: usize = 768;
 pub const HEIGHT: usize = 640;
 const HEADER: usize = 28;
 const MAGIC: &[u8; 8] = b"ASBANK02";
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Area {
+    Bank,
+    Street,
+    Estate,
+}
+impl Area {
+    fn magic(self) -> &'static [u8; 8] {
+        match self {
+            Self::Bank => MAGIC,
+            Self::Street => b"ASROAD01",
+            Self::Estate => b"ASFLAT01",
+        }
+    }
+    fn size(self) -> (usize, usize) {
+        if self == Self::Bank {
+            (WIDTH, HEIGHT)
+        } else {
+            (charts::SIZE, charts::SIZE)
+        }
+    }
+}
+
 const CELL: usize = 20;
 const LEFT: usize = 320;
 const COLS: usize = (WIDTH - LEFT) / CELL;
@@ -28,7 +51,12 @@ fn ground(p: V) -> [f32; 2] {
 
 // Only used to invalidate stale maps. Check in small batches at startup
 // without materialising the entire offline mesh a second time.
-fn geometry(m: &mut Mesh, end: usize, mut export: Option<&mut Vec<u8>>) -> Result<u64, String> {
+fn geometry(
+    m: &mut Mesh,
+    end: usize,
+    area: Area,
+    mut export: Option<&mut Vec<u8>>,
+) -> Result<u64, String> {
     let mut key = 0xcbf29ce484222325u64;
     let mut append = |bytes: &[u8]| {
         if let Some(out) = export.as_mut() {
@@ -40,7 +68,11 @@ fn geometry(m: &mut Mesh, end: usize, mut export: Option<&mut Vec<u8>>) -> Resul
     };
     use Mat::*;
     let mut data = Vec::new();
-    for x in [WIDTH as u32, HEIGHT as u32] {
+    if area != Area::Bank {
+        charts::assign(m, end, area == Area::Estate)?;
+    }
+    let (w, h) = area.size();
+    for x in [w as u32, h as u32] {
         data.extend(x.to_le_bytes());
     }
     let sun = camera::sun();
@@ -48,11 +80,18 @@ fn geometry(m: &mut Mesh, end: usize, mut export: Option<&mut Vec<u8>>) -> Resul
         data.extend(x.to_le_bytes());
     }
     // Pass names with the mesh. Numeric shader IDs are private to the Rust scene.
-    let kinds = [
-        Pavement, Soil, Curb, Butterbur, Sprig, Grit, Stone, Litter, ShootLeaf,
-    ];
+    let kinds: &[Mat] = match area {
+        Area::Bank => &[
+            Pavement, Soil, Curb, Butterbur, Sprig, Grit, Stone, Litter, ShootLeaf,
+        ],
+        Area::Street => &[
+            Pavement, Soil, Curb, Butterbur, Sprig, Stone, Litter, ShootLeaf, Bark, CrownLeaf,
+            CutWood, Pole, Manhole,
+        ],
+        Area::Estate => &[Building, Window, Railing, Laundry],
+    };
     data.push(kinds.len() as u8);
-    for kind in kinds {
+    for &kind in kinds {
         let name = format!("{kind:?}");
         data.extend([kind as u8, name.len() as u8]);
         data.extend(name.as_bytes());
@@ -66,8 +105,12 @@ fn geometry(m: &mut Mesh, end: usize, mut export: Option<&mut Vec<u8>>) -> Resul
         let ids = [tri[0], tri[1], tri[2]].map(|i| i as usize);
         let mut vs = ids.map(|i| m.vertices[i]);
         let at = (vs[0].p + vs[1].p + vs[2].p) * (1. / 3.);
-        if !(2.0..6.9).contains(&at.0) || (at.2 + 5.5).abs() > 4. || at.1 > 1.5 {
-            continue;
+        match area {
+            Area::Bank if !(2.0..6.9).contains(&at.0) || (at.2 + 5.5).abs() > 4. || at.1 > 1.5 => {
+                continue;
+            }
+            Area::Street if at.0.abs() > 16. || at.2.abs() > 24. => continue,
+            _ => {}
         }
         let Some(mat) = Mat::decode(vs[0].material).filter(|mat| kinds.contains(mat)) else {
             continue;
@@ -78,6 +121,20 @@ fn geometry(m: &mut Mesh, end: usize, mut export: Option<&mut Vec<u8>>) -> Resul
         }
         let mut uv = [[0.; 2]; 3];
         let receive = match mat {
+            Pavement | Soil if area == Area::Street => {
+                uv = vs.map(|v| charts::ground(v.p));
+                uv.iter()
+                    .all(|&[x, y]| (3.0..=605.).contains(&x) && (3.0..=1021.).contains(&y))
+            }
+            Bark | Building | Window | Railing | Curb if area != Area::Bank => {
+                // In a combined scene the broken kerb already has its own UVs.
+                let original = mat == Curb && at.0 > 0. && (at.2 + 5.5).abs() < 2.;
+                if !original {
+                    uv = vs.map(|v| v.jaw_gill);
+                }
+                !original && uv[0][0] > 0.
+            }
+            _ if area != Area::Bank => false,
             Pavement | Soil if (3.0..6.0).contains(&at.0) && (at.2 + 5.5).abs() < 3. => {
                 uv = vs.map(|v| ground(v.p));
                 true
@@ -111,48 +168,102 @@ fn geometry(m: &mut Mesh, end: usize, mut export: Option<&mut Vec<u8>>) -> Resul
             }
         }
     }
-    if chips == 0 {
+    if area == Area::Bank && chips == 0 {
         return Err("missing washout".into());
     }
     append(&data);
-    for &b in include_bytes!("../../../assets/asase_sprigs.png") {
-        key = (key ^ b as u64).wrapping_mul(0x100000001b3);
+    if area != Area::Estate {
+        for &b in include_bytes!("../../../assets/asase_sprigs.png") {
+            key = (key ^ b as u64).wrapping_mul(0x100000001b3);
+        }
     }
     Ok(key)
 }
 
-pub fn export(m: &mut Mesh, end: usize, path: &Path) -> Result<(), String> {
+pub fn export(m: &mut Mesh, end: usize, path: &Path, area: Area) -> Result<(), String> {
     let mut data = Vec::new();
-    let key = geometry(m, end, Some(&mut data))?;
+    let key = geometry(m, end, area, Some(&mut data))?;
     let mut file = fs::File::create_new(path).map_err(|e| e.to_string())?;
-    file.write_all(MAGIC)
+    file.write_all(area.magic())
         .and_then(|_| file.write_all(&key.to_le_bytes()))
         .and_then(|_| file.write_all(&data))
         .map_err(|e| e.to_string())
 }
 
-fn pixels(bytes: &[u8], key: u64) -> Result<&[u8], String> {
-    if bytes.len() != HEADER + WIDTH * HEIGHT * 4
-        || &bytes[..8] != MAGIC
+fn pixels(bytes: &[u8], key: u64, area: Area) -> Result<&[u8], String> {
+    let (w, h) = area.size();
+    if bytes.len() != HEADER + w * h * 4
+        || &bytes[..8] != area.magic()
         || bytes[8..16] != key.to_le_bytes()
-        || bytes[16..20] != (WIDTH as u32).to_le_bytes()
-        || bytes[20..24] != (HEIGHT as u32).to_le_bytes()
+        || bytes[16..20] != (w as u32).to_le_bytes()
+        || bytes[20..24] != (h as u32).to_le_bytes()
         || &bytes[24..28] != b"RGBA"
     {
-        return Err("invalid or stale bank lightmap, rerun tools/gpu/test-optix.sh --bank".into());
+        return Err(format!(
+            "invalid or stale {area:?} lightmap (see docs/shore-light.md)"
+        ));
     }
     Ok(&bytes[HEADER..])
 }
 
+// Merge on the Mac so the shader needs just one texture binding. Keep unused
+// rows transparent, including the entire region if its geometry has changed.
+const MAPS: [(Area, &[u8]); 3] = [
+    (
+        Area::Bank,
+        include_bytes!("../../../assets/light/bank.bounce"),
+    ),
+    (
+        Area::Street,
+        include_bytes!("../../../assets/light/street.bounce"),
+    ),
+    (
+        Area::Estate,
+        include_bytes!("../../../assets/light/estate.bounce"),
+    ),
+];
+
+pub fn bundled(m: &mut Mesh, end: usize) -> Option<Vec<u8>> {
+    const STRIDE: usize = charts::SIZE * 4;
+    let mut atlas = vec![0; STRIDE * (HEIGHT + charts::SIZE * 2)];
+    let mut offset = 0;
+    let mut loaded = false;
+    for (area, file) in MAPS {
+        let (w, h) = area.size();
+        match geometry(m, end, area, None).and_then(|key| pixels(file, key, area)) {
+            Ok(bytes) => {
+                for (row, src) in atlas[offset..]
+                    .chunks_exact_mut(STRIDE)
+                    .zip(bytes.chunks_exact(w * 4))
+                {
+                    row[..src.len()].copy_from_slice(src);
+                }
+                loaded = true;
+            }
+            Err(reason) => eprintln!("asase: skipping {area:?} bounce: {reason}"),
+        }
+        offset += STRIDE * h;
+    }
+    loaded.then_some(atlas)
+}
+
 pub fn load(m: &mut Mesh, end: usize, path: &Path) -> Result<Vec<u8>, String> {
-    let key = geometry(m, end, None)?;
+    let key = geometry(m, end, Area::Bank, None)?;
     let file = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(pixels(&file, key)?.to_vec())
+    Ok(pixels(&file, key, Area::Bank)?.to_vec())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn committed_bakes_match_current_scene() {
+        let (mut scene, _) = igarape::scene::shore().unwrap();
+        for (area, file) in MAPS {
+            let key = geometry(&mut scene.mesh, scene.ranges.animals_start, area, None).unwrap();
+            pixels(file, key, area).unwrap();
+        }
+    }
     #[test]
     fn disjoint_charts_with_padding() {
         assert_eq!(ground(V(3., 0., -8.5)), [10., 20.]);
@@ -174,9 +285,9 @@ mod tests {
         b.extend((HEIGHT as u32).to_le_bytes());
         b.extend(b"RGBA");
         b.resize(HEADER + WIDTH * HEIGHT * 4, 0);
-        assert!(pixels(&b, 32).is_ok());
-        assert!(pixels(&b, 33).is_err());
-        assert!(pixels(&b[1..], 32).is_err());
-        assert!(pixels(&[], 32).is_err());
+        assert!(pixels(&b, 32, Area::Bank).is_ok());
+        assert!(pixels(&b, 33, Area::Bank).is_err());
+        assert!(pixels(&b[1..], 32, Area::Bank).is_err());
+        assert!(pixels(&[], 32, Area::Bank).is_err());
     }
 }
