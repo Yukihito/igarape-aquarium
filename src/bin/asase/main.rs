@@ -914,6 +914,27 @@ mod tests {
     }
 
     #[test]
+    fn calibrated_aim_keeps_a_slow_pan_and_stops_on_release() {
+        for view in [Action::Walk, Action::Swimmer] {
+            let mut s = State::default();
+            s.event(view, 0., 0.);
+            s.event(Action::Pause, 0., 0.);
+            let dt = 1. / 60.;
+            let start = s.advance(0., 1.5);
+            for _ in 0..300 {
+                s.event(Action::CalibratedAim, 0.025, -0.01);
+                s.advance(dt, 1.5);
+            }
+            s.event(Action::CalibratedAim, 0., 0.);
+            let stopped = s.advance(0., 1.5);
+            assert_ne!(start.forward, stopped.forward);
+            for _ in 0..120 {
+                assert_eq!(s.advance(dt, 1.5).forward, stopped.forward);
+            }
+        }
+    }
+
+    #[test]
     fn pad_look_and_zoom_follow_elapsed_time_and_clear_on_focus_loss() {
         let mut s = State::default();
         s.event(Action::Walk, 0., 0.);

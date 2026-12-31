@@ -116,6 +116,9 @@ impl State {
                 }
             }
             Aim => self.pad.look = stick(x, y, 0.14),
+            // The device driver adapter has already removed the radial
+            // dead zone. Preserve the slow turn just beyond its edge.
+            CalibratedAim => self.pad.look = stick(x, y, 0.),
             Triggers => self.pad.zoom = stick(x - y, 0., 0.06).0,
             Pole => {
                 self.observation.reset();

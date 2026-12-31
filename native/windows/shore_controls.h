@@ -14,6 +14,7 @@ struct ShoreControls {
     bool locked = false, resumePointer = false, tapPending = false;
     int lastX = 0, lastY = 0;
     float initialHeight = 0;
+    float testForward[3] = {};
     static constexpr const wchar_t *title =
         L"浅瀬    /    %ls    ·    DirectX 12       |       F  歩行・鑑賞     WASD  移動     クリック  "
         L"見回す・水面を叩く     C  しゃがむ     1  アノマロカリス     2  三葉虫     Esc  戻る";
@@ -47,14 +48,28 @@ struct ShoreControls {
     ShoreAction back() const {
         return walking || shore_can_resume(state) ? ShoreWalk : ShoreReset;
     }
+    struct Aim {
+        float x, y;
+    };
+    static Aim rightStick(SHORT x, SHORT y) {
+        // XInput reports raw counts even when a released stick rests
+        // off centre. Rescale the remaining travel, including diagonals.
+        constexpr float dead = XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE;
+        float radius = sqrtf(float(x) * x + float(y) * y);
+        if (radius <= dead)
+            return {};
+        float speed = (fminf(radius, 32767.f) - dead) / (32767.f - dead);
+        return {speed * x / radius, speed * y / radius};
+    }
     void samplePad(HWND hwnd, const XINPUT_GAMEPAD &g) {
         const WORD pressed = g.wButtons & ~buttons;
         buttons = g.wButtons;
+        Aim aim = rightStick(g.sThumbRX, g.sThumbRY);
         if (!neutral) {
             // Reconnecting or returning from another app must not inherit a
             // held command, drift the view or continue zooming.
             auto centered = [](SHORT x, SHORT y) { return float(x) * x + float(y) * y < 4500.f * 4500.f; };
-            neutral = centered(g.sThumbLX, g.sThumbLY) && centered(g.sThumbRX, g.sThumbRY) &&
+            neutral = centered(g.sThumbLX, g.sThumbLY) && aim.x == 0 && aim.y == 0 &&
                       g.bLeftTrigger < 20 && g.bRightTrigger < 20;
             return;
         }
@@ -77,7 +92,7 @@ struct ShoreControls {
                 break;
             }
         }
-        shore_event(state, ShoreAim, axis(g.sThumbRX), axis(g.sThumbRY));
+        shore_event(state, ShoreCalibratedAim, aim.x, aim.y);
         shore_event(state, ShoreTriggers, g.bLeftTrigger / 255.f, g.bRightTrigger / 255.f);
     }
     void detachPad() {
@@ -85,12 +100,15 @@ struct ShoreControls {
         neutral = false;
         buttons = 0;
         shore_event(state, ShoreStick, 0, 0);
-        shore_event(state, ShoreAim, 0, 0);
+        shore_event(state, ShoreCalibratedAim, 0, 0);
         shore_event(state, ShoreTriggers, 0, 0);
     }
     void poll(HWND hwnd) {
-        if (GetForegroundWindow() != hwnd || GetFocus() != hwnd)
+        if (GetForegroundWindow() != hwnd || GetFocus() != hwnd) {
+            if (pad != XUSER_MAX_COUNT)
+                detachPad();
             return;
+        }
         XINPUT_STATE input = {};
         if (pad != XUSER_MAX_COUNT) {
             if (XInputGetState(pad, &input) == ERROR_SUCCESS) {
@@ -403,8 +421,34 @@ struct ShoreControls {
             break;
         }
         case 18:
-            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad OK");
+        case 19:
+        case 20: {
+            // Turn slowly, then let the stick settle off centre. Keep
+            // sampling the same residual value just as XInput does.
+            if (i == 19 && !memcmp(testForward, f.forward, sizeof(testForward)))
+                return false;
+            if (i == 20 && memcmp(testForward, f.forward, sizeof(testForward))) {
+                printf("Right stick drift: forward.x %.8f -> %.8f\n", testForward[0], f.forward[0]);
+                return false;
+            }
+            memcpy(testForward, f.forward, sizeof(testForward));
+            XINPUT_GAMEPAD g = {};
+            g.sThumbRX = i == 18 ? 9400 : 6000;
+            samplePad(hwnd, g);
+            break;
+        }
+        case 21: {
+            if (memcmp(testForward, f.forward, sizeof(testForward)))
+                return false;
+            constexpr int edge = XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE;
+            Aim slow = rightStick(edge + 1, 0), diagonal = rightStick(-32768, 32767);
+            if (rightStick(0, -edge).y != 0 || rightStick(6000, -6000).x != 0 ||
+                rightStick(6300, -6300).y >= 0 || slow.x <= 0 || slow.x > .0001f ||
+                fabsf(diagonal.x + .7071f) > .0001f || fabsf(diagonal.y - .7071f) > .0001f)
+                return false;
+            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad / drift OK");
             DestroyWindow(hwnd);
+        }
         }
         return true;
     }

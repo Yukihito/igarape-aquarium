@@ -41,6 +41,7 @@ actions! {
     Stick = 16, "stick", 2;
     Aim = 17, "aim", 2;
     Triggers = 18, "triggers", 2;
+    CalibratedAim = 19;
     Pole = 20;
     Bend = 21;
     Verge = 22;
