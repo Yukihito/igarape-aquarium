@@ -299,6 +299,22 @@ struct Renderer {
             fail("draw target mismatch", E_INVALIDARG);
         cmd->SetPipelineState(graphics[pass].p);
     }
+    void computePipeline(const char *source, ID3D12RootSignature *layout, Ref<PSO> &result, const char *entry) {
+        Ref<ID3DBlob> cs;
+        compile(source, entry, "cs_5_0", cs);
+        D3D12_COMPUTE_PIPELINE_STATE_DESC d = {};
+        d.pRootSignature = layout;
+        d.CS = {cs->GetBufferPointer(), cs->GetBufferSize()};
+        CHECK(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(result.put())));
+    }
+    void bind(UINT parameter, UINT index) {
+        auto desc = srv->GetDesc();
+        if (index >= desc.NumDescriptors)
+            fail("descriptor table index", E_INVALIDARG);
+        auto gpu = srv->GetGPUDescriptorHandleForHeapStart();
+        gpu.ptr += index * dev->GetDescriptorHandleIncrementSize(desc.Type);
+        cmd->SetComputeRootDescriptorTable(parameter, gpu);
+    }
     void signature(bool street = false) {
         D3D12_ROOT_PARAMETER draw[gpu::draw::count] = {}, specimen[gpu::specimen::count] = {};
         gpu::draw::setup(draw);
@@ -435,8 +451,17 @@ struct Renderer {
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, timeCount - 1);
         cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, timeCount, clockData.p, 0);
     }
-    bool roadReused = false;
-    void diagnostics(const char *) {}
+    void display(Resource *dst, DrawPass pass) {
+        if (chain.p)
+            transition(dst, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto view = slot(rtv.p, colorSlot(TargetScreen));
+        dev->CreateRenderTargetView(dst, nullptr, view);
+        beginTarget(pass);
+        useDraw(pass);
+        cmd->DrawInstanced(3, 1, 0, 0);
+        if (chain.p)
+            transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+    }
     void save(const char *file) {
         images.save(file, w, h, stride(), map(staging.p, true));
         staging->Unmap(0, nullptr);

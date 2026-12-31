@@ -47,7 +47,8 @@ static const char *exercise(void *state, UINT tick) {
            : s < 150 ? "water" : s < 170 ? "resize" : s < 280 ? "idle" : "return";
 }
 
-static int endurance(Shore &r, void *state, UINT seconds) {
+static int endurance(Shore &app, void *state, UINT seconds) {
+    Renderer &r = app.renderer;
     Ref<IDXGIAdapter3> adapter;
     CHECK(r.factory->EnumAdapterByLuid(r.dev->GetAdapterLuid(), IID_PPV_ARGS(adapter.put())));
     DXGI_QUERY_VIDEO_MEMORY_INFO mem = {};
@@ -68,14 +69,14 @@ static int endurance(Shore &r, void *state, UINT seconds) {
         UINT h = small ? (s % 4 ? 1080 : 865) : 2160;
         bool changed = w != r.w || h != r.h;
         double begin = now();
-        r.resize(w, h);
+        app.resize(w, h);
         double resized = now();
         AquaFrame f;
-        if (!r.encode(state, i ? 1.f / 60.f : 0.f, r.result.p, f))
+        if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.result.p, f))
             return 1;
         double encoded = now();
         r.submit();
-        r.accept(state);
+        app.accept(state);
         double done = now();
         double gpu = r.gpuMS();
         if (changed || i % 60 == 0)
@@ -83,7 +84,7 @@ static int endurance(Shore &r, void *state, UINT seconds) {
         printf("%u,%s,%u,%u,%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%d,%.4f,%d\n",
                i, scene, w, h, t - start, (t - previous) * 1000, (resized - begin) * 1000,
                (encoded - resized) * 1000, (done - encoded) * 1000, gpu, (done - t) * 1000,
-               mem.CurrentUsage, mem.Budget, int(r.roadReused), f.eyeTime[3], int(shore_walking(state)));
+               mem.CurrentUsage, mem.Budget, int(app.roadReused), f.eyeTime[3], int(shore_walking(state)));
         if (i % 60 == 0 && fflush(stdout))
             return 1;
         previous = t;

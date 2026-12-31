@@ -3,9 +3,12 @@
 #include "shore_actions.h"
 #include "window.h"
 #include "packets.h"
-#include "water.h"
 #include "../shore_history.h"
+#include "shore_formats.h"
+#include "grid.h"
 #include "daylight.h"
+#include "mirror.h"
+#include "water.h"
 #include "ripples.h"
 #include "bed.h"
 #include "lens.h"
@@ -13,7 +16,19 @@ extern "C" bool shore_walking(const void *);
 #include "shore_controls.h"
 
 // The street uses reversed Z. The sun map keeps near=0.
-struct Shore : Lens {
+namespace shore {
+struct Shore {
+    // Construct the device first and release it after the last resource.
+    Renderer renderer{2};
+    Grid grid;
+    Daylight daylight;
+    Ripples wind;
+    Bed bed;
+    Mirror reflection;
+    Water water;
+    Lens lens;
+    UINT detailMask = 0;
+    bool roadReused = false;
     Ref<Resource> road;
     ShoreHistory accepted = emptyShoreHistory(), pending = {};
     bool reuse = !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0);
@@ -21,20 +36,26 @@ struct Shore : Lens {
     bool cull;
     Shore(const AquaShoreRanges &spans)
         : ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
+    void upload(const AquaShoreImages &images, AquaRawMap bank, const BYTE *line, size_t width, size_t height) {
+        daylight.landscape(renderer, images, bank);
+        wind.shoreline(renderer, line, width, height);
+        bed.upload(renderer, images.probes);
+    }
     void pipelines(const char *source) {
-        mirrorSamples = 4;
+        renderer.mirrorSamples = 4;
         const DXGI_FORMAT formats[] = {scene, depth};
         for (auto format : formats) {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS info = {format, 4};
-            CHECK(dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &info, sizeof(info)));
+            CHECK(renderer.dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &info, sizeof(info)));
             if (!info.NumQualityLevels)
-                mirrorSamples = 2;
+                renderer.mirrorSamples = 2;
         }
-        signature(true);
-        windPipelines(source);
-        bakePipelines(source);
-        waterPipelines(source);
-        meterPipeline(source);
+        renderer.signature(true);
+        grid.pipelines(renderer, source);
+        wind.pipelines(renderer, source, grid);
+        daylight.pipelines(renderer, source);
+        water.pipelines(renderer, source);
+        lens.pipelines(renderer, source, grid);
         static const DrawProgram programs[] = {
             {PassSky,            "fullScreen",       "daylight"},
             {PassMirror,         "reflectedStreet",  "surfaceMirror"},
@@ -61,11 +82,11 @@ struct Shore : Lens {
             {PassHighlights,     "fullScreen",       "extractSun"},
             {PassWaterLens,      "fullScreen",       "water"},
         };
-        makeDraws(source, programs, layers);
+        renderer.makeDraws(source, programs, water.layers);
     }
     void draw(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
         if (!cull) {
-            cmd->DrawIndexedInstanced(UINT(stop - start), 1, UINT(start), 0, 0);
+            renderer.cmd->DrawIndexedInstanced(UINT(stop - start), 1, UINT(start), 0, 0);
             return;
         }
         AquaVisible visible;
@@ -78,16 +99,17 @@ struct Shore : Lens {
             auto span = visible.spans[i];
             if (span[0] < cursor || span[0] >= span[1] || span[1] > stop || span[0] % 3 || span[1] % 3)
                 fail("index range", E_INVALIDARG);
-            cmd->DrawIndexedInstanced(UINT(span[1] - span[0]), 1, UINT(span[0]), 0, 0);
+            renderer.cmd->DrawIndexedInstanced(UINT(span[1] - span[0]), 1, UINT(span[0]), 0, 0);
             cursor = span[1];
         }
     }
     void resize(UINT width, UINT height, HWND hwnd = nullptr) {
-        if (width == w && height == h)
+        if (width == renderer.w && height == renderer.h)
             return;
-        Water::resize(width, height, hwnd);
-        resizeMirror();
-        resizeLens();
+        renderer.resize(width, height, hwnd, scene);
+        water.resize(renderer);
+        reflection.resize(renderer, grid);
+        lens.resize(renderer);
         discardRoad(&accepted);
         road.reset();
         // Bind a null MSAA view until the first stationary frame.
@@ -95,66 +117,50 @@ struct Shore : Lens {
         sd.Format = scene;
         sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
         sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        dev->CreateShaderResourceView(nullptr, &sd, slot(srv.p, gpu::view::savedRoad));
+        renderer.dev->CreateShaderResourceView(nullptr, &sd, renderer.slot(renderer.srv.p, gpu::view::savedRoad));
     }
     // Cache only pavement colour. Every visible pixel still receives
     // the current shadow and illumination on every frame.
     void bakeRoad(void *state, const AquaFrame &f) {
         if (!road.p) {
-            image(road, w, h, scene, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
-            dev->CreateRenderTargetView(road.p, nullptr, slot(rtv.p, colorSlot(TargetRoad)));
-            dev->CreateShaderResourceView(road.p, nullptr, slot(srv.p, gpu::view::savedRoad));
+            renderer.image(road, renderer.w, renderer.h, scene, renderer.samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
+            renderer.dev->CreateRenderTargetView(road.p, nullptr, renderer.slot(renderer.rtv.p, colorSlot(TargetRoad)));
+            renderer.dev->CreateShaderResourceView(road.p, nullptr, renderer.slot(renderer.srv.p, gpu::view::savedRoad));
         }
-        transition(road.p, sample, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        recordStep(StepBake);
-        beginTarget(PassBakeRoad);
-        useDraw(PassBakeRoad);
+        renderer.transition(road.p, sample, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        renderer.recordStep(StepBake);
+        renderer.beginTarget(PassBakeRoad);
+        renderer.useDraw(PassBakeRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
-        transition(road.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
+        renderer.transition(road.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
     }
-    bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
-        AquaShoreDraw packet;
-        if (!shore_tick(state, dt, float(w) / h, &packet, sizeof(packet)) || packet.plumeCount > AquaSiltCapacity)
-            return false;
-        f = packet.model.frame;
-        // Match Metal's texel snapping. Keep the replay camera unsnapped.
-        auto &lightFrame = packet.model.frame;
-        float pitch = 2.f * lightFrame.lightRight[3] / shadowSize;
-        lightFrame.lightRight[0] = roundf(lightFrame.lightRight[0] / pitch) * pitch;
-        lightFrame.lightRight[2] = roundf(lightFrame.lightRight[2] / pitch) * pitch;
-        startTiming();
-        cmd->SetDescriptorHeaps(1, &srv.p);
-        pending = accepted;
-        updateSky(lightFrame, pending);
-        const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
-        lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
-        begin(packet.model);
-        setOptics(state);
-        updateWind(packet);
-        cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, srv->GetGPUDescriptorHandleForHeapStart());
-        illuminateBed(state, packet, ranges, pending);
-        recordStep(StepShadow);
-        viewport(shadowSize, shadowSize);
-        beginTarget(PassSun);
-        useDraw(PassSun);
+    void drawShadow(void *state, const AquaFrame &lightFrame) {
+        renderer.recordStep(StepShadow);
+        renderer.viewport(shadowSize, shadowSize);
+        renderer.beginTarget(PassSun);
+        renderer.useDraw(PassSun);
         draw(state, lightFrame, AquaViewShadow, 0, ranges.foliageStart);
         draw(state, lightFrame, AquaViewShadow, ranges.detailsStart, ranges.animalsStart);
-        useDraw(PassAnimalShadow);
+        renderer.useDraw(PassAnimalShadow);
         draw(state, lightFrame, AquaViewShadow, ranges.animalsStart, ranges.end);
-        useDraw(PassLeafSun);
+        renderer.useDraw(PassLeafSun);
         draw(state, lightFrame, AquaViewShadow, ranges.foliageStart, ranges.pavementStart);
-        transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        renderer.transition(renderer.shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    }
+    void drawMirror(void *state, const AquaFrame &lightFrame) {
         // The mirrored view has its own frustum and a clip plane at y=0.
         // Resolve against clear black to keep partial coverage of thin wires.
-        recordStep(StepMirror);
-        viewport(mw, mh);
-        beginTarget(PassMirror, true);
-        useDraw(PassMirror);
+        renderer.recordStep(StepMirror);
+        renderer.viewport(reflection.mw, reflection.mh);
+        renderer.beginTarget(PassMirror, true);
+        renderer.useDraw(PassMirror);
         draw(state, lightFrame, AquaViewMirror, 0, ranges.foliageStart);
-        useDraw(PassLeafMirror);
+        renderer.useDraw(PassLeafMirror);
         draw(state, lightFrame, AquaViewMirror, ranges.foliageStart, ranges.pavementStart);
-        finishMirror();
-        viewport(w, h);
+        reflection.finish(renderer, grid);
+    }
+    void drawStreet(void *state, const AquaFrame &f, UINT plumeCount) {
+        renderer.viewport(renderer.w, renderer.h);
         auto action = planRoad(&pending, &f, (detailMask & 4) != 0, reuse);
         if (action == RoadBake) {
             bakeRoad(state, f);
@@ -163,39 +169,69 @@ struct Shore : Lens {
         const bool useRoad = action != RoadLive;
         roadReused = action == RoadReuse;
         if (roadReused)
-            flow.imported |= ImgRoad;
-        recordStep(StepStreet);
-        beginTarget(PassSky);
-        useDraw(PassSky);
-        cmd->DrawInstanced(3, 1, 0, 0);
-        useDraw(PassWorld);
+            renderer.flow.imported |= ImgRoad;
+        renderer.recordStep(StepStreet);
+        renderer.beginTarget(PassSky);
+        renderer.useDraw(PassSky);
+        renderer.cmd->DrawInstanced(3, 1, 0, 0);
+        renderer.useDraw(PassWorld);
         draw(state, f, AquaViewWorld, 0, ranges.foliageStart);
-        recordStep(useRoad ? StepCached : StepLive);
-        useDraw(useRoad ? PassLitRoad : PassLiveRoad);
+        renderer.recordStep(useRoad ? StepCached : StepLive);
+        renderer.useDraw(useRoad ? PassLitRoad : PassLiveRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
-        recordStep(StepDetail);
-        useDraw(PassWorld);
+        renderer.recordStep(StepDetail);
+        renderer.useDraw(PassWorld);
         draw(state, f, AquaViewWorld, ranges.detailsStart, ranges.animalsStart);
-        useDraw(PassBody);
+        renderer.useDraw(PassBody);
         draw(state, f, AquaViewWorld, ranges.animalsStart, ranges.translucentStart);
-        useDraw(PassLeafWorld);
+        renderer.useDraw(PassLeafWorld);
         draw(state, f, AquaViewWorld, ranges.foliageStart, ranges.pavementStart);
-        drawSediment(UINT(packet.plumeCount));
-        useDraw(PassWings);
+        bed.drawSediment(renderer, plumeCount);
+        renderer.useDraw(PassWings);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
-        resolveSamples();
-        photograph(state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f);
-        transition(shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        endTiming();
+    }
+    void diagnostics(const char *png) { water.diagnostics(renderer, png); }
+    bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
+        AquaShoreDraw packet;
+        if (!shore_tick(state, dt, float(renderer.w) / renderer.h, &packet, sizeof(packet)) ||
+            packet.plumeCount > AquaSiltCapacity)
+            return false;
+        f = packet.model.frame;
+        // Match Metal's texel snapping. Keep the replay camera unsnapped.
+        auto &lightFrame = packet.model.frame;
+        float pitch = 2.f * lightFrame.lightRight[3] / shadowSize;
+        lightFrame.lightRight[0] = roundf(lightFrame.lightRight[0] / pitch) * pitch;
+        lightFrame.lightRight[2] = roundf(lightFrame.lightRight[2] / pitch) * pitch;
+        renderer.startTiming();
+        renderer.cmd->SetDescriptorHeaps(1, &renderer.srv.p);
+        pending = accepted;
+        daylight.updateSky(renderer, lightFrame, pending);
+        const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
+        lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
+        renderer.begin(packet.model);
+        lens.setOptics(renderer, state, detailMask);
+        wind.update(renderer, packet, grid);
+        renderer.cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, renderer.srv->GetGPUDescriptorHandleForHeapStart());
+        bed.illuminate(renderer, state, packet, ranges, pending);
+        drawShadow(state, lightFrame);
+        drawMirror(state, lightFrame);
+        drawStreet(state, f, UINT(packet.plumeCount));
+        water.resolveSamples(renderer);
+        MeterInputs inputs = {water.worldColor.p, water.worldZ.p, reflection.mirror.p};
+        lens.photograph(renderer, state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f, inputs, grid);
+        renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        renderer.endTiming();
         return true;
     }
     void accept(void *state) {
         // submit() has retired all commands for this frame.
         accepted = pending;
-        readPair = 2 - readPair;
+        lens.accept();
         shore_accept_view(state);
     }
 };
+} // namespace shore
+using shore::Shore;
 
 #include "endurance.h"
 
@@ -220,39 +256,37 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     }
     bool trace = GetEnvironmentVariableW(L"IGARAPE_FRAME_LOG", nullptr, 0) > 0;
     Host host(seconds || trace ? "" : path);
-    Shore r(*ranges);
+    Shore app(*ranges);
     bool profile = (rec || seconds) && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
-    r.start(gpu::view::count, profile ? TimeCount - 1 : 0);
+    app.renderer.start(gpu::view::count, profile ? TimeCount - 1 : 0);
     if (profile) {
         printf("passes");
         for (const char *label : frameGroupNames)
             printf(",%s", label);
         putchar('\n');
     }
-    r.pipelines(shader);
-    r.landscape(*images, {bank, bankSize});
-    r.shoreline(line, width, height);
-    r.bedResources(images->probes);
-    r.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
+    app.pipelines(shader);
+    app.upload(*images, {bank, bankSize}, line, width, height);
+    app.renderer.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
-           r.cull ? "on" : "off");
+           app.cull ? "on" : "off");
     if (path)
-        return replay(r, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
+        return replay(app, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
     if (seconds)
-        return endurance(r, state, seconds);
-    Window<ShoreControls> window({state, shore_walking(state), &r.detailMask});
-    return window.run(r, host.test, trace);
+        return endurance(app, state, seconds);
+    Window<ShoreControls> window({state, shore_walking(state), &app.detailMask});
+    return window.run(app, host.test, trace);
 }
 
 #include "check_layout.h"
 extern "C" int shore_check_shaders(const char *source) {
     auditShaders = true;
     Host host("");
-    Shore r({});
-    r.start(gpu::view::count);
-    r.layers = true;
-    r.pipelines(source);
-    r.checkDraws(false);
+    Shore app({});
+    app.renderer.start(gpu::view::count);
+    app.water.layers = true;
+    app.pipelines(source);
+    app.renderer.checkDraws(false);
     puts("OK,asase");
     return 0;
 }

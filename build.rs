@@ -167,7 +167,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/scene/material.rs");
     write_shore_materials(&out);
     println!("cargo:rerun-if-changed=src/bin/asase/action.rs");
-    let mut header = String::from("typedef enum {\n");
+    let mut header = String::from("#pragma once\ntypedef enum {\n");
     for &action in action::Action::ALL {
         header.push_str(&format!("    Shore{action:?} = {},\n", action as u32));
     }
@@ -220,6 +220,7 @@ fn build_macos(out: &std::path::Path) {
         out.join("pixels.o"),
         out.join("window.o"),
         out.join("asase.o"),
+        out.join("shore_renderer.o"),
         out.join("specimen.o"),
     ];
     let library = out.join("libaquaview.a");
@@ -238,6 +239,7 @@ fn build_macos(out: &std::path::Path) {
         "native/pixels.m",
         "native/window.m",
         "native/asase.m",
+        "native/shore_renderer.m",
         "native/specimen.m",
     ]
     .into_iter()
@@ -270,6 +272,8 @@ fn build_macos(out: &std::path::Path) {
     println!("cargo:rerun-if-changed=native/frame.h");
     println!("cargo:rerun-if-changed=native/gpu.h");
     println!("cargo:rerun-if-changed=native/scene.h");
+    println!("cargo:rerun-if-changed=native/shore_renderer.h");
+    println!("cargo:rerun-if-changed=native/metal");
     println!("cargo:rerun-if-changed=native/shore_passes.h");
     println!("cargo:rerun-if-changed=native/metal_draw.h");
     println!("cargo:rustc-link-search=native={}", out.display());

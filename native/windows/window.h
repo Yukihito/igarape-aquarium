@@ -35,7 +35,8 @@ template <class Controls> struct Window : Controls {
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    template <class Scene> int run(Scene &r, bool test, bool trace = false) {
+    template <class Scene> int run(Scene &app, bool test, bool trace = false) {
+        Renderer &r = app.renderer;
         SetProcessDPIAware();
         WNDCLASSW c = {};
         c.style = CS_DBLCLKS;
@@ -89,19 +90,19 @@ template <class Controls> struct Window : Controls {
             dirty = false;
             // SSH has no interactive desktop. Exercise the real HWND messages,
             // camera, resizing and GPU commands against an offscreen target there.
-            r.resize(width, height, test ? nullptr : hwnd);
+            app.resize(width, height, test ? nullptr : hwnd);
             Ref<Resource> back;
             if (!test)
                 CHECK(r.chain->GetBuffer(r.chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(back.put())));
             double t = now();
             AquaFrame frame;
             float dt = previous ? float(t - previous) : 0;
-            if (!r.encode(state, dt, test ? r.result.p : back.p, frame))
+            if (!app.encode(state, dt, test ? r.result.p : back.p, frame))
                 return 1;
             previous = t;
             double encoded = trace ? now() : 0;
             r.submit();
-            r.accept(state);
+            app.accept(state);
             double submitted = trace ? now() : 0;
             HRESULT hr = S_OK;
             if (!test) {

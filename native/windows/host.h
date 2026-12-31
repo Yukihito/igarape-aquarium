@@ -114,8 +114,9 @@ struct Host {
     }
     ~Host() { CoUninitialize(); }
 };
-template <class Scene> int replay(Scene &r, void *state, void *rec, const char *path, UINT w, UINT h) {
-    r.resize(w, h);
+template <class Scene> int replay(Scene &app, void *state, void *rec, const char *path, UINT w, UINT h) {
+    Renderer &r = app.renderer;
+    app.resize(w, h);
     if (rec) {
         wchar_t file[32768];
         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, file, 32750))
@@ -135,21 +136,21 @@ template <class Scene> int replay(Scene &r, void *state, void *rec, const char *
             return 0;
         AquaFrame frame;
         double t = now();
-        if (!r.encode(state, i ? 1.f / 60.f : 0.f, r.result.p, frame))
+        if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.result.p, frame))
             return 1;
         double cpu = (now() - t) * 1000.;
         if (*png)
             r.copy();
         r.submit();
-        r.accept(state);
+        app.accept(state);
         double gpu = r.gpuMS();
         if (*png) {
             r.save(png);
-            r.diagnostics(png);
+            app.diagnostics(png);
         }
         if (!rec)
             return 0;
-        if (!capture_sample(rec, state, i, &frame, cpu, gpu, -1, r.roadReused))
+        if (!capture_sample(rec, state, i, &frame, cpu, gpu, -1, app.roadReused))
             return 1;
     }
 }
