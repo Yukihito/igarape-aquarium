@@ -48,9 +48,13 @@ struct Renderer {
         if (done)
             CloseHandle(done);
     }
-    UINT timeCount = 2;
+    UINT sunSize = shadowSize;
+    UINT timeCount = 2, queryCount = 2;
+    // Optional subinterval of Prepare. Keep the shared frame groups unchanged.
+    bool profileMembranes = false;
     void start(UINT descriptors = gpu::view::specimenCount, UINT checkpoints = 0) {
         timeCount = 2 + checkpoints;
+        queryCount = timeCount + UINT(profileMembranes);
         CHECK(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())));
         Ref<IDXGIAdapter1> adapter;
         SIZE_T best = 0;
@@ -87,9 +91,9 @@ struct Renderer {
         done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!done)
             fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
-        D3D12_QUERY_HEAP_DESC t = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, timeCount, 0};
+        D3D12_QUERY_HEAP_DESC t = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, queryCount, 0};
         CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
-        buffer(clockData, sizeof(UINT64) * timeCount, D3D12_HEAP_TYPE_READBACK);
+        buffer(clockData, sizeof(UINT64) * queryCount, D3D12_HEAP_TYPE_READBACK);
         buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
         heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count);
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, gpu::dsv::count);
@@ -241,7 +245,7 @@ struct Renderer {
     }
     void textures(const AquaPng &png) {
         texture(png, pigment, gpu::view::pigment);
-        image(shadow, shadowSize, shadowSize, DXGI_FORMAT_R32_TYPELESS, 1,
+        image(shadow, sunSize, sunSize, DXGI_FORMAT_R32_TYPELESS, 1,
               D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
         dd.Format = depth;
@@ -474,7 +478,7 @@ struct Renderer {
         if (!finishFlow(&flow, traceFlow) || (timeCount > 2 && timingGroup + 2 != timeCount))
             fail("frame dependencies", E_INVALIDARG);
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, timeCount - 1);
-        cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, timeCount, clockData.p, 0);
+        cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, queryCount, clockData.p, 0);
     }
     void display(Resource *dst, DrawPass pass) {
         if (chain.p)
@@ -519,6 +523,8 @@ struct Renderer {
                 printf(",%.6f", 1000. * (ptr[i] - ptr[i - 1]) / hz);
             putchar('\n');
         }
+        if (profileMembranes)
+            printf("membrane,%.6f\n", 1000. * (ptr[TimePrepare + 1] - ptr[timeCount]) / hz);
         clockData->Unmap(0, nullptr);
         return ms;
     }

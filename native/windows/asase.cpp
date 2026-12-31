@@ -17,6 +17,7 @@ extern "C" bool capture_live_road(const void *);
 extern "C" bool capture_water_layers(const void *);
 extern "C" bool capture_gpu_stages(const void *);
 extern "C" uint32_t capture_mirror_height(const void *);
+extern "C" uint32_t capture_light_scale(const void *, bool);
 extern "C" uint32_t capture_internal_height(const void *);
 extern "C" uint32_t capture_scene_samples(const void *);
 extern "C" bool capture_detail_clip(const void *, uint32_t *, uint32_t *);
@@ -192,7 +193,7 @@ struct Shore {
     }
     void drawShadow(void *state, const AquaFrame &lightFrame) {
         renderer.recordStep(StepShadow);
-        renderer.viewport(shadowSize, shadowSize);
+        renderer.viewport(renderer.sunSize, renderer.sunSize);
         renderer.beginTarget(PassSun);
         renderer.useDraw(PassSun);
         draw(state, lightFrame, AquaViewShadow, 0, ranges.foliageStart);
@@ -255,7 +256,7 @@ struct Shore {
         f = packet.model.frame;
         // Match Metal's texel snapping. Keep the replay camera unsnapped.
         auto &lightFrame = packet.model.frame;
-        float pitch = 2.f * lightFrame.lightRight[3] / shadowSize;
+        float pitch = 2.f * lightFrame.lightRight[3] / renderer.sunSize;
         lightFrame.lightRight[0] = roundf(lightFrame.lightRight[0] / pitch) * pitch;
         lightFrame.lightRight[2] = roundf(lightFrame.lightRight[2] / pitch) * pitch;
         renderer.startTiming();
@@ -323,6 +324,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     Host host(seconds || trace ? "" : path);
     Shore app(*ranges, rec ? capture_scene_samples(rec) : 2);
     if (rec) {
+        app.renderer.sunSize *= capture_light_scale(rec, false);
+        app.bed.filmHeight *= capture_light_scale(rec, true);
         app.trialHeight = capture_mirror_height(rec);
         app.internalHeight = capture_internal_height(rec);
         app.cull = !capture_draw_all(rec);
@@ -331,6 +334,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     }
     bool profile = rec ? capture_gpu_stages(rec)
                        : seconds && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
+    app.renderer.profileMembranes = profile && app.trialHeight;
     app.renderer.start(gpu::view::count, profile ? TimeCount - 1 : 0);
     if (profile) {
         printf("passes");
@@ -340,6 +344,17 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     }
     app.pipelines(shader);
     app.upload(*images, {bank, bankSize}, line, width, height);
+    if (app.trialHeight) {
+        auto allocation = [&](Resource *texture) {
+            auto desc = texture->GetDesc();
+            printf(",%llu,%u,%llu", desc.Width, desc.Height,
+                   app.renderer.dev->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes);
+        };
+        printf("lighting");
+        allocation(app.renderer.shadow.p);
+        allocation(app.bed.membranes.p);
+        putchar('\n');
+    }
     app.renderer.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
            app.cull ? "on" : "off");

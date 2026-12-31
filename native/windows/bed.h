@@ -7,7 +7,8 @@ namespace shore {
 // Static in world space. Camera moves, inspection changes and resizes
 // do not invalidate the crawler patches or change the sun tile scale.
 struct Bed {
-    static constexpr UINT filmWidth = 384 * AquaSwimWakes, filmHeight = 384;
+    UINT filmHeight = 384;
+    UINT filmWidth() const { return filmHeight * AquaSwimWakes; }
     static constexpr UINT printWidth = AquaTrackColumns * AquaTrackTile;
     static constexpr UINT printHeight = (AquaCrawlers / AquaTrackColumns) * AquaTrackTile;
     static_assert(AquaCrawlers % AquaTrackColumns == 0);
@@ -20,7 +21,7 @@ struct Bed {
             r.dev->CreateRenderTargetView(texture.p, nullptr, r.slot(r.rtv.p, colorSlot(id)));
             r.dev->CreateShaderResourceView(texture.p, nullptr, r.slot(r.srv.p, index));
         };
-        target(membranes, TargetMembranes, filmWidth, filmHeight, gpu::view::membraneMap);
+        target(membranes, TargetMembranes, filmWidth(), filmHeight, gpu::view::membraneMap);
         target(tracks, TargetTracks, printWidth, printHeight, gpu::view::printMap);
         r.buffer(bedFrame, (sizeof(BedFrame) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
         if (!probes.len) {
@@ -104,7 +105,9 @@ struct Bed {
             r.flow.imported |= ImgTracks;
         }
         r.recordStep(StepMembranes);
-        clearedTarget(r, membranes.p, PassMembranes, filmWidth, filmHeight);
+        if (r.profileMembranes)
+            r.cmd->EndQuery(r.timers.p, D3D12_QUERY_TYPE_TIMESTAMP, r.timeCount);
+        clearedTarget(r, membranes.p, PassMembranes, filmWidth(), filmHeight);
         r.useDraw(PassMembranes);
         r.cmd->DrawIndexedInstanced(UINT(ranges.end - ranges.translucentStart), 1,
                                   UINT(ranges.translucentStart), 0, 0);

@@ -31,6 +31,13 @@ fn switches() -> &'static [&'static str] {
             "MSAA_8",
             "SSAA_6K",
             "SSAA_8K",
+            "SUN_2",
+            "SUN_4",
+            "FILM_2",
+            "FILM_4",
+            "CLIP_CANOPY",
+            "CLIP_BODY",
+            "CLIP_BLADE",
             "CLIP_GLINT",
             "CLIP_LEAF",
             "CLIP_FEELER",
@@ -187,7 +194,31 @@ unsafe extern "C" fn capture_mirror_height(rec: *const Recorder) -> u32 {
 option!(capture_mirror_clip, "MIRROR_CLIP");
 
 const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
-const CROPS: [&str; 4] = ["CLIP_LEAF", "CLIP_FEELER", "CLIP_FIN", "CLIP_GLINT"];
+const CROPS: [&str; 7] = [
+    "CLIP_LEAF",
+    "CLIP_FEELER",
+    "CLIP_FIN",
+    "CLIP_GLINT",
+    "CLIP_CANOPY",
+    "CLIP_BODY",
+    "CLIP_BLADE",
+];
+const LIGHT: [(&str, bool, u32); 4] = [
+    ("SUN_2", false, 2),
+    ("SUN_4", false, 4),
+    ("FILM_2", true, 2),
+    ("FILM_4", true, 4),
+];
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_light_scale(rec: *const Recorder, film: bool) -> u32 {
+    let switches = &unsafe { &*rec }.conditions.switches;
+    LIGHT
+        .iter()
+        .find(|(key, is_film, _)| film == *is_film && switches.contains(key))
+        .map_or(1, |s| s.2)
+}
 const SUPER: [(&str, u32); 2] = [("SSAA_6K", 3240), ("SSAA_8K", 4320)];
 
 #[cfg(windows)]
@@ -215,11 +246,15 @@ unsafe extern "C" fn capture_scene_samples(rec: *const Recorder) -> u32 {
 unsafe extern "C" fn capture_detail_clip(rec: *const Recorder, x: *mut u32, y: *mut u32) -> bool {
     let switches = &unsafe { &*rec }.conditions.switches;
     // 512 x 288 pixels in the 4K observation frame.
-    for (name, (left, top)) in
-        CROPS
-            .into_iter()
-            .zip([(768, 496), (2192, 1216), (1536, 1232), (1192, 992)])
-    {
+    for (name, (left, top)) in CROPS.into_iter().zip([
+        (768, 496),
+        (2192, 1216),
+        (1536, 1232),
+        (1192, 992),
+        (1392, 216),
+        (1064, 1816),
+        (1576, 1560),
+    ]) {
         if switches.contains(&name) {
             unsafe {
                 *x = left;
@@ -301,6 +336,18 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .iter()
         .filter(|(key, _)| selected.contains(key))
         .count();
+    let lights = LIGHT
+        .iter()
+        .filter(|(key, _, _)| selected.contains(key))
+        .count();
+    if lights > 0
+        && (lights + scales > 1
+            || !selected.contains(&"MIRROR_1080")
+            || !selected.contains(&"MSAA_2")
+            || selected.contains(&"WATER_LAYERS"))
+    {
+        return Err("vary one shadow map with 1080p mirror and 2x scene only".into());
+    }
     if scales > 1
         || (scales == 1
             && (!selected.contains(&"MIRROR_1080")

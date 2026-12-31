@@ -39,7 +39,9 @@ def adapt(text):
     text = text.replace("bank.sample(s,xy/float2(bank.get_width(),bank.get_height()),level(0.))",
                         "bank.SampleLevel(edgeSampler,xy/mapSize(bank),0.)")
     text = text.replace(".sample(", ".Sample(")
-    text = text.replace("map.get_width()", "2048").replace("bank.get_width()", "mapSize(bank).x")
+    text = text.replace("float texel=1./float(map.get_width());",
+                        "uint w,h; map.GetDimensions(w,h); float texel=1./float(w);")
+    text = text.replace("bank.get_width()", "mapSize(bank).x")
     text = text.replace("micro.get_width()>1", "hasMicro(micro)")
     text = text.replace("float2(bounds.get_width(),bounds.get_height())", "mapSize(bounds)")
     text = text.replace("bounds.read(uint2(cell))", "bounds.Load(int3(cell,0))")
