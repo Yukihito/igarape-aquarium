@@ -157,6 +157,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_MACOS_APPS").is_none() {
         return;
     }
+    println!("cargo:rerun-if-changed=native/draw_passes.h");
     println!("cargo:rerun-if-changed=src/abi.rs");
     println!("cargo:rerun-if-changed=src/math.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -268,6 +269,7 @@ fn build_macos(out: &std::path::Path) {
     println!("cargo:rerun-if-changed=native/gpu.h");
     println!("cargo:rerun-if-changed=native/scene.h");
     println!("cargo:rerun-if-changed=native/shore_passes.h");
+    println!("cargo:rerun-if-changed=native/metal_draw.h");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=aquaview");
     for framework in ["AppKit", "Foundation", "Metal", "MetalKit", "QuartzCore"] {

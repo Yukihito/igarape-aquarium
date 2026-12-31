@@ -6,7 +6,7 @@ struct Ripples : Daylight {
     Ref<Resource> coast, packets, plants, slope, curve, contacts;
     Ref<Resource> mirror, reflected, reflectedZ;
     Ref<ID3D12RootSignature> windRoot;
-    Ref<PSO> prepare, breeze, waves, reduce, streetMirror, leavesMirror;
+    Ref<PSO> prepare, breeze, waves, reduce;
     UINT mw = 0, mh = 0, levels = 0;
 
     void windPipelines(const char *source) {
@@ -117,7 +117,7 @@ struct Ripples : Daylight {
               D3D12_RESOURCE_STATE_RENDER_TARGET);
         image(reflectedZ, mw, mh, depth, mirrorSamples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
               D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        dev->CreateRenderTargetView(reflected.p, nullptr, slot(rtv.p, gpu::rtv::mirror));
+        dev->CreateRenderTargetView(reflected.p, nullptr, slot(rtv.p, colorSlot(TargetMirror)));
         dev->CreateDepthStencilView(reflectedZ.p, nullptr, slot(dsv.p, gpu::dsv::mirror));
         image(mirror, mw, mh, scene, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, sample, levels);
         dev->CreateShaderResourceView(mirror.p, nullptr, slot(srv.p, gpu::view::mirror));
@@ -143,7 +143,7 @@ struct Ripples : Daylight {
     void finishMirror() {
         constexpr auto target = D3D12_RESOURCE_STATE_RENDER_TARGET;
         constexpr auto src = D3D12_RESOURCE_STATE_RESOLVE_SOURCE, dst = D3D12_RESOURCE_STATE_RESOLVE_DEST;
-        cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        endTarget();
         transition(reflected.p, target, src);
         transition(mirror.p, sample, dst, 0);
         cmd->ResolveSubresource(mirror.p, 0, reflected.p, 0, scene);

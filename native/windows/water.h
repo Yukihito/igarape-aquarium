@@ -5,7 +5,7 @@ struct Water : Renderer {
     static constexpr DXGI_FORMAT scene = DXGI_FORMAT_R16G16B16A16_FLOAT;
     Ref<Resource> worldColor, worldZ;
     Ref<ID3D12RootSignature> resolveRoot;
-    Ref<PSO> resolve, compose, dry, column, distance;
+    Ref<PSO> resolve;
     bool layers = GetEnvironmentVariableW(L"IGARAPE_WATER_LAYERS", nullptr, 0) > 0;
     Water() : Renderer(2) {}
     void computePipeline(const char *source, ID3D12RootSignature *layout, Ref<PSO> &result, const char *entry) {
@@ -47,7 +47,7 @@ struct Water : Renderer {
         target(worldZ, DXGI_FORMAT_R32_FLOAT, gpu::view::sceneZ, gpu::view::nearestOut);
     }
     void resolveSamples() {
-        cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        endTarget();
         const State read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         const State write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         const State sample = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -66,13 +66,13 @@ struct Water : Renderer {
         transition(color.p, read, D3D12_RESOURCE_STATE_RENDER_TARGET);
         transition(z.p, read, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     }
-    void display(Resource *dst, PSO *pass) {
+    void display(Resource *dst, DrawPass pass) {
         if (chain.p)
             transition(dst, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        auto view = slot(rtv.p, gpu::rtv::display);
+        auto view = slot(rtv.p, colorSlot(TargetScreen));
         dev->CreateRenderTargetView(dst, nullptr, view);
-        cmd->OMSetRenderTargets(1, &view, FALSE, nullptr);
-        cmd->SetPipelineState(pass);
+        beginTarget(pass);
+        useDraw(pass);
         cmd->DrawInstanced(3, 1, 0, 0);
         if (chain.p)
             transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
@@ -82,7 +82,7 @@ struct Water : Renderer {
     void diagnostics(const char *png) {
         if (!layers)
             return;
-        auto output = [&](PSO *pass, const char *suffix) {
+        auto output = [&](DrawPass pass, const char *suffix) {
             cmd->SetDescriptorHeaps(1, &srv.p);
             cmd->SetGraphicsRootSignature(root.p);
             cmd->SetGraphicsRootConstantBufferView(gpu::draw::Model, model->GetGPUVirtualAddress());
@@ -98,8 +98,8 @@ struct Water : Renderer {
                 fail("water output path", E_INVALIDARG);
             save(file);
         };
-        output(dry.p, "before");
-        output(column.p, "water");
-        output(distance.p, "distance");
+        output(PassDry, "before");
+        output(PassColumn, "water");
+        output(PassDistance, "distance");
     }
 };

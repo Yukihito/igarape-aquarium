@@ -13,8 +13,6 @@ extern "C" bool shore_walking(const void *);
 
 // The street uses reversed Z. The sun map keeps near=0.
 struct Shore : Lens {
-    Ref<PSO> sky, cast, leafCast, world, leaves, body, fins, animalCast;
-    Ref<PSO> roadLive, roadBake, roadLit;
     Ref<Resource> road;
     AquaFrame last = {};
     static constexpr UINT cacheAfter = 8;
@@ -38,96 +36,33 @@ struct Shore : Lens {
         bakePipelines(source);
         waterPipelines(source);
         meterPipeline(source);
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
-        d.pRootSignature = root.p;
-        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-        d.RasterizerState.DepthClipEnable = TRUE;
-        d.SampleMask = UINT_MAX;
-        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        d.DSVFormat = depth;
-        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-        d.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        d.NumRenderTargets = 1;
-        d.RTVFormats[0] = scene;
-        d.SampleDesc.Count = samples;
-        auto make = [&](Ref<PSO> &obj, const char *vertexName, const char *fragmentName) {
-            Ref<ID3DBlob> v, p;
-            compile(source, vertexName, "vs_5_0", v);
-            d.VS = {v->GetBufferPointer(), v->GetBufferSize()};
-            if (fragmentName) {
-                compile(source, fragmentName, "ps_5_0", p);
-                d.PS = {p->GetBufferPointer(), p->GetBufferSize()};
-            } else
-                d.PS = {};
-            CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(obj.put())));
+        static const DrawProgram programs[] = {
+            {PassSky,            "fullScreen",       "daylight"},
+            {PassMirror,         "reflectedStreet",  "surfaceMirror"},
+            {PassLeafMirror,     "reflectedStreet",  "leafMirror"},
+            {PassWorld,          "street",           "surface"},
+            {PassLiveRoad,       "street",           "liveRoad"},
+            {PassBakeRoad,       "street",           "bakeRoad"},
+            {PassLitRoad,        "street",           "litRoad"},
+            {PassLeafWorld,      "street",           "leafWorld"},
+            {PassBody,           "creature",         "shell"},
+            {PassWings,          "creature",         "shell"},
+            {PassSediment,       "siltVertex",       "siltFragment"},
+            {PassFootprints,     "printVertex",      "printRelief"},
+            {PassMembranes,      "membraneVertex",   "membraneDepth"},
+            {PassSun,            "sun",              nullptr},
+            {PassLeafSun,        "sun",              "cutout"},
+            {PassAnimalShadow,   "creatureSun",      nullptr},
+            {PassDevelop,        "fullScreen",       "develop"},
+            {PassWater,          "fullScreen",       "water"},
+            {PassDry,            "fullScreen",       "beforeWater", true},
+            {PassColumn,         "fullScreen",       "columnView", true},
+            {PassDistance,       "fullScreen",       "distanceView", true},
+            {PassShafts,         "fullScreen",       "shafts"},
+            {PassHighlights,     "fullScreen",       "extractSun"},
+            {PassWaterLens,      "fullScreen",       "water"},
         };
-        make(sky, "fullScreen", "daylight");
-        d.InputLayout = {layout, 8};
-        d.DepthStencilState.DepthEnable = TRUE;
-        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-        d.SampleDesc.Count = mirrorSamples;
-        make(streetMirror, "reflectedStreet", "surfaceMirror");
-        make(leavesMirror, "reflectedStreet", "leafMirror");
-        d.SampleDesc.Count = samples;
-        make(world, "street", "surface");
-        make(roadLive, "street", "liveRoad");
-        make(roadBake, "street", "bakeRoad");
-        make(roadLit, "street", "litRoad");
-        make(leaves, "street", "leafWorld");
-        make(body, "creature", "shell");
-        auto &blend = d.BlendState.RenderTarget[0];
-        blend.BlendEnable = TRUE;
-        blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-        blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
-        blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
-        blend.DestBlendAlpha = D3D12_BLEND_ONE;
-        // Translucent blades must preserve the bottom's signed height and Z.
-        blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN |
-                                      D3D12_COLOR_WRITE_ENABLE_BLUE;
-        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-        make(fins, "creature", "shell");
-        d.InputLayout = {};
-        make(sediment, "siltVertex", "siltFragment");
-        d.SampleDesc.Count = 1;
-        d.DepthStencilState = {};
-        d.DSVFormat = DXGI_FORMAT_UNKNOWN;
-        blend.SrcBlend = blend.DestBlend = D3D12_BLEND_ONE;
-        d.RTVFormats[0] = printFormat;
-        make(prints, "printVertex", "printRelief");
-        d.InputLayout = {layout, 8};
-        d.RTVFormats[0] = filmFormat;
-        make(film, "membraneVertex", "membraneDepth");
-        d.DSVFormat = depth;
-        d.DepthStencilState.DepthEnable = TRUE;
-        blend.BlendEnable = FALSE;
-        blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-        d.NumRenderTargets = 0;
-        d.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
-        d.SampleDesc.Count = 1;
-        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-        make(cast, "sun", nullptr);
-        make(leafCast, "sun", "cutout");
-        make(animalCast, "creatureSun", nullptr);
-        d.NumRenderTargets = 1;
-        d.RTVFormats[0] = screen;
-        d.InputLayout = {};
-        d.DSVFormat = DXGI_FORMAT_UNKNOWN;
-        d.DepthStencilState = {};
-        make(develop, "fullScreen", "develop");
-        make(compose, "fullScreen", "water");
-        if (layers) {
-            make(dry, "fullScreen", "beforeWater");
-            make(column, "fullScreen", "columnView");
-            make(distance, "fullScreen", "distanceView");
-        }
-        d.RTVFormats[0] = DXGI_FORMAT_R16G16_FLOAT;
-        make(scatter, "fullScreen", "shafts");
-        d.RTVFormats[0] = scene;
-        make(highlights, "fullScreen", "extractSun");
-        make(negative, "fullScreen", "water");
+        makeDraws(source, programs, layers);
     }
     void draw(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
         if (!cull) {
@@ -182,14 +117,12 @@ struct Shore : Lens {
             return false;
         if (!road.p) {
             image(road, w, h, scene, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
-            dev->CreateRenderTargetView(road.p, nullptr, slot(rtv.p, gpu::rtv::road));
+            dev->CreateRenderTargetView(road.p, nullptr, slot(rtv.p, colorSlot(TargetRoad)));
             dev->CreateShaderResourceView(road.p, nullptr, slot(srv.p, gpu::view::savedRoad));
         }
         transition(road.p, sample, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        auto rt = slot(rtv.p, gpu::rtv::road), camera = slot(dsv.p, gpu::dsv::world);
-        cmd->OMSetRenderTargets(1, &rt, FALSE, &camera);
-        cmd->ClearDepthStencilView(camera, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-        cmd->SetPipelineState(roadBake.p);
+        beginTarget(PassBakeRoad);
+        useDraw(PassBakeRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
         transition(road.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
         return true;
@@ -216,30 +149,24 @@ struct Shore : Lens {
         cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, srv->GetGPUDescriptorHandleForHeapStart());
         illuminateBed(state, packet, ranges);
         checkpoint(Preparation);
-        auto light = slot(dsv.p, gpu::dsv::shadow), camera = slot(dsv.p, gpu::dsv::world), rt = slot(rtv.p, gpu::rtv::world);
         viewport(shadowSize, shadowSize);
-        cmd->OMSetRenderTargets(0, nullptr, FALSE, &light);
-        cmd->ClearDepthStencilView(light, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
-        cmd->SetPipelineState(cast.p);
+        beginTarget(PassSun);
+        useDraw(PassSun);
         draw(state, lightFrame, AquaViewShadow, 0, ranges.foliageStart);
         draw(state, lightFrame, AquaViewShadow, ranges.detailsStart, ranges.animalsStart);
-        cmd->SetPipelineState(animalCast.p);
+        useDraw(PassAnimalShadow);
         draw(state, lightFrame, AquaViewShadow, ranges.animalsStart, ranges.end);
-        cmd->SetPipelineState(leafCast.p);
+        useDraw(PassLeafSun);
         draw(state, lightFrame, AquaViewShadow, ranges.foliageStart, ranges.pavementStart);
         transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         checkpoint(Shadow);
         // The mirrored view has its own frustum and a clip plane at y=0.
         // Resolve against clear black to keep partial coverage of thin wires.
         viewport(mw, mh);
-        auto reflection = slot(rtv.p, gpu::rtv::mirror), mirrorZ = slot(dsv.p, gpu::dsv::mirror);
-        cmd->OMSetRenderTargets(1, &reflection, FALSE, &mirrorZ);
-        const float black[4] = {};
-        cmd->ClearRenderTargetView(reflection, black, 0, nullptr);
-        cmd->ClearDepthStencilView(mirrorZ, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-        cmd->SetPipelineState(streetMirror.p);
+        beginTarget(PassMirror, true);
+        useDraw(PassMirror);
         draw(state, lightFrame, AquaViewMirror, 0, ranges.foliageStart);
-        cmd->SetPipelineState(leavesMirror.p);
+        useDraw(PassLeafMirror);
         draw(state, lightFrame, AquaViewMirror, ranges.foliageStart, ranges.pavementStart);
         finishMirror();
         checkpoint(Reflection);
@@ -248,24 +175,23 @@ struct Shore : Lens {
         const bool useRoad = prepareRoad(state, f);
         roadReused = ready && useRoad;
         checkpoint(Bake);
-        cmd->OMSetRenderTargets(1, &rt, FALSE, &camera);
-        cmd->ClearDepthStencilView(camera, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-        cmd->SetPipelineState(sky.p);
+        beginTarget(PassSky);
+        useDraw(PassSky);
         cmd->DrawInstanced(3, 1, 0, 0);
-        cmd->SetPipelineState(world.p);
+        useDraw(PassWorld);
         draw(state, f, AquaViewWorld, 0, ranges.foliageStart);
         checkpoint(Street);
-        cmd->SetPipelineState(useRoad ? roadLit.p : roadLive.p);
+        useDraw(useRoad ? PassLitRoad : PassLiveRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
         checkpoint(Pavement);
-        cmd->SetPipelineState(world.p);
+        useDraw(PassWorld);
         draw(state, f, AquaViewWorld, ranges.detailsStart, ranges.animalsStart);
-        cmd->SetPipelineState(body.p);
+        useDraw(PassBody);
         draw(state, f, AquaViewWorld, ranges.animalsStart, ranges.translucentStart);
-        cmd->SetPipelineState(leaves.p);
+        useDraw(PassLeafWorld);
         draw(state, f, AquaViewWorld, ranges.foliageStart, ranges.pavementStart);
         drawSediment(UINT(packet.plumeCount));
-        cmd->SetPipelineState(fins.p);
+        useDraw(PassWings);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
         checkpoint(Detail);
         resolveSamples();
@@ -333,6 +259,7 @@ extern "C" int shore_check_shaders(const char *source) {
     r.start(gpu::view::count);
     r.layers = true;
     r.pipelines(source);
+    r.checkDraws(false);
     puts("OK,asase");
     return 0;
 }

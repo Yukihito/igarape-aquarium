@@ -13,6 +13,7 @@ static const D3D12_INPUT_ELEMENT_DESC layout[] = {
     FIELD("TEXCOORD", 2, R32_FLOAT, animal),         FIELD("COLOR", 0, R32G32B32_FLOAT, tint),
     FIELD("TEXCOORD", 3, R32_FLOAT, motion),         FIELD("TEXCOORD", 4, R32G32_FLOAT, jawGill)};
 #undef FIELD
+#include "graphics.h"
 
 struct Renderer {
     Images images;
@@ -242,6 +243,61 @@ struct Renderer {
         dev->CreateShaderResourceView(shadow.p, &sd, slot(srv.p, gpu::view::shadow));
     }
     static_assert(UINT(gpu::draw::Model) == UINT(gpu::specimen::Model));
+    Ref<PSO> graphics[PassCount];
+    DrawTarget activeTarget = TargetCount;
+    template <size_t N>
+    void makeDraws(const char *source, const DrawProgram (&programs)[N], bool diagnostics = false) {
+        CompiledStage vertices[PassCount], pixels[PassCount];
+        for (auto program : programs) {
+            if (program.diagnostic && !diagnostics)
+                continue;
+            const auto id = program.pass;
+            if (graphics[id].p)
+                fail("duplicate draw program", E_INVALIDARG);
+            auto d = graphicsDesc(id, samples, mirrorSamples);
+            d.pRootSignature = root.p;
+            d.VS = shaderCode(vertices, source, program.vertex, "vs_5_0");
+            d.PS = shaderCode(pixels, source, program.pixel, "ps_5_0");
+            CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(graphics[id].put())));
+        }
+    }
+    // The offline audit enables the diagnostic views as well.
+    void checkDraws(bool specimen) {
+        for (const auto &rule : drawRules) {
+            const bool exhibit = rule.pass >= PassBackdrop && rule.pass <= PassFilm;
+            if ((graphics[rule.pass].p != nullptr) != (exhibit == specimen))
+                fail("missing or unexpected draw program", E_INVALIDARG);
+        }
+    }
+    void endTarget() {
+        cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        activeTarget = TargetCount;
+    }
+    void beginTarget(DrawPass first, bool clearColor = false) {
+        activeTarget = drawRules[first].target;
+        const auto a = attachments[activeTarget];
+        D3D12_CPU_DESCRIPTOR_HANDLE rt = {}, zView = {};
+        if (a.color != NoColor)
+            rt = slot(rtv.p, colorSlot(activeTarget));
+        if (a.z != NoDepth) {
+            const UINT index = activeTarget == TargetShadow ? gpu::dsv::shadow :
+                               activeTarget == TargetMirror ? gpu::dsv::mirror : gpu::dsv::world;
+            zView = slot(dsv.p, index);
+        }
+        cmd->OMSetRenderTargets(a.color != NoColor, a.color != NoColor ? &rt : nullptr, FALSE,
+                                a.z != NoDepth ? &zView : nullptr);
+        if (a.z != NoDepth)
+            cmd->ClearDepthStencilView(zView, D3D12_CLEAR_FLAG_DEPTH, drawClearDepth(activeTarget), 0, 0, nullptr);
+        if (clearColor) {
+            const float zero[4] = {};
+            cmd->ClearRenderTargetView(rt, zero, 0, nullptr);
+        }
+    }
+    void useDraw(DrawPass pass) {
+        if (drawRules[pass].target != activeTarget || !graphics[pass].p)
+            fail("draw target mismatch", E_INVALIDARG);
+        cmd->SetPipelineState(graphics[pass].p);
+    }
     void signature(bool street = false) {
         D3D12_ROOT_PARAMETER draw[gpu::draw::count] = {}, specimen[gpu::specimen::count] = {};
         gpu::draw::setup(draw);
@@ -295,7 +351,7 @@ struct Renderer {
         bool post = sceneFormat != screen;
         image(color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
               D3D12_RESOURCE_STATE_RENDER_TARGET);
-        dev->CreateRenderTargetView(color.p, nullptr, slot(rtv.p, gpu::rtv::world));
+        dev->CreateRenderTargetView(color.p, nullptr, slot(rtv.p, colorSlot(post ? TargetStreet : TargetSpecimen)));
         image(z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
               D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};

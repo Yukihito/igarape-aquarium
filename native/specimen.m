@@ -1,19 +1,16 @@
 #import <AppKit/AppKit.h>
 #import <MetalKit/MetalKit.h>
 #import "capture.h"
+#import "metal_draw.h"
 
 enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species, Crossing, Guard };
-static const MTLPixelFormat screen=MTLPixelFormatBGRA8Unorm;
-static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
-
 @interface SpecimenView : MTKView <MTKViewDelegate,NSApplicationDelegate> {
     void *state;
     id<MTLCommandQueue> queue;
     id<MTLBuffer> vertices,indices;
     NSUInteger opaqueEnd,end;
     id<MTLTexture> pigment,shadow,colorMS,depthMS;
-    id<MTLRenderPipelineState> backdrop,solid,film,cast;
-    id<MTLDepthStencilState> writeDepth,readDepth;
+    MetalDraws _draws;
     CFTimeInterval previous;
     FrameStatus _status;
     BOOL _retryPending;
@@ -27,30 +24,6 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 @end
 
 @implementation SpecimenView
-- (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)library vertex:(NSString *)vs
-                              fragment:(NSString *)fs blend:(BOOL)blend audit:(BOOL)audit {
-    MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
-    p.vertexFunction=[library newFunctionWithName:vs];
-    p.depthAttachmentPixelFormat=depth;
-    if(fs){
-        p.fragmentFunction=[library newFunctionWithName:fs];
-        p.rasterSampleCount=4;
-        MTLRenderPipelineColorAttachmentDescriptor *c=p.colorAttachments[0];
-        c.pixelFormat=screen;
-        c.blendingEnabled=blend;
-        c.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
-        c.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
-        c.sourceAlphaBlendFactor=MTLBlendFactorOne;
-        c.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
-    }
-    if(!p.vertexFunction || (fs && !p.fragmentFunction)){NSLog(@"Missing Metal function %@ / %@",vs,fs);return nil;}
-    NSError *error=nil;
-    double start=audit?CACurrentMediaTime():0;
-    id<MTLRenderPipelineState> result=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
-    if(audit)printf("render,%s,%s,%.4f\n",vs.UTF8String,fs.UTF8String?:"depth",(CACurrentMediaTime()-start)*1000.);
-    if(!result)NSLog(@"%@",error);
-    return result;
-}
 - (id<MTLTexture>)attachment:(MTLPixelFormat)format width:(NSUInteger)w height:(NSUInteger)h samples:(NSUInteger)s {
     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
     d.usage=MTLTextureUsageRenderTarget;
@@ -68,11 +41,9 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     id<MTLLibrary> library=[self.device newLibraryWithSource:@(shader) options:nil error:&error];
     if(!library){NSLog(@"%@",error);return NO;}
     if(audit)printf("library,specimen,%.4f\n",(CACurrentMediaTime()-start)*1000.);
-    backdrop=[self pipeline:library vertex:@"fullScreen" fragment:@"specimenBackdrop" blend:NO audit:audit];
-    cast=[self pipeline:library vertex:@"specimenShadow" fragment:nil blend:NO audit:audit];
-    solid=[self pipeline:library vertex:@"specimenVertex" fragment:@"specimenFragment" blend:NO audit:audit];
-    film=[self pipeline:library vertex:@"specimenVertex" fragment:@"specimenFragment" blend:YES audit:audit];
-    return backdrop && cast && solid && film;
+    for(DrawPass pass=PassBackdrop;pass<=PassFilm;pass++)
+        if(!makeMetalDraw(&_draws,library,pass,4,1,audit))return NO;
+    return YES;
 }
 - (BOOL)prepare:(void *)context shader:(const char *)shader vertices:(const AquaVertex *)v
           bytes:(size_t)len indices:(const uint32_t *)ix opaque:(size_t)split count:(size_t)count
@@ -91,13 +62,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     if(!pigment){NSLog(@"%@",error);return NO;}
     if(![self buildPipelines:shader audit:NO])return NO;
     shadow=[self attachment:depth width:2048 height:2048 samples:1];
-    MTLDepthStencilDescriptor *d=[MTLDepthStencilDescriptor new];
-    d.depthCompareFunction=MTLCompareFunctionLessEqual;
-    d.depthWriteEnabled=YES;
-    writeDepth=[self.device newDepthStencilStateWithDescriptor:d];
-    d.depthWriteEnabled=NO;
-    readDepth=[self.device newDepthStencilStateWithDescriptor:d];
-    return queue && vertices && indices && backdrop && cast && solid && film && shadow && writeDepth && readDepth;
+    return queue && vertices && indices && shadow;
 }
 - (id<MTLCommandBuffer>)render:(id<MTLTexture>)target delta:(float)dt capture:(AquaFrame *)out {
     _status.stage="target";
@@ -127,7 +92,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     for(int pass=0;pass<2;pass++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=pass ? depthMS : shadow;
-        p.depthAttachment.clearDepth=1.;
+        p.depthAttachment.clearDepth=drawClearDepth(pass?TargetSpecimen:TargetShadow);
         p.depthAttachment.loadAction=MTLLoadActionClear;
         p.depthAttachment.storeAction=pass ? MTLStoreActionDontCare : MTLStoreActionStore;
         if(pass){
@@ -145,18 +110,16 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         [e setVertexBytes:&draw.plates length:sizeof(draw.plates) atIndex:5];
         if(pass){
             [e setFragmentBytes:&draw.frame length:sizeof(draw.frame) atIndex:1];
-            [e setRenderPipelineState:backdrop];
+            bindMetalDraw(&_draws,e,PassBackdrop);
             [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [e setFragmentTexture:pigment atIndex:0];
             [e setFragmentTexture:shadow atIndex:1];
         }
-        [e setRenderPipelineState:pass ? solid : cast];
-        [e setDepthStencilState:writeDepth];
+        bindMetalDraw(&_draws,e,pass?PassSolid:PassSpecimenShadow);
         [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:opaqueEnd indexType:MTLIndexTypeUInt32
             indexBuffer:indices indexBufferOffset:0];
         if(pass){
-            [e setRenderPipelineState:film];
-            [e setDepthStencilState:readDepth];
+            bindMetalDraw(&_draws,e,PassFilm);
             [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:end-opaqueEnd indexType:MTLIndexTypeUInt32
                 indexBuffer:indices indexBufferOffset:opaqueEnd*sizeof(uint32_t)];
         }

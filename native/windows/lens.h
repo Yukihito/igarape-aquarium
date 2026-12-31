@@ -5,7 +5,7 @@ struct Lens : Bed {
     static constexpr UINT sunSize = 256, sunLevels = gpu::view::sunLevels;
     Ref<Resource> shafts, glow, filmImage, history;
     Ref<ID3D12RootSignature> meterRoot;
-    Ref<PSO> meter, scatter, highlights, negative, develop;
+    Ref<PSO> meter;
     UINT readPair = 0, detailMask = 0;
     bool fresh = true, blur = true;
     static constexpr State target = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -32,17 +32,17 @@ struct Lens : Bed {
                                  1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, uav};
         create(history, b, D3D12_HEAP_TYPE_DEFAULT, sample);
         // Reuse the half-float mirror reducer. Only the red channel is sampled.
-        image(glow, sunSize, sunSize, scene, 1, uav | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample, sunLevels);
-        dev->CreateRenderTargetView(glow.p, nullptr, slot(rtv.p, gpu::rtv::glow));
+        image(glow, sunSize, sunSize, drawFormat(TargetGlow), 1, uav | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample, sunLevels);
+        dev->CreateRenderTargetView(glow.p, nullptr, slot(rtv.p, colorSlot(TargetGlow)));
         dev->CreateShaderResourceView(glow.p, nullptr, slot(srv.p, gpu::view::glow));
         mipViews(glow.p, sunLevels, gpu::view::sunMips);
     }
     void resizeLens() {
         const auto flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-        image(shafts, (w + 2) / 3, (h + 2) / 3, DXGI_FORMAT_R16G16_FLOAT, 1, flags, sample);
-        image(filmImage, w, h, scene, 1, flags, sample);
-        dev->CreateRenderTargetView(shafts.p, nullptr, slot(rtv.p, gpu::rtv::shafts));
-        dev->CreateRenderTargetView(filmImage.p, nullptr, slot(rtv.p, gpu::rtv::film));
+        image(shafts, (w + 2) / 3, (h + 2) / 3, drawFormat(TargetShafts), 1, flags, sample);
+        image(filmImage, w, h, drawFormat(TargetLens), 1, flags, sample);
+        dev->CreateRenderTargetView(shafts.p, nullptr, slot(rtv.p, colorSlot(TargetShafts)));
+        dev->CreateRenderTargetView(filmImage.p, nullptr, slot(rtv.p, colorSlot(TargetLens)));
         dev->CreateShaderResourceView(shafts.p, nullptr, slot(srv.p, gpu::view::air));
         dev->CreateShaderResourceView(filmImage.p, nullptr, slot(srv.p, gpu::view::lensImage));
     }
@@ -76,27 +76,26 @@ struct Lens : Bed {
         readPair = 2 - readPair;
         fresh = false;
     }
-    void expose(Resource *texture, UINT index, PSO *pipeline, State after = sample) {
+    void expose(Resource *texture, DrawPass pass, State after = sample) {
         transition(texture, sample, target, 0);
-        auto view = slot(rtv.p, index);
-        cmd->OMSetRenderTargets(1, &view, FALSE, nullptr);
-        cmd->SetPipelineState(pipeline);
+        beginTarget(pass);
+        useDraw(pass);
         cmd->DrawInstanced(3, 1, 0, 0);
-        cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        endTarget();
         transition(texture, target, after, 0);
     }
     void photograph(void *state, float dt, Resource *dst, bool sunlight) {
         viewport((w + 2) / 3, (h + 2) / 3);
-        expose(shafts.p, gpu::rtv::shafts, scatter.p);
+        expose(shafts.p, PassShafts);
         meterEye(state, dt);
         if (sunlight) {
             viewport(sunSize, sunSize);
-            expose(glow.p, gpu::rtv::glow, highlights.p, read);
+            expose(glow.p, PassHighlights, read);
             reduceMips(glow.p, sunLevels, gpu::view::sunMips, sunSize, sunSize);
         }
         viewport(w, h);
         if (blur)
-            expose(filmImage.p, gpu::rtv::film, negative.p);
-        display(dst, blur ? develop.p : compose.p);
+            expose(filmImage.p, PassWaterLens);
+        display(dst, blur ? PassDevelop : PassWater);
     }
 };

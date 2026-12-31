@@ -6,21 +6,19 @@ struct Bed : Ripples {
     static constexpr UINT printWidth = AquaTrackColumns * AquaTrackTile;
     static constexpr UINT printHeight = (AquaCrawlers / AquaTrackColumns) * AquaTrackTile;
     static_assert(AquaCrawlers % AquaTrackColumns == 0);
-    static constexpr auto filmFormat = DXGI_FORMAT_R16G16_FLOAT, printFormat = DXGI_FORMAT_R16_FLOAT;
 
     Ref<Resource> membranes, tracks, irradiance, bedFrame, marks;
-    Ref<PSO> film, prints, sediment;
     int printTick = -1;
     AquaFloat4 patches[AquaCrawlers] = {};
 
     void bedResources(AquaRawMap probes) {
-        auto target = [&](Ref<Resource> &texture, DXGI_FORMAT format, UINT x, UINT y, UINT index, UINT rt) {
-            image(texture, x, y, format, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
-            dev->CreateRenderTargetView(texture.p, nullptr, slot(rtv.p, rt));
+        auto target = [&](Ref<Resource> &texture, DrawTarget id, UINT x, UINT y, UINT index) {
+            image(texture, x, y, drawFormat(id), 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
+            dev->CreateRenderTargetView(texture.p, nullptr, slot(rtv.p, colorSlot(id)));
             dev->CreateShaderResourceView(texture.p, nullptr, slot(srv.p, index));
         };
-        target(membranes, filmFormat, filmWidth, filmHeight, gpu::view::membraneMap, gpu::rtv::membranes);
-        target(tracks, printFormat, printWidth, printHeight, gpu::view::printMap, gpu::rtv::tracks);
+        target(membranes, TargetMembranes, filmWidth, filmHeight, gpu::view::membraneMap);
+        target(tracks, TargetTracks, printWidth, printHeight, gpu::view::printMap);
         buffer(bedFrame, (sizeof(BedFrame) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
         // The same volume feeds the compute sky and the pixel shader for silt.
         transition(noise.p, read, both);
@@ -74,13 +72,10 @@ struct Bed : Ripples {
         marks->Unmap(0, nullptr);
         return UINT(data.imprintCount);
     }
-    void clearedTarget(Resource *texture, UINT index, UINT width, UINT height) {
+    void clearedTarget(Resource *texture, DrawPass pass, UINT width, UINT height) {
         transition(texture, sample, D3D12_RESOURCE_STATE_RENDER_TARGET);
         viewport(width, height);
-        const float zero[4] = {};
-        auto rt = slot(rtv.p, index);
-        cmd->OMSetRenderTargets(1, &rt, FALSE, nullptr);
-        cmd->ClearRenderTargetView(rt, zero, 0, nullptr);
+        beginTarget(pass, true);
     }
     void illuminateBed(void *state, const AquaShoreDraw &packet, const AquaShoreRanges &ranges) {
         int tick = int(floorf(packet.model.frame.eyeTime[3] * AquaContactHz));
@@ -94,18 +89,18 @@ struct Bed : Ripples {
         bedFrame->Unmap(0, nullptr);
         cmd->SetGraphicsRootConstantBufferView(gpu::draw::Bed, bedFrame->GetGPUVirtualAddress());
         if (tick != printTick) {
-            clearedTarget(tracks.p, gpu::rtv::tracks, printWidth, printHeight);
+            clearedTarget(tracks.p, PassFootprints, printWidth, printHeight);
             if (count) {
                 cmd->SetGraphicsRootShaderResourceView(gpu::draw::marks, marks->GetGPUVirtualAddress());
-                cmd->SetPipelineState(prints.p);
+                useDraw(PassFootprints);
                 cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
                 cmd->DrawInstanced(4, count, 0, 0);
                 cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             }
             transition(tracks.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
         }
-        clearedTarget(membranes.p, gpu::rtv::membranes, filmWidth, filmHeight);
-        cmd->SetPipelineState(film.p);
+        clearedTarget(membranes.p, PassMembranes, filmWidth, filmHeight);
+        useDraw(PassMembranes);
         cmd->DrawIndexedInstanced(UINT(ranges.end - ranges.translucentStart), 1,
                                   UINT(ranges.translucentStart), 0, 0);
         transition(membranes.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
@@ -115,7 +110,7 @@ struct Bed : Ripples {
     void drawSediment(UINT count) {
         if (!count)
             return;
-        cmd->SetPipelineState(sediment.p);
+        useDraw(PassSediment);
         cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         cmd->DrawInstanced(4, count * 4 * AquaMotesPerSite, 0, 0);
         cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
