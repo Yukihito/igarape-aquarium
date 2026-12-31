@@ -1,0 +1,169 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>光の粒と砂の粒 ｜ 浅瀬・GPU 03</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark}body{background:#0b1517;color:#f1f4ef;font:14px/1.75 -apple-system,"Hiragino Sans",sans-serif;margin:0 auto;padding:3vw 4vw;max-width:1650px}
+header,.row,nav,.choices{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header,.row{justify-content:space-between}header{margin-bottom:26px}
+h1,h2,p,figure{margin:0}h1,h2{font:500 clamp(24px,2.5vw,42px)/1.5 "Hiragino Mincho ProN",serif;letter-spacing:.04em}
+h2{font-size:24px;margin:30px 0 9px}p{color:#afc2bf;margin:10px 0}
+small,.code{font:12px/2 ui-monospace,Menlo,monospace;color:#a3dfcf;letter-spacing:.08em}
+button,a{font:inherit;color:inherit;cursor:pointer;border:1px solid #3b5051;border-radius:30px;padding:6px 14px;background:#162324;text-decoration:none}
+button[aria-pressed=true],button:hover,a:hover{background:#b1e4d6;color:#102729;border-color:#b1e4d6}
+.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:3%;align-items:center}
+#frame{width:100%;position:relative;cursor:crosshair;touch-action:none}
+img,canvas,video{display:block;width:100%;border-radius:7px}
+#box{position:absolute;border:2px solid #b6ffe6;box-shadow:0 0 0 1px #0008;pointer-events:none}
+#crops{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+figcaption{margin:10px 0 7px;display:flex;gap:12px;align-items:center;font-variant-numeric:tabular-nums}
+canvas{image-rendering:pixelated}aside{padding:10px 0}
+nav{margin:12px 0;gap:7px}button{font-size:13px}
+section{margin-top:22px;border-top:1px solid #344344;padding-top:12px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+td,th{padding:12px 9px;text-align:right;border-bottom:1px solid #344344;white-space:nowrap}
+td:first-child,th:first-child{text-align:left}th{color:#a6bebb;font-size:12px;font-weight:400}
+.scroll{overflow-x:auto}.film{position:relative}video{max-height:84vh;background:#081011}
+.film span{position:absolute;left:2%;color:#d8ebe7;letter-spacing:.06em;background:#081011c9;border-radius:4px;padding:3px 10px}
+.film span:nth-child(2){top:3%}.film span:nth-child(3){top:36%}.film span:nth-child(4){top:69%}
+.bar{display:flex;height:8px;border-radius:6px;overflow:hidden;background:#1a292c}.bar b{background:#97dbca}.bar i{background:#507272}
+@media(max-width:850px){.grid,#crops{grid-template-columns:1fr;gap:0}body{padding:5%}button{padding:6px 10px}header{gap:6px}.film span{font-size:10px}}
+.labels{display:grid;grid-template-columns:repeat(3,1fr);margin:12px 0 4px;text-align:center}
+#zoom{accent-color:#a3dfcf}#mode{margin-top:8px}#frame{align-self:center}#crops a{margin-left:auto;font-size:12px}
+.mainnav{gap:9px;margin:10px 0 18px}.hint{color:#cce5dd}h2{margin-top:8px}
+.bar{min-width:135px}#score{font-variant-numeric:tabular-nums}video{background:#162324}
+@media(max-width:850px){.grid{gap:0}.labels{font-size:11px}#crops{grid-template-columns:1fr}.mainnav{gap:5px}}
+[hidden]{display:none!important}
+#frame img{height:auto}button:disabled{opacity:.4;cursor:default}
+#zoom,#wipe{accent-color:#a3dfcf}
+#split{margin:15px auto 0;max-width:900px}
+#split input{display:block;width:100%;margin:14px 0}
+#split canvas{cursor:ew-resize;touch-action:none}
+.region{margin:8px 0 14px}#crops small{letter-spacing:.01em}
+.hint{min-height:3em}#time button{padding:5px 10px}
+#summary{font-variant-numeric:tabular-nums}#score{max-width:86ch}
+#crops a{white-space:nowrap}
+nav{gap:6px}#detail{color:#9fe4d3}
+@media(min-width:960px){.grid{grid-template-columns:1.45fr 1fr}header{margin-bottom:16px}}
+</style>
+<header><div><small>浅瀬　 /　 GPU EXPERIMENT　 03</small><h1>光の粒と砂の粒</h1></div>
+<div class="code">SUPERSAMPLING　/　4K OUTPUT　/　RTX 4070 Ti SUPER</div></header>
+<main>
+<nav class="mainnav" id="subjects" aria-label="場面"></nav>
+<div class="grid">
+<div id="frame"><img id="base" width="3840" height="2160" alt="4Kで描画した全景"><div id="box"></div></div>
+<aside>
+<small>01　/　観察する時刻</small><nav id="time"></nav>
+<small>02　/　見どころ</small><nav class="region" id="points"></nav>
+<p class="hint" id="hint"></p>
+<div class="row"><label for="zoom">切り出し幅　<output></output> px</label><input id="zoom" type="range" min="96" max="960" step="32" value="224"></div>
+<p id="value" aria-live="polite"></p>
+</aside></div>
+<div class="row"><nav id="mode"></nav><button id="previous" aria-pressed="false">中央を前回の 8× MSAA に</button></div>
+<div id="crops"></div>
+<div id="split" hidden><div class="row"><small id="left"></small><small id="right"></small></div>
+<canvas id="slide"></canvas><input type="range" min="0" max="100" value="50" id="wipe" aria-label="左右の境界"><nav id="pairs"></nav></div>
+<section>
+<div class="row"><div><small>MOTION　 /　 60 fps</small><h2 id="title"></h2></div><nav id="speeds"></nav></div>
+<div class="labels"><span>4K　現行</span><span>6K → 4K</span><span>8K → 4K</span></div>
+<video muted playsinline loop controls preload="metadata"></video>
+<p id="summary" class="hint"></p>
+<p>各 3 秒。全条件で同じ 512 × 288 px を 2 倍に拡大しました。静止画の選択と独立して再生します。変化率は前のコマから明るさが32階調以上変わった画素の割合で、被写体の動きや実際の光の変化を含みます。</p>
+</section>
+<section><small>GPU TIMINGS　/　単位 ms</small><h2>この場面の処理時間</h2>
+<div class="scroll"><table><thead><tr><th>内部解像度</th><th>路面</th><th>MSAA 統合</th><th>水面・レンズ等</th><th>全体</th><th>全体 P95</th><th>画像7枚</th><th>16.67 ms 超</th></tr></thead><tbody></tbody></table></div>
+<p>Direct3D 12 の画面外計測。時間は P95 を除き中央値。各条件 156 フレーム × 3 回。主画面 2× MSAA、反射 1920 × 1080・4× MSAA を固定。メモリは主画面の色と深度、統合後の色と深度、光の帯、レンズ用画像、最終出力の合計です。</p>
+<nav><a href="summary.csv">試行別 CSV</a><a href="samples.csv">工程別 CSV</a><a href="difference.csv">画素差 CSV</a><a href="steps.csv">明るさの変化 CSV</a><a href="spots.csv">見どころ別 CSV</a><a href="glint.csv">光点 CSV</a><a href="edges.mp4">全場面を続けて再生 ↗</a></nav>
+</section></main>
+<script>
+const {rows,prior,crops,waves}=__DATA__, $=s=>document.querySelector(s);
+const scenes={
+ leaf:{name:'木の葉',title:'空に透ける葉先',hint:'輪郭の段差と葉脈の細さに注目。前回の8倍 MSAA と比べると、葉の内側に生じた違いも探せます。',
+ points:[['葉先',870,628,192],['葉脈',1000,590,160],['細い枝',1150,708,256]]},
+ glint:{name:'水面のきらめき',title:'波紋が太陽の像をほどく瞬間',hint:'0.70 秒で水面を叩きました。光が弧を描く瞬間は無圧縮の切り出しで確認できます。',
+ points:[['光の輪',1448,1136,384],['三葉虫',1278,1062,160],['水底の小石',1568,1212,128]]},
+ fin:{name:'ヒレと砂底',title:'砂の上を通る薄いヒレ',hint:'ヒレの重なる縁、透けた砂粒、殻の表面に注目。全景の好きな場所もドラッグで選べます。',
+ points:[['ヒレの筋',1706,1440,224],['砂粒',598,510,256],['外皮',1900,1050,288]]}
+};
+const keys=Object.keys(scenes),video=$('video'),levels=[4,6,8];
+let key='leaf',tick=20,x,y,imgs=[],seq=0,mode=0,pair=[0,2],old=false,rate=1;
+function buttons(id,labels,fn){
+ const box=$(id);box.replaceChildren();
+ labels.forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;
+ b.onclick=()=>{for(const e of box.children)e.setAttribute('aria-pressed',e===b);fn(i)};
+ box.append(b)})
+}
+function local(){return key==='glint'&&waves.includes(tick)}
+function labels(){return ['4K　現行',old?'4K　前回の 8× MSAA':'6K → 4K','8K → 4K']}
+function paint(){
+ if(imgs.length!==3)return;
+ const names=labels(), w=+$('#zoom').value,h=w*9/16;
+ const [x0,y0]=local()?crops.glint:[0,0];
+ const a=Math.min((local()?512:3840)-w,Math.max(0,Math.round(x-x0-w/2)));
+ const b=Math.min((local()?288:2160)-h,Math.max(0,Math.round(y-y0-h/2)));
+ const width=local()?512:3840,height=local()?288:2160;
+ Object.assign($('#box').style,{left:100*a/width+'%',top:100*b/height+'%',width:100*w/width+'%',height:100*h/height+'%'});
+ $('output').value=w;
+ const draw=(ctx,i)=>ctx.drawImage(imgs[i],a,b,w,h,0,0,w,h);
+ $('#crops').hidden=mode===2;$('#split').hidden=mode!==2;
+ if(mode===2){
+  const c=$('#slide'),cut=Math.round(w*$('#wipe').value/100);
+  c.width=w;c.height=h;const ctx=c.getContext('2d');
+  draw(ctx,pair[1]);ctx.save();ctx.beginPath();ctx.rect(0,0,cut,h);ctx.clip();draw(ctx,pair[0]);ctx.restore();
+  if(cut&&cut<w){ctx.fillStyle='#d6fff2';ctx.fillRect(cut,0,1,h)}
+  $('#left').textContent=names[pair[0]];$('#right').textContent=names[pair[1]];return;
+ }
+ imgs.forEach((im,i)=>{
+  const c=$('#c'+i);c.width=w;c.height=h;const ctx=c.getContext('2d');
+  const [u,v]=[[0,1],[1,2],[0,2]][i];
+  draw(ctx,mode===1?u:i);
+  if(mode===1){ctx.globalCompositeOperation='difference';draw(ctx,v)}
+  c.style.filter=mode===1?'brightness(8)':'none';
+  $('#label'+i).textContent=mode===1?[names[u],names[v]].map(s=>s.split('　現行')[0].replace(' → 4K','').replace('4K　前回の ','')).join(' と '):names[i];
+  $('#a'+i).hidden=mode===1;
+ })
+}
+async function load(){
+ const tag=++seq, file=String(tick).padStart(4,'0')+'.png';
+ const frames=levels.map(n=>{const im=new Image();im.src=local()?'wave-'+n+'-'+tick+'.png':old&&n===6?'msaa-'+key+'-'+tick+'.png':key+'-clip-'+n+'/'+file;return im});
+ imgs=[];$('#value').textContent='読み込み中…';
+ try{await Promise.all(frames.map(im=>new Promise((ok,fail)=>{im.onload=ok;im.onerror=fail})))}
+ catch{if(tag===seq)$('#value').textContent='原本を読み込めませんでした。';return}
+ if(tag!==seq)return;
+ imgs=frames;$('#base').src=imgs[0].src;imgs.forEach((im,i)=>$('#a'+i).href=im.src);
+ $('#value').textContent=(local()?'波紋の切り出し 512 × 288':'4K 全景')+'　／　フレーム '+tick+'　／　ドラッグで移動';
+ $('#zoom').max=local()?512:960;paint()
+}
+function change(which){
+ key=keys[which];old=false;
+ const scene=scenes[key],k=key;
+ $('#previous').hidden=!prior||key==='glint';$('#previous').setAttribute('aria-pressed',false);
+ $('#title').textContent=scene.title;$('#hint').textContent=scene.hint;
+ const playing=!video.paused;video.poster=k+'-poster.png';video.src=k+'.mp4';video.defaultPlaybackRate=rate;video.playbackRate=rate;
+ if(playing)video.play().catch(()=>{});
+ const data=rows.filter(r=>r.scene===k);
+ $('#summary').textContent='明るさが大きく変わった画素　　'+data.map(r=>r.k+'K　'+r.change.toFixed(3)+'%').join('　　 ');
+ $('tbody').replaceChildren();
+ for(const r of data){
+  $('tbody').insertAdjacentHTML('beforeend','<tr><td>'+r.k*960+' × '+r.k*540+'</td>'+[r.pavement_p50,r.resolve_p50,r.film_p50,r.gpu_ms_p50,r.gpu_ms_p95].map(t=>'<td>'+t.toFixed(3)+'</td>').join('')+'<td>'+r.mib.toFixed(1)+' MiB</td><td>'+r.over60+' / 468</td></tr>')
+ }
+ const ticks=k==='glint'?[20,...waves,90,165]:[20,90,165];
+ buttons('#points',scene.points.map(p=>p[0]),i=>{const p=scene.points[i];x=p[1];y=p[2];$('#zoom').value=p[3];paint()});
+ buttons('#time',ticks.map(t=>(t/60).toFixed(2)+' 秒'),i=>{tick=ticks[i];load()});
+ imgs=[];$('#points').firstChild.click();$('#time').children[[0,2,1][which]].click();
+}
+for(let i=0;i<3;i++)$('#crops').insertAdjacentHTML('beforeend','<figure><figcaption><small id="label'+i+'"></small><a target="_blank" id="a'+i+'">原寸 ↗</a></figcaption><canvas id="c'+i+'"></canvas></figure>');
+buttons('#subjects',keys.map(k=>scenes[k].name),change);
+buttons('#mode',['原画','差分を8倍に強調','重ねて比較'],i=>{mode=i;paint()});
+buttons('#pairs',['左と右','左と中央','中央と右'],i=>{pair=[[0,2],[0,1],[1,2]][i];paint()});
+buttons('#speeds',['等速','1/2 速','1/4 速'],i=>{rate=1/(2**i);video.playbackRate=video.defaultPlaybackRate=rate});
+$('#previous').onclick=()=>{old=!old;$('#previous').setAttribute('aria-pressed',old);load()};
+$('#zoom').oninput=$('#wipe').oninput=paint;
+for(const sel of ['#mode','#pairs','#speeds','#subjects'])$(sel).firstChild.click();
+function drag(el,update){
+ function pick(e){const r=el.getBoundingClientRect();update((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);paint()}
+ el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture(e.pointerId);pick(e)};
+ el.onpointermove=e=>{if(el.hasPointerCapture(e.pointerId))pick(e)}
+}
+drag($('#frame'),(a,b)=>{x=local()?crops.glint[0]+a*512:a*3840;y=local()?crops.glint[1]+b*288:b*2160;
+ for(const p of $('#points').children)p.setAttribute('aria-pressed',false)});
+drag($('#slide'),a=>$('#wipe').value=100*a);
+</script></html>
