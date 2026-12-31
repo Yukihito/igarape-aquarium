@@ -10,7 +10,7 @@ struct ShoreControls {
     float initialHeight = 0;
     static constexpr const wchar_t *title =
         L"浅瀬    /    %ls    ·    DirectX 12       |       F  歩行・鑑賞     WASD  移動     クリック  "
-        L"見回す・水面を叩く     C  しゃがむ     1  アノマロカリス     Esc  戻る";
+        L"見回す・水面を叩く     C  しゃがむ     1  アノマロカリス     2  三葉虫     Esc  戻る";
     static constexpr int ratioW = 16, ratioH = 9;
     void release(HWND hwnd) {
         tapPending = false;
@@ -29,7 +29,7 @@ struct ShoreControls {
         bool fromWalk = shore_can_resume(state);
         bool next = shore_event(state, action, 0, 0);
         if (walking && !next)
-            resumePointer = locked && action == ShoreSwimmer;
+            resumePointer = locked && (action == ShoreSwimmer || action == ShoreCrawler);
         if (next != walking || action == ShoreReset)
             clear(hwnd);
         walking = next;
@@ -100,6 +100,9 @@ struct ShoreControls {
                 break;
             case '1':
                 command(hwnd, ShoreSwimmer);
+                break;
+            case '2':
+                command(hwnd, ShoreCrawler);
                 break;
             case VK_OEM_4:
                 command(hwnd, ShorePrevious);
@@ -247,7 +250,15 @@ struct ShoreControls {
         case 13:
             if (f.lightUp[3] <= 0.f || tapPending)
                 return false;
-            puts("Win32 walk / crouch / focus / resize / swimmer / tap (offscreen) OK");
+            SendMessageW(hwnd, WM_KEYDOWN, '2', 0);
+            break;
+        case 14:
+            if (walking)
+                return false;
+            SendMessageW(hwnd, WM_KEYDOWN, VK_OEM_4, 0);
+            break;
+        case 15:
+            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler (offscreen) OK");
             DestroyWindow(hwnd);
         }
         return true;

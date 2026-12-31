@@ -9,7 +9,9 @@ native = Path("native")
 headers = (native / "gpu.h").read_text() + (native / "scene.h").read_text()
 bindings = (native / "windows/bindings.hlsl").read_text()
 water = (native / "windows/ripples.hlsl").read_text()
-for name in sorted(set(re.findall(r"\bAqua\w+", bindings + water))):
+bottom = (native / "windows/bed.hlsl").read_text()
+street = (assets / "asase.metal").read_text()
+for name in sorted(set(re.findall(r"\bAqua\w+", bindings + water + bottom + street))):
     value = re.search(rf"\b{name}\s*=\s*(\d+)", headers)
     if value:
         bindings = f"#define {name} {value[1]}\n" + bindings
@@ -88,10 +90,12 @@ ids = (out / "shore-materials.metal").read_text().replace("constant float ", "st
 sys.dont_write_bytecode = True
 from environment import environment
 from ripples import ripples
+from bed import bed
 scenery = (native / "windows/scenery.hlsl").read_text()
-street = read("asase")
 scenery = replace(scenery, "// @RIPPLES", water)
-blocks = {**environment(street, read("asase_sky")), **ripples(street)}
+scenery = replace(scenery, "// @BED", bottom)
+blocks = {**environment(street, read("asase_sky")), **ripples(street), **bed(street)}
 for key, source in blocks.items():
-    scenery = replace(scenery, "// @" + key, source)
+    # Match complete placeholders, including when one prefixes another.
+    scenery = replace(scenery, "// @" + key + "\n", source + "\n")
 (out / "scenery.hlsl").write_text(scenery)

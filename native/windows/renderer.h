@@ -79,7 +79,7 @@ struct Renderer {
         CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
         buffer(clockData, 16, D3D12_HEAP_TYPE_READBACK);
         buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
-        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 4);
+        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 6);
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 3);
         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }
@@ -237,15 +237,23 @@ struct Renderer {
         dev->CreateShaderResourceView(shadow.p, &sd, slot(srv.p, 1));
     }
     void signature(UINT textures = 2, bool street = false) {
-        D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 0, 0, 0};
-        D3D12_ROOT_PARAMETER params[3] = {};
+        // The four bed textures follow the street. t31..36 are compute-only.
+        D3D12_DESCRIPTOR_RANGE ranges[] = {
+            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 0, 0, 0},
+            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 37, 0, textures}};
+        D3D12_ROOT_PARAMETER params[5] = {};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].ShaderVisibility = street ? D3D12_SHADER_VISIBILITY_ALL : D3D12_SHADER_VISIBILITY_PIXEL;
         params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         params[2].Descriptor.ShaderRegister = 2;
-        params[1].DescriptorTable = {1, &range};
-        D3D12_STATIC_SAMPLER_DESC samplers[5] = {};
+        params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        params[3].Descriptor.ShaderRegister = 3;
+        params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[4].Descriptor.ShaderRegister = 41;
+        params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+        params[1].DescriptorTable = {street ? 2u : 1u, ranges};
+        D3D12_STATIC_SAMPLER_DESC samplers[6] = {};
         for (UINT i = 0; i < 2; i++) {
             auto &s = samplers[i];
             s.Filter = i ? D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_ANISOTROPIC;
@@ -267,7 +275,10 @@ struct Renderer {
         samplers[4].ShaderRegister = 5;
         samplers[4].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         samplers[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-        D3D12_ROOT_SIGNATURE_DESC desc = {street ? 3u : 2u, params, street ? 5u : 4u, samplers,
+        samplers[5] = samplers[4];
+        samplers[5].ShaderRegister = 4;
+        samplers[5].AddressU = samplers[5].AddressV = samplers[5].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        D3D12_ROOT_SIGNATURE_DESC desc = {street ? 5u : 2u, params, street ? 6u : 4u, samplers,
                                           D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         Ref<ID3DBlob> blob;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr));

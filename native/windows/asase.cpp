@@ -5,11 +5,12 @@
 #include "water.h"
 #include "daylight.h"
 #include "ripples.h"
+#include "bed.h"
 extern "C" bool shore_walking(const void *);
 #include "shore_controls.h"
 
 // The street uses reversed Z. The sun map keeps near=0.
-struct Shore : Ripples {
+struct Shore : Bed {
     Ref<PSO> sky, cast, leafCast, world, leaves, body, fins, animalCast;
     Ref<PSO> roadLive, roadBake, roadLit;
     Ref<Resource> road;
@@ -30,7 +31,7 @@ struct Shore : Ripples {
             if (!info.NumQualityLevels)
                 mirrorSamples = 2;
         }
-        signature(multisample, true);
+        signature(bedSlots, true);
         windPipelines(source);
         bakePipelines(source);
         waterPipelines(source);
@@ -71,7 +72,7 @@ struct Shore : Ripples {
         make(roadBake, "street", "bakeRoad");
         make(roadLit, "street", "litRoad");
         make(leaves, "street", "leafWorld");
-        make(body, "swimmer", "shell");
+        make(body, "creature", "shell");
         auto &blend = d.BlendState.RenderTarget[0];
         blend.BlendEnable = TRUE;
         blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
@@ -83,7 +84,20 @@ struct Shore : Ripples {
         blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN |
                                       D3D12_COLOR_WRITE_ENABLE_BLUE;
         d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-        make(fins, "swimmer", "shell");
+        make(fins, "creature", "shell");
+        d.InputLayout = {};
+        make(sediment, "siltVertex", "siltFragment");
+        d.SampleDesc.Count = 1;
+        d.DepthStencilState = {};
+        d.DSVFormat = DXGI_FORMAT_UNKNOWN;
+        blend.SrcBlend = blend.DestBlend = D3D12_BLEND_ONE;
+        d.RTVFormats[0] = printFormat;
+        make(prints, "printVertex", "printRelief");
+        d.InputLayout = {layout, 8};
+        d.RTVFormats[0] = filmFormat;
+        make(film, "membraneVertex", "membraneDepth");
+        d.DSVFormat = depth;
+        d.DepthStencilState.DepthEnable = TRUE;
         blend.BlendEnable = FALSE;
         blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
         d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
@@ -93,7 +107,7 @@ struct Shore : Ripples {
         d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
         make(cast, "sun", nullptr);
         make(leafCast, "sun", "cutout");
-        make(animalCast, "swimmerSun", nullptr);
+        make(animalCast, "creatureSun", nullptr);
         d.NumRenderTargets = 1;
         d.RTVFormats[0] = screen;
         d.InputLayout = {};
@@ -172,7 +186,7 @@ struct Shore : Ripples {
     }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
-        if (!shore_tick(state, dt, float(w) / h, &packet, sizeof(packet)))
+        if (!shore_tick(state, dt, float(w) / h, &packet, sizeof(packet)) || packet.plumeCount > AquaSiltCapacity)
             return false;
         f = packet.model.frame;
         // Match Metal's texel snapping. Keep the replay camera unsnapped.
@@ -188,6 +202,7 @@ struct Shore : Ripples {
         begin(packet.model);
         updateWind(packet);
         cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
+        illuminateBed(state, packet, ranges);
         auto light = slot(dsv.p), camera = slot(dsv.p, 1), rt = slot(rtv.p);
         viewport(shadowSize, shadowSize);
         cmd->OMSetRenderTargets(0, nullptr, FALSE, &light);
@@ -196,7 +211,7 @@ struct Shore : Ripples {
         draw(state, lightFrame, AquaViewShadow, 0, ranges.foliageStart);
         draw(state, lightFrame, AquaViewShadow, ranges.detailsStart, ranges.animalsStart);
         cmd->SetPipelineState(animalCast.p);
-        draw(state, lightFrame, AquaViewShadow, ranges.animalsStart, ranges.translucentStart);
+        draw(state, lightFrame, AquaViewShadow, ranges.animalsStart, ranges.end);
         cmd->SetPipelineState(leafCast.p);
         draw(state, lightFrame, AquaViewShadow, ranges.foliageStart, ranges.pavementStart);
         transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -231,6 +246,7 @@ struct Shore : Ripples {
         draw(state, f, AquaViewWorld, ranges.animalsStart, ranges.translucentStart);
         cmd->SetPipelineState(leaves.p);
         draw(state, f, AquaViewWorld, ranges.foliageStart, ranges.pavementStart);
+        drawSediment(UINT(packet.plumeCount));
         cmd->SetPipelineState(fins.p);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
         transition(shadow.p, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -239,7 +255,10 @@ struct Shore : Ripples {
         endTiming();
         return true;
     }
-    void accept(void *state) { shore_accept_view(state); }
+    void accept(void *state) {
+        printTick = pendingTick;
+        shore_accept_view(state);
+    }
 };
 
 int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, const uint32_t *ix,
@@ -259,6 +278,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     r.pipelines(shader);
     r.landscape(*images, {bank, bankSize});
     r.shoreline(line, width, height);
+    r.bedResources(images->probes);
     r.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
            r.cull ? "on" : "off");

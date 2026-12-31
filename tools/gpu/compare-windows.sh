@@ -9,8 +9,9 @@ app=${1:-specimen}
 case "$app/${2:-}" in
     specimen/) tape=scenes/specimen/swim.scene ;;
     asase/|asase/route) tape=scenes/shore-input/route.scene ;;
-    asase/discovery|asase/morning|asase/wind|asase/bank) tape=scenes/shore-input/$2.scene ;;
-    *) echo "usage: $0 [specimen|asase [route|discovery|morning|wind|bank]]" >&2; exit 2 ;;
+    asase/discovery|asase/morning|asase/wind|asase/bank|asase/hunt|asase/trail|asase/silt) tape=scenes/shore-input/$2.scene ;;
+    asase/escape|asase/tracks) tape=scenes/shore/$2.scene ;;
+    *) echo "usage: $0 [specimen|asase [route|discovery|morning|wind|bank|hunt|trail|silt|escape|tracks]]" >&2; exit 2 ;;
 esac
 cargo build --locked --offline --release --bin "$app"
 tools/gpu/build-windows.sh "$app"
@@ -48,7 +49,7 @@ cd $job
 lcd $dir
 get -R full
 END
-    python3 tools/gpu/compare-windows.py "$mode" "$dir/metal" "$dir/windows" "$dir/full"
+    python3 tools/gpu/compare-windows.py "$mode" "$dir/metal" "$dir/windows" "$dir/full" "${2:-route}"
 else
     python3 tools/gpu/compare-windows.py "$dir/metal" "$dir/windows"
 fi

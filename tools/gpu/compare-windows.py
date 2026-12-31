@@ -36,6 +36,26 @@ def timings(folders, format_prefix):
               f"p95 {times[math.ceil(.95 * len(times)) - 1]:.4f} ms")
 
 
+def compare_poses(mac, win, camera, ids):
+    # Compare visible components, not bit patterns of rig data computed
+    # with different math libraries. Check all three pools throughout.
+    def poses(folder):
+        return (row for row in read(folder, "pose") if int(row["id"]) in ids)
+
+    expected = ((str(i), str(j)) for i in range(len(camera)) for j in ids)
+    delta = [0., 0.]
+    for key, a, b in zip(expected, poses(mac), poses(win), strict=True):
+        if any((p["tick"], p["id"]) != key for p in (a, b)):
+            raise ValueError(f"Pose mismatch at {key}")
+        for j, prefix in enumerate(("", "attitude_")):
+            for axis in "xyz":
+                diff = abs(float(a[prefix+axis]) - float(b[prefix+axis]))
+                if not math.isfinite(diff) or diff > 1e-5:
+                    raise ValueError(f"Pose mismatch at {key}: {prefix}{axis} {diff}")
+                delta[j] = max(delta[j], diff)
+    return delta
+
+
 def discovery(mac, win, tape, camera, marks):
     enter, = (int(row[0]) for row in tape if row[1:] == ["swimmer"])
     leave, = (int(row[0]) for row in tape if row[1:] == ["walk"])
@@ -46,22 +66,7 @@ def discovery(mac, win, tape, camera, marks):
     for axis in ("x", "y", "z", "forward_x", "forward_y", "forward_z"):
         if abs(float(camera[-1][axis]) - float(camera[enter-1][axis])) > .003:
             raise ValueError(f"Failed to resume crouched view: {axis}")
-    # Compare visible components, not bit patterns of rig data computed
-    # with different math libraries. Check all three pools throughout.
-    def swimmers(folder):
-        return (row for row in read(folder, "pose") if int(row["id"]) < 3)
-
-    expected = ((str(i), str(j)) for i in range(len(camera)) for j in range(3))
-    delta = [0., 0.]
-    for key, a, b in zip(expected, swimmers(mac), swimmers(win), strict=True):
-        if any((p["tick"], p["id"]) != key for p in (a, b)):
-            raise ValueError(f"Pose mismatch at {key}")
-        for j, prefix in enumerate(("", "attitude_")):
-            for axis in "xyz":
-                diff = abs(float(a[prefix+axis]) - float(b[prefix+axis]))
-                if not math.isfinite(diff) or diff > 1e-5:
-                    raise ValueError(f"Swimmer mismatch at {key}: {prefix}{axis} {diff}")
-                delta[j] = max(delta[j], diff)
+    delta = compare_poses(mac, win, camera, range(3))
     print(f"Swimmer 2 from tick {enter} to {leave-1}, resumed crouch; "
           f"max swimmer position delta {delta[0]:.6g} m, attitude delta {delta[1]:.6g}")
     for name in marks:
@@ -88,19 +93,50 @@ def water_contacts(mac, win, tape, camera, marks):
                     raise ValueError(f"Tap position mismatch at {i}")
     print(f"Water taps at {touch}, {wet} frames with active footsteps")
     pauses = [int(row[0]) for row in tape if row[1:] == ["pause"]]
-    if len(pauses) == 2 and int(next(row for row in tape if row)[1]) == 15:
+    if len(pauses) == 2 and int(next(row for row in tape if row)[1]) in (1, 13, 15):
         # The same camera on either side of a time pause must see the
-        # same gust, regardless of how many frames were submitted.
+        # same water and bed, regardless of how many frames were submitted.
         start, end = pauses
         held = [name for name in marks if start <= int(name[:-4]) < end]
         if len(held) < 2 or len({(win / name).read_bytes() for name in held}) != 1:
-            raise ValueError("Reflection changed during pause or missing samples")
+            raise ValueError("Scene changed during pause or missing samples")
         if (win / marks[0]).read_bytes() == (win / held[0]).read_bytes():
-            raise ValueError("No change from still water to gust")
-        print(f"Paused reflection identical at {held}")
+            raise ValueError("No change before pause")
+        print(f"Paused image identical at {held}")
 
 
-def street(mac, win, full, morning=False):
+def animals(mac, win, tape, camera, scene):
+    # Slot 50 packs the first two Pikaia positions into the logged
+    # center and attitude lanes. The third is in an unlogged lane.
+    delta = compare_poses(mac, win, camera, range(11))
+    prey_delta = compare_poses(mac, win, camera, (50,))
+    contacts = read(win, "contact")
+    for a, b in zip(read(mac, "contact"), contacts, strict=True):
+        if a["escaping"] != b["escaping"] or a["prints"] != b["prints"]:
+            raise ValueError(f"Escape or imprint mismatch at {a['tick']}")
+    print(f"Max animal position delta {delta[0]:.6g} m, attitude delta {delta[1]:.6g}; "
+          f"prey delta {max(prey_delta):.6g} m; escape states and imprint counts agree over {len(camera)} frames")
+    if scene in ("trail", "tracks"):
+        subject = 7
+        events = {int(row[0]): row[1] for row in tape if row[1:] in (["next"], ["previous"])}
+        for i, (selection, _) in enumerate(zip(read(win, "selection"), camera, strict=True)):
+            subject += {"next": 1, "previous": -1}.get(events.get(i), 0)
+            if selection["subject"] != f"crawler-{subject}" or not int(contacts[i]["prints"]):
+                raise ValueError(f"Lost crawler or track history at {i}")
+    elif scene == "escape":
+        tap = next(i for i, c in enumerate(contacts) if c["tap_time"])
+        escape = next(i for i, c in enumerate(contacts) if int(c["escaping"]) & 1)
+        if escape - tap != 14:
+            raise ValueError(f"Unexpected escape delay: {escape - tap}")
+        print(f"Swimmer 1 escaped at {escape}, 14 ticks after tap")
+    elif scene == "hunt":
+        prey = [p for p in read(win, "pose") if p["id"] == "50"]
+        visible = [any(float(p[k]) for k in "xyz") for p in prey]
+        if visible != [i < 158 for i in range(len(camera))]:
+            raise ValueError("Expected first Pikaia to be consumed at tick 158")
+
+
+def street(mac, win, full, scene="", morning=False):
     # Compare camera motion across CPUs. Only compare images on
     # the same GPU, varying one optimization at a time.
     for file in ("input.scene", "selection.csv"):
@@ -143,6 +179,8 @@ def street(mac, win, full, morning=False):
     water_contacts(mac, win, tape, right, marks)
     if any(row[1:] == ["swimmer"] for row in tape):
         discovery(mac, win, tape, right, marks)
+    if scene in ("trail", "tracks", "silt", "escape", "hunt"):
+        animals(mac, win, tape, right, scene)
     timings((mac, win, full), "2304x1296 / MSAA 2 /")
 
 
@@ -172,9 +210,9 @@ def compare(a, b):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] in ("--street", "--morning"):
-        street(*map(Path, sys.argv[2:]), morning=sys.argv[1] == "--morning")
+    if len(sys.argv) in (5, 6) and sys.argv[1] in ("--street", "--morning"):
+        street(*map(Path, sys.argv[2:5]), *sys.argv[5:], morning=sys.argv[1] == "--morning")
     elif len(sys.argv) == 3:
         compare(Path(sys.argv[1]), Path(sys.argv[2]))
     else:
-        sys.exit("usage: compare-windows.py [--street|--morning] METAL WINDOWS [REFERENCE]")
+        sys.exit("usage: compare-windows.py [--street|--morning] METAL WINDOWS [REFERENCE [SCENE]]")

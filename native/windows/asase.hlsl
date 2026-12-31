@@ -1,31 +1,3 @@
-// Keep the actual pose, including travel, bank and spine flex. Other
-// animals are simulated by Rust but not drawn until their passes are ready.
-Surface swimmer(AquaVertex a) {
-    if (a.animal < 0. || a.animal >= AquaSwimWakes){
-        Surface hidden=(Surface)0;
-        hidden.clip=float4(0,0,-1,1);
-        return hidden;
-    }
-    Surface v=deform(a);
-    v.clip=submergedClip(v.world,f);
-    return v;
-}
-float4 swimmerSun(AquaVertex a):SV_Position {
-    if (a.animal < 0. || a.animal >= AquaSwimWakes) return float4(0,0,-1,1);
-    return float4(shadowPosition(deform(a).world,f),1.);
-}
-float4 shell(Surface v):SV_Target {
-    float3 viewDir=normalize(f.eyeTime.xyz-v.world), n=normalize(v.normal);
-    if(dot(n,viewDir)<0.) n=-n;
-    float shadeAmount=shade(v.world,n,false,shadow,f);
-    if(v.kind==ShoreCuticle && hasMicro(micro)) n=skinRelief(v,n,micro);
-    float alpha=v.world.y;
-    float3 c=radiodontColor(v,n,viewDir,f.light.xyz,pigment,true,alpha,shadeAmount);
-    c+=focusedLight(v.world,max(.00006,length(fwidth(v.world.xz))*.64));
-    c*=lerp(float3(1.,1.,1.),float3(.51,.575,.665),shadeAmount*.65);
-    return float4(c,alpha);
-}
-
 Texture2DMS<float4,2> colorSamples : register(t35);
 Texture2DMS<float,2> zSamples : register(t36);
 RWTexture2D<float4> sceneOut : register(u0);

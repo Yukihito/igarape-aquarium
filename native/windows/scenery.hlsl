@@ -38,6 +38,7 @@ bool hasMicro(Texture2DArray tex){
 
 // @FUNCTIONS
 // @RIPPLES
+// @BED
 
 // Initialization and staggered sky updates use separate descriptors
 // from the graphics passes. Store normalized maps like the Metal originals.
@@ -157,7 +158,11 @@ float4 streetColor(Surface v,bool reflection){
 #ifdef BANK_LIGHT
     // @BOUNCE
 #endif
-    if(!reflection)c+=focusedLight(p,pixel);
+    if(!reflection){
+        c+=focusedLight(p,pixel);
+        if(p.y<0. && (v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit))
+            c*=swimmerLighting(p,f,membraneMap,true,shadeAmount);
+    }
     c*=lerp(1.,float3(.51,.575,.665),shadeAmount*(v.kind==ShoreButterbur?.43:.65));
     return float4(lerp(c+bounce,float3(.81,.88,.955),morningHaze(p,f)),alpha);
 }
@@ -173,12 +178,15 @@ float3 baseRoad(Surface v){
                         asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail,micro);
 }
 float4 lightRoad(float3 c,Surface v){
+    float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
+    c=trackedSand(c,v,pixel,f.light.xyz,printMap);
     float amount=shade(v.world,normalize(v.normal),false,shadow,f);
     float3 bounce=0.;
 #ifdef BANK_LIGHT
     bounce=c*groundGain(v.world.xz,bank)*lerp(.34,.48,amount);
 #endif
-    c+=focusedLight(v.world,max(.00006,length(fwidth(v.world.xz))*.64));
+    c+=focusedLight(v.world,pixel);
+    if(v.world.y<0.)c*=swimmerLighting(v.world,f,membraneMap,true,amount);
     c*=lerp(1.,float3(.51,.575,.665),amount*.72);
     return float4(lerp(c+bounce,float3(.81,.88,.955),morningHaze(v.world,f)),v.world.y);
 }

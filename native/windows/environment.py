@@ -37,7 +37,7 @@ def adapt(text):
     text = text.replace("float2(bounds.get_width(),bounds.get_height())", "mapSize(bounds)")
     text = text.replace("bounds.read(uint2(cell))", "bounds.Load(int3(cell,0))")
     text = text.replace("float3(surfaceLuma(c))", "surfaceLuma(c).xxx")
-    text = re.sub(r"float([234])\(([\d.]+)\)",r"((float\1)\2)",text)
+    text = re.sub(r"float([234])\((-?[\d.]+)\)",r"((float\1)\2)",text)
     text = text.replace("for(float band : bands){", "[unroll] for(int bi=0;bi<5;bi++){float band=bands[bi];")
     # SM5 has no wave vote. Keep the full formula at transitions so
     # neighbouring pixels agree on derivatives used for mip selection.
