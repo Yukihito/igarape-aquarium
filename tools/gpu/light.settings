@@ -1,0 +1,10 @@
+seed=507
+map_samples=768
+probe_samples=1024
+max_bounces=5
+diffuse_bounces=3
+transparent_max_bounces=20
+sun_energy=3.4
+sun_angle=0.085
+sun_rgb=1,0.95,0.83
+world_rgb=0.32,0.39,0.50

@@ -38,11 +38,6 @@ const fn raw_map(bytes: &'static [u8]) -> abi::RawMap {
     }
 }
 
-const RELIEF: &[u8] = include_bytes!("../../../assets/light/surface.relief");
-const _: () = assert!(
-    RELIEF.len() == 512 * 512 * 3 * 4,
-    "missing surface relief, run git lfs pull"
-);
 const IMAGES: abi::ShoreImages = abi::ShoreImages {
     concrete: texture::png!("asase_concrete.png"),
     zinc: texture::png!("asase_zinc.png"),
@@ -55,7 +50,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     sprigs: texture::png!("asase_sprigs.png"),
     cuticle: texture::png!("asase_cuticle.png"),
     fallen: texture::png!("asase_fallen.png"),
-    relief: raw_map(RELIEF),
+    relief: raw_map(&[]),
     probes: raw_map(&[]),
 };
 
@@ -421,6 +416,18 @@ unsafe extern "C" {
 }
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1).peekable();
+    match (args.len(), args.peek().and_then(|a| a.to_str())) {
+        (1, Some("--check-bakes")) => return bank::check_all(),
+        (3, Some("--record-bake")) => {
+            args.next();
+            let name = args.next().unwrap();
+            return bank::record(
+                name.to_str().ok_or("invalid product name")?,
+                args.next().unwrap().as_ref(),
+            );
+        }
+        _ => {}
+    }
     let mut enable_probes = true;
     let mut micro = true;
     while let Some(arg) = args.peek() {
@@ -534,8 +541,8 @@ fn run() -> Result<(), String> {
         images.probes = raw_map(probes);
         defines.push_str("#define PROBE_LIGHT 1\n");
     }
-    if !micro {
-        images.relief = raw_map(&[]);
+    if micro {
+        images.relief = raw_map(bank::surface());
     }
     let shader = CString::new(format!("{defines}{SHADER}")).unwrap();
     let status = unsafe {

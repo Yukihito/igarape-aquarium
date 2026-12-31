@@ -1,6 +1,8 @@
 //! Offline indirect diffuse transport. Keep the original bank bake compatible.
+mod record;
 use super::{Mesh, V, camera, charts};
 use igarape::scene::Material as Mat;
+use record::Product::{self, Map, Surface, Swimmers};
 use std::{fs, io::Write, path::Path};
 
 pub const WIDTH: usize = 768;
@@ -21,6 +23,14 @@ impl Area {
             Self::Estate => b"ASFLAT01",
         }
     }
+    fn row(self) -> usize {
+        match self {
+            Self::Bank => 0,
+            Self::Street => HEIGHT,
+            Self::Estate => HEIGHT + charts::SIZE,
+        }
+    }
+
     fn size(self) -> (usize, usize) {
         if self == Self::Bank {
             (WIDTH, HEIGHT)
@@ -221,8 +231,6 @@ fn bundled_key(area: Area, geometry: u64) -> u64 {
     }
 }
 
-// Merge on the CPU so the shader needs just one texture binding. Keep unused
-// rows transparent, including the entire region if its geometry has changed.
 const MAPS: [(Area, &[u8]); 3] = [
     (
         Area::Bank,
@@ -257,44 +265,132 @@ fn cube_pixels(bytes: &[u8], key: u64) -> Result<&[u8], String> {
 
 const CUBES: &[u8] = include_bytes!("../../../assets/light/swimmers.bounce");
 
+// Evaluate street geometry only once. A bad street input invalidates both
+// outputs, but damage to either output must not suppress its sibling.
+fn products(
+    m: &mut Mesh,
+    end: usize,
+    verbose: bool,
+    mut visit: impl FnMut(Product, Result<&'static [u8], String>),
+) {
+    for (area, file) in MAPS {
+        let geometry = geometry(m, end, area, None);
+        let validate = |product: Product, file: &'static [u8]| {
+            let actual = *geometry.as_ref().map_err(Clone::clone)?;
+            let key = bundled_key(area, actual);
+            if verbose {
+                println!(
+                    "{} geometry={actual:016x} reference={key:016x}",
+                    product.name()
+                );
+            }
+            product.check(file, Some(key))?;
+            Ok(&file[HEADER..])
+        };
+        visit(Map(area), validate(Map(area), file));
+        if area == Area::Street {
+            visit(Swimmers, validate(Swimmers, CUBES));
+        }
+    }
+}
+
+fn issue(product: Product, reason: &str) {
+    eprintln!(
+        "asase: skipping {}: {reason}; regenerate with {}",
+        product.name(),
+        product.command()
+    );
+}
+
+// Merge on the CPU so the shader needs just one texture binding. Keep
+// unused rows transparent even when a whole region was rejected.
 pub fn bundled(m: &mut Mesh, end: usize) -> (Option<Vec<u8>>, &'static [u8]) {
     let mut probes: &[u8] = &[];
     const STRIDE: usize = charts::SIZE * 4;
     let mut atlas = vec![0; STRIDE * (HEIGHT + charts::SIZE * 2)];
-    let mut offset = 0;
     let mut loaded = false;
-    for (area, file) in MAPS {
-        let (w, h) = area.size();
-        match geometry(m, end, area, None).and_then(|key| {
-            let key = bundled_key(area, key);
-            if area == Area::Street {
-                match cube_pixels(CUBES, key) {
-                    Ok(bytes) => probes = bytes,
-                    Err(reason) => eprintln!("asase: skipping probes: {reason}"),
-                }
-            }
-            pixels(file, key, area)
-        }) {
-            Ok(bytes) => {
-                for (row, src) in atlas[offset..]
+    products(m, end, false, |product, result| match result {
+        Ok(bytes) => {
+            if let Map(area) = product {
+                let (w, _) = area.size();
+                for (row, src) in atlas[area.row() * STRIDE..]
                     .chunks_exact_mut(STRIDE)
                     .zip(bytes.chunks_exact(w * 4))
                 {
                     row[..src.len()].copy_from_slice(src);
                 }
                 loaded = true;
+            } else {
+                probes = bytes;
             }
-            Err(reason) => eprintln!("asase: skipping {area:?} bounce: {reason}"),
         }
-        offset += STRIDE * h;
-    }
+        Err(reason) => issue(product, &reason),
+    });
     (loaded.then_some(atlas), probes)
+}
+
+pub fn surface() -> &'static [u8] {
+    if let Err(reason) = Surface.check(record::SURFACE, None) {
+        issue(Surface, &reason);
+        return &[];
+    }
+    record::SURFACE
+}
+
+pub fn check_all() -> Result<(), String> {
+    let (mut scene, _) = igarape::scene::shore()?;
+    let mut bad = 0;
+    let mut report = |product: Product, result: Result<(), String>| match result {
+        Ok(()) => println!("{} OK", product.name()),
+        Err(reason) => {
+            issue(product, &reason);
+            bad += 1;
+        }
+    };
+    products(
+        &mut scene.mesh,
+        scene.ranges.animals_start,
+        true,
+        |product, result| report(product, result.map(|_| ())),
+    );
+    report(Surface, Surface.check(record::SURFACE, None));
+    if bad > 0 {
+        return Err(format!("{bad} incompatible bake(s)"));
+    }
+    Ok(())
+}
+
+// Only freshly exported, exact inputs can produce a new record. The aliases
+// for the bundled assets never apply to a candidate.
+pub fn record(name: &str, file: &Path) -> Result<(), String> {
+    let product = [
+        Map(Area::Bank),
+        Map(Area::Street),
+        Map(Area::Estate),
+        Swimmers,
+        Surface,
+    ]
+    .into_iter()
+    .find(|p| p.name() == name)
+    .ok_or("unknown bake")?;
+    let key = if let Some(area) = product.area() {
+        let (mut scene, _) = igarape::scene::shore()?;
+        Some(geometry(
+            &mut scene.mesh,
+            scene.ranges.animals_start,
+            area,
+            None,
+        )?)
+    } else {
+        None
+    };
+    product.record(file, key)
 }
 
 pub fn load(m: &mut Mesh, end: usize, path: &Path) -> Result<Vec<u8>, String> {
     let key = geometry(m, end, Area::Bank, None)?;
     let file = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(pixels(&file, key, Area::Bank)?.to_vec())
+    record::trial(path, &file, key)
 }
 
 #[cfg(test)]
@@ -302,18 +398,12 @@ mod tests {
     use super::*;
     #[test]
     fn committed_bakes_match_current_scene() {
-        let (mut scene, _) = igarape::scene::shore().unwrap();
-        for (area, file) in MAPS {
-            let key = geometry(&mut scene.mesh, scene.ranges.animals_start, area, None).unwrap();
-            let key = bundled_key(area, key);
-            pixels(file, key, area).unwrap();
-            if area == Area::Street {
-                let rgba = cube_pixels(CUBES, key).unwrap();
-                assert!(rgba.chunks_exact(4).all(|c| c[3] == 255));
-                assert!(cube_pixels(CUBES, key ^ 1).is_err());
-                assert!(cube_pixels(&CUBES[..HEADER], key).is_err());
-            }
-        }
+        check_all().unwrap();
+        let key = u64::from_le_bytes(CUBES[8..16].try_into().unwrap());
+        let rgba = cube_pixels(CUBES, key).unwrap();
+        assert!(rgba.chunks_exact(4).all(|c| c[3] == 255));
+        assert!(cube_pixels(CUBES, key ^ 1).is_err());
+        assert!(cube_pixels(&CUBES[..HEADER], key).is_err());
     }
     #[test]
     fn validated_geometry_is_specific_to_the_bake_and_region() {

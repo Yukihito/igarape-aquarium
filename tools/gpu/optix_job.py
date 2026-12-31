@@ -1,4 +1,5 @@
 """Blender entry point shared by the two offline studies."""
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -40,10 +41,25 @@ def render(filename):
 
 study = runpy.run_path(str(out / "study.py"))
 print("IGARAPE_DEVICE", prefs.compute_device_type, devices, flush=True)
-report = dict(**study.get("details", {}), blender=bpy.app.version_string, engine=scene.render.engine,
+details = study.get("details", {})
+if "bake_samples" in details:
+    # Configure the preview only after the last bake, including a probe
+    # study that imports the street scene without baking its lightmap.
+    settings = scene.cycles
+    details["bake_settings"] = dict(seed=settings.seed, adaptive=settings.use_adaptive_sampling,
+                                    max_bounces=settings.max_bounces, diffuse_bounces=settings.diffuse_bounces,
+                                    transparent_max_bounces=settings.transparent_max_bounces)
+    scene.cycles.samples = 48
+    scene.cycles.use_adaptive_sampling = True
+report = dict(**details, blender=bpy.app.version_string, engine=scene.render.engine,
               device=scene.cycles.device, backend=prefs.compute_device_type,
               devices=devices, samples=scene.cycles.samples,
               render_seconds=render("probe.png"))
+if "bake_samples" in report:
+    # Record exactly which files were used under their remote names.
+    files = ["optix_job.py", "study.py", "light.settings", "geometry.bin", "light.bank"]
+    files.extend(name for name in ("asase_sprigs.png", "bank.py") if (out / name).exists())
+    report["sha256"] = {name: hashlib.sha256((out / name).read_bytes()).hexdigest() for name in files}
 if "control" in study:
     study["control"]()
     report["control_seconds"] = render("control.png")

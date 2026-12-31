@@ -1,0 +1,10 @@
+asase-bake=1
+product=surface
+source.relief.rs=467cef66bb833c3e
+geometry=none
+generator=Rust seed 507; periodic 3x3 supersampling
+format=raw RGBA8; tangent normal XY, occlusion, height
+dimensions=512x512x3
+coordinates=x,y,layer; pavement,moss,cuticle
+bytes=3145728
+file.fnv1a64=1811fb6e0bab788b

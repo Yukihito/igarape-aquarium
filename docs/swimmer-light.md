@@ -30,14 +30,15 @@ target/release/asase --no-probes --no-micro --view 1 --time 6
 
 ## 作り直すとき
 
-Mac での日常のビルドは Git LFS の2ファイルを埋め込む。道路・草木・太陽を変えたときは street と同じ識別値で照合し、古い光が残っていれば生物への適用をスキップする。Python の反射率等を変えた場合は手動で更新する。計算用の Windows 環境は[段階4](shore-light.md)と共通。
+生物への照り返しと凹凸は、それぞれ Git LFS のデータと生成記録を埋め込む。前者は街路と同じ地形で照合し、後者は独立に検査する。生成条件、コード、ファイルが合わないときの動作と更新範囲は[事前計算データの検査と更新](bakes.md)を参照。光の計算用の Windows 環境は[段階4](shore-light.md)と共通。
 
 ```sh
 ./tools/gpu/test-optix.sh --probes
-# report.json と preview.png を確認し、出力の light.bank を assets/light/swimmers.bounce として採用
-rustc --edition 2024 -O tools/gpu/relief.rs -o target/relief
-target/relief target/candidate.relief
-# 新規出力だけを受け付ける。採用時は assets/light/surface.relief に配置
+# report.json と preview.png を確認し、light.bank と light.bank.meta を
+# assets/light/swimmers.bounce と assets/light/swimmers.bounce.meta に揃えて配置
+./tools/gpu/bake-surface.sh
+# 採用する surface.relief と surface.relief.meta を assets/light/ に配置
+cargo run --release --offline --locked --bin asase -- --check-bakes
 cargo test --locked --offline --release
 ./tools/gpu/compare-probes.sh
 ```

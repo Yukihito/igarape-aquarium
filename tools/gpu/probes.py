@@ -17,8 +17,6 @@ assert source["area"] == "street"
 nx, nz, ny = 71, 105, 4
 # Square-ish texture for Cycles, with the same linear order as the 3D volume.
 width, height = nx*6, nz*ny
-scene.cycles.samples = 1024
-scene.cycles.use_adaptive_sampling = False
 bpy.context.view_layer.update()
 points, uv = array("f"), array("f")
 floor = []
@@ -102,4 +100,3 @@ header = struct.pack("<8sQIII",b"ASCUBE01",source["key"],nx,nz,ny)
 details = dict(probes=count//6, valid=valid, deciles=stats, bake_samples=scene.cycles.samples,
                bake_seconds=round(elapsed,3))
 obj.hide_render = True
-scene.cycles.samples = 48

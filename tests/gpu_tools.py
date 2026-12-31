@@ -1,4 +1,5 @@
 """Offline checks for the porting tools. Run with python3 -I -S -B tests/gpu_tools.py."""
+import json
 import runpy
 import tempfile
 import unittest
@@ -10,6 +11,48 @@ checks = report["results"]
 shaders = runpy.run_path(str(ROOT / "native/windows/shaders.py"))
 layout = shaders["layout"]
 resources = shaders["r"]
+
+
+class BakeChecks(unittest.TestCase):
+    def setUp(self):
+        self.job = runpy.run_path(str(ROOT / "tools/gpu/verify-bake.py"))
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        gpu = ROOT / "tools/gpu"
+        inputs = {"optix_job.py": gpu / "optix_job.py", "light.settings": gpu / "light.settings",
+                  "study.py": gpu / "probes.py", "bank.py": gpu / "bank.py",
+                  "asase_sprigs.png": ROOT / "assets/asase_sprigs.png"}
+        for name in ("geometry.bin", "light.bank"):
+            inputs[name] = self.directory / name
+            inputs[name].write_bytes(b"fixture")
+        self.report = dict(blender="5.2.6 LTS", engine="CYCLES", device="GPU", backend="OPTIX",
+                           probes=29820, valid=178920, samples=48, bake_samples=1024,
+                           bake_settings=dict(seed=507, adaptive=False, max_bounces=5, diffuse_bounces=3,
+                                              transparent_max_bounces=20),
+                           sha256={name: self.job["digest"](p) for name, p in inputs.items()})
+
+    def verify(self):
+        (self.directory / "report.json").write_text(json.dumps(self.report))
+        self.job["verify"]("swimmers", self.directory)
+
+    def test_preview_samples_must_not_leak_into_the_bake(self):
+        self.verify()
+        self.report["bake_samples"] = self.report["samples"]
+        with self.assertRaisesRegex(ValueError, "bake_samples"):
+            self.verify()
+        self.report["bake_samples"] = 1024
+        self.report["bake_settings"]["adaptive"] = True
+        with self.assertRaisesRegex(ValueError, "bake_settings"):
+            self.verify()
+
+    def test_reject_unmatched_bake_and_missing_source(self):
+        (self.directory / "light.bank").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "light.bank"):
+            self.verify()
+        del self.report["sha256"]["bank.py"]
+        with self.assertRaisesRegex(ValueError, "Unexpected bake inputs"):
+            self.verify()
 
 
 class BindingLayout(unittest.TestCase):

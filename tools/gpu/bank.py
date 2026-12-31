@@ -17,19 +17,22 @@ if magic not in regions or (width,height) != regions[magic][1:]:
     raise ValueError("Unknown bank geometry")
 area = regions[magic][0]
 scene = bpy.context.scene
-scene.cycles.samples = 768
+# The app records this same recipe. Preview samples are independent.
+settings = dict(line.split("=", 1) for line in (out / "light.settings").read_text().splitlines())
+scene.cycles.seed = int(settings["seed"])
+scene.cycles.samples = int(settings["probe_samples" if __name__ == "probe_scene" else "map_samples"])
 scene.cycles.use_adaptive_sampling = False
-scene.cycles.max_bounces = 5
-scene.cycles.diffuse_bounces = 3
-scene.cycles.transparent_max_bounces = 20
+scene.cycles.max_bounces = int(settings["max_bounces"])
+scene.cycles.diffuse_bounces = int(settings["diffuse_bounces"])
+scene.cycles.transparent_max_bounces = int(settings["transparent_max_bounces"])
 scene.world = bpy.data.worlds.new("Open morning")
-scene.world.color = (.32, .39, .50)
+scene.world.color = tuple(map(float, settings["world_rgb"].split(",")))
 bpy.ops.object.light_add(type="SUN")
 lamp = bpy.context.object
 lamp.rotation_euler = (-Vector(sun)).to_track_quat("-Z", "Y").to_euler()
-lamp.data.energy = 3.4
-lamp.data.angle = .085
-lamp.data.color = (1, .95, .83)
+lamp.data.energy = float(settings["sun_energy"])
+lamp.data.angle = float(settings["sun_angle"])
+lamp.data.color = tuple(map(float, settings["sun_rgb"].split(",")))
 
 # Linear reflectances. Keep fine surface detail in the real-time shaders.
 kinds = {}
@@ -209,8 +212,6 @@ if __name__ != "probe_scene":
                    irradiance_deciles=stats)
 # Simple diagnostic render to see the cropped geometry and verify the OptiX
 # configuration in the same process. This does not supply the lightmap.
-scene.cycles.samples = 48
-scene.cycles.use_adaptive_sampling = True
 eye, aim = {
     "bank": ((2.65,1.33,-4.8),(4.44,.01,-5.53)),
     "street": ((.2,1.4,-2.),(-4.5,1.,-6.)),

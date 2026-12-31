@@ -24,6 +24,7 @@ render() {
             echo "put scenes/specimen-landmarks.csv"
         elif [ "$study" = bank ] || [ "$study" = probes ]; then
             if [ "$study" = probes ]; then echo "put tools/gpu/bank.py"; fi
+            echo "put tools/gpu/light.settings"
             echo "put $out/geometry.bin"
             if [ "$area" != estate ]; then echo "put assets/asase_sprigs.png"; fi
         fi
@@ -48,6 +49,9 @@ render() {
     test -s "$out/$image" && test -s "$out/report.json" || exit 1
     if [ "$study" = bank ] || [ "$study" = probes ]; then
         test -s "$out/light.bank"
+        product=$area
+        if [ "$study" = probes ]; then product=swimmers; fi
+        python3 -I -S -B tools/gpu/verify-bake.py "$product" "$out"
         if ! sed -n '/BANK_BAKE_BEGIN GPU/,/BANK_BAKE_END/p' "$out/render.log" |
              grep -i -E 'Path tracing on:.*4070 Ti SUPER.*OptiX'; then
             echo "Could not verify the bake itself on OptiX. Remote job retained: $job" >&2
@@ -60,13 +64,16 @@ render() {
             exit 1
         fi
     done
+    if [ "$study" = bank ] || [ "$study" = probes ]; then
+        target/release/asase --record-bake "$product" "$out/light.bank"
+    fi
     {
         echo "cd $job"
         if [ "$study" = specimen ]; then
             printf 'rm %s\n' scene.json mesh.bin asase_cuticle.png specimen-landmarks.csv control.png
         elif [ "$study" = bank ] || [ "$study" = probes ]; then
             if [ "$study" = probes ]; then echo "rm bank.py"; fi
-            printf 'rm %s\n' geometry.bin light.bank
+            printf 'rm %s\n' geometry.bin light.bank light.settings
             if [ "$area" != estate ]; then echo "rm asase_sprigs.png"; fi
         fi
         printf 'rm %s\n' optix_job.py study.py render.log cycles.log gpu.csv report.json probe.png
