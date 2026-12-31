@@ -35,7 +35,7 @@ template <class Controls> struct Window : Controls {
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    template <class Scene> int run(Scene &r, bool test) {
+    template <class Scene> int run(Scene &r, bool test, bool trace = false) {
         SetProcessDPIAware();
         WNDCLASSW c = {};
         c.style = CS_DBLCLKS;
@@ -67,6 +67,8 @@ template <class Controls> struct Window : Controls {
         GetClientRect(hwnd, &client);
         width = client.right;
         height = client.bottom;
+        if (trace)
+            puts("frame,w,h,interval_ms,cpu_ms,submit_ms,gpu_ms,present_ms,status");
         double previous = 0;
         UINT frames = 0;
         for (;;) {
@@ -97,18 +99,27 @@ template <class Controls> struct Window : Controls {
             if (!r.encode(state, dt, test ? r.result.p : back.p, frame))
                 return 1;
             previous = t;
+            double encoded = trace ? now() : 0;
             r.submit();
             r.accept(state);
+            double submitted = trace ? now() : 0;
+            HRESULT hr = S_OK;
+            if (!test) {
+                hr = r.chain->Present(1, 0);
+                CHECK(hr);
+            }
+            if (trace) {
+                double end = now();
+                printf("frame,%u,%u,%.4f,%.4f,%.4f,%.4f,%.4f,%ld\n", width, height, dt * 1000.,
+                       (encoded - t) * 1000., (submitted - encoded) * 1000., r.gpuMS(),
+                       test ? 0. : (end - submitted) * 1000., hr);
+            }
             if (test) {
                 dirty = true;
                 if (!this->verify(hwnd, ++frames, frame))
                     return 1;
-            } else {
-                HRESULT hr = r.chain->Present(1, 0);
-                CHECK(hr);
-                if (hr == DXGI_STATUS_OCCLUDED)
-                    Sleep(100);
-            }
+            } else if (hr == DXGI_STATUS_OCCLUDED)
+                Sleep(100);
         }
     }
 };

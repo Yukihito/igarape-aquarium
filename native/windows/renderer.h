@@ -38,7 +38,9 @@ struct Renderer {
         if (done)
             CloseHandle(done);
     }
-    void start(UINT descriptors = 2) {
+    UINT timeCount = 2;
+    void start(UINT descriptors = 2, UINT checkpoints = 0) {
+        timeCount = 2 + checkpoints;
         CHECK(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())));
         Ref<IDXGIAdapter1> adapter;
         SIZE_T best = 0;
@@ -75,9 +77,9 @@ struct Renderer {
         done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!done)
             fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
-        D3D12_QUERY_HEAP_DESC t = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2, 0};
+        D3D12_QUERY_HEAP_DESC t = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, timeCount, 0};
         CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
-        buffer(clockData, 16, D3D12_HEAP_TYPE_READBACK);
+        buffer(clockData, sizeof(UINT64) * timeCount, D3D12_HEAP_TYPE_READBACK);
         buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
         heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 9);
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 3);
@@ -366,9 +368,14 @@ struct Renderer {
         transition(color.p, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
         endTiming();
     }
+    // The default path, including Specimen, keeps only start and end.
+    void checkpoint(UINT index) {
+        if (timeCount > 2)
+            cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, index);
+    }
     void endTiming() {
-        cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 1);
-        cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, clockData.p, 0);
+        cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, timeCount - 1);
+        cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, timeCount, clockData.p, 0);
     }
     bool roadReused = false;
     void diagnostics(const char *) {}
@@ -388,7 +395,13 @@ struct Renderer {
     }
     double gpuMS() {
         auto ptr = (UINT64 *)map(clockData.p, true);
-        double ms = 1000. * (ptr[1] - ptr[0]) / hz;
+        double ms = 1000. * (ptr[timeCount - 1] - ptr[0]) / hz;
+        if (timeCount > 2) {
+            printf("passes");
+            for (UINT i = 1; i < timeCount; ++i)
+                printf(",%.6f", 1000. * (ptr[i] - ptr[i - 1]) / hz);
+            putchar('\n');
+        }
         clockData->Unmap(0, nullptr);
         return ms;
     }

@@ -193,6 +193,7 @@ struct Shore : Lens {
         transition(road.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
         return true;
     }
+    enum Stage : UINT { Preparation = 1, Shadow, Reflection, Bake, Street, Pavement, Detail, Resolve };
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
         if (!shore_tick(state, dt, float(w) / h, &packet, sizeof(packet)) || packet.plumeCount > AquaSiltCapacity)
@@ -213,6 +214,7 @@ struct Shore : Lens {
         updateWind(packet);
         cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
         illuminateBed(state, packet, ranges);
+        checkpoint(Preparation);
         auto light = slot(dsv.p), camera = slot(dsv.p, 1), rt = slot(rtv.p);
         viewport(shadowSize, shadowSize);
         cmd->OMSetRenderTargets(0, nullptr, FALSE, &light);
@@ -225,6 +227,7 @@ struct Shore : Lens {
         cmd->SetPipelineState(leafCast.p);
         draw(state, lightFrame, AquaViewShadow, ranges.foliageStart, ranges.pavementStart);
         transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        checkpoint(Shadow);
         // The mirrored view has its own frustum and a clip plane at y=0.
         // Resolve against clear black to keep partial coverage of thin wires.
         viewport(mw, mh);
@@ -238,18 +241,22 @@ struct Shore : Lens {
         cmd->SetPipelineState(leavesMirror.p);
         draw(state, lightFrame, AquaViewMirror, ranges.foliageStart, ranges.pavementStart);
         finishMirror();
+        checkpoint(Reflection);
         viewport(w, h);
         const bool ready = still >= cacheAfter;
         const bool useRoad = prepareRoad(state, f);
         roadReused = ready && useRoad;
+        checkpoint(Bake);
         cmd->OMSetRenderTargets(1, &rt, FALSE, &camera);
         cmd->ClearDepthStencilView(camera, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
         cmd->SetPipelineState(sky.p);
         cmd->DrawInstanced(3, 1, 0, 0);
         cmd->SetPipelineState(world.p);
         draw(state, f, AquaViewWorld, 0, ranges.foliageStart);
+        checkpoint(Street);
         cmd->SetPipelineState(useRoad ? roadLit.p : roadLive.p);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
+        checkpoint(Pavement);
         cmd->SetPipelineState(world.p);
         draw(state, f, AquaViewWorld, ranges.detailsStart, ranges.animalsStart);
         cmd->SetPipelineState(body.p);
@@ -259,7 +266,9 @@ struct Shore : Lens {
         drawSediment(UINT(packet.plumeCount));
         cmd->SetPipelineState(fins.p);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
+        checkpoint(Detail);
         resolveSamples();
+        checkpoint(Resolve);
         photograph(state, dt, dst, lightFrame.focus[2] > 0.f);
         transition(shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         endTiming();
@@ -272,6 +281,8 @@ struct Shore : Lens {
     }
 };
 
+#include "endurance.h"
+
 int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, const uint32_t *ix,
               const AquaShoreRanges *ranges, const AquaShoreImages *images, const uint8_t *line,
               size_t width, size_t height,
@@ -283,9 +294,21 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         ranges->foliageStart % 3 || ranges->pavementStart % 3 || ranges->detailsStart % 3 ||
         ranges->animalsStart % 3)
         return 1;
-    Host host(path);
+    wchar_t duration[8] = {};
+    DWORD len = GetEnvironmentVariableW(L"IGARAPE_SOAK_SECONDS", duration, 8);
+    UINT seconds = 0;
+    if (!path && len) {
+        wchar_t *end = nullptr;
+        if (len >= 8 || !(seconds = wcstoul(duration, &end, 10)) || *end || seconds > 3600)
+            return 1;
+    }
+    bool trace = GetEnvironmentVariableW(L"IGARAPE_FRAME_LOG", nullptr, 0) > 0;
+    Host host(seconds || trace ? "" : path);
     Shore r(*ranges);
-    r.start(Lens::heapSize);
+    bool profile = (rec || seconds) && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
+    r.start(Lens::heapSize, profile ? Shore::Resolve : 0);
+    if (profile)
+        puts("passes,prepare,shadow,mirror,bake,street,pavement,detail,resolve,film");
     r.pipelines(shader);
     r.landscape(*images, {bank, bankSize});
     r.shoreline(line, width, height);
@@ -295,6 +318,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
            r.cull ? "on" : "off");
     if (path)
         return replay(r, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
+    if (seconds)
+        return endurance(r, state, seconds);
     Window<ShoreControls> window({state, shore_walking(state), &r.detailMask});
-    return window.run(r, host.test);
+    return window.run(r, host.test, trace);
 }

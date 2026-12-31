@@ -1,0 +1,204 @@
+"""Analyse the matched replays and the separate, paced 4K endurance test."""
+import csv
+import math
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+SCENES = "entry walk escape tracks discovery wind hunt shafts flats exposure".split()
+BUDGET = 1000 / 60
+
+
+def write(path, rows):
+    with path.open("w", newline="") as out:
+        writer = csv.DictWriter(out, fieldnames=rows[0].keys(), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def measured(rows, *keys):
+    result = {"n": len(rows)}
+    for key in keys:
+        data = sorted(float(r[key]) for r in rows)
+        if not data or not all(math.isfinite(x) and x >= 0 for x in data):
+            raise ValueError(f"Invalid {key}")
+        result[key + "_p50"] = round(statistics.median(data), 4)
+        for p in (95, 99, 100):
+            result[f"{key}_p{p}"] = round(data[math.ceil(len(data) * p / 100) - 1], 4)
+        result[key + "_over60"] = sum(x > BUDGET for x in data)
+    return result
+
+
+def rows(path):
+    with path.open() as f:
+        yield from csv.DictReader(f)
+
+
+def sequence(folder):
+    script = (folder / "input.scene").read_text()
+    commands = [line.partition("#")[0].split() for line in script.splitlines()]
+    header = next(row for row in commands if row)
+    warm, count = map(int, header[3:])
+    device = (folder / "device.txt").read_text().strip()
+    if not device.startswith("2304x1296 / MSAA 2 / mirror 4 / "):
+        raise ValueError(device)
+    frames = list(rows(folder / "frames.csv"))
+    if len(frames) != warm + count or any(
+            int(r["tick"]) != i or int(r["warmup"]) != int(i < warm) or not float(r["gpu_ms"]) > 0
+            for i, r in enumerate(frames)):
+        raise ValueError(f"Bad frame sequence in {folder}")
+    return script, frames, [f"{int(c[0]):04d}.png" for c in commands if c[1:] == ["mark"]]
+
+
+def compare(mac, pc, count):
+    def paired(name):
+        return zip(rows(mac / name), rows(pc / name), strict=True)
+
+    largest = {"camera": 0., "direction": 0., "tap": 0., "position": 0., "attitude": 0., "prey": 0.}
+
+    def check(a, b, label, *fields):
+        for field in fields:
+            d = abs(float(a[field]) - float(b[field]))
+            if not d <= 1e-5:
+                raise ValueError(f"{mac} {a['tick']} {label} {field} delta {d}")
+            largest[label] = max(largest[label], d)
+
+    for name in ("selection", "camera", "contact"):
+        i = -1
+        for i, (a, b) in enumerate(paired(name + ".csv")):
+            if a["tick"] != str(i) or a["tick"] != b["tick"]:
+                raise ValueError(f"Bad {name} timeline at {i}")
+            if name == "selection":
+                valid = a == b
+            elif name == "camera":
+                valid = a["time"] == b["time"]
+                check(a, b, "camera", *"xyz")
+                check(a, b, "direction", "forward_x", "forward_y", "forward_z")
+            else:
+                valid = all(a[k] == b[k] for k in ("tap_time", "steps", "escaping", "prints"))
+                if a["tap_time"]:
+                    check(a, b, "tap", "tap_x", "tap_z")
+            if not valid:
+                raise ValueError(f"{mac} {name} differs at {i}")
+        if i + 1 != count:
+            raise ValueError(f"Missing {name} records")
+    # IDs 0..10 are whole animals. Slot 50 contains two Pikaia positions.
+    j = -1
+    for j, (a, b) in enumerate(paired("pose.csv")):
+        t, idx = divmod(j, 51)
+        if any((int(r["tick"]), int(r["id"])) != (t, idx) for r in (a, b)):
+            raise ValueError(f"Unexpected pose order at {j}")
+        if idx < 11 or idx == 50:
+            check(a, b, "prey" if idx == 50 else "position", *"xyz")
+            check(a, b, "prey" if idx == 50 else "attitude", "attitude_x", "attitude_y", "attitude_z")
+    if j + 1 != count * 51:
+        raise ValueError("Missing poses")
+    return {key: float(f"{val:.6g}") for key, val in largest.items()}
+
+
+def difference(left, right):
+    # Keep 8-bit RGB throughout. Each byte is one absolute channel difference.
+    data = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(left), "-i", str(right), "-filter_complex",
+        "[0:v]format=gbrp[l];[1:v]format=gbrp[r];[l][r]blend=all_mode=difference",
+        "-f", "rawvideo", "-pix_fmt", "gbrp", "-"])
+    if len(data) != 2304 * 1296 * 3:
+        raise ValueError(f"Unexpected image size at {left}")
+    return round(sum(data) / len(data), 6)
+
+
+def matched(root):
+    times, deltas, pictures = [], [], []
+    for scene in SCENES:
+        ref = None
+        for n in range(1, 4):
+            pair = []
+            for side in ("mac", "win"):
+                folder = root / f"{side}{n}-{scene}"
+                script, frames, marks = sequence(folder)
+                if ref is not None and ref != script:
+                    raise ValueError(f"Different tape in {folder}")
+                ref = script
+                selected = [r for r in frames if r["warmup"] == "0"]
+                times.append(dict(scene=scene, side=side, run=n, **measured(selected, "cpu_ms", "gpu_ms")))
+                pair.append(folder)
+            deltas.append(dict(scene=scene, run=n, ticks=len(frames), **compare(*pair, len(frames))))
+            if n == 1:
+                for mark in marks:
+                    mae = difference(pair[0] / mark, pair[1] / mark)
+                    pictures.append(dict(scene=scene, file=mark, rgb_mae=mae))
+        print(scene, deltas[-1], flush=True)
+    write(root / "timings.csv", times)
+    write(root / "deltas.csv", deltas)
+    write(root / "pictures.csv", pictures)
+
+
+def soak(path, seconds):
+    with path.open() as f:
+        data = list(csv.DictReader(line for line in f if line.startswith("tick,") or line[:1].isdigit()))
+    if len(data) != seconds * 60:
+        raise ValueError(f"Incomplete trace in {path}: {len(data)} frames")
+    last = -1.
+    for i, row in enumerate(data):
+        t = float(row["elapsed_s"])
+        if int(row["tick"]) != i or not t > last or not float(row["gpu_ms"]) > 0 or not int(row["local_bytes"]):
+            raise ValueError(f"Invalid sample at {i}")
+        last = t
+    if last < seconds - .1:
+        raise ValueError("Trace ran faster than real time")
+    return data
+
+
+def endurance(root):
+    hidden = (root / "hidden.txt").read_text()
+    if "drift OK" not in hidden or hidden.count("frame,") != 22:
+        raise ValueError("Incomplete window/input test")
+    data = soak(root / "long.csv", 1800)
+    summary, series = [], []
+    for lap in range(6):
+        part = data[lap * 18000:(lap + 1) * 18000]
+        for scene in ["normal", *dict.fromkeys(r["scene"] for r in part)]:
+            # Exclude only startup and the explicit size-change exercise from normal.
+            chunk = [r for r in part if r["tick"] != "0" and
+                     (r["scene"] != "resize" if scene == "normal" else r["scene"] == scene)]
+            summary.append(dict(lap=lap + 1, scene=scene,
+                                **measured(chunk, "work_ms", "gpu_ms", "cpu_ms", "submit_ms"),
+                                peak_bytes=max(int(r["local_bytes"]) for r in chunk)))
+        for i in range(0, len(part), 60):
+            block = part[i:i+60]
+            series.append(dict(second=lap * 300 + i // 60, scene=block[0]["scene"],
+                               local_bytes=block[0]["local_bytes"], **measured(block, "work_ms", "gpu_ms")))
+    write(root / "laps.csv", summary)
+    write(root / "seconds.csv", series)
+    changes = [r for a, r in zip(data, data[1:]) if (a["w"], a["h"]) != (r["w"], r["h"])]
+    if len(changes) != 120:
+        raise ValueError(f"Expected 120 resizes, got {len(changes)}")
+    write(root / "resizes.csv", changes)
+    for label, chunk in (("all", data), ("normal", [r for r in data[1:] if r["scene"] != "resize"]),
+                         ("resize", changes)):
+        print(label, measured(chunk, "work_ms", "gpu_ms"))
+    print("Last frame start", data[-1]["elapsed_s"], "s, first frame", data[0]["work_ms"], "ms")
+
+
+def stages(root):
+    path = root / "stages.csv"
+    data = soak(path, 110)
+    with path.open() as f:
+        passes = list(csv.DictReader(line for line in f if line.startswith("passes,")))
+    for r, p in zip(data, passes, strict=True):
+        del p["passes"]
+        if not abs(sum(map(float, p.values())) - float(r["gpu_ms"])) <= .001:
+            raise ValueError(f"Timestamp mismatch at {r['tick']}")
+    totals = []
+    for scene in dict.fromkeys(r["scene"] for r in data):
+        indices = [i for i, r in enumerate(data) if i and r["scene"] == scene]
+        averages = {k: round(statistics.mean(float(passes[i][k]) for i in indices), 5) for k in passes[0]}
+        totals.append(dict(scene=scene, n=len(indices), **averages))
+    write(root / "breakdown.csv", totals)
+
+
+if __name__ == "__main__":
+    directory = Path(sys.argv[1])
+    for test in sys.argv[2:] or ("endurance", "stages", "matched"):
+        {"endurance": endurance, "matched": matched, "stages": stages}[test](directory)
