@@ -72,4 +72,4 @@ put $out/run.cmd
 put $out/revision.txt
 put $out/*.scene
 END
-/usr/bin/ssh -T -F "$cfg" igarape-gpu "cd /d $job_cmd && run.cmd"
+exec /usr/bin/ssh -T -F "$cfg" igarape-gpu "cd /d $job_cmd && run.cmd"

@@ -1,0 +1,162 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水面の向こうの街 ｜ 浅瀬・GPU 05</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark}body{background:#0a1517;color:#eff5ee;font:15px/1.78 -apple-system,"Hiragino Sans",sans-serif;max-width:1560px;margin:auto;padding:3vw 4vw 6vw;font-variant-numeric:tabular-nums}
+header,nav,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header{margin-bottom:13px}
+h1,h2,p,figure{margin:0}h1,h2{font:500 clamp(29px,3vw,46px)/1.55 "Hiragino Mincho ProN",serif;letter-spacing:.06em}
+h2{font-size:24px;margin-bottom:10px}p{color:#b9c9c6;margin:8px 0 15px;max-width:84ch}
+small,.mono{color:#9adbc9;font:12px/2 ui-monospace,Menlo,monospace;letter-spacing:.07em}
+strong{color:#f3fcf6;font-weight:550}button,a{font:inherit;color:inherit;border:1px solid #3c5152;background:#132226;border-radius:50px;font-size:13px;padding:6px 14px;text-decoration:none;cursor:pointer}
+button[aria-pressed=true],button:hover,a:hover{background:#a8e2d0;color:#0e2424;border-color:#a8e2d0}
+nav{margin:10px 0}section{margin-top:30px;padding-top:18px;border-top:1px solid #2e4948}
+#stage{position:relative;overflow:hidden;border-radius:8px;touch-action:none;cursor:ew-resize;aspect-ratio:16 / 9;background:#102327}
+#stage img,#stage canvas{width:100%;position:absolute;inset:0}#divider{height:100%;width:1.5px;background:#d6fff1;position:absolute;top:0;left:50%}
+#divider:after{content:"‹ ›";width:36px;height:36px;border-radius:50%;position:absolute;left:-18px;top:49%;background:#102327d0;color:white;text-align:center;font:20px/34px sans-serif;border:1px solid #fff9}
+#stage span{position:absolute;background:#0b181ad9;padding:3px 12px;border-radius:4px;top:14px;font-size:13px}
+#before{left:14px}#after{right:14px}#loading{left:42%}#info{color:#f3e0ab}
+.layout{display:grid;grid-template-columns:minmax(0,1.95fr) minmax(290px,1fr);align-items:center;gap:3%}
+aside{font-size:14px}aside h2{margin:4px 0 9px}#ticks button{padding:5px 11px}
+input{accent-color:#9adbc9;cursor:pointer;margin:8px 0;width:100%}.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;text-align:right}td,th{padding:9px 8px;white-space:nowrap;border-bottom:1px solid #293f40}
+td:first-child,th:first-child{text-align:left}th{color:#b3c5bf;font-size:12px;font-weight:400}
+#share{margin:14px 0}.labels{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;color:#c6d7d4;font-size:13px;margin:8px 0}
+video{display:block;width:100%;border-radius:7px}
+#plot{width:100%;height:202px;display:block;touch-action:none;cursor:crosshair;background:#0e1d20;border-radius:8px}
+.legend{display:flex;flex-wrap:wrap;gap:2em;font-size:14px;margin:14px 0}
+.legend b{margin-left:8px}#ticklabel{color:#e5c17e}
+#detail{border-left:2px solid #68ad98;padding-left:15px}
+[hidden]{display:none!important}
+@media(max-width:900px){.layout{display:block}aside{margin-top:10px}body{padding:5%}button,a{padding:5px 10px}#stage span{font-size:11px;padding:3px 6px}.legend{gap:9px}}
+</style>
+<header><div><small>浅瀬　 /　 GPU EXPERIMENT　 05</small><h1>水面の向こうの街</h1></div><small>INDIRECT DRAW　 /　 RTX 4070 Ti SUPER　/　4K</small></header>
+<p id="detail"></p>
+<div class="row"><nav id="subjects" aria-label="場面"></nav><nav id="display" aria-label="表示方法"></nav></div>
+<div class="layout">
+<div><div id="stage"><img id="gpu" alt="視点別に選別した画像"><img id="control" alt="主画面の範囲だけを使った対照画像">
+<canvas id="delta" hidden></canvas><div id="divider"></div><span id="before">視点別　CPU・GPU 一致</span><span id="after">主画面だけで判定</span><span id="loading">読み込み中…</span></div>
+<input id="wipe" type="range" min="0" max="100" value="55" aria-label="比較の境界">
+<div class="row"><small id="frame"></small><nav><a id="orig" target="_blank">視点別 4K ↗</a><a id="bad" target="_blank">対照 4K ↗</a></nav></div></div>
+<aside><small>01　 /　 観察する時刻</small><nav id="ticks"></nav>
+<h2 id="subtitle"></h2><p id="hint"></p><p id="info"></p>
+<small>02　 /　 選ばれた草木の三角形</small>
+<div id="share"></div><p>主画面で省かれても、反射や影のために残った草木の三角形を数えました。最終的に見えた画素数とは異なります。</p></aside>
+</div>
+<section id="movie"><div class="row"><div><small>MOTION　/　60 fps</small><h2 id="clip"></h2></div><nav id="speed"></nav></div>
+<div class="labels"><span>視点別</span><span>主画面のみ</span><span>差分 ×4</span></div>
+<video muted playsinline controls loop preload="metadata"></video><p>3秒間の固定範囲。差分は動画圧縮前に計算しています。主画面だけで判定したときの明るさの変化には、露出や光の帯への影響も含まれます。</p>
+</section>
+<section><small>DRAW LISTS　/　13 SECONDS</small><h2>視点が水の中へ近づくとき</h2>
+<p>道を歩き、水際にしゃがみ、アノマロカリスを追ってから元の視点に戻ります。グラフを動かすと、各フレームで描画候補に残った三角形の数が分かります。縦の点線は接写の開始と終了です。</p>
+<div class="row"><nav id="jumps"></nav><strong id="ticklabel"></strong></div>
+<canvas id="plot" role="img" aria-label="主画面、反射、太陽の影で残った三角形数の推移"></canvas>
+<input id="time" type="range" min="0" max="779" value="444" aria-label="歩行シーンのフレーム">
+<div class="legend"></div><p id="saved"></p>
+<p>1区間を1回として数え、舗装を一時保存するときの再利用分は重複させていません。描画命令は、選ばれた範囲を元の並びのままつなぎ、連続しているところを1件にまとめています。</p></section>
+<section><small>BENCHMARK　 /　 単位 ms</small><h2>CPUからGPUへ移った仕事</h2>
+<div class="scroll"><table><thead><tr><th>場面</th><th>選別</th><th>CPU 中央値</th><th>CPU P95</th><th>GPU 中央値</th><th>GPU P95</th><th>うちGPU選別</th><th>フレーム数</th></tr></thead><tbody id="results"></tbody></table></div>
+<p id="clock"></p>
+<p>Direct3D 12 の画面外計測。各条件4回、交互に実行順を入れ替えました。CPU は動物の更新から描画命令の記録まで、GPU はコマンド実行にかかった時間です。CPUとGPUは別々の区間で、表示待ち時間を含みません。照合と録画は別の試行です。</p>
+<nav><a href="summary.csv">試行別 CSV</a><a href="samples.csv">工程別 CSV</a><a href="selection.csv">選別の全記録</a><a href="clock.csv">CPU区間計測</a><a href="comparison.png">比較一覧</a></nav></section>
+<script>
+const {clock,rows,verified,scenes}=__DATA__, $=s=>document.querySelector(s),fmt=n=>Number(n).toLocaleString('ja-JP');
+const names={water:'水面と電線',canopy:'木漏れ日',walk:'歩行と接写'};
+const info={
+ water:['電線はどこへ消えたか','境界を左右に動かし、水面を斜めに横切る電線と電柱を探してください。右の対照では、カメラの上にあるものが反射から消えています。','波の中に映る電線'],
+ canopy:['白線の外に注目','白線に落ちる葉の影の多くは残ります。違いが大きいのは水たまりの右側。映った枝や、道路に落ちる影が変化します。','白線の上で揺れる葉先'],
+ walk:['見える範囲が変わる瞬間','7.40秒は水面に近づいている途中、11.62秒は戻る途中。切り替え中の景色でどこに差が生まれるか、差分の表示で確認できます。','']
+};
+const video=$('video'),canvas=$('#plot'),slider=$('#time');
+let key='water',seq=0,display=0,rate=1;
+function tabs(id,labels,fn,index=0){
+ const bar=$(id);bar.replaceChildren();
+ labels.forEach((s,i)=>{let b=document.createElement('button');b.textContent=s;b.setAttribute('aria-pressed',i===index);
+ b.onclick=()=>{for(let a of bar.children)a.setAttribute('aria-pressed',a===b);fn(i)};bar.append(b)})
+}
+function drag(el,fn){
+ function pick(e){const r=el.getBoundingClientRect();fn(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)))}
+ el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);pick(e)};
+ el.onpointermove=e=>{if(el.hasPointerCapture(e.pointerId))pick(e)}
+}
+function paint(){
+ const split=+$('#wipe').value;
+ $('#divider').style.left=split+'%';$('#control').style.clipPath='inset(0 0 0 '+split+'%)';
+ $('#control').hidden=$('#divider').hidden=$('#wipe').hidden=display!==0;
+ $('#after').hidden=display!==0;$('#before').textContent=['視点別　CPU・GPU 一致','視点別　CPU・GPU 一致','視点別と対照の差 ×4'][display];
+ $('#delta').hidden=display!==2;
+}
+async function select(index){
+ const token=++seq, scene=scenes[key],tick=scene.marks[index],v=scene.series[tick];
+ const file=String(tick).padStart(4,'0')+'.png';
+ $('#loading').hidden=false;
+ const sources=['audit','world'].map(m=>key+'-sample-'+m+'/'+file);
+ const images=await Promise.all(sources.map(src=>new Promise((ok,fail)=>{
+   const im=new Image();im.onload=()=>ok(im);im.onerror=fail;im.src=src
+ })));
+ if(token!==seq)return;
+ $('#gpu').src=$('#orig').href=images[0].src;$('#control').src=$('#bad').href=images[1].src;
+ const c=$('#delta');c.width=3840;c.height=2160;const ctx=c.getContext('2d');
+ ctx.drawImage(images[0],0,0);ctx.globalCompositeOperation='difference';ctx.drawImage(images[1],0,0);
+ c.style.filter='brightness(4)';$('#loading').hidden=true;paint();
+ $('#frame').textContent='FRAME '+tick+'　/　'+(tick/60).toFixed(2)+' 秒';
+ $('#info').textContent='主画面だけで判定すると、全景の '+Number(scene.changed[index]).toFixed(2)+'% で色が8階調以上変わります。';
+ $('#share').innerHTML='<table><tr><th>視点</th><th>選別後</th><th>うち主画面外</th></tr>'+
+ [['反射',v[9],v[5]],['太陽の影',v[10],v[8]]].map(([s,a,b])=>'<tr><td>'+s+'</td><td>'+fmt(a)+'</td><td>'+fmt(b)+'</td></tr>').join('')+'</table>';
+ if(key==='walk'){slider.value=tick;plot()}
+}
+function change(i){
+ key=Object.keys(names)[i];const t=scenes[key].marks,index=key==='walk'?3:1;
+ tabs('#ticks',t.map(n=>(n/60).toFixed(2)+' 秒'),select,index);
+ const [title,hint,clip]=info[key];
+ $('#subtitle').textContent=title;$('#hint').textContent=hint;$('#clip').textContent=clip;
+ const playing=!video.paused;video.pause();$('#movie').hidden=key==='walk';
+ if(clip){video.src=key+'.mp4';video.defaultPlaybackRate=video.playbackRate=rate;
+  if(playing)video.play().catch(()=>{})}
+ select(index).catch(()=>$('#loading').textContent='画像を開けませんでした')
+}
+const series=scenes.walk.series,colors=['#a0e4d4','#89b8ff','#f4be74'];
+function plot(){
+ const t=+slider.value,r=series[t],w=canvas.clientWidth,h=canvas.clientHeight;
+ const jump=[80,421,508,697].indexOf(t);
+ Array.from($('#jumps').children).forEach((b,i)=>b.setAttribute('aria-pressed',i===jump));
+ canvas.width=w*2;canvas.height=h*2;
+ const ctx=canvas.getContext('2d');ctx.scale(2,2);
+ const x=n=>46+(w-59)*n/779, y=v=>h-16-(h-34)*v/3300000;
+ ctx.font='12px sans-serif';ctx.fillStyle='#92aaa6';
+ for(let i=0;i<=3;i++){
+  const pos=y(i*1000000);
+  ctx.fillText(i?i+'00万':'0',6,pos+4);ctx.strokeStyle='#234043';ctx.beginPath();ctx.moveTo(46,pos);ctx.lineTo(w-13,pos);ctx.stroke();
+ }
+ ctx.setLineDash([3,5]);ctx.strokeStyle='#aec4be';
+ for(let j of [424,676]){ctx.beginPath();ctx.moveTo(x(j),12);ctx.lineTo(x(j),h-10);ctx.stroke()}
+ ctx.setLineDash([]);ctx.lineWidth=2;
+ colors.forEach((color,j)=>{
+  ctx.strokeStyle=color;ctx.beginPath();
+  series.forEach((v,i)=>ctx.lineTo(x(i),y(v[3*j])));ctx.stroke()
+ });
+ ctx.fillStyle='#fff';ctx.fillRect(x(t),8,1,h-16);
+ colors.forEach((s,i)=>{ctx.beginPath();ctx.arc(x(t),y(r[3*i]),4,0,Math.PI*2);ctx.fillStyle=s;ctx.fill()});
+ $('#ticklabel').textContent=(t/60).toFixed(2)+' 秒　/　'+(t<361?'歩行':t<376?'停止':t<424?'しゃがむ':t<676?'接写':'歩行視点へ');
+ $('.legend').innerHTML=['主画面','反射','太陽の影'].map((name,i)=>'<span style="color:'+colors[i]+'">'+name+'<b>'+fmt(r[3*i])+'</b></span>').join('');
+ $('#saved').textContent='合計 '+fmt(r[0]+r[3]+r[6])+' 枚の三角形を '+fmt(r[1]+r[4]+r[7])+' 件の命令にまとめ、12区間に分けてGPUから描画。';
+}
+$('#detail').innerHTML='<strong>CPUとGPUの描画命令が '+fmt(verified)+' 件すべて一致。</strong>　境界を動かして、もし主画面の外を描画候補から一律に外したら、何が消えるのかを見比べてください。';
+slider.oninput=plot;window.addEventListener('resize',plot);
+drag(canvas,u=>{slider.value=779*(u*canvas.clientWidth-46)/(canvas.clientWidth-59);plot()});
+tabs('#jumps',['歩行','しゃがむ','接写','戻る'],i=>{slider.value=[80,421,508,697][i];plot()},2);
+slider.value=508;plot();
+tabs('#speed',['等速','1/2 速','1/4 速'],i=>video.playbackRate=video.defaultPlaybackRate=rate=1/(2**i));
+tabs('#subjects',Object.values(names),change);
+tabs('#display',['境界で比較','視点別の原画','差分 ×4'],i=>{display=i;paint()});
+drag($('#stage'),u=>{if(!display){$('#wipe').value=100*u;paint()}});
+$('#wipe').oninput=paint;
+for(const k in names)for(const r of rows.filter(r=>r.scene===k)){
+ const times=[r.cpu_ms_p50,r.cpu_ms_p95,r.gpu_ms_p50,r.gpu_ms_p95,r.selection_ms_p50];
+ $('#results').insertAdjacentHTML('beforeend','<tr><td>'+names[k]+'</td><td>'+r.mode.toUpperCase()+'</td>'+
+ times.map(v=>'<td>'+(+v?Number(v).toFixed(3):'—')+'</td>').join('')+'<td>'+fmt(r.frames)+'</td></tr>');
+}
+$('#clock').innerHTML='歩行と接写で、選別と描画命令の記録だけを別途計測しました。CPUが費やした時間の中央値は <strong>'+
+ clock.cpu[0].toFixed(1)+' µs → '+clock.gpu[0].toFixed(1)+' µs</strong>。GPU版には選別の起動命令を記録する時間も含みます。';
+change(0);
+</script></html>
