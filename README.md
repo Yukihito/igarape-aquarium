@@ -400,6 +400,12 @@ open target/release/Igarapé.app
 
 Cargo の外部依存は0件です。ビルド時に Apple Clang と libtool を使い、AppKit、Foundation、Metal、MetalKit、QuartzCore にリンクします。浅瀬はパッド入力に GameController も使います。シェーダーは各バイナリに埋め込み、起動時に Metal でコンパイルします。
 
+**Python の扱い**　Windows 向けのシェーダー生成と描画結果の比較・集計には、Python 標準ライブラリとリポジトリ内のコードだけを使います。pip でのインストールは不要です。`python3 -I -S -B` で起動し、`PYTHONPATH` や `site-packages`、起動時の `sitecustomize` に依存しないようにしています。オフライン描画用のスクリプトは Blender 同梱の Python と API を使います。
+
+外部パッケージが必要になったときは [AGENTS.md](AGENTS.md) の事前相談を経て、専用の仮想環境を使います。Mac で環境を作り直す場合は、pip 26.1 以降を用意し、[設定ファイル](tools/python/pip.conf) を `.venv/pip.conf` にコピーします。以後は `.venv/bin/python -m pip` を使います。リポジトリに移動するだけでは設定は有効になりません。
+
+この設定では [PyPI への公開から7日間](https://pip.pypa.io/en/stable/user_guide/#filtering-by-upload-time)は候補から外し、[ハッシュの指定と wheel 形式](https://pip.pypa.io/en/stable/topics/secure-installs/)を要求します。Git やローカルファイルなどからの直接インストールには公開日の制限が効きません。セキュリティ修正も待機対象になるため、緊急時は個別に判断します。
+
 ### Git LFS 素材の利用先
 
 [浅瀬の画像一覧](src/bin/asase/main.rs)と[標本室の外皮](src/bin/asase/specimen.rs)が埋め込み対象です。次のファイルはすべて `assets/` にあります。

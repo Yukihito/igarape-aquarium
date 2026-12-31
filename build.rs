@@ -292,6 +292,7 @@ fn build_windows(out: &std::path::Path) {
     println!("cargo:rerun-if-env-changed=ZIG");
     assert!(
         Command::new("python3")
+            .args(["-I", "-S", "-B"])
             .arg("native/windows/shaders.py")
             .arg(out)
             .status()

@@ -106,7 +106,7 @@ Windows 版の通常画質を維持する。4K の30分試験で、起動直後�
 ```sh
 tools/gpu/measure-asase.sh mac morning01
 tools/gpu/measure-asase.sh windows morning01
-python3 tools/gpu/asase-results.py target/windows-link/Asase7-morning01
+python3 -I -S -B tools/gpu/asase-results.py target/windows-link/Asase7-morning01
 ```
 
 - [収録スクリプト](../tools/gpu/measure-asase.sh) は専用アカウントに同名の新規ディレクトリを作り、双方の記録を Mac で照合できるようにする。全試行の計測ログと初回の比較用 PNG を回収。既存の同名データを上書きする再実行は避ける。

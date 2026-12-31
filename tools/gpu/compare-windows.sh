@@ -50,7 +50,7 @@ cd $job
 lcd $dir
 get -R full
 END
-    python3 tools/gpu/compare-windows.py "$mode" "$dir/metal" "$dir/windows" "$dir/full" "${2:-route}"
+    python3 -I -S -B tools/gpu/compare-windows.py "$mode" "$dir/metal" "$dir/windows" "$dir/full" "${2:-route}"
 else
-    python3 tools/gpu/compare-windows.py "$dir/metal" "$dir/windows"
+    python3 -I -S -B tools/gpu/compare-windows.py "$dir/metal" "$dir/windows"
 fi

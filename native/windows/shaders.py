@@ -87,7 +87,8 @@ ids = (out / "shore-materials.metal").read_text().replace("constant float ", "st
 (out / "street-base.hlsl").write_text(bindings + "\n" + ids + "\n" + shared)
 
 # Make the GPU interfaces explicit and keep shared arithmetic at its source.
-sys.dont_write_bytecode = True
+# Isolated Python omits the script directory. Add only our helpers after the stdlib.
+sys.path.append(str(Path(__file__).resolve().parent))
 from environment import environment
 from ripples import ripples
 from bed import bed
