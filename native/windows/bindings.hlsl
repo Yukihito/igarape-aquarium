@@ -28,3 +28,11 @@ SamplerComparisonState pcf : register(s1);
 float2 copysign(float2 x,float2 y) {
     return asfloat((asuint(x)&0x7fffffffu) | (asuint(y)&0x80000000u));
 }
+Screen fullScreen(uint id : SV_VertexID) {
+    float2 p=float2((id<<1)&2,id&2);
+    Screen result={float4(p*float2(2,-2)+float2(-1,1),1,1),p};
+    return result;
+}
+float3 pigmentSample(Texture2D tile,float2 uv){
+    return tile.Sample(skin,uv).rgb;
+}

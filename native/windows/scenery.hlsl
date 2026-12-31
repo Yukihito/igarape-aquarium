@@ -1,35 +1,3 @@
-// The two sky maps are consecutive samples in time. Only the third map
-// is writable during normal playback. See daylight.h for the heap layout.
-Texture2D leavesMap : register(t2);
-Texture2D silt : register(t3);
-Texture2D asphalt : register(t4);
-Texture2D poleColor : register(t5);
-Texture2D humus : register(t6);
-Texture2D barkColor : register(t7);
-Texture2D siltDetail : register(t8);
-Texture2D asphaltDetail : register(t9);
-Texture2D poleDetail : register(t10);
-Texture2D soilDetail : register(t11);
-Texture2D barkDetail : register(t12);
-Texture2D zinc : register(t13);
-Texture2D env_plates : register(t14);
-Texture2D flats : register(t15);
-Texture2D fallen : register(t16);
-Texture2D cracks : register(t17);
-Texture2D bank : register(t18);
-Texture2DArray micro : register(t19);
-Texture2D dawn : register(t20);
-Texture2D nextSky : register(t21);
-Texture2DMS<float4,2> savedRoad : register(t22);
-SamplerState groundTile : register(s2);
-SamplerState edgeSampler : register(s3);
-SamplerState volumeSampler : register(s4);
-
-float2 mapSize(Texture2D tex){
-    uint w,h;
-    tex.GetDimensions(w,h);
-    return float2(w,h);
-}
 cbuffer Optics : register(b4) {
     float focusMix;
     uint depthOn, adaptOn, detailMask;
@@ -88,8 +56,7 @@ void makeCloudNoise(uint3 id:SV_DispatchThreadID){
     uint w,h,d;
     noiseOut.GetDimensions(w,h,d);
     float3 p=(float3(id)+.5)/float(w);
-    // @CLOUD
-    noiseOut[id]=float2(lerp(broad,cell,.34),cell);
+    noiseOut[id]=cloudNoise(p);
 }
 [numthreads(8,8,1)]
 void makeDome(uint2 id:SV_DispatchThreadID){
@@ -97,8 +64,9 @@ void makeDome(uint2 id:SV_DispatchThreadID){
     uint w,h;
     domeOut.GetDimensions(w,h);
     float2 uv=(float2(id)+.5)*(2./float(w))-1.;
-    // @DOME
-    domeOut[id]=radiance;
+    float r2=dot(uv,uv);
+    if(r2>1.01)return;
+    domeOut[id]=domeRadiance(id,uv,r2,lightTime,field);
 }
 
 float4 daylight(Screen s):SV_Target {

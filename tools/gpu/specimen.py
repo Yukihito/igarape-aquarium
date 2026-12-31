@@ -148,7 +148,7 @@ class Nodes:
 
 
 def pigment(g, image, rest, fine):
-    # animal_material.metal::shellPigment. Both layers stay in bind space.
+    # assets/shaders/animal_material.h::shellPigment. Both layers stay in bind space.
     p = g.split(rest)
     normal = g.attr("bind_normal")
     square = g.vec("MULTIPLY", normal, normal)

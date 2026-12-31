@@ -4,7 +4,6 @@ mod capture;
 mod export;
 #[cfg(not(windows))]
 mod landmarks;
-#[cfg(not(windows))]
 mod shader;
 mod texture;
 mod transfer;
@@ -21,10 +20,15 @@ use std::{
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 
 #[cfg(windows)]
-const SHADER: &str = include_str!(concat!(env!("OUT_DIR"), "/specimen.hlsl"));
+const SHADER: &str = concat!(
+    shader::animals!(),
+    include_str!("../../../assets/shaders/specimen.h"),
+    include_str!("../../../native/windows/specimen.hlsl"),
+);
 #[cfg(not(windows))]
 const SHADER: &str = concat!(
     shader::animals!(),
+    include_str!("../../../assets/shaders/specimen.h"),
     include_str!("../../../assets/specimen.metal"),
 );
 const CUTICLE: abi::Png = texture::png!("asase_cuticle.png");

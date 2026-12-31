@@ -1,25 +1,9 @@
-Texture2D mirror : register(t25);
-Texture2D branches : register(t26);
-Texture2D slopes : register(t27);
-Texture2D curvature : register(t28);
-Texture2D shoreMap : register(t29);
-StructuredBuffer<AquaWindPacket> waveTable : register(t30);
-Texture2D mirrorSource : register(t31);
-SamplerState waterSampler : register(s5);
-static const float2 windSpan=float2(32.,48.);
-float4 pixelTap(Texture2D tex,float2 p){
-    return tex.SampleLevel(waterSampler,p/mapSize(tex),0);
-}
-// @WIND
-// @CONTACTS
 // @GLINT
 
 RWStructuredBuffer<AquaWindPacket> packetOut : register(u7);
 [numthreads(AquaGustSlots*AquaPacketsPerGust,1,1)]
 void prepareWind(uint lane:SV_DispatchThreadID){
-    // @PACKETS
-    AquaWindPacket value={dir,k,phase,float2(cos(phase),sin(phase)),angle,change};
-    packetOut[lane]=value;
+    packetOut[lane]=windPacket(lane,f.eyeTime.w);
 }
 
 // Only one of these passes runs at a time. Each binds its own output at u0.
@@ -30,8 +14,7 @@ void plantWind(uint2 id:SV_DispatchThreadID){
     uint2 size;
     gridOut.GetDimensions(size.x,size.y);
     float2 uv=(float2(id)+.5)/float2(size)-.5;
-    // @PLANTS
-    gridOut[id]=edge*float4(grass/max(1.,length(grass)),twig/max(1.,length(twig)));
+    gridOut[id]=plantResponse(uv,f.eyeTime.w);
 }
 [numthreads(8,8,1)]
 void waveField(uint2 id:SV_DispatchThreadID){
@@ -40,7 +23,7 @@ void waveField(uint2 id:SV_DispatchThreadID){
     float spacing=gridStep(f);
     float2 p=gridCenter(f)+(float2(id)-.5*float(size.x))*spacing;
     if(!waveVisible(p,f))return;
-    WindSurface w=windWaves(p,f.eyeTime.w,shoreMap,spacing);
+    WindSurface w=windWaves(p,f.eyeTime.w,shoreMap,waveTable,spacing);
     gridOut[id]=float4(w.slope,w.energy);
     curvatureOut[id]=float4(w.curvature,causticGain(p,f.eyeTime.w,w.energy));
 }
@@ -53,9 +36,10 @@ void mirrorMip(uint2 id:SV_DispatchThreadID){
 }
 
 Surface sway(Surface v,AquaVertex a){
-    float k=v.kind;
-    // @BEND
+    if(!shoreWind(v.kind))return v;
+    float4 bend=branches.SampleLevel(waterSampler,.5+a.jawGill/windSpan,0);
+    return bendPlant(v,a,bend,f.eyeTime.w);
 }
 float focusedLight(float3 p,float pixel){
-    return caustic(p,f,pixel,curvature,shoreMap);
+    return caustic(p,f,pixel,curvature,shoreMap,waveTable);
 }

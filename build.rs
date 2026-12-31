@@ -188,7 +188,7 @@ fn write_shore_materials(out: &std::path::Path) {
         } else {
             &mut street
         };
-        writeln!(source, "constant float Shore{mat:?} = {}.0;", mat as u8).unwrap();
+        writeln!(source, "AQUA_CONST float Shore{mat:?} = {}.0;", mat as u8).unwrap();
     }
     for (source, name, include) in [
         (
@@ -207,8 +207,8 @@ fn write_shore_materials(out: &std::path::Path) {
             .join(" || ");
         writeln!(source, "bool {name}(float k) {{ return {cases}; }}").unwrap();
     }
-    std::fs::write(out.join("animal-materials.metal"), shared).unwrap();
-    std::fs::write(out.join("shore-materials.metal"), street).unwrap();
+    std::fs::write(out.join("animal-materials.h"), shared).unwrap();
+    std::fs::write(out.join("shore-materials.h"), street).unwrap();
 }
 
 fn build_macos(out: &std::path::Path) {
@@ -279,13 +279,8 @@ fn build_windows(out: &std::path::Path) {
     for path in [
         "native/windows",
         "assets/asase.metal",
-        "assets/asase_sky.metal",
         "native/scene.h",
         "native/gpu.h",
-        "assets/specimen.metal",
-        "assets/animal_surface.metal",
-        "assets/animal_pose.metal",
-        "assets/animal_material.metal",
     ] {
         println!("cargo:rerun-if-changed={path}");
     }

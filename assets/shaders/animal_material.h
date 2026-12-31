@@ -6,17 +6,16 @@ float lobePath(float span,float incidence){
 
 // Sample all three planes at the same physical scale. Offset the bands
 // independently so patterns do not line up at the shoulder.
-float3 pigmentLayer(texture2d<float> tile,float3 p,float3 w,float row){
-    constexpr sampler skin(address::mirrored_repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
-    float3 color=w.x*tile.sample(skin,p.zy+float2(.31,.23+row)).rgb
-                +w.y*tile.sample(skin,p.xz+float2(.51,.50+row)).rgb
-                +w.z*tile.sample(skin,p.xy+float2(.51,.67-row)).rgb;
+float3 pigmentLayer(AQUA_IMAGE tile,float3 p,float3 w,float row){
+    float3 color=w.x*pigmentSample(tile,p.zy+float2(.31,.23+row))
+                +w.y*pigmentSample(tile,p.xz+float2(.51,.50+row))
+                +w.z*pigmentSample(tile,p.xy+float2(.51,.67-row));
     return color-float3(.600,.443,.255);
 }
 
 // Both the projection and its weights live in the undeformed animal's
 // frame. A turn must not move the pigment under the specular highlights.
-float3 shellPigment(Surface v,texture2d<float> tile){
+float3 shellPigment(Surface v,AQUA_IMAGE tile){
     float3 w=float3(v.restNormalId.xyz);
     w*=w;
     w*=w;
@@ -30,7 +29,7 @@ float3 shellPigment(Surface v,texture2d<float> tile){
     }
     // Re-centre the amber pigment around the original pale, sandy grey.
     float value=dot(variation,float3(.26,.60,.14));
-    return mix(float3(value),variation,.37)*1.16;
+    return mix(float3(value,value,value),variation,.37)*1.16;
 }
 
 // Trace into the undeformed segment. Its lateral axis stays horizontal
@@ -38,7 +37,7 @@ float3 shellPigment(Surface v,texture2d<float> tile){
 float3 tissueRay(Surface v,float3 view){
     float3 axis=normalize(float3(v.trunkAxis));
     float3 side=normalize(cross(axis,float3(0,1,0)));
-    float3 sight=view*float3x3(axis,cross(side,axis),side);
+    float3 sight=applyBasis(view,float3x3(axis,cross(side,axis),side));
     float3 normal=normalize(float3(v.restNormalId.xyz));
     return refract(-sight,normal,.88);
 }
@@ -174,7 +173,7 @@ float3 headShield(Surface v,float3 pigment,float3 n,float3 view,float3 light){
 // Six pairs flanking a narrow midgut, with a broader fore/hindgut.
 // Daley & Edgecombe (2014), figs. 7, 9, 14. Centres and radii (mm),
 // tissue colours and optical depths here are reconstruction choices.
-constant float4 gutGlands[6]={
+AQUA_CONST float4 gutGlands[6]={
     {39.,1.5,8.2,6.4}, {20.,2.,9.0,7.3}, {0.,1.7,9.2,7.1},
     {-20.,1.1,8.7,6.7}, {-39.,.8,8.3,6.1}, {-57.,.5,7.5,5.5}
 };
@@ -223,7 +222,7 @@ float muscleBundles(float3 p){
 
 // The longitudinal coordinate advances once per flap pair. Across the
 // back a pair of finely striated fields narrows towards each lateral end.
-float3 cuticle(Surface v,float3 rayIn,texture2d<float> tile,float incidence,float spec,float facing){
+float3 cuticle(Surface v,float3 rayIn,AQUA_IMAGE tile,float incidence,float spec,float facing){
     float u=v.uv.x;
     float side=abs(v.uv.y);
     float t=fract(u);
@@ -277,7 +276,7 @@ float3 cuticle(Surface v,float3 rayIn,texture2d<float> tile,float incidence,floa
 
 // Fibres run across the thick root and continue into the translucent
 // blade. The opaque and blended draws meet at span = .25.
-float3 swimmingLobe(Surface v,float3 pigment,float diffuse,float spec,thread float& alpha){
+float3 swimmingLobe(Surface v,float3 pigment,float diffuse,float spec,AQUA_INOUT(float) alpha){
     float u=v.uv.x,span=v.uv.y;
     float core=sin(u*3.14159265);
     float tissue=1.-smoothstep(.08,.43+.18*core,span);
@@ -328,17 +327,17 @@ float3 gatheredSkin(Surface v,float3 n){
 // Attenuate incident light through a local thickness in millimetres.
 // The solids keep their depth and coverage. Only the free membranes
 // transmit a background image, using the separate blended draw.
-float3 transmittedLight(float thickness,float incidence,float forward,thread float& shade){
-    float3 pass=exp2(-float3(.21,.29,.39)*thickness);
+float3 transmittedLight(float thickness,float incidence,float forward,AQUA_INOUT(float) shade){
+    float3 transmission=exp2(-float3(.21,.29,.39)*thickness);
     float back=saturate(.32-.68*incidence);
     float scatter=back*(.13+.46*forward*forward);
-    shade*=1.-pass.g*(.22+.62*back);
-    return pass*scatter;
+    shade*=1.-transmission.g*(.22+.62*back);
+    return transmission*scatter;
 }
 
 // Shared by the street and the specimen viewer, before atmospheric effects.
-float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,texture2d<float> pigmentMap,
-        bool submerged,thread float& alpha,thread float& shadeAmount){
+float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,AQUA_IMAGE pigmentMap,
+        bool submerged,AQUA_INOUT(float) alpha,AQUA_INOUT(float) shadeAmount){
     float3 c=v.tint;
     float3 sight=submerged ? normalize(float3(view.x,sqrt(.7778+view.y*view.y),view.z)) : view;
     float forward=saturate(-dot(sight,light));
@@ -421,13 +420,13 @@ float shellNoise(float3 p){
     return .5+1.16*(value-.5);
 }
 
-float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<float> tile){
+float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,AQUA_IMAGE tile){
     float3 mm=v.local*1000.;
     float pixel=max(length(dfdx(mm)),length(dfdy(mm)));
     float3 w=float3(v.restNormalId.xyz);
     w*=w; w*=w; w/=max(.00001,w.x+w.y+w.z);
     float id=float(v.restNormalId.w)-float(AquaSwimWakes);
-    float3 texture=pigmentLayer(tile,mm/77.,w,.193*id);
+    float3 mottle=pigmentLayer(tile,mm/77.,w,.193*id);
     float3 halfDir=normalize(view+light);
     float facing=saturate(abs(dot(view,n)));
     if(v.kind==ShoreEye){
@@ -436,12 +435,12 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
         float detail=1.-smoothstep(.038,.17,pixel);
         float glint=saturate(dot(n,halfDir)+detail*.38*lens.z);
         float3 iris=v.tint*(.75+.54*saturate(dot(n,light))+detail*(.48*lens.x+.46*lens.y));
-        return iris+.28*pow(glint,54.)+.082*pow(1.-facing,3.)+.055*texture;
+        return iris+.28*pow(glint,54.)+.082*pow(1.-facing,3.)+.055*mottle;
     }
     float3 c=v.tint;
     if(v.kind==ShoreTrilobiteLimb){
         float membrane=step(32.,v.uv.x)*(1.-step(64.,v.uv.x));
-        c+=.38*texture;
+        c+=.38*mottle;
         c*=.54+.40*saturate(dot(n,light))+.18*(1.-facing);
         c+=float3(.16,.113,.060)*(.36+.64*membrane)*saturate(-dot(n,light));
         return c+.104*pow(saturate(dot(n,halfDir)),31.);
@@ -451,7 +450,7 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     // mouth subdued even when they are visible between flexing plates.
     if(v.uv.x<1.5){
         float sun=saturate(dot(n,light));
-        return (c+.29*texture)*(.57+.46*sun)+.060*pow(saturate(dot(n,halfDir)),18.);
+        return (c+.29*mottle)*(.57+.46*sun)+.060*pow(saturate(dot(n,halfDir)),18.);
     }
 
     // Pigment below the surface. Vary the hue more than the brightness
@@ -460,7 +459,7 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float3 q=p*.164;
     float clouds=.65*shellNoise(q)+.35*shellNoise(q.yzx*2.13+7.1)-.5;
     float3 fine=pigmentLayer(tile,mm.zxy/23.8,w.zxy,.53-.103*id);
-    float gray=dot(texture+.38*fine,float3(.24,.63,.13));
+    float gray=dot(mottle+.38*fine,float3(.24,.63,.13));
     float slide=saturate(-v.uv.y);
     float inset=max(0.,v.uv.x-2.);
     float rim=1.-smoothstep(.04,2.35,inset);
@@ -470,7 +469,7 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float trace=smoothstep(12.1,13.1,shoulder)*(1.-smoothstep(13.1,14.6,shoulder));
     float dorsal=smoothstep(5.,9.,mm.y);
     float freckles=smoothstep(.68,.91,shellNoise(1.8*p+clouds))*(1.-smoothstep(.14,.55,pixel));
-    c+=float3(.30,.27,.20)*gray+.063*texture+float3(.096,.080,.051)*clouds;
+    c+=float3(.30,.27,.20)*gray+.063*mottle+float3(.096,.080,.051)*clouds;
     c+=float3(.078,.060,.029)*dorsal*(.41-.86*mantle+.49*trace);
     c+=float3(.091,.081,.053)*freckles*(.38+.58*edge+.49*trace);
     c+=float3(.048,.039,.024)*edge+float3(.044,.036,.026)*rim;
@@ -504,13 +503,13 @@ float3 trilobiteColor(Surface v,float3 n,float3 view,float3 light,texture2d<floa
     float shine=saturate(dot(micro,halfDir));
     float grazing=pow(1.-facing,3.);
     float coat=(.096+.035*slide)*pow(shine,17.)+.049*pow(shine,56.+32.*slide);
-    return max(float3(.024),c)*(.580+.53*sun)
+    return max(float3(.024,.024,.024),c)*(.580+.53*sun)
         +float3(.923,.978,1.)*coat+float3(.074,.087,.093)*grazing;
 }
 
 // 37 carries the axial distance and either signed cross-section height
 // (-1..1) or a tract identifier. Only the internal tracts write depth.
-float3 pikaiaColor(Surface v,float3 n,float3 view,float3 light,thread float& alpha){
+float3 pikaiaColor(Surface v,float3 n,float3 view,float3 light,AQUA_INOUT(float) alpha){
     float u=v.uv.x,y=v.uv.y;
     float2 mm=float2(34.*u,1000.*(v.local.y+.64*v.local.z));
     float detail=1.-smoothstep(.046,.24,length(fwidth(mm)));
@@ -538,9 +537,9 @@ float3 pikaiaColor(Surface v,float3 n,float3 view,float3 light,thread float& alp
         float bend=.76*exp(-9.*(y-.38)*(y-.38))+.29*exp(-13.*(y+.84)*(y+.84))-.37*y;
         float count=100.*u+1.52*sin(5.5*u)+.16*noise(float2(24.*u,7.));
         float phase=count+bend*(1.-.32*sail)+.13*cloud;
-        float filter=1.-smoothstep(.17,.67,fwidth(phase));
+        float muscleFilter=1.-smoothstep(.17,.67,fwidth(phase));
         float band=fract(phase)-.5;
-        float muscle=smoothstep(.034,.094,u)*(1.-.74*film)*filter;
+        float muscle=smoothstep(.034,.094,u)*(1.-.74*film)*muscleFilter;
         muscle*=.38+.52*cloud+.28*granules;
         septum=exp(-86.*band*band)*muscle;
         float fibre=sin(6.283185*phase)*muscle;

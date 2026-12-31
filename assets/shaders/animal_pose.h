@@ -1,25 +1,39 @@
+// The Metal stages forward constant buffers explicitly. In SM5 these
+// names refer directly to the bound Model buffer, including dynamic indices.
+#ifdef __METAL_VERSION__
+#define POSE_PARAMS , constant AquaPose *poses
+#define POSE_ARGS , poses
+#define CRAWLER_PARAMS , constant AquaFeet& feet,constant AquaPlates& plates
+#define CRAWLER_ARGS , feet,plates
+#else
+#define POSE_PARAMS
+#define POSE_ARGS
+#define CRAWLER_PARAMS
+#define CRAWLER_ARGS
+#endif
 // Bindings and deformation in model and world space. Camera projection is host-specific.
-float3 trunkTangent(AquaVertex a,constant AquaPose *poses){
+float3 trunkTangent(AquaVertex a POSE_PARAMS){
     uint j=uint(a.jawGill.x);
     return mix(poses[j].attitude.xyz,poses[j+1].attitude.xyz,a.jawGill.y);
 }
 // For each trunk frame the unused lanes hold the two local P2–14
 // transforms (appendage/flex.rs). P1 and the socket are in head space.
 struct LimbPose { float3 p,n; };
-LimbPose appendagePose(float3 p,float3 n,constant AquaPose *frames,uint bone) {
-    if(bone==0)return {p,n};
-    constant AquaPose& j=frames[bone-1];
+LimbPose appendagePose(float3 p,float3 n,uint joint,uint bone POSE_PARAMS) {
+    if(bone==0){ LimbPose rest={p,n}; return rest; }
+    AquaPose j=poses[joint+bone-1];
     bool right=p.z>0.;
     float4 q=right ? j.pelvic : j.breathing;
     float3 shift=right ? float3(j.attitude.w,j.gaze.zw) : float3(j.center.w,j.gaze.xy);
-    return {p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p)+shift,
+    LimbPose moved={p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p)+shift,
             n+2.*cross(q.xyz,cross(q.xyz,n)+q.w*n)};
+    return moved;
 }
 // A curved centreline shortens the skin on the inside of the bend.
 // Project the change of tangent onto this point's radial offset. The
 // 20.67 mm joint spacing is shared with life/spine.rs. Keep the lobe
 // seams (below the axis), collar and fan exactly on their rigid frames.
-float flexCuticle(thread float3& p,thread float3& n,float u,float3 bend,float3 tangent){
+float flexCuticle(AQUA_INOUT(float3) p,AQUA_INOUT(float3) n,float u,float3 bend,float3 tangent){
     float3 side=normalize(cross(tangent,float3(0,1,0)));
     float3 radial=side*p.z+cross(side,tangent)*p.y;
     float shortening=dot(bend,radial)*(12./.248);
@@ -47,7 +61,7 @@ float2 materialUV(AquaVertex a){
 // folds, gut and cord follow the same travelling wave as the myomeres.
 // 0 = free. Between interception and seating the tail, time advances
 // from 0 to 1. From 1 to 2 the fraction past the oral rim drives motion.
-void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,float transfer){
+void pikaiaPose(AQUA_INOUT(float3) p,AQUA_INOUT(float3) n,float2 uv,float time,float id,float transfer){
     float u=saturate(uv.x),length=.034*(1.-.095*id);
     float held=smoothstep(0.,.115,transfer);
     float phase=time*16.2+1.8*id+.74*sin(4.1*time+id)-7.6*u;
@@ -70,8 +84,8 @@ void pikaiaPose(thread float3 &p,thread float3 &n,float2 uv,float time,float id,
         roll=mix(roll,.84+.41*strain+.39*smoothstep(.42,.85,t),held);
     }
     float2x2 twist=float2x2(cos(roll),sin(roll),-sin(roll),cos(roll));
-    p.yz=twist*p.yz;
-    n.yz=twist*n.yz;
+    p.yz=applyBasis(twist,p.yz);
+    n.yz=applyBasis(twist,n.yz);
     float wave=power*(1.-held);
     float envelope=(.009+.018*u+.078*u*u)*wave;
     float slope=7.6*envelope*cos(phase)-(.018+.156*u)*wave*sin(phase);
@@ -116,8 +130,7 @@ float4 preySlot(AquaPose prey,uint i){
 }
 // A trilobite limb carries a slot in uv.x and weight along the branch in uv.y.
 // The two passes and the stationary mount sample identical joint targets.
-void trilobiteLimb(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
-                    constant AquaFeet& feet,constant AquaPlates& plates){
+void trilobiteLimb(AQUA_INOUT(float3) p,AQUA_INOUT(float3) n,AquaVertex a,AquaPose pose CRAWLER_PARAMS){
     uint slot=uint(a.uv.x);
     float u=a.uv.y;
     float t=pose.breathing.y,guard=pose.attitude.w;
@@ -138,38 +151,41 @@ void trilobiteLimb(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
         p.y+=.00037*beat*u*(.31+a.motion*.69)*(1.-.72*guard);
     }else{
         uint j=slot-2*AquaTips;
-        constant float4 *nodes=plates.probes[uint(a.animal)-AquaSwimWakes][j];
+        uint crawler=uint(a.animal)-AquaSwimWakes;
         float x=u*float(AquaProbeNodes);
         uint k=min(uint(x),uint(AquaProbeNodes-1));
         float h=x-float(k);
-        float4 b=k==0 ? float4(0) : nodes[k-1],c=nodes[k];
-        float4 prev=k==0 ? -c : k==1 ? float4(0) : nodes[k-2];
-        float4 next=k+1<AquaProbeNodes ? nodes[k+1] : 2.*c-b;
+        float4 b=k==0 ? float4(0,0,0,0) : plates.probes[crawler][j][k-1],c=plates.probes[crawler][j][k];
+        float4 prev=k==0 ? -c : k==1 ? float4(0,0,0,0) : plates.probes[crawler][j][k-2];
+        float4 next=k+1<AquaProbeNodes ? plates.probes[crawler][j][k+1] : 2.*c-b;
         float4 d=mix(b,c,h*h*(3.-2.*h))+.5*h*(1.-h)*((1.-h)*(c-prev)-h*(next-b));
         float cs=cos(d.w),sn=sin(d.w);
         float2x2 turn=float2x2(cs,sn,-sn,cs);
         float2 axis=float2((j<2?1.:-1.)*(.0317+.0521*u-.0022*u*u),a.motion);
-        p.xz=axis+turn*(p.xz-axis);
-        n.xz=turn*n.xz;
+        p.xz=axis+applyBasis(turn,(p.xz-axis));
+        n.xz=applyBasis(turn,n.xz);
         p+=d.xyz*.001;
     }
 }
 
 // Rigid shell plates share their frame with the attached limb roots.
 // Only the continuous soft underside interpolates neighbouring frames.
-void trilobitePose(thread float3& p,thread float3& n,AquaVertex a,AquaPose pose,
-                   constant AquaFeet& feet,constant AquaPlates& plates){
-    if(a.material==ShoreTrilobiteLimb)trilobiteLimb(p,n,a,pose,feet,plates);
+void trilobitePose(AQUA_INOUT(float3) p,AQUA_INOUT(float3) n,AquaVertex a,AquaPose pose CRAWLER_PARAMS){
+    if(a.material==ShoreTrilobiteLimb)trilobiteLimb(p,n,a,pose CRAWLER_ARGS);
     uint id=uint(a.animal)-AquaSwimWakes, i=uint(a.jawGill.x);
     float4 rigid=plates.frames[id][i];
     if(a.jawGill.y>0.)rigid=mix(rigid,plates.frames[id][i+1],a.jawGill.y);
     float2x2 pitch=float2x2(rigid.x,rigid.y,-rigid.y,rigid.x);
-    p.xy=pitch*p.xy+rigid.zw*.001;
-    n.xy=pitch*n.xy;
+    p.xy=applyBasis(pitch,p.xy)+rigid.zw*.001;
+    n.xy=applyBasis(pitch,n.xy);
 }
 
+#ifdef __METAL_VERSION__
 Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
                constant AquaFeet *feet=nullptr,constant AquaPlates *plates=nullptr){
+#else
+Surface deform(AquaVertex a){
+#endif
     float3 p=a.position,n=a.normal;
     float3 local=p;
     float compression=0.;
@@ -192,7 +208,11 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
             pikaiaPose(p,n,float2(a.uv),f.eyeTime.w,float(i),feed);
         }else if(pose.breathing.w>0.5){
             up=pose.pelvic.xyz;
+#ifdef __METAL_VERSION__
             if(feet && plates)trilobitePose(p,n,a,pose,*feet,*plates);
+#else
+            trilobitePose(p,n,a,pose);
+#endif
         } else {
             // A travelling wave beginning at the front lobes. The return
             // stroke folds each trailing edge in towards the body.
@@ -276,16 +296,16 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
             float blend=a.jawGill.y;
             if(a.material==ShoreAppendage){
                 uint bone=uint(a.uv.x);
-                LimbPose lo=appendagePose(p,n,poses+joint,bone);
+                LimbPose lo=appendagePose(p,n,joint,bone POSE_ARGS);
                 if(a.uv.y>0.){
-                    LimbPose hi=appendagePose(p,n,poses+joint,bone+1);
+                    LimbPose hi=appendagePose(p,n,joint,bone+1 POSE_ARGS);
                     lo.p=mix(lo.p,hi.p,a.uv.y);
                     lo.n=normalize(mix(lo.n,hi.n,a.uv.y));
                 }
                 p=lo.p;
                 n=lo.n;
             }
-            float3 tangent=trunkTangent(a,poses);
+            float3 tangent=trunkTangent(a POSE_ARGS);
             if(a.material==ShoreCuticle && a.uv.x>0. && a.uv.x<13. && p.y>0.){
                 float3 bend=poses[joint].attitude.xyz-poses[joint+1].attitude.xyz;
                 compression=flexCuticle(p,n,a.uv.x,bend,normalize(tangent));
@@ -297,16 +317,21 @@ Surface deform(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
             float bank=.094*pose.gaze.y*abs(pose.gaze.y);
             float c=cos(bank),s=sin(bank);
             float2x2 roll=float2x2(c,s,-s,c);
-            p.yz=roll*p.yz;
-            n.yz=roll*n.yz;
+            p.yz=applyBasis(roll,p.yz);
+            n.yz=applyBasis(roll,n.yz);
             p.x=0.;
         }
         float3 side=normalize(cross(along,up));
         up=cross(side,along);
         float3x3 basis=float3x3(cross(up,side),up,side);
         trunkAxis=half3(basis[0]);
-        p=pose.center.xyz+(offset+basis*p)*pose.center.w;
-        n=basis*n;
+        p=pose.center.xyz+(offset+applyBasis(basis,p))*pose.center.w;
+        n=applyBasis(basis,n);
     }
-    return {float4(0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis};
+    Surface result={float4(0,0,0,0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis};
+    return result;
 }
+#undef POSE_PARAMS
+#undef POSE_ARGS
+#undef CRAWLER_PARAMS
+#undef CRAWLER_ARGS

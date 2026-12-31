@@ -162,7 +162,7 @@ impl Steering {
         }
     }
 
-    // Match deform() in animal_pose.metal. The change in timing travels aft.
+    // Match deform() in assets/shaders/animal_pose.h. The change in timing travels aft.
     // A phase lead accelerates the outer stroke on entry, then gives
     // the returning inner stroke the lead as the animal straightens.
     fn command(self, u: f32) -> f32 {
