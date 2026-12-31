@@ -325,7 +325,7 @@ fn transfer_sizes_match_readme() {
             include_str!("../README.md").contains(&row),
             "update README.md with {row}"
         );
-        #[cfg(feature = "macos-apps")]
+        #[cfg(any(feature = "igarape", feature = "asase", feature = "specimen"))]
         if !name.contains('.') {
             let check = format!("AQUA_CHECK(sizeof(Aqua{name}) == {bytes});");
             assert!(

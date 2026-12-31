@@ -2,8 +2,9 @@
 # Reproduce the four combinations while keeping the stage 4 lightmaps enabled.
 set -eu
 cd "$(dirname "$0")/../.."
-cargo build --release --locked --offline --bin asase
-bin=target/release/asase
+. tools/build.sh
+build_mac asase
+bin="$mac_bin/asase"
 mkdir -p target/windows-link
 result=$(mktemp -d target/windows-link/swimmer-light-XXXXXXXX)
 echo "$result"

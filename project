@@ -1,0 +1,114 @@
+#!/bin/sh
+# User-facing build and test entry points. Only "gpu windows" uses SSH.
+set -eu
+cd "$(dirname "$0")"
+. tools/build.sh
+usage() {
+    cat <<'HELP'
+./project doctor  mac|windows igarape|asase|specimen   環境と使用素材を確認
+./project build   mac|windows igarape|asase|specimen   単体の release ビルド
+./project check   core|mac|windows                     手元の検査（GPU・SSH 不要）
+./project gpu     mac|windows                         実機検査（Windows は SSH）
+./project package mac|windows igarape|asase|specimen   新しいフォルダに .app または ZIP
+
+igarape は Mac 専用。初回の準備と詳細は docs/build.md を参照。
+HELP
+}
+fail() { echo "$*" >&2; exit 2; }
+check_assets() {
+    # Check only the selected program's inputs. The retired rail texture
+    # is still tracked by LFS but is not in either executable.
+    set --
+    if [ "$app" = asase ]; then
+        for map in concrete zinc plates asphalt silt bark humus danchi sprigs fallen; do
+            set -- "$@" "assets/asase_$map.png"
+        done
+        for area in bank street estate swimmers; do
+            set -- "$@" "assets/light/$area.bounce"
+        done
+        set -- "$@" assets/light/surface.relief
+    fi
+    if [ "$app" != igarape ]; then set -- "$@" assets/asase_cuticle.png; fi
+    for asset do
+        if [ ! -s "$asset" ] || head -c 64 "$asset" | LC_ALL=C grep -q '^version https://git-lfs'; then
+            fail "$asset が未取得です。Git LFS を確認し git lfs pull を実行してください"
+        fi
+    done
+    echo "$platform / $app  LFS 素材 $# 件 OK" >&2
+}
+command_name=${1:-help}
+platform=${2:-}
+app=${3:-}
+case "$command_name" in
+    help|-h|--help) usage; exit 0 ;;
+    doctor|build|package)
+        [ "$#" -eq 3 ] || fail "対象の OS とアプリを指定してください（./project help）"
+        case "$platform/$app" in
+            mac/igarape|mac/asase|mac/specimen|windows/asase|windows/specimen) ;;
+            *) fail "未対応の組み合わせです（$platform / ${app}）" ;;
+        esac ;;
+    check|gpu)
+        [ "$#" -eq 2 ] || fail "検査対象を1つ指定してください（./project help）"
+        case "$command_name/$platform" in
+            check/core|check/mac|check/windows|gpu/mac|gpu/windows) ;;
+            *) fail "未対応の検査です（$command_name / ${platform}）" ;;
+        esac ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+# An operator's recovery test must never leak into a regular artifact.
+unset IGARAPE_TEST_RECOVERY CARGO_BUILD_TARGET
+case "$command_name" in
+    doctor)
+        rustc --version
+        cargo --version
+        if [ "$platform" = mac ]; then
+            xcrun --find clang
+            xcrun --find libtool
+            xcrun --sdk macosx --show-sdk-version
+            command -v plutil && command -v codesign || fail "plutil と codesign が必要です"
+        else
+            python3 -I -S -B -c 'import sys; print(sys.version); sys.exit(sys.version_info < (3,11))' ||
+                fail "Python 3.11 以降が必要です"
+            lib=$(rustc --print target-libdir --target "$win_target")
+            ls "$lib"/libstd-*.rlib >/dev/null 2>&1 || fail "Rust の標準ライブラリが必要です。rustup target add $win_target"
+            . tools/gpu/windows-env.sh
+            echo "Zig 0.15.2  $ZIG"
+        fi
+        check_assets ;;
+    build)
+        if [ "$platform" = mac ]; then
+            build_mac "$app"
+            echo "$mac_bin/$app"
+        else
+            build_windows "$app"
+            echo "$win_bin/$app.exe"
+        fi ;;
+    check)
+        case "$platform" in
+            core)
+                cargo check --locked --offline --no-default-features --all-targets
+                cargo test --locked --offline --no-default-features ;;
+            mac)
+                cargo test --locked --offline
+                tests/shore_modules.sh mac
+                "$mac_bin/asase" --check-bakes ;;
+            windows)
+                python3 -I -S -B tests/project.py
+                python3 -I -S -B tests/gpu_tools.py
+                build_windows asase,specimen
+                tests/shore_modules.sh windows ;;
+        esac ;;
+    gpu)
+        exec tools/gpu/check-shaders.sh "$platform" --runtime ;;
+    package)
+        check_assets
+        mkdir -p "$CARGO_TARGET_DIR/packages"
+        out=$(mktemp -d "$CARGO_TARGET_DIR/packages/$app-$platform-XXXXXXXX")
+        if [ "$platform" = mac ]; then
+            if [ "$app" = igarape ]; then exec ./build-app.sh "$out"; fi
+            exec ./build-app.sh "--$app" "$out"
+        fi
+        build_windows "$app"
+        python3 -I -S -B tools/package-windows.py "$win_bin/$app.exe" "$out" ;;
+esac

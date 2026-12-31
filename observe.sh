@@ -10,8 +10,9 @@ capture)
     dir=$2
     shift 2
     if [ $# -eq 0 ]; then set -- scenes/*.scene; fi
-    cargo build --release --locked --offline --bin igarape
-    bin=${CARGO_TARGET_DIR:-target}/release/igarape
+    . tools/build.sh
+    build_mac igarape
+    bin=$mac_bin/igarape
     mkdir "$dir" || fail "出力には新しいフォルダ名を指定してください"
     for scene do
         name=$(basename "$scene" .scene)

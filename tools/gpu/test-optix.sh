@@ -2,6 +2,7 @@
 # Only the files named below go to the dedicated render account.
 set -eu
 cd "$(dirname "$0")/../.."
+. tools/build.sh
 cfg=$HOME/.ssh/igarape_config
 host=igarape-gpu
 area=bank
@@ -65,7 +66,7 @@ render() {
         fi
     done
     if [ "$study" = bank ] || [ "$study" = probes ]; then
-        target/release/asase --record-bake "$product" "$out/light.bank"
+        "$mac_bin/asase" --record-bake "$product" "$out/light.bank"
     fi
     {
         echo "cd $job"
@@ -85,7 +86,7 @@ render() {
 specimen() {
     name=$1
     shift
-    target/release/specimen --export "$root/$name" "$@"
+    "$mac_bin/specimen" --export "$root/$name" "$@"
     test -s "$root/$name/metal.png"
     render "$root/$name" "${root##*/}-$name" specimen cycles.png
 }
@@ -94,24 +95,24 @@ case "$*" in
         render "$root" "${root##*/}" optix_probe probe.png ;;
     --probes)
         area=street
-        cargo build --locked --offline --release --bin asase
+        build_mac asase
         root=$(mktemp -d "target/windows-link/probes-XXXXXXXX")
-        target/release/asase --export-light street "$root/geometry.bin"
+        "$mac_bin/asase" --export-light street "$root/geometry.bin"
         render "$root" "${root##*/}" probes preview.png
         echo "$PWD/$root/light.bank" ;;
     "--light street"|"--light estate")
         area=$2
-        cargo build --locked --offline --release --bin asase
+        build_mac asase
         root=$(mktemp -d "target/windows-link/$area-XXXXXXXX")
-        target/release/asase --export-light "$area" "$root/geometry.bin"
+        "$mac_bin/asase" --export-light "$area" "$root/geometry.bin"
         render "$root" "${root##*/}" bank preview.png
         echo "$PWD/$root/light.bank" ;;
     --bank)
-        cargo build --locked --offline --release --bin asase
+        build_mac asase
         root=$(mktemp -d target/windows-link/bank-XXXXXXXX)
-        target/release/asase --export-bank "$root/geometry.bin"
+        "$mac_bin/asase" --export-bank "$root/geometry.bin"
         render "$root" "${root##*/}" bank preview.png
-        cp target/release/asase "$root/asase"
+        cp "$mac_bin/asase" "$root/asase"
         cat > "$root/水際の間接光.command" <<'SH'
 #!/bin/sh
 set -eu
@@ -122,8 +123,8 @@ SH
         echo "$PWD/$root/light.bank"
         echo "./tools/gpu/compare-bank.sh $root" ;;
     --specimen)
-        cargo build --locked --offline --release --bin specimen
-        target/release/specimen --check-landmarks
+        build_mac specimen
+        "$mac_bin/specimen" --check-landmarks
         root=$(mktemp -d target/windows-link/specimen-XXXXXXXX)
         specimen straight --view 1 --time 59.90
         specimen turn --view 4 --time 4.95 --backlight

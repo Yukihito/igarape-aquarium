@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-build_dir=${CARGO_TARGET_DIR:-target}
+. tools/build.sh
 name=Igarapé
 binary=igarape
 if [ "${1:-}" = --lightweight ]; then
@@ -16,11 +16,13 @@ elif [ "${1:-}" = --specimen ]; then
     binary=specimen
     shift
 fi
-destination=${1:-"$build_dir/release"}
+case ${1:-} in -*) echo "Unknown option: $1" >&2; exit 2 ;; esac
+[ "$#" -le 1 ] || { echo "usage: $0 [--asase|--specimen|--lightweight] [destination]" >&2; exit 2; }
+destination=${1:-"$mac_bin"}
 bundle="$destination/$name.app"
-cargo build --offline --locked --release --bin "$binary" --target-dir "$build_dir"
+build_mac "$binary"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-install -m 755 "$build_dir/release/$binary" "$bundle/Contents/MacOS/$binary"
+install -m 755 "$mac_bin/$binary" "$bundle/Contents/MacOS/$binary"
 install -m 644 packaging/Info.plist "$bundle/Contents/Info.plist"
 install -m 644 packaging/Igarape.icns "$bundle/Contents/Resources/Igarape.icns"
 info="$bundle/Contents/Info.plist"

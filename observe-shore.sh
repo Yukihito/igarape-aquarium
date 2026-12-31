@@ -2,7 +2,8 @@
 # Use from the repository root. Runs Metal offscreen without opening a window.
 set -eu
 export LC_ALL=C
-bin=${CARGO_TARGET_DIR:-target}/release
+. tools/build.sh
+bin=$mac_bin
 usage() {
     echo "usage: $0 capture NEW_DIR [PATH.scene ...] | replay OLD_DIR NEW_DIR | report DIR | compare BEFORE AFTER [--strict]" >&2
     exit 2
@@ -14,7 +15,7 @@ case ${1:-} in
     compare) [ "$#" -eq 3 ] || { [ "$#" -eq 4 ] && [ "$4" = --strict ]; } || usage ;;
     *) usage ;;
 esac
-cargo build --release --offline --locked --bin asase --bin specimen
+build_mac asase,specimen
 case $1 in
     report) exec "$bin/asase" --report "$2" ;;
     compare)

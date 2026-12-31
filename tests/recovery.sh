@@ -2,7 +2,7 @@
 # From the repository root, on a Mac with Metal. No windows or memory pressure.
 set -eu
 export IGARAPE_TEST_RECOVERY=1 CARGO_TARGET_DIR="$PWD/target/recovery-build"
-cargo build --release --offline --locked --bin asase --bin specimen
+cargo build --release --offline --locked --no-default-features --features asase,specimen --bins
 bin=$CARGO_TARGET_DIR/release
 out=$(mktemp -d target/recovery.XXXXXX)
 echo "Results: $out"

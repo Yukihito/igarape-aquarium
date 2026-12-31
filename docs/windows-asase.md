@@ -22,7 +22,7 @@
 
 Windows の `asase.exe` を引数なしで開くと入口から歩き始められる。クリックでマウスを捕捉し、WASD または矢印で歩き、C でしゃがむ。Esc で歩行を抜け、F で歩行と鑑賞を切り替える。鑑賞中はドラッグで回転、右ドラッグで平行移動、ホイールでズーム。実機での確認は SSH 経由での描画と非表示ウィンドウへの入力・フォーカス解除・サイズ変更まで。実際の表示とマウスの感触はデスクトップで確認する。
 
-[標本室と同じ準備](windows-specimen.md)で Mac から実行する。ビルドだけなら `tools/gpu/build-windows.sh asase`。下のコマンドはビルドから Windows への転送、再生、回収、検査まで行う。結果は毎回 `target/windows-link/` 直下の別フォルダに残る。
+[共通の準備](build.md)を済ませ Mac から実行する。ビルドだけなら `./project build windows asase`、操作説明付きの ZIP は `./project package windows asase`。下のコマンドはビルドから Windows への転送、再生、回収、検査まで行う。結果は毎回 `target/windows-link/` 直下の別フォルダに残る。
 
 ```sh
 tools/gpu/compare-windows.sh asase

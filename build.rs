@@ -151,10 +151,14 @@ fn run(cmd: &mut Command) {
     assert!(status.success(), "native build failed: {cmd:?}");
 }
 
+const AQUARIUM: bool = cfg!(feature = "igarape");
+const ASASE: bool = cfg!(feature = "asase");
+const SPECIMEN: bool = cfg!(feature = "specimen");
+
 fn main() {
     // The library alone needs neither generated headers nor Apple tools.
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var_os("CARGO_FEATURE_MACOS_APPS").is_none() {
+    if !(AQUARIUM || ASASE || SPECIMEN) {
         return;
     }
     println!("cargo:rerun-if-changed=native/draw_passes.h");
@@ -165,8 +169,25 @@ fn main() {
     println!("cargo:rerun-if-changed=src/math.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     write_layout_checks(&out);
+    if ASASE || SPECIMEN {
+        write_shore_headers(&out);
+    }
+    if env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu") {
+        assert!(
+            ASASE || SPECIMEN,
+            "Windows supports asase and specimen only"
+        );
+        build_windows(&out);
+    } else if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        build_macos(&out);
+    } else {
+        panic!("Use --no-default-features for the portable Rust library");
+    }
+}
+
+fn write_shore_headers(out: &std::path::Path) {
     println!("cargo:rerun-if-changed=src/scene/material.rs");
-    write_shore_materials(&out);
+    write_shore_materials(out);
     println!("cargo:rerun-if-changed=src/bin/asase/action.rs");
     let mut header = String::from("#pragma once\ntypedef enum {\n");
     for &action in action::Action::ALL {
@@ -174,11 +195,6 @@ fn main() {
     }
     header.push_str("} ShoreAction;\n");
     std::fs::write(out.join("shore_actions.h"), header).unwrap();
-    if env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu") {
-        build_windows(&out);
-    } else if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        build_macos(&out);
-    }
 }
 
 fn write_shore_materials(out: &std::path::Path) {
@@ -216,14 +232,7 @@ fn write_shore_materials(out: &std::path::Path) {
 }
 
 fn build_macos(out: &std::path::Path) {
-    let objects = [
-        out.join("angles.o"),
-        out.join("pixels.o"),
-        out.join("window.o"),
-        out.join("asase.o"),
-        out.join("shore_renderer.o"),
-        out.join("specimen.o"),
-    ];
+    let mut objects = Vec::new();
     let library = out.join("libaquaview.a");
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
@@ -235,17 +244,20 @@ fn build_macos(out: &std::path::Path) {
     if recovery {
         println!("cargo:rerun-if-changed=tests/recovery.h");
     }
-    for (source, object) in [
-        "native/angles.c",
-        "native/pixels.m",
-        "native/window.m",
-        "native/asase.m",
-        "native/shore_renderer.m",
-        "native/specimen.m",
-    ]
-    .into_iter()
-    .zip(&objects)
-    {
+    for (enabled, source) in [
+        (AQUARIUM, "native/angles.c"),
+        (AQUARIUM || ASASE, "native/pixels.m"),
+        (AQUARIUM, "native/window.m"),
+        (ASASE, "native/asase.m"),
+        (ASASE, "native/shore_renderer.m"),
+        (SPECIMEN, "native/specimen.m"),
+    ] {
+        if !enabled {
+            continue;
+        }
+        let object = out
+            .join(std::path::Path::new(source).file_name().unwrap())
+            .with_extension("o");
         println!("cargo:rerun-if-changed={source}");
         run(Command::new("xcrun")
             .arg("clang")
@@ -263,7 +275,8 @@ fn build_macos(out: &std::path::Path) {
             ])
             .arg(out)
             .args(["-c", source, "-o"])
-            .arg(object));
+            .arg(&object));
+        objects.push(object);
     }
     run(Command::new("xcrun")
         .args(["libtool", "-static", "-o"])
@@ -303,7 +316,10 @@ fn build_windows(out: &std::path::Path) {
             .unwrap()
             .success()
     );
-    for app in ["specimen", "asase"] {
+    for (enabled, app) in [(SPECIMEN, "specimen"), (ASASE, "asase")] {
+        if !enabled {
+            continue;
+        }
         let obj = out.join(format!("{app}.o"));
         assert!(
             Command::new(env::var_os("ZIG").expect("use tools/gpu/build-windows.sh"))

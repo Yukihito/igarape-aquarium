@@ -2,13 +2,14 @@
 # Replay on the Mac alone. Keep this separate from the Windows bake.
 set -eu
 cd "$(dirname "$0")/../.."
+. tools/build.sh
 [ "$#" -eq 1 ] && [ -f "$1/light.bank" ] || {
     echo "Usage: $0 target/windows-link/bank-XXXXXXXX" >&2
     exit 2
 }
 root=$1
-cargo build --locked --offline --release --bin asase
-bin=target/release/asase
+build_mac asase
+bin="$mac_bin/asase"
 result=$(mktemp -d "$root/compare-XXXXXXXX")
 for mode in off on; do
     dest=$result/$mode

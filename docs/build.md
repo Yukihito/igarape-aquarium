@@ -1,0 +1,74 @@
+# 別の Mac でビルドする
+
+リポジトリのルートで `./project help` を実行すると、目的ごとのコマンドが出る。まず「浅瀬」を手元で見るなら、以下の3行を使う。必要な環境は次節の表を参照。
+
+```sh
+./project doctor mac asase
+./project build mac asase
+target/release/asase
+```
+
+Finder から開く .app が欲しいときは `./project package mac asase`。最後に表示されるパスを使う。
+
+## 初回の準備
+
+| 目的 | 必要なもの | 追加する素材 |
+|---|---|---|
+| 共有コードの検査 | Rust、Cargo、ホストのリンカー | なし |
+| 水槽 `igarape` | Mac、Apple のコマンドライン開発ツール | なし |
+| 標本室 `specimen` | Mac 版は水槽と同じ。Windows 版は下記 | `assets/asase_cuticle.png` |
+| 浅瀬 `asase` | 標本室と同じ | [PNG 11枚と事前計算5件](../README.md#git-lfs-素材の利用先) |
+| Windows 向けビルド | Apple Silicon Mac、Windows GNU 用 Rust 標準ライブラリ、Zig 0.15.2、Python 3.11 以降 | アプリに従う |
+
+Rust 1.94.1、Apple Silicon で検証。Mac 版を実際に描くには Metal 対応のログインセッションが必要。Mac のローカル検査にはヘッダを特定するため Python 3 も使う。外部 Rust クレートや pip パッケージ、Blender は不要。ビルドと検査はインストールを行わず、Cargo に `--locked --offline` を指定する。
+
+**素材を用意する**　Git LFS が導入済みなら、クローン後に次を実行。標本室だけなら最後の行の代わりに `git lfs pull --include=assets/asase_cuticle.png` でもよい。完成したアプリには素材を埋め込む。
+
+```sh
+git lfs install --local
+git lfs pull
+```
+
+**Windows を使うときだけ**　既に Zig 0.15.2 があれば、実行ファイルの絶対パスを環境変数 `ZIG` に指定できる。初めて用意する場合の手順は次の通り。Apple Silicon 用アーカイブを検証してから、リポジトリの外に置く。
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+(
+    set -eu
+    mkdir -p "$HOME/.local/opt"
+    cd "$HOME/.local/opt"
+    test ! -e zig-aarch64-macos-0.15.2
+    file=$(mktemp zig-XXXXXXXX)
+    curl -fSL https://ziglang.org/download/0.15.2/zig-aarch64-macos-0.15.2.tar.xz -o "$file"
+    echo "3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b  $file" | shasum -a 256 -c -
+    tar xf "$file"
+)
+./project doctor windows asase
+```
+
+探索順は明示した `ZIG`、上記の配置、従来の `target/windows-link/stage6/zig-aarch64-macos-0.15.2/zig`。旧配置だけの場合は `cargo clean` でツールも消えるため注意。Windows PC の開発環境も SSH 接続も、exe の作成には不要。
+
+## 目的ごとの入口
+
+| コマンド | 確認できること・出力 |
+|---|---|
+| `./project doctor mac specimen` | ツールと素材の有無、未展開の LFS ポインタ。破損や事前計算の整合性は別途確認する |
+| `./project check core` | 共有 Rust とメッシュ。画像もネイティブ描画も不要 |
+| `./project check mac` | 水槽を含む Cargo テスト、Metal 側のヘッダ単独コンパイル、[事前計算の照合](bakes.md) |
+| `./project check windows` | Python 検査、2本のクロスビルド、D3D12 側のヘッダ単独コンパイル。Mac 内で完結 |
+| `./project gpu mac` | 浅瀬と標本室の実シェーダーと[リサイズ試験](shore-observation.md#解像度変更をまたぐ-gpu-リソースを検査する) |
+| `./project gpu windows` | 同じ検査に加え、転送形式と非表示 Win32 ウィンドウの操作を実機で確認 |
+| `./project build mac igarape` | `target/release/igarape`。アプリ名は `asase`、`specimen` にも変更可能 |
+| `./project build windows asase` | `target/x86_64-pc-windows-gnu/release/asase.exe`。標本室は `specimen` |
+| `./project package mac specimen` | 新しいフォルダにアドホック署名を検証した .app。公証は含まない |
+| `./project package windows asase` | 1本の exe と操作説明だけを含む ZIP。展開検査後に ZIP の SHA-256 を隣に保存。exe は未署名 |
+
+`./project` の中で **Windows に接続するのは `gpu windows` だけ**。[専用接続の準備](gpu-roadmap.md)と起動済みの sshd が必要。SSH 設定は `~/.ssh/igarape_config`、接続名は `igarape-gpu`。専用アカウントの実行別フォルダに exe を2本送信して残す。実画面での表示は含まない。両機種の GPU 検査ログは `target/windows-link/shaders-*/` に残る。[画像・挙動の比較](shore-observation.md)と[連続計測](windows-asase-results.md)は別途実行する。
+
+配布物は `target/packages/` 以下に毎回別のフォルダを作る。公開や転送は行わない。Windows 版の照合は ZIP のあるフォルダで `shasum -a 256 -c *.zip.sha256`。操作は [浅瀬](windows-asase-release.md)・[標本室](windows-specimen-release.md) を参照。
+
+## 既存の手順と機能フラグ
+
+- `./build-app.sh` の従来の出力先、`--lightweight`、`--asase`、`--specimen` はそのまま使える。`tools/gpu/build-windows.sh` の既定は標本室。
+- [Cargo](../Cargo.toml) の既定は `igarape`、`asase`、`specimen` の3機能。以前の `macos-apps` はこの3つを有効にする互換名。アプリの選択は機能、描画 API の選択はターゲットで決まる。例えば Mac で標本室だけなら `cargo build --locked --offline --release --no-default-features --features specimen --bin specimen`。`--bin` 単独では Cargo の既定機能が残る。
+- [共通のビルド処理](../tools/build.sh)を観察、計測、素材作成でも使う。`CARGO_TARGET_DIR` を変えると実行ファイルの参照先と配布先も移る。検査ログや Zig のキャッシュは別管理。失敗を注入する [復旧試験](../tests/recovery.sh) は専用の出力先を使う。

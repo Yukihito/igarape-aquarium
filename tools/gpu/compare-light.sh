@@ -2,8 +2,9 @@
 # Offline on the Mac. Use the original no-map shader as the control.
 set -eu
 cd "$(dirname "$0")/../.."
-cargo build --locked --offline --release --bin asase
-bin=target/release/asase
+. tools/build.sh
+build_mac asase
+bin="$mac_bin/asase"
 mkdir -p target/windows-link
 result=$(mktemp -d target/windows-link/shore-light-XXXXXXXX)
 echo "$result"

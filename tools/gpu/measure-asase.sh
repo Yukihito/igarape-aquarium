@@ -2,6 +2,7 @@
 # One fresh directory per experiment. Run both halves from the same checkout.
 set -eu
 cd "$(dirname "$0")/../.."
+. tools/build.sh
 case "${1:-}" in
     mac|windows|collect) ;;
     *) echo "usage: $0 mac|windows|collect NAME [full|matched|film]" >&2; exit 2 ;;
@@ -56,22 +57,23 @@ git rev-parse HEAD > "$out/$1-$kind/revision"
 git diff HEAD --binary | shasum -a 256 >> "$out/$1-$kind/revision"
 git status --porcelain > "$out/$1-$kind/status"
 if [ "$1" = mac ]; then
-    cargo build --release --locked --offline --bin asase
-    shasum -a 256 target/release/asase > "$out/mac-$kind/app.sha256"
+    build_mac asase
+    shasum -a 256 "$mac_bin/asase" > "$out/mac-$kind/app.sha256"
     if [ "$mode" = film ]; then
-        target/release/asase --observe "$(tape film)" "$out/mac-film"
+        "$mac_bin/asase" --observe "$(tape film)" "$out/mac-film"
         exit
     fi
     for n in 1 2 3; do
         for s in $scenes; do
-            target/release/asase --observe "$(tape "$s")" "$out/mac$n-$s"
+            "$mac_bin/asase" --observe "$(tape "$s")" "$out/mac$n-$s"
         done
     done
     exit
 fi
 
-tools/gpu/build-windows.sh asase
-exe=target/x86_64-pc-windows-gnu/release/asase.exe
+build_windows asase
+exe=$windows/asase.exe
+cp "$win_bin/asase.exe" "$exe"
 shasum -a 256 "$exe" > "$windows/app.sha256"
 echo "$job" > "$windows/job"
 # Avoid PowerShell's text conversion when redirecting the native counters.

@@ -10,7 +10,7 @@ esac
 
 # Old builds can leave other layout.h files next to the current one.
 generated_headers() {
-    cargo build --locked --offline --release --bin asase --message-format=json "$@" |
+    cargo build --locked --offline --release --no-default-features --features asase --bin asase --message-format=json "$@" |
         python3 -I -S -B -c '
 import json, sys
 dirs = [m["out_dir"] for m in map(json.loads, sys.stdin) if m["reason"] == "build-script-executed"

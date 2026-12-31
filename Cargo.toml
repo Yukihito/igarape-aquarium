@@ -7,27 +7,31 @@ publish = false
 build = "build.rs"
 
 [features]
-default = ["macos-apps"]
-macos-apps = []
+default = ["igarape", "asase", "specimen"]
+igarape = []
+asase = []
+specimen = []
+# Compatibility with previous explicit --features macos-apps invocations.
+macos-apps = ["igarape", "asase", "specimen"]
 
 [[bin]]
 name = "igarape"
 path = "src/main.rs"
-required-features = ["macos-apps"]
+required-features = ["igarape"]
 
 [[bin]]
 name = "asase"
 path = "src/bin/asase/main.rs"
-required-features = ["macos-apps"]
+required-features = ["asase"]
 
 [[bin]]
 name = "specimen"
 path = "src/bin/asase/specimen.rs"
-required-features = ["macos-apps"]
+required-features = ["specimen"]
 
 [[test]]
 name = "layout"
-required-features = ["macos-apps"]
+required-features = ["asase"]
 
 [profile.release]
 lto = "thin"

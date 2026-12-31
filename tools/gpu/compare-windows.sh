@@ -3,6 +3,7 @@
 # cross the LAN. Leave the executable under the dedicated Windows account.
 set -eu
 cd "$(dirname "$0")/../.."
+. tools/build.sh
 cfg=$HOME/.ssh/igarape_config
 host=igarape-gpu
 app=${1:-specimen}
@@ -14,19 +15,20 @@ case "$app/${2:-}" in
     asase/escape|asase/tracks) tape=scenes/shore/$2.scene ;;
     *) echo "usage: $0 [specimen|asase [route|discovery|morning|wind|bank|hunt|encounters|trail|silt|escape|tracks|optics|shafts|flats|pad|exposure]]" >&2; exit 2 ;;
 esac
-cargo build --locked --offline --release --bin "$app"
-tools/gpu/build-windows.sh "$app"
+build_mac "$app"
+build_windows "$app"
 mkdir -p target/windows-link
 dir=$(mktemp -d "target/windows-link/$app-dx12-XXXXXXXX")
 job=$(basename "$dir")
+cp "$win_bin/$app.exe" "$dir/$app.exe"
 echo "Local results: $dir"
 git rev-parse HEAD > "$dir/revision.txt"
 if ! git diff --quiet HEAD --; then echo '+ modified' >> "$dir/revision.txt"; fi
-"target/release/$app" --observe "$tape" "$dir/metal"
+"$mac_bin/$app" --observe "$tape" "$dir/metal"
 /usr/bin/sftp -F "$cfg" -b - "$host" <<END
 mkdir $job
 cd $job
-put target/x86_64-pc-windows-gnu/release/$app.exe
+put $dir/$app.exe
 put $tape
 END
 layers=''
