@@ -10,6 +10,7 @@ mod observation;
 mod packet_check;
 #[cfg(not(windows))]
 mod report;
+mod scenery;
 mod shader;
 mod texture;
 mod transfer;
@@ -23,6 +24,7 @@ use input::Pad;
 use math::V;
 use mesh::Mesh;
 use observation::View;
+use scenery::SHADER;
 use std::{
     ffi::{CString, c_char},
     process::ExitCode,
@@ -56,38 +58,6 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     relief: raw_map(RELIEF),
     probes: raw_map(&[]),
 };
-
-macro_rules! scenery {
-    () => {
-        concat!(
-            include_str!("../../../assets/shore_projection.h"),
-            include_str!("../../../assets/shaders/sky.h"),
-            include_str!("../../../assets/shaders/gust.h"),
-            include_str!("../../../assets/shaders/plant.h"),
-            include_str!("../../../assets/shaders/bank.h"),
-            include_str!("../../../assets/shaders/wind_waves.h"),
-            include_str!("../../../assets/shaders/contact_waves.h"),
-        )
-    };
-}
-#[cfg(windows)]
-const SHADER: &str = concat!(
-    shader::animals!(),
-    include_str!(concat!(env!("OUT_DIR"), "/street-buffers.hlsl")),
-    include_str!(concat!(env!("OUT_DIR"), "/shore-materials.h")),
-    include_str!("../../../native/windows/street.hlsl"),
-    scenery!(),
-    include_str!(concat!(env!("OUT_DIR"), "/scenery.hlsl")),
-    include_str!("../../../native/windows/asase.hlsl"),
-);
-#[cfg(not(windows))]
-const SHADER: &str = concat!(
-    shader::animals!(),
-    include_str!(concat!(env!("OUT_DIR"), "/shore-materials.h")),
-    scenery!(),
-    include_str!("../../../assets/asase_sky.metal"),
-    include_str!("../../../assets/asase.metal"),
-);
 
 #[derive(Clone, Copy)]
 struct Camera {

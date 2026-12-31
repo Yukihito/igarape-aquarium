@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 report = runpy.run_path(str(ROOT / "tools/gpu/asase-report.py"))
 checks = report["results"]
 declarations = runpy.run_path(str(ROOT / "native/windows/packets.py"))["declarations"]
+shaders = runpy.run_path(str(ROOT / "native/windows/shaders.py"))
 
 
 class GpuTools(unittest.TestCase):
@@ -26,6 +27,27 @@ class GpuTools(unittest.TestCase):
         self.assertIn("AquaPlume plumes[AquaSiltCapacity];", street)
         with self.assertRaises(ValueError):
             declarations(source.replace("AquaPose poses", "AquaPose *poses"))
+
+    def test_shader_slots(self):
+        assemble = shaders["assemble"]
+        for template, groups in [
+            ("// @A\n", []),
+            ("// @A\n// @A\n", [{"A": "x"}]),
+            ("// @A\n", [{"A": "x"}, {"A": "y"}]),
+            ("// @AB\n", [{"A": "x"}]),
+        ]:
+            with self.assertRaisesRegex(ValueError, "shader slot"):
+                assemble(template, *groups)
+
+    def test_windows_shader_generation(self):
+        shaders["generate"](self.root)
+        street = (self.root / "scenery.hlsl").read_text()
+        self.assertNotIn("// @", street)
+        # Hardware stages call the shared model. The generator must not
+        # introduce a second copy derived from the Metal entry points.
+        for name in ("cloudNoise", "plantResponse", "windPacket", "windWaves", "contactWaves"):
+            self.assertIn(name + "(", street)
+            self.assertNotRegex(street, r"(?m)^\w+ " + name + r"\(")
 
     def test_revisions(self):
         self.assertIsNone(report["revisions"](self.root, "matched"))

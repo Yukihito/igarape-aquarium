@@ -1,14 +1,12 @@
 """Adapt only the surface optics. Wind and contact waves compile directly."""
-from environment import region, adapt
+from environment import region, adapt, source
 
 
-def ripples(street):
-    def take(start, end):
-        return region(street, start, end)
-
-    sparkle = take("float sunGlints(", "fragment float4 water(")
+def ripples():
+    water = source("water")
+    sparkle = region(water, "float sunGlints(", "fragment float4 water(")
     sparkle = sparkle.replace(".sample_compare(test,", ".SampleCmpLevelZero(pcf,")
-    optics = take("    if(scene.a<0. && dir.y<-.001)", "    }else{\n        float2 uv=skylineRefraction")
+    optics = region(water, "    if(scene.a<0. && dir.y<-.001)", "    }else{\n        float2 uv=skylineRefraction")
     optics = optics.replace("steps,wakes,line", "shoreMap").replace("slope,line,packets,", "slopes,shoreMap,waveTable,")
     optics = optics.replace("in.uv", "v.uv").replace("f,a,b,", "f,dawn,nextSky,")
     optics = optics.replace("sunMap);", "shadow);")

@@ -72,7 +72,7 @@ impl Waterline {
         true
     }
 
-    // Same linear sampling as waterline() in asase.metal. An RG8 distance
+    // Same linear sampling as waterline() in assets/shaders/bank.h. An RG8 distance
     // unit is 2 mm; sampling just the nearest cell snaps the wet edge.
     fn open(&self, p: V) -> bool {
         if self.pixels.is_empty() {

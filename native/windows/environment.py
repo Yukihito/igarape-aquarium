@@ -1,10 +1,20 @@
 """Import just the shading functions shared with Metal. Resource layout,
 dispatch and entry points live in scenery.hlsl. Reject missing boundaries."""
 import re
+from pathlib import Path
 
 
-def region(src, first, end):
+SHORE = Path(__file__).resolve().parents[2] / "assets/shore"
+
+
+def source(name):
+    return (SHORE / (name + ".metal")).read_text()
+
+
+def region(src, first, end=None):
     start = src.index(first)
+    if end is None:
+        return src[start:]
     return src[start:src.index(end, start + len(first))]
 
 
@@ -45,27 +55,32 @@ def adapt(text):
     return text
 
 
-def environment(street):
-    def take(first, end):
-        return region(street, first, end)
-
-    relief = take("    float2 texel=1./float2(size)", "    color.write(")
-    crack = take("    float2 xz=(float2(id)+.5-.5*size)", "    bounds.write(")
+def environment():
+    cracks = source("cracks")
+    relief = source("relief")
+    foliage = source("foliage")
+    surface = source("surface")
     functions = [
-        take("float shade(", "kernel void bakeCracks"),
-        take("float crack(", "kernel void plantWind"),
-        take("float3 reliefTile(", "kernel void bakeRelief"),
-        take("float3 barkSurface(", "constexpr sampler leafSampler"),
-        take("float morningHaze(", "struct LeafSamples"),
-        take("float3 forestFloor(", "#ifdef PROBE_LIGHT"),
-        take("float3 kerbMoss(", "fragment float4 bakeRoad"),
-        take("float3 bounceGain(", "#define BANK_ARGUMENT"),
+        source("shadow"),
+        cracks[:cracks.index("kernel void bakeCracks")],
+        region(cracks, "float crack("),
+        source("pavement"),
+        source("fracture"),
+        relief[:relief.index("kernel void bakeRelief")],
+        source("bark"),
+        source("hardware"),
+        region(foliage, "float morningHaze(", "struct LeafSamples"),
+        source("undergrowth"),
+        source("cuticle_relief"),
+        source("verge"),
+        region(source("road_material"), "float3 roadMaterial(", "fragment float4 bakeRoad"),
+        region(source("bounce"), "float3 bounceGain(", "#define BANK_ARGUMENT"),
     ]
-    # The street's opaque objects end at the fallen leaves. The animal
-    # passes use their own pipelines and the same signed-height contract.
-    surface = take("    if(v.kind==ShoreUnderstorey)", "    }else if(trilobitePart(v))")
-    bounce = take("    float3 bounce=0.;\n    if(v.kind==ShoreSoil)", "#endif")
+    # The animal passes have their own pipelines and the same signed height.
+    objects = region(surface, "    if(v.kind==ShoreUnderstorey)", "    }else if(trilobitePart(v))")
+    bounce = region(surface, "    float3 bounce=0.;\n    if(v.kind==ShoreSoil)", "#endif")
     return {name: adapt(code) for name, code in [
         ("FUNCTIONS", "\n".join(functions)),
-        ("RELIEF", relief), ("CRACK", crack), ("OBJECTS", surface+"    }\n"),
-        ("BOUNCE", bounce.split("\n", 1)[1])]}
+        ("RELIEF", region(relief, "    float2 texel=1./float2(size)", "    color.write(")),
+        ("CRACK", region(cracks, "    float2 xz=(float2(id)+.5-.5*size)", "    bounds.write(")),
+        ("OBJECTS", objects+"    }\n"), ("BOUNCE", bounce.split("\n", 1)[1])]}

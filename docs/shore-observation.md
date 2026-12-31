@@ -61,7 +61,7 @@ open target/shore-after/compare.html
 
 ## 浅瀬と標本室のシェーダーを変更するとき
 
-[共通ソース](../src/bin/asase/shader.rs)は頂点の受け渡しとノイズ（`animal_surface.metal`）、変形（`animal_pose.metal`）、生物の材質（`animal_material.metal`）をまとめる。標本室はここに `specimen.metal` だけを加える。空と路上の処理、植生の風揺れは浅瀬側で加える。標本室で新しい材質を使う場合は [Material::specimen](../src/scene/material.rs) に含める。三葉虫の展示台の小石も対象。
+[共通ソース](../src/bin/asase/shader.rs)は API ごとの頂点の受け渡しと、共有する[ノイズ](../assets/shaders/noise.h)、[変形](../assets/shaders/animal_pose.h)、[生物の材質](../assets/shaders/animal_material.h)をまとめる。標本室では[展示用の計算](../assets/shaders/specimen.h)と各ステージの入口を加える。[浅瀬](../src/bin/asase/scenery.rs)で使う空や路上の処理、植生の風揺れは含めない。標本室で新しい材質を使う場合は [Material::specimen](../src/scene/material.rs) に含める。三葉虫の展示台の小石も対象。
 
 [浅瀬の描画パス](../native/shore_passes.h)では、各パイプラインの関数、色、深度、サンプル数、合成方法を `pipelines` に指定する。`scenePasses` が影・鏡面・通常の実行順と、それぞれの可視判定・不透明物・葉の組を決める。列挙値は実行順を表さない。Rust が受け取る可視判定の識別子は `ShoreView` と `AquaView` の間でビルド時に照合する。
 

@@ -139,7 +139,7 @@ impl Alarms {
     }
 
     pub fn tap(&mut self, origin: Source<'_>, time: f32) {
-        // Match ring() in asase.metal.
+        // Match ring() in assets/shaders/contact_waves.h.
         self.disturb(origin, time, 1., 0.68, |age| 0.44 * age);
     }
 
