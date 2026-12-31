@@ -14,6 +14,7 @@ static const D3D12_INPUT_ELEMENT_DESC layout[] = {
     FIELD("TEXCOORD", 3, R32_FLOAT, motion),         FIELD("TEXCOORD", 4, R32G32_FLOAT, jawGill)};
 #undef FIELD
 #include "graphics.h"
+#include "../frame_flow.h"
 
 struct Renderer {
     Images images;
@@ -387,7 +388,25 @@ struct Renderer {
         cmd->RSSetViewports(1, &vp);
         cmd->RSSetScissorRects(1, &sc);
     }
-    void startTiming() { cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0); }
+    FrameFlow flow = {};
+    const bool traceFlow = traceFrames();
+    UINT timingGroup = 0;
+    void startTiming() {
+        flow = {};
+        timingGroup = 0;
+        cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+    }
+    void recordStep(FrameStep step) {
+        noteStep(&flow, step);
+        if (timeCount <= 2)
+            return;
+        const UINT group = frameAccess[step].group;
+        if (group < timingGroup)
+            fail("timestamp order", E_INVALIDARG);
+        // An empty group (e.g. no road bake) still has a column.
+        while (timingGroup < group)
+            cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, ++timingGroup);
+    }
     void begin(const AquaModelDraw &draw) {
         memcpy(map(model.p), &draw, sizeof(draw));
         model->Unmap(0, nullptr);
@@ -410,12 +429,9 @@ struct Renderer {
         transition(color.p, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
         endTiming();
     }
-    // The default path, including Specimen, keeps only start and end.
-    void checkpoint(UINT index) {
-        if (timeCount > 2)
-            cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, index);
-    }
     void endTiming() {
+        if (!finishFlow(&flow, traceFlow) || (timeCount > 2 && timingGroup + 2 != timeCount))
+            fail("frame dependencies", E_INVALIDARG);
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, timeCount - 1);
         cmd->ResolveQueryData(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0, timeCount, clockData.p, 0);
     }

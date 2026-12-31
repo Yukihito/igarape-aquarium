@@ -158,6 +158,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=native/draw_passes.h");
+    println!("cargo:rerun-if-changed=native/frame_flow.h");
     println!("cargo:rerun-if-changed=src/abi.rs");
     println!("cargo:rerun-if-changed=src/math.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

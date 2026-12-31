@@ -47,6 +47,7 @@ struct Water : Renderer {
         target(worldZ, DXGI_FORMAT_R32_FLOAT, gpu::view::sceneZ, gpu::view::nearestOut);
     }
     void resolveSamples() {
+        recordStep(StepResolve);
         endTarget();
         const State read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         const State write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;

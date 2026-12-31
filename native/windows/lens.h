@@ -7,7 +7,7 @@ struct Lens : Bed {
     Ref<ID3D12RootSignature> meterRoot;
     Ref<PSO> meter;
     UINT readPair = 0, detailMask = 0;
-    bool fresh = true, blur = true;
+    bool fresh = true;
     static constexpr State target = D3D12_RESOURCE_STATE_RENDER_TARGET;
 
     void meterPipeline(const char *source) {
@@ -47,9 +47,10 @@ struct Lens : Bed {
         dev->CreateShaderResourceView(filmImage.p, nullptr, slot(srv.p, gpu::view::lensImage));
     }
     void setOptics(void *state) {
-        blur = shore_effect_enabled(state, ShoreDepthOfField);
+        flow.lens = shore_effect_enabled(state, ShoreDepthOfField);
+        flow.adaptation = shore_effect_enabled(state, ShoreAdaptation);
         struct { float drift; UINT depth, adaptation, mask; } optics = {
-            shore_focus_mix(state), blur, shore_effect_enabled(state, ShoreAdaptation), detailMask};
+            shore_focus_mix(state), flow.lens, flow.adaptation, detailMask};
         cmd->SetGraphicsRoot32BitConstants(gpu::draw::Optics, 4, &optics, 0);
     }
     void meterEye(void *state, float dt) {
@@ -86,16 +87,27 @@ struct Lens : Bed {
     }
     void photograph(void *state, float dt, Resource *dst, bool sunlight) {
         viewport((w + 2) / 3, (h + 2) / 3);
+        recordStep(StepAir);
         expose(shafts.p, PassShafts);
+        recordStep(StepMeter);
         meterEye(state, dt);
+        flow.sunlight = sunlight;
         if (sunlight) {
+            recordStep(StepSun);
             viewport(sunSize, sunSize);
             expose(glow.p, PassHighlights, read);
+            recordStep(StepBloom);
             reduceMips(glow.p, sunLevels, gpu::view::sunMips, sunSize, sunSize);
         }
         viewport(w, h);
-        if (blur)
+        if (flow.lens) {
+            recordStep(StepWaterLens);
             expose(filmImage.p, PassWaterLens);
-        display(dst, blur ? PassDevelop : PassWater);
+            recordStep(StepDevelop);
+            display(dst, PassDevelop);
+        } else {
+            recordStep(StepWater);
+            display(dst, PassWater);
+        }
     }
 };

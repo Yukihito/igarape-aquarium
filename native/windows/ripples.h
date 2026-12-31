@@ -87,15 +87,19 @@ struct Ripples : Daylight {
         cmd->SetComputeRootConstantBufferView(gpu::wind::Model, model->GetGPUVirtualAddress());
         transition(packets.p, both, write);
         bind(gpu::wind::packet, gpu::base::packet);
+        recordStep(StepPackets);
         cmd->SetPipelineState(prepare.p);
         cmd->Dispatch(1, 1, 1);
         transition(packets.p, write, both);
         transition(plants.p, read, write);
         bind(gpu::wind::grid, gpu::view::plants);
+        recordStep(StepPlants);
         cmd->SetPipelineState(breeze.p);
         cmd->Dispatch(128 / 8, 192 / 8, 1);
         transition(plants.p, write, read);
-        if (draw.model.frame.focus[3] > 0.f) {
+        flow.waves = draw.model.frame.focus[3] > 0.f;
+        if (flow.waves) {
+            recordStep(StepWaves);
             transition(slope.p, sample, write);
             transition(curve.p, sample, write);
             bind(gpu::wind::waves, gpu::base::waves);
@@ -149,6 +153,9 @@ struct Ripples : Daylight {
         cmd->ResolveSubresource(mirror.p, 0, reflected.p, 0, scene);
         transition(reflected.p, src, target);
         transition(mirror.p, dst, read, 0);
+        flow.mirrorMips = levels > 1;
+        if (flow.mirrorMips)
+            recordStep(StepMirrorMips);
         reduceMips(mirror.p, levels, gpu::view::mirrorMips, mw, mh);
     }
     // Base level enters in compute read state. Higher levels are still

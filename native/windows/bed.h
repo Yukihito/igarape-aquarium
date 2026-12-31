@@ -89,6 +89,7 @@ struct Bed : Ripples {
         bedFrame->Unmap(0, nullptr);
         cmd->SetGraphicsRootConstantBufferView(gpu::draw::Bed, bedFrame->GetGPUVirtualAddress());
         if (tick != printTick) {
+            recordStep(StepTracks);
             clearedTarget(tracks.p, PassFootprints, printWidth, printHeight);
             if (count) {
                 cmd->SetGraphicsRootShaderResourceView(gpu::draw::marks, marks->GetGPUVirtualAddress());
@@ -98,7 +99,10 @@ struct Bed : Ripples {
                 cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             }
             transition(tracks.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
+        } else {
+            flow.imported |= ImgTracks;
         }
+        recordStep(StepMembranes);
         clearedTarget(membranes.p, PassMembranes, filmWidth, filmHeight);
         useDraw(PassMembranes);
         cmd->DrawIndexedInstanced(UINT(ranges.end - ranges.translucentStart), 1,

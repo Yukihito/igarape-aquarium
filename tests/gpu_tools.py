@@ -132,6 +132,20 @@ class GpuTools(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Bad frame"):
                 checks["sequence"](folder)
 
+    def test_gpu_timing_columns(self):
+        path = self.root / "stages.csv"
+        frames = [{"tick": "0", "gpu_ms": "3"}]
+        path.write_text("passes,street,bake,film\nflow,begin,imports,\npasses,1,0,2\n")
+        self.assertEqual(checks["timing_rows"](path, frames), [{"street": 1, "bake": 0, "film": 2}])
+        for bad in ("passes,1,2", "passes,1,0,2,0", "passes,1,-1,3", "passes,1,0,nan",
+                    "passes,1,0,1", "passes,1,0,2\npasses,1,0,2", ""):
+            path.write_text("passes,street,bake,film\n" + bad)
+            with self.assertRaises(ValueError):
+                checks["timing_rows"](path, frames)
+        path.write_text("passes,street,street,film\npasses,0,1,2\n")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            checks["timing_rows"](path, frames)
+
     def test_motion(self):
         a, b = self.root / "a", self.root / "b"
         for folder in (a, b):

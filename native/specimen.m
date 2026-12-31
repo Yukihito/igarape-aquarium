@@ -2,6 +2,7 @@
 #import <MetalKit/MetalKit.h>
 #import "capture.h"
 #import "metal_draw.h"
+#include "frame_flow.h"
 
 enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species, Crossing, Guard };
 @interface SpecimenView : MTKView <MTKViewDelegate,NSApplicationDelegate> {
@@ -11,6 +12,7 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
     NSUInteger opaqueEnd,end;
     id<MTLTexture> pigment,shadow,colorMS,depthMS;
     MetalDraws _draws;
+    bool _traceFlow;
     CFTimeInterval previous;
     FrameStatus _status;
     BOOL _retryPending;
@@ -48,6 +50,7 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
 - (BOOL)prepare:(void *)context shader:(const char *)shader vertices:(const AquaVertex *)v
           bytes:(size_t)len indices:(const uint32_t *)ix opaque:(size_t)split count:(size_t)count
         texture:(const AquaPng *)png {
+    _traceFlow=traceFrames();
     state=context;opaqueEnd=split;end=count;
     self.paused=YES;
     self.enableSetNeedsDisplay=YES;
@@ -89,6 +92,7 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
     _status.stage="specimen_frame";
     if(!specimen_frame(state,dt,(float)w/h,&draw,sizeof(draw)))return nil;
     if(out)*out=draw.frame;
+    FrameFlow flow={.specimen=true};
     for(int pass=0;pass<2;pass++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
         p.depthAttachment.texture=pass ? depthMS : shadow;
@@ -101,7 +105,9 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
             p.colorAttachments[0].loadAction=MTLLoadActionDontCare;
             p.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
         }
-        id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,(pass?"specimen":"shadow"),[cmd renderCommandEncoderWithDescriptor:p]);
+        FrameStep step=pass?StepExhibit:StepExhibitShadow;
+        noteStep(&flow,step);
+        id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,frameAccess[step].label,[cmd renderCommandEncoderWithDescriptor:p]);
         if(!e)return nil;
         [e setVertexBuffer:vertices offset:0 atIndex:0];
         [e setVertexBytes:&draw.frame length:sizeof(draw.frame) atIndex:1];
@@ -125,7 +131,9 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
         }
         [e endEncoding];
     }
-    return cmd;
+    noteStep(&flow,StepExhibitResolve);
+    _status.stage="frame dependencies";
+    return finishFlow(&flow,_traceFlow)?cmd:nil;
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size { [self setNeedsDisplay:YES]; }
 // A stationary specimen normally draws only when the user changes something.

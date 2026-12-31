@@ -171,9 +171,12 @@ struct Daylight : Water {
         UINT rows = (UINT(progress * domeSize) / 8 + 1) * 8;
         if (rows > domeSize)
             rows = domeSize;
+        if (!reset)
+            flow.imported |= ImgSky;
         if (rows <= rowsReady)
             return;
         cmd->SetComputeRootSignature(bakeRoot.p);
+        recordStep(reset ? StepSky : StepSkyRows);
         cmd->SetPipelineState(skyMap.p);
         bind(gpu::bake::cloud, gpu::base::cloud);
         for (int i = reset ? 0 : 2; i <= 2; i++) {

@@ -17,11 +17,14 @@ struct Specimen : Renderer {
         startTiming();
         begin(draw);
         viewport(shadowSize, shadowSize);
+        flow.specimen = true;
+        recordStep(StepExhibitShadow);
         beginTarget(PassSpecimenShadow);
         useDraw(PassSpecimenShadow);
         cmd->DrawIndexedInstanced(split, 1, 0, 0, 0);
         transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         viewport(w, h);
+        recordStep(StepExhibit);
         beginTarget(PassBackdrop);
         cmd->SetDescriptorHeaps(1, &srv.p);
         cmd->SetGraphicsRootDescriptorTable(gpu::specimen::exhibit, srv->GetGPUDescriptorHandleForHeapStart());
@@ -32,6 +35,7 @@ struct Specimen : Renderer {
         useDraw(PassFilm);
         cmd->DrawIndexedInstanced(end - split, 1, split, 0, 0);
         transition(shadow.p, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        recordStep(StepExhibitResolve);
         finish(dst);
     }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &frame) {

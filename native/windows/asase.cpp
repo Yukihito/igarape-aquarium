@@ -121,13 +121,13 @@ struct Shore : Lens {
             dev->CreateShaderResourceView(road.p, nullptr, slot(srv.p, gpu::view::savedRoad));
         }
         transition(road.p, sample, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        recordStep(StepBake);
         beginTarget(PassBakeRoad);
         useDraw(PassBakeRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
         transition(road.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
         return true;
     }
-    enum Stage : UINT { Preparation = 1, Shadow, Reflection, Bake, Street, Pavement, Detail, Resolve };
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
         if (!shore_tick(state, dt, float(w) / h, &packet, sizeof(packet)) || packet.plumeCount > AquaSiltCapacity)
@@ -148,7 +148,7 @@ struct Shore : Lens {
         updateWind(packet);
         cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, srv->GetGPUDescriptorHandleForHeapStart());
         illuminateBed(state, packet, ranges);
-        checkpoint(Preparation);
+        recordStep(StepShadow);
         viewport(shadowSize, shadowSize);
         beginTarget(PassSun);
         useDraw(PassSun);
@@ -159,9 +159,9 @@ struct Shore : Lens {
         useDraw(PassLeafSun);
         draw(state, lightFrame, AquaViewShadow, ranges.foliageStart, ranges.pavementStart);
         transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        checkpoint(Shadow);
         // The mirrored view has its own frustum and a clip plane at y=0.
         // Resolve against clear black to keep partial coverage of thin wires.
+        recordStep(StepMirror);
         viewport(mw, mh);
         beginTarget(PassMirror, true);
         useDraw(PassMirror);
@@ -169,21 +169,22 @@ struct Shore : Lens {
         useDraw(PassLeafMirror);
         draw(state, lightFrame, AquaViewMirror, ranges.foliageStart, ranges.pavementStart);
         finishMirror();
-        checkpoint(Reflection);
         viewport(w, h);
         const bool ready = still >= cacheAfter;
         const bool useRoad = prepareRoad(state, f);
         roadReused = ready && useRoad;
-        checkpoint(Bake);
+        if (roadReused)
+            flow.imported |= ImgRoad;
+        recordStep(StepStreet);
         beginTarget(PassSky);
         useDraw(PassSky);
         cmd->DrawInstanced(3, 1, 0, 0);
         useDraw(PassWorld);
         draw(state, f, AquaViewWorld, 0, ranges.foliageStart);
-        checkpoint(Street);
+        recordStep(useRoad ? StepCached : StepLive);
         useDraw(useRoad ? PassLitRoad : PassLiveRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
-        checkpoint(Pavement);
+        recordStep(StepDetail);
         useDraw(PassWorld);
         draw(state, f, AquaViewWorld, ranges.detailsStart, ranges.animalsStart);
         useDraw(PassBody);
@@ -193,9 +194,7 @@ struct Shore : Lens {
         drawSediment(UINT(packet.plumeCount));
         useDraw(PassWings);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
-        checkpoint(Detail);
         resolveSamples();
-        checkpoint(Resolve);
         photograph(state, dt, dst, lightFrame.focus[2] > 0.f);
         transition(shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         endTiming();
@@ -233,9 +232,13 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     Host host(seconds || trace ? "" : path);
     Shore r(*ranges);
     bool profile = (rec || seconds) && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
-    r.start(gpu::view::count, profile ? Shore::Resolve : 0);
-    if (profile)
-        puts("passes,prepare,shadow,mirror,bake,street,pavement,detail,resolve,film");
+    r.start(gpu::view::count, profile ? TimeCount - 1 : 0);
+    if (profile) {
+        printf("passes");
+        for (const char *label : frameGroupNames)
+            printf(",%s", label);
+        putchar('\n');
+    }
     r.pipelines(shader);
     r.landscape(*images, {bank, bankSize});
     r.shoreline(line, width, height);

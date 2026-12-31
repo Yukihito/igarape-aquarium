@@ -158,3 +158,15 @@ fn shore_pipelines_match_the_visibility_queries_and_render_targets() {
     assert!(status.success());
     assert!(Command::new(executable).status().unwrap().success());
 }
+
+#[test]
+fn frame_dependencies_cover_both_backends_and_optional_passes() {
+    let executable = std::path::Path::new(env!("OUT_DIR")).join("frame-flow-test");
+    let status = Command::new("xcrun")
+        .args(["clang", "-I", "native", "tests/frame_flow.c", "-o"])
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(executable).status().unwrap().success());
+}

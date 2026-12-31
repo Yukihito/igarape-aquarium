@@ -185,19 +185,32 @@ def endurance(root):
     print("Last frame start", data[-1]["elapsed_s"], "s, first frame", data[0]["work_ms"], "ms")
 
 
+def timing_rows(path, data):
+    # Use the names emitted by the renderer. DictReader alone would silently
+    # discard a repeated column, particularly easy to miss for an empty bake.
+    with path.open() as f:
+        rows = csv.reader(line for line in f if line.startswith("passes,"))
+        header = next(rows, [])
+        if len(header) < 2 or not all(header) or len(set(header)) != len(header):
+            raise ValueError("Missing or duplicate GPU stage label")
+        passes = []
+        for frame, row in zip(data, rows, strict=True):
+            values = list(map(float, row[1:]))
+            if (len(row) != len(header) or not all(math.isfinite(t) and t >= 0 for t in values)
+                    or not abs(sum(values) - float(frame["gpu_ms"])) <= .001):
+                raise ValueError(f"Timestamp mismatch at {frame['tick']}")
+            passes.append(dict(zip(header[1:], values, strict=True)))
+    return passes
+
+
 def stages(root):
     path = root / "stages.csv"
     data = soak(path, 110)
-    with path.open() as f:
-        passes = list(csv.DictReader(line for line in f if line.startswith("passes,")))
-    for r, p in zip(data, passes, strict=True):
-        del p["passes"]
-        if not abs(sum(map(float, p.values())) - float(r["gpu_ms"])) <= .001:
-            raise ValueError(f"Timestamp mismatch at {r['tick']}")
+    passes = timing_rows(path, data)
     totals = []
     for scene in dict.fromkeys(r["scene"] for r in data):
         indices = [i for i, r in enumerate(data) if i and r["scene"] == scene]
-        averages = {k: round(statistics.mean(float(passes[i][k]) for i in indices), 5) for k in passes[0]}
+        averages = {k: round(statistics.mean(passes[i][k] for i in indices), 5) for k in passes[0]}
         totals.append(dict(scene=scene, n=len(indices), **averages))
     write(root / "breakdown.csv", totals)
 

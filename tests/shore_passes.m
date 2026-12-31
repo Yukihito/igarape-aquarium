@@ -6,6 +6,7 @@
 static void check(ShorePass pass, AquaView view, DrawPass solid, DrawPass leaves,
                   const char *vertex, const char *leafFragment, DrawTarget target, DrawSamples samples) {
     assert(pass.view==view && pass.solid==solid && pass.leaves==leaves);
+    assert(pass.step==(view==AquaViewShadow?StepShadow:view==AquaViewMirror?StepMirror:StepStreet));
     MetalProgram a=metalPrograms[solid], b=metalPrograms[leaves];
     assert(!strcmp(a.vertex,vertex) && !strcmp(b.fragment,leafFragment));
     assert(drawRules[solid].target==target && drawRules[leaves].target==target);

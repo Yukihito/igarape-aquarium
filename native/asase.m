@@ -244,6 +244,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLCommandQueue> _queue;
     id<MTLBuffer> _vertices,_indices,_exposure,_focus,_windPackets;
     MetalDraws _draws;
+    FrameFlow _flow;
+    bool _traceFlow;
     id<MTLTexture> _albedo[ReliefCount],_detail[ReliefCount],_zinc,_plates,_sprigs,_danchi,_cuticle,_fallen;
     id<MTLTexture> _shadow,_membranes,_mirror,_mirrorSamples,_mirrorZ,_world,_worldZ,_samples,_sceneZ,_shafts,_lensImage;
     id<MTLComputePipelineState> _makeNoise,_makeDome,_extractSun,_prepareWind,_makeWaves,_bendPlants,_adapt;
@@ -380,6 +382,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 }
 - (BOOL)buildPipelines:(NSString *)source relief:(id<MTLComputePipelineState> *)relief
                 cracks:(id<MTLComputePipelineState> *)cracks audit:(BOOL)audit {
+    _traceFlow=traceFrames();
     _aa=[_device supportsTextureSampleCount:2]?2:4;
     _mirrorAA=[_device supportsTextureSampleCount:4]?4:_aa;
     NSError *error=nil;
@@ -605,8 +608,10 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     // Finish at least one maximum simulation step (0.1 s) before the swap.
     float progress=fraction*SkyInterval/(SkyInterval-.11f);
     uint32_t rows=MIN(DomeSize,((uint32_t)(progress*DomeSize)/8+1)*8);
+    if(!reset)_flow.imported|=ImgSky;
     if(!reset && rows<=cache->rowsReady)return YES;
-    id<MTLComputeCommandEncoder> e=FRAME_STAGE(_status,"sky",[cmd computeCommandEncoder]);
+    noteStep(&_flow,reset?StepSky:StepSkyRows);
+    id<MTLComputeCommandEncoder> e=FRAME_STAGE(_status,frameAccess[StepSky].label,[cmd computeCommandEncoder]);
     if(!e)return NO;
     if(fresh){
         [e setComputePipelineState:_makeNoise];
@@ -644,7 +649,10 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         return NO;
     }
     if(f->forward[1]>f->upTan[3])return NO;
-    if(cache->stillFrames>=8)return YES;
+    if(cache->stillFrames>=8){
+        _flow.imported|=ImgRoad;
+        return YES;
+    }
     if(cache->stillFrames<7){cache->stillFrames++;return NO;}
     // The cache is optional. Draw the live road on failure, and try again
     // next frame without counting an unsubmitted bake as ready.
@@ -658,9 +666,10 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     pass.depthAttachment.loadAction=MTLLoadActionClear;
     pass.depthAttachment.clearDepth=drawClearDepth(TargetRoad);
     pass.depthAttachment.storeAction=MTLStoreActionDontCare;
-    id<MTLRenderCommandEncoder> e=FRAME_STAGE(_roadStatus,"bakeRoad",[cmd renderCommandEncoderWithDescriptor:pass]);
+    id<MTLRenderCommandEncoder> e=FRAME_STAGE(_roadStatus,frameAccess[StepBake].label,[cmd renderCommandEncoderWithDescriptor:pass]);
     frameResult(&_roadStatus,@"浅瀬 路面",_world,e!=nil);
     if(!e)return NO;
+    noteStep(&_flow,StepBake);
     bindMetalDraw(&_draws,e,PassBakeRoad);
     [self bindRelief:e];
     [e setFragmentTexture:_cracks atIndex:24];
@@ -686,7 +695,11 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 // No readback and no dependence on the previous frame or its camera.
 - (BOOL)trackSand:(id<MTLCommandBuffer>)cmd time:(float)t cache:(ShoreCache *)cache {
     int tick=(int)floorf(t*AquaContactHz);
-    if(tick==cache->printTick)return YES;
+    if(tick==cache->printTick){
+        _flow.imported|=ImgTracks;
+        return YES;
+    }
+    noteStep(&_flow,StepTracks);
     AquaTracks tracks;
     _status.stage="shore_tracks";
     if(!shore_tracks(_state,&tracks,sizeof(tracks)))return NO;
@@ -703,7 +716,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     pass.colorAttachments[0].texture=_prints;
     pass.colorAttachments[0].loadAction=MTLLoadActionClear;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,"footprints",[cmd renderCommandEncoderWithDescriptor:pass]);
+    id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,frameAccess[StepTracks].label,[cmd renderCommandEncoderWithDescriptor:pass]);
     if(!e)return NO;
     if(count){
         float now=(float)tick/AquaContactHz;
@@ -723,7 +736,12 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         return nil;
     }
     ShoreCache next=_cache;
+    _flow=(FrameFlow){0};
     id<MTLCommandBuffer> cmd=[self encode:color delta:dt capture:out cached:reuse cache:&next];
+    if(cmd && !finishFlow(&_flow,_traceFlow)){
+        _status.stage="frame dependencies";
+        cmd=nil;
+    }
     frameResult(&_status,@"浅瀬",color,cmd!=nil);
     // All three callers immediately submit a non-nil buffer on this queue.
     if(cmd){
@@ -755,18 +773,22 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     float coverage=fminf(1.f,fmaxf(0.f,(-frame.forward[1]-.18f)/.11f));
     frame.focus[3]=coverage*coverage*(3.f-2.f*coverage);
     // The canopy still moves when the water is entirely out of view.
-    id<MTLComputeCommandEncoder> wind=FRAME_STAGE(_status,"wind",[cmd computeCommandEncoder]);
+    id<MTLComputeCommandEncoder> wind=FRAME_STAGE(_status,frameAccess[StepPackets].label,[cmd computeCommandEncoder]);
     if(!wind)return nil;
     [wind setBytes:&frame length:sizeof(frame) atIndex:0];
     // Even at grazing angles, water outside the cached grid needs the packets.
     [wind setBuffer:_windPackets offset:0 atIndex:1];
+    noteStep(&_flow,StepPackets);
     [wind setComputePipelineState:_prepareWind];
     [wind dispatchThreadgroups:MTLSizeMake(1,1,1)
         threadsPerThreadgroup:MTLSizeMake(AquaGustSlots*AquaPacketsPerGust,1,1)];
+    noteStep(&_flow,StepPlants);
     [wind setComputePipelineState:_bendPlants];
     [wind setTexture:_wind atIndex:0];
     [wind dispatchThreadgroups:MTLSizeMake(_wind.width/8,_wind.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
-    if(frame.focus[3]>0.f){
+    _flow.waves=frame.focus[3]>0.f;
+    if(_flow.waves){
+        noteStep(&_flow,StepWaves);
         [wind setComputePipelineState:_makeWaves];
         [wind setTexture:_slope atIndex:0];
         [wind setTexture:_curvature atIndex:1];
@@ -781,8 +803,9 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     film.colorAttachments[0].texture=_membranes;
     film.colorAttachments[0].loadAction=MTLLoadActionClear;
     film.colorAttachments[0].storeAction=MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> lobes=FRAME_STAGE(_status,"membranes",[cmd renderCommandEncoderWithDescriptor:film]);
+    id<MTLRenderCommandEncoder> lobes=FRAME_STAGE(_status,frameAccess[StepMembranes].label,[cmd renderCommandEncoderWithDescriptor:film]);
     if(!lobes)return nil;
+    noteStep(&_flow,StepMembranes);
     bindMetalDraw(&_draws,lobes,PassMembranes);
     [lobes setVertexBuffer:_vertices offset:0 atIndex:0];
     [lobes setVertexBytes:&frame length:sizeof(frame) atIndex:1];
@@ -810,7 +833,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
                 p.depthAttachment.storeAction=MTLStoreActionMultisampleResolve;
             }
         }
-        id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,pass.label,[cmd renderCommandEncoderWithDescriptor:p]);
+        noteStep(&_flow,pass.step);
+        id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,frameAccess[pass.step].label,[cmd renderCommandEncoderWithDescriptor:p]);
         if(!e)return nil;
         [e setVertexTexture:_wind atIndex:0];
         [e setVertexBuffer:_vertices offset:0 atIndex:0];
@@ -865,10 +889,12 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         if(![self draw:e from:0 to:_ranges.foliageStart view:pass.view frame:&frame]){[e endEncoding];return nil;}
         if(shadow && ![self draw:e from:_ranges.detailsStart to:_ranges.end view:pass.view frame:&frame]){[e endEncoding];return nil;}
         if(world){
+            noteStep(&_flow,cached?StepCached:StepLive);
             bindMetalDraw(&_draws,e,cached?PassLitRoad:PassLiveRoad);
             if(cached)[e setFragmentTexture:_road atIndex:19];
             else [e setFragmentTexture:_cracks atIndex:24];
             if(![self draw:e from:_ranges.pavementStart to:_ranges.detailsStart view:pass.view frame:&frame]){[e endEncoding];return nil;}
+            noteStep(&_flow,StepDetail);
             bindMetalDraw(&_draws,e,pass.solid);
             if(![self draw:e from:_ranges.detailsStart to:_ranges.translucentStart view:pass.view frame:&frame]){[e endEncoding];return nil;}
         }
@@ -892,8 +918,12 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         }
         [e endEncoding];
     }
-    if(_mirror.mipmapLevelCount>1){
-        id<MTLBlitCommandEncoder> mip=FRAME_STAGE(_status,"reflection mipmaps",[cmd blitCommandEncoder]);
+    // The world encoder's store actions resolve color and reversed depth.
+    noteStep(&_flow,StepResolve);
+    _flow.mirrorMips=_mirror.mipmapLevelCount>1;
+    if(_flow.mirrorMips){
+        noteStep(&_flow,StepMirrorMips);
+        id<MTLBlitCommandEncoder> mip=FRAME_STAGE(_status,frameAccess[StepMirrorMips].label,[cmd blitCommandEncoder]);
         if(!mip)return nil;
         [mip generateMipmapsForTexture:_mirror];
         [mip endEncoding];
@@ -901,8 +931,9 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     MTLRenderPassDescriptor *air=[MTLRenderPassDescriptor renderPassDescriptor];
     air.colorAttachments[0].texture=_shafts;
     air.colorAttachments[0].storeAction=MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> scatter=FRAME_STAGE(_status,"light shafts",[cmd renderCommandEncoderWithDescriptor:air]);
+    id<MTLRenderCommandEncoder> scatter=FRAME_STAGE(_status,frameAccess[StepAir].label,[cmd renderCommandEncoderWithDescriptor:air]);
     if(!scatter)return nil;
+    noteStep(&_flow,StepAir);
     bindMetalDraw(&_draws,scatter,PassShafts);
     [scatter setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [scatter setFragmentTexture:_shadow atIndex:0];
@@ -912,8 +943,9 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [scatter endEncoding];
     // Meter the unexposed scene even during A/B comparisons. The queue
     // orders updates to the same small history buffer across frames.
-    id<MTLComputeCommandEncoder> meter=FRAME_STAGE(_status,"adaptation",[cmd computeCommandEncoder]);
+    id<MTLComputeCommandEncoder> meter=FRAME_STAGE(_status,frameAccess[StepMeter].label,[cmd computeCommandEncoder]);
     if(!meter)return nil;
+    noteStep(&_flow,StepMeter);
     [meter setComputePipelineState:_adapt];
     [meter setBytes:&frame length:sizeof(frame) atIndex:0];
     [meter setBuffer:_exposure offset:0 atIndex:1];
@@ -927,9 +959,11 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [meter setTexture:_sceneZ atIndex:2];
     [meter dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
     [meter endEncoding];
-    if(frame.focus[2]>0.){
+    _flow.sunlight=frame.focus[2]>0.f;
+    if(_flow.sunlight){
+        noteStep(&_flow,StepSun);
         // The resolved HDR image includes partial visibility along wire and leaf edges.
-        id<MTLComputeCommandEncoder> highlights=FRAME_STAGE(_status,"highlights",[cmd computeCommandEncoder]);
+        id<MTLComputeCommandEncoder> highlights=FRAME_STAGE(_status,frameAccess[StepSun].label,[cmd computeCommandEncoder]);
         if(!highlights)return nil;
         [highlights setComputePipelineState:_extractSun];
         [highlights setBytes:&frame length:sizeof(frame) atIndex:0];
@@ -937,12 +971,14 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         [highlights setTexture:_bloom atIndex:1];
         [highlights dispatchThreadgroups:MTLSizeMake(BloomSize/8,BloomSize/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
         [highlights endEncoding];
-        id<MTLBlitCommandEncoder> blur=FRAME_STAGE(_status,"bloom mipmaps",[cmd blitCommandEncoder]);
+        id<MTLBlitCommandEncoder> blur=FRAME_STAGE(_status,frameAccess[StepBloom].label,[cmd blitCommandEncoder]);
         if(!blur)return nil;
+        noteStep(&_flow,StepBloom);
         [blur generateMipmapsForTexture:_bloom];
         [blur endEncoding];
     }
-    BOOL dof=shore_effect_enabled(_state,ShoreDepthOfField);
+    _flow.lens=shore_effect_enabled(_state,ShoreDepthOfField);
+    BOOL dof=_flow.lens;
     if(dof && !_lensImage){
         _lensImage=FRAME_STAGE(_status,"lensImage",[self texture:hdr w:color.width h:color.height samples:1]);
         if(!_lensImage)return nil;
@@ -950,9 +986,10 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=dof?_lensImage:color;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,"water",[cmd renderCommandEncoderWithDescriptor:pass]);
+    id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,frameAccess[StepWater].label,[cmd renderCommandEncoderWithDescriptor:pass]);
     if(!e)return nil;
     [self bindSky:e epoch:cache->skyEpoch];
+    noteStep(&_flow,dof?StepWaterLens:StepWater);
     bindMetalDraw(&_draws,e,dof?PassWaterLens:PassWater);
     if(dof){
         [e setFragmentBuffer:_focus offset:0 atIndex:6];
@@ -962,7 +999,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     }
     float focusMix=shore_focus_mix(_state);
     [e setFragmentBytes:&focusMix length:sizeof(focusMix) atIndex:5];
-    if(shore_effect_enabled(_state,ShoreAdaptation)){
+    _flow.adaptation=shore_effect_enabled(_state,ShoreAdaptation);
+    if(_flow.adaptation){
         [e setFragmentBuffer:_exposure offset:0 atIndex:4];
     }else{
         const float neutral[]={0.f,1.f};
@@ -984,8 +1022,9 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [e endEncoding];
     if(dof){
         pass.colorAttachments[0].texture=color;
-        id<MTLRenderCommandEncoder> lensPass=FRAME_STAGE(_status,"lens",[cmd renderCommandEncoderWithDescriptor:pass]);
+        id<MTLRenderCommandEncoder> lensPass=FRAME_STAGE(_status,frameAccess[StepDevelop].label,[cmd renderCommandEncoderWithDescriptor:pass]);
         if(!lensPass)return nil;
+        noteStep(&_flow,StepDevelop);
         bindMetalDraw(&_draws,lensPass,PassDevelop);
         [lensPass setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
         [lensPass setFragmentTexture:_lensImage atIndex:0];
