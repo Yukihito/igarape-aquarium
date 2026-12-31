@@ -7,8 +7,7 @@
 @property(nonatomic,assign) void *state;
 @property(nonatomic,readonly) id<MTLDevice> device;
 @property(nonatomic,readonly) MTLPixelFormat colorFormat;
-@property(nonatomic) BOOL bankOff, probeOff, microOff;
-- (BOOL)prepareBankToggle;
+- (BOOL)hasBank;
 - (BOOL)hasProbes;
 - (BOOL)hasMicro;
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n

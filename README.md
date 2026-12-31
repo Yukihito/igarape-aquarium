@@ -437,7 +437,7 @@ Cargo の外部依存は0件です。ビルド時に Apple Clang と libtool を
 
 ## 浅瀬と標本室の観察・比較
 
-`./observe-shore.sh capture target/shore-before` で、歩行から追跡への切り替えや逃避、三葉虫の足跡など6シーンを再生します。撮影結果は `target/shore-before/index.html` です。[入力の書き方、変更前後の比較と負荷の読み方](docs/shore-observation.md)を参照してください。
+`./observe-shore.sh capture target/shore-before` で、歩行から追跡への切り替えや逃避、三葉虫の足跡など6シーンを再生します。撮影結果は `target/shore-before/index.html` です。`./observe-shore.sh replay target/shore-before target/shore-after` で起動時の描画条件を復元し、各フレームの効果が一致するかを確認できます。[入力の書き方、変更前後の比較と負荷の読み方](docs/shore-observation.md)を参照してください。
 
 標本室のアノマロカリスは、直進・旋回・捕食の3姿勢で、変形後の座標と法線を検査できます。[基準点の測定と比較方法](docs/shore-observation.md#標本室の変形後の形を検査する)を参照してください。
 

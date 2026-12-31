@@ -387,10 +387,23 @@ pub fn record(name: &str, file: &Path) -> Result<(), String> {
     product.record(file, key)
 }
 
-pub fn load(m: &mut Mesh, end: usize, path: &Path) -> Result<Vec<u8>, String> {
+pub fn load(
+    m: &mut Mesh,
+    end: usize,
+    path: &Path,
+    archive: Option<&Path>,
+) -> Result<Vec<u8>, String> {
     let key = geometry(m, end, Area::Bank, None)?;
     let file = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    record::trial(path, &file, key)
+    let data = record::trial(path, &file, key)?;
+    if let Some(dir) = archive {
+        fs::write(dir.join("trial.bank"), &file).map_err(|e| e.to_string())?;
+        let meta = record::sidecar(path);
+        if meta.try_exists().map_err(|e| e.to_string())? {
+            fs::copy(meta, dir.join("trial.bank.meta")).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(data)
 }
 
 #[cfg(test)]

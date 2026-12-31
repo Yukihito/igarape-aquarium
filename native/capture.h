@@ -7,6 +7,7 @@
 typedef id<MTLCommandBuffer> (^CaptureDraw)(float dt,AquaFrame *frame,bool *cached);
 #import "frame.h"
 
+extern bool capture_pass_trace(const void *recorder);
 extern const char *capture_input(void *recorder,void *state,uint32_t tick,float aspect);
 extern bool capture_sample(void *recorder,void *state,uint32_t tick,const AquaFrame *frame,
                            double cpuMS,double gpuMS,int32_t thermal,bool cached);

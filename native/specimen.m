@@ -167,6 +167,7 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
     }
 }
 - (BOOL)record:(void *)recorder directory:(NSString *)dir {
+    _traceFlow=capture_pass_trace(recorder);
     id<MTLTexture> target=[self attachment:screen width:1600 height:1000 samples:1];
     return captureFrames(recorder,state,dir,target,4,0,
         ^id<MTLCommandBuffer>(float dt,AquaFrame *frame,bool *cached){

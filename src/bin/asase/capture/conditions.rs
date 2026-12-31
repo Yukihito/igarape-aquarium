@@ -1,0 +1,303 @@
+//! Only rendering switches are replayable. Never restore an arbitrary process
+//! environment, path or command line from another machine's observation.
+use super::{Recorder, Subject};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub(super) struct Conditions {
+    pub directory: PathBuf,
+    pub replay: Option<PathBuf>,
+    pub record: String,
+    switches: Vec<&'static str>,
+}
+
+fn switches() -> &'static [&'static str] {
+    if cfg!(windows) && Subject::APP == "asase" {
+        &[
+            "PASS_TRACE",
+            "DRAW_ALL",
+            "LIVE_ROAD",
+            "WATER_LAYERS",
+            "GPU_STAGES",
+        ]
+    } else {
+        &["PASS_TRACE"]
+    }
+}
+
+fn enabled(name: &str) -> bool {
+    let value = std::env::var_os(format!("IGARAPE_{name}"));
+    if name == "PASS_TRACE" {
+        value.is_some_and(|s| s == "1")
+    } else {
+        value.is_some_and(|s| !s.is_empty())
+    }
+}
+
+fn field<'a>(source: &'a str, key: &str) -> Result<&'a str, String> {
+    source
+        .lines()
+        .find_map(|line| line.strip_prefix(key))
+        .ok_or_else(|| format!("missing {key} in render.txt"))
+}
+
+fn allowed(flags: &[&str]) -> Result<(), String> {
+    for (i, flag) in flags.iter().enumerate() {
+        if !Subject::FLAGS.contains(flag) || flags[..i].contains(flag) {
+            return Err(format!("invalid observation option: {flag}"));
+        }
+    }
+    if flags.contains(&"--bank-light") && flags.contains(&"--no-bounce") {
+        return Err("--bank-light conflicts with --no-bounce".into());
+    }
+    Ok(())
+}
+
+fn read(dir: &Path, name: &str) -> Result<String, String> {
+    fs::read_to_string(dir.join(name)).map_err(|e| format!("{}: {e}", dir.join(name).display()))
+}
+
+fn compare(saved: &str, current: &str, name: &str) -> Result<(), String> {
+    if saved == current {
+        return Ok(());
+    }
+    let line = saved
+        .lines()
+        .zip(current.lines())
+        .take_while(|(a, b)| a == b)
+        .count();
+    Err(format!(
+        "{name} mismatch at line {}: expected {:?}, got {:?}",
+        line + 1,
+        saved.lines().nth(line),
+        current.lines().nth(line)
+    ))
+}
+
+fn digest(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    })
+}
+
+impl Conditions {
+    pub(super) fn new(directory: &Path, source: &str) -> Self {
+        let backend = if cfg!(windows) { "d3d12" } else { "metal" };
+        let record = format!(
+            "render=1\napp={}\nbackend={backend}\nstep=1/60\ninput={:016x}\n",
+            Subject::APP,
+            digest(source.as_bytes())
+        );
+        Self {
+            directory: directory.to_owned(),
+            replay: None,
+            record,
+            switches: vec![],
+        }
+    }
+    pub(super) fn finish(&self) -> Result<(), String> {
+        let device = read(&self.directory, "device.txt")?;
+        let mut hardware = device.trim().split(" / ");
+        let size = hardware.next().unwrap_or_default();
+        let msaa = hardware.next().ok_or("missing samples")?;
+        let mirror = hardware.next().ok_or("missing mirror samples")?;
+        let record = format!("{}target={size} / {msaa} / {mirror}\n", self.record);
+        if let Some(old) = &self.replay {
+            compare(&read(old, "render.txt")?, &record, "render.txt")?;
+            compare(
+                &read(old, "effects.csv")?,
+                &read(&self.directory, "effects.csv")?,
+                "effects.csv",
+            )?;
+        }
+        fs::write(self.directory.join("render.txt"), record).map_err(|e| e.to_string())
+    }
+}
+
+impl Recorder {
+    pub fn asset(&mut self, name: &str, bytes: &[u8]) {
+        let id = if bytes.is_empty() {
+            "off".to_string()
+        } else {
+            format!("{:016x}", digest(bytes))
+        };
+        self.conditions.record.push_str(&format!("{name}={id}\n"));
+    }
+
+    pub fn check_inputs(&self) -> Result<(), String> {
+        if let Some(old) = &self.conditions.replay {
+            let record = read(old, "render.txt")?;
+            let (inputs, _) = record.rsplit_once("target=").ok_or("invalid render.txt")?;
+            compare(inputs, &self.conditions.record, "render.txt")?;
+        }
+        Ok(())
+    }
+}
+
+// Replay masks only the small list of diagnostic switches used for this app.
+// The caller's process environment and the interactive window are untouched.
+macro_rules! option {
+    ($symbol:ident, $name:literal) => {
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn $symbol(rec: *const Recorder) -> bool {
+            // Native replay owns a live capture context for the whole call.
+            unsafe { &*rec }.conditions.switches.contains(&$name)
+        }
+    };
+}
+option!(capture_pass_trace, "PASS_TRACE");
+#[cfg(windows)]
+option!(capture_draw_all, "DRAW_ALL");
+#[cfg(windows)]
+option!(capture_live_road, "LIVE_ROAD");
+#[cfg(windows)]
+option!(capture_water_layers, "WATER_LAYERS");
+#[cfg(windows)]
+option!(capture_gpu_stages, "GPU_STAGES");
+
+pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recorder>), String> {
+    if args.len() < 3
+        || !matches!(
+            args[args.len() - 3].to_str(),
+            Some("--observe" | "--replay")
+        )
+    {
+        return Ok((args, None));
+    }
+    let tail = args.split_off(args.len() - 3);
+    let source = Path::new(&tail[1]);
+    let dir = Path::new(&tail[2]);
+    let mut trial = None;
+    let mut flags = Vec::new();
+    let mut selected = Vec::new();
+    let old = tail[0] == "--replay";
+    let saved;
+    if old {
+        if !args.is_empty() {
+            return Err("--replay OLD_DIR NEW_DIR takes no overrides".into());
+        }
+        saved = read(source, "render.txt")?;
+        flags.extend(field(&saved, "flags=")?.split_ascii_whitespace());
+        if flags.contains(&"--bank-light") {
+            trial = Some(source.join("trial.bank"));
+        }
+        let names = field(&saved, "diagnostics=")?
+            .split_ascii_whitespace()
+            .collect::<Vec<_>>();
+        selected.extend(switches().iter().copied().filter(|k| names.contains(k)));
+    } else {
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            let flag = arg.to_str().ok_or("invalid observation flag")?;
+            if flag == "--bank-light" {
+                trial = Some(PathBuf::from(it.next().ok_or("--bank-light FILE")?));
+            }
+            flags.push(flag);
+        }
+        selected.extend(switches().iter().copied().filter(|k| enabled(k)));
+    }
+    allowed(&flags)?;
+    // Keep the same ordering as the application's startup parser.
+    let flags = Subject::FLAGS
+        .iter()
+        .copied()
+        .filter(|f| flags.contains(f))
+        .collect::<Vec<_>>();
+    let mut options = Vec::new();
+    for &f in &flags {
+        options.push(OsString::from(f));
+        if f == "--bank-light" {
+            options.push(trial.take().unwrap().into_os_string());
+        }
+    }
+    let input = if old {
+        source.join("input.scene")
+    } else {
+        source.to_owned()
+    };
+    let mut rec = Recorder::open(&input, dir)?;
+    let c = &mut rec.conditions;
+    c.record.push_str(&format!(
+        "flags={}\ndiagnostics={}\n",
+        flags.join(" "),
+        selected.join(" ")
+    ));
+    if cfg!(windows) && Subject::APP == "asase" {
+        c.record.push_str(&format!(
+            "culling={}\nroad_cache={}\n",
+            u8::from(!selected.contains(&"DRAW_ALL")),
+            u8::from(!selected.contains(&"LIVE_ROAD"))
+        ));
+    } else if Subject::APP == "asase" {
+        c.record.push_str("culling=1\nroad_cache=1\n");
+    }
+    c.switches = selected;
+    if old {
+        c.replay = Some(source.to_owned());
+    }
+    Ok((options, Some(rec)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replay_checks_inputs_before_drawing_and_every_effect_afterwards() {
+        let base = std::env::temp_dir().join(format!(
+            "igarape-effects-{}-{}",
+            Subject::APP,
+            std::process::id()
+        ));
+        fs::create_dir(&base).unwrap();
+        let scene = base.join("source.scene");
+        let old = base.join("first");
+        let new = base.join("second");
+        fs::write(&scene, format!("{} 1 0 0 1\n0 mark\n", Subject::APP)).unwrap();
+        let flag = Subject::FLAGS[0];
+        let (_, first) = arguments(vec![
+            flag.into(),
+            "--observe".into(),
+            scene.into(),
+            old.clone().into(),
+        ])
+        .unwrap();
+        let mut first = first.unwrap();
+        first.asset("test", &[1]);
+        let device = "2304x1296 / MSAA 2 / mirror 4 / example";
+        fs::write(old.join("device.txt"), device).unwrap();
+        first.finish().unwrap();
+        let (args, second) = arguments(vec![
+            "--replay".into(),
+            old.clone().into(),
+            new.clone().into(),
+        ])
+        .unwrap();
+        assert_eq!(args, [flag]);
+        let mut second = second.unwrap();
+        assert!(second.check_inputs().is_err());
+        second.asset("test", &[1]);
+        second.check_inputs().unwrap();
+        fs::write(new.join("device.txt"), device).unwrap();
+        fs::write(old.join("effects.csv"), "altered").unwrap();
+        assert!(second.finish().unwrap_err().contains("effects.csv"));
+        assert!(!new.join("render.txt").exists());
+        drop(first);
+        drop(second);
+        fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn no_paths_or_arbitrary_switches_in_replay() {
+        assert!(allowed(&["--snapshot"]).is_err());
+        assert!(allowed(&["--observe"]).is_err());
+        assert!(allowed(&["--no-bounce", "--bank-light"]).is_err());
+        assert!(allowed(&[Subject::FLAGS[0]; 2]).is_err());
+        assert!(
+            compare("a\nb\n", "a\n", "input")
+                .unwrap_err()
+                .contains("line 2")
+        );
+    }
+}

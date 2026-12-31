@@ -4,11 +4,12 @@ set -eu
 export LC_ALL=C
 bin=${CARGO_TARGET_DIR:-target}/release
 usage() {
-    echo "usage: $0 capture NEW_DIR [PATH.scene ...] | report DIR | compare BEFORE AFTER [--strict]" >&2
+    echo "usage: $0 capture NEW_DIR [PATH.scene ...] | replay OLD_DIR NEW_DIR | report DIR | compare BEFORE AFTER [--strict]" >&2
     exit 2
 }
 case ${1:-} in
     capture) [ "$#" -ge 2 ] || usage ;;
+    replay) [ "$#" -eq 3 ] || usage ;;
     report) [ "$#" -eq 2 ] || usage ;;
     compare) [ "$#" -eq 3 ] || { [ "$#" -eq 4 ] && [ "$4" = --strict ]; } || usage ;;
     *) usage ;;
@@ -22,6 +23,11 @@ case $1 in
         shift 3
         exec "$bin/asase" --report "$after" "$before" "$@" ;;
 esac
+mode=--observe
+if [ "$1" = replay ]; then
+    mode=--replay
+    set -- replay "$3" "$2"/*/input.scene
+fi
 out=$2
 shift 2
 [ "$#" -gt 0 ] || set -- scenes/shore/*.scene
@@ -43,6 +49,7 @@ for scene do
     app=$(awk '{sub(/#.*/, "")} NF {print $1; exit}' "$scene")
     case $app in asase|specimen) ;; *) usage ;; esac
     echo "▶ $name"
-    "$bin/$app" --observe "$scene" "$out/$name"
+    if [ "$mode" = --replay ]; then scene=$(dirname "$scene"); fi
+    "$bin/$app" "$mode" "$scene" "$out/$name"
 done
 exec "$bin/asase" --report "$out"

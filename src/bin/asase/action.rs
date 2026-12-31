@@ -53,4 +53,7 @@ actions! {
     Adaptation = 28, "adaptation", 0;
     FocusDrift = 29, "focus-drift", 0;
     DepthOfField = 30, "dof", 0;
+    Bounce = 31, "bounce", 0;
+    Probes = 32, "probes", 0;
+    Micro = 33, "micro", 0;
 }

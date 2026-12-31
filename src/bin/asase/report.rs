@@ -187,7 +187,30 @@ impl Report {
                 out += "<b>描画環境が異なります</b>"
             }
         }
+        let present = dir.join("render.txt").try_exists()?;
+        if present != dir.join("effects.csv").try_exists()? {
+            return Err(Error::other(format!("{name} の描画条件が不完全です")));
+        }
+        if present {
+            let settings = read(dir, "render.txt")?;
+            let mut verdict = "";
+            if let Some(old) = old {
+                if !old.join("render.txt").try_exists()? {
+                    verdict = "（比較元は未記録）";
+                } else if read(old, "render.txt")? != settings {
+                    verdict = " <b>起動条件に差あり</b>";
+                    diff = true;
+                }
+            }
+            out += &format!(
+                "<details><summary>描画条件{verdict}</summary><pre>{}</pre></details>",
+                html(&settings)
+            );
+        } else {
+            out += " 描画条件は未記録 ";
+        }
         for (kind, label) in [
+            ("effects", "描画効果"),
             ("selection", "個体"),
             ("camera", "カメラ"),
             ("animals", "生物"),
@@ -195,6 +218,9 @@ impl Report {
             ("contact", "接触"),
         ] {
             let file = format!("{kind}.csv");
+            if kind == "effects" && !present {
+                continue;
+            }
             if kind == "animals" && !dir.join(&file).try_exists()? {
                 out += " 生物記録なし ";
                 continue;
@@ -210,7 +236,7 @@ impl Report {
             }
             let mut status = String::new();
             if let Some(old) = old {
-                if kind == "animals" && !old.join(&file).try_exists()? {
+                if matches!(kind, "animals" | "effects") && !old.join(&file).try_exists()? {
                     status = " 比較元に記録なし".into();
                 } else if let Some(tick) = first_change(&read(old, &file)?, &current) {
                     status = format!(" <b>差あり #{}</b>", html(tick));
@@ -247,6 +273,7 @@ impl Report {
         let total = warm + count;
         let (app, view, start) = (html(app), html(view), html(start));
         let title = match name {
+            "details" => "間接光と生物への照り返し",
             "entry" => "初期視点",
             "walk" => "水辺を歩く・追う・戻る",
             "escape" => "波紋と逃避",
@@ -278,6 +305,11 @@ impl Report {
         let selection = read(&dir, "selection.csv")?;
         let contact = read(&dir, "contact.csv")?;
         let camera = read(&dir, "camera.csv")?;
+        let effects = if dir.join("effects.csv").try_exists()? {
+            Some(read(&dir, "effects.csv")?)
+        } else {
+            None
+        };
         let mut marks = 0;
         for line in source.lines() {
             let mut fields = line.split('#').next().unwrap().split_whitespace();
@@ -315,6 +347,9 @@ impl Report {
                     caption += "全画素一致"
                 }
             }
+            if let Some(log) = &effects {
+                caption += &format!("<br><small>{}</small>", effect_caption(log, i)?);
+            }
             let state = caption_at(&selection, &contact, &camera, i)?;
             out += &format!("</div><figcaption>{caption}<br>{state}</figcaption></figure>");
             marks += 1;
@@ -327,6 +362,52 @@ impl Report {
         self.body += "</div></section>";
         Ok(())
     }
+}
+
+fn effect_caption(log: &str, tick: usize) -> io::Result<String> {
+    let mut lines = log.lines();
+    let header = lines.next().unwrap_or_default().split(',');
+    let mut values = lines.nth(tick).unwrap_or_default().split(',');
+    if values.next() != Some(tick.to_string().as_str()) {
+        return Err(Error::other("missing effect frame"));
+    }
+    let mut text = Vec::new();
+    for field in header.skip(1) {
+        let v = values
+            .next()
+            .ok_or_else(|| Error::other("missing effect column"))?;
+        let name = match field {
+            "grain" => "粒子",
+            "spill" => "にじみ",
+            "adaptation" => "明暗順応",
+            "focus_drift" => "ピント変動",
+            "dof" => "被写界深度",
+            "maps" => "静物の光",
+            "probes" => "照り返し",
+            "micro" => "凹凸",
+            "light" => {
+                text.push(format!("照明 {}", html(v)));
+                continue;
+            }
+            "ivory" => {
+                text.push(if v == "1" { "白背景" } else { "暗背景" }.into());
+                continue;
+            }
+            "probes_requested" if v == "0" => {
+                text.push("L 切".into());
+                continue;
+            }
+            _ => continue,
+        };
+        if v == "0" {
+            text.push(format!("{name} 切"));
+        }
+    }
+    Ok(if text.is_empty() {
+        "全効果 入".into()
+    } else {
+        text.join("　")
+    })
 }
 
 fn caption_at(selection: &str, contact: &str, camera: &str, i: usize) -> io::Result<String> {
@@ -405,7 +486,7 @@ fn generate(root: &Path, base: Option<&Path>, strict: bool) -> io::Result<bool> 
     page += &format!("{} シーン　{} 枚", names.len(), report.shots);
     if base.is_some() {
         let summary = format!(
-            "挙動差 {} シーン　画像差 {} / {} 枚　うち要確認 {} 枚",
+            "描画条件・挙動差 {} シーン　画像差 {} / {} 枚　うち要確認 {} 枚",
             report.behavior, report.changed, report.shots, report.flagged
         );
         println!("{summary}");
@@ -455,6 +536,14 @@ pub fn run() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reports_the_effective_switch_and_the_remembered_choice() {
+        let log = "tick,probes,probes_requested\n0,0,1\n1,0,0\n2,1,1\n";
+        assert_eq!(effect_caption(log, 0).unwrap(), "照り返し 切");
+        assert_eq!(effect_caption(log, 1).unwrap(), "照り返し 切　L 切");
+        assert_eq!(effect_caption(log, 2).unwrap(), "全効果 入");
+        assert!(effect_caption(log, 3).is_err());
+    }
     #[test]
     fn detects_changes_and_truncated_traces() {
         let a = "tick,id\n0,1\n1,1\n";

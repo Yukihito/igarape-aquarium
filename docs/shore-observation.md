@@ -10,8 +10,8 @@
 ./observe-shore.sh capture target/shore-before
 open target/shore-before/index.html
 
-# コードを変更してから、前回保存した操作で再生
-./observe-shore.sh capture target/shore-after target/shore-before/*/input.scene
+# 前回の操作と起動条件を復元して比較
+./observe-shore.sh replay target/shore-before target/shore-after
 ./observe-shore.sh compare target/shore-before target/shore-after
 open target/shore-after/compare.html
 ```
@@ -21,6 +21,24 @@ open target/shore-after/compare.html
 比較の終了コードは要確認なしで 0、挙動の差または要確認の画像があれば 1。差があっても比較ページを出力する。入力の内容・シーンの組み合わせが違う場合や、画像が読めないなど比較不能な場合は 2。計測時間の揺れは判定に含めない。比較ページは左が変更前、右が変更後。画像上をドラッグすると境界が動く。変更前の画像を絶対パスで参照するので、記録を移動したら比較を再実行する。単独のページは `./observe-shore.sh report target/shore-before` で再生成できる。
 
 単体で試すには `./observe-shore.sh capture target/one scenes/shore/walk.scene`。水槽の `observe.sh` と入力形式は別。従来の `--snapshot` もそのまま使える。
+
+## 描画条件を再現する
+
+`--observe` は操作を収録用のシーンから読み、キーボードやメニューと共通の状態を更新する。`--replay` は保存済みのディレクトリを読み、同じアプリと描画 API で起動時の設定を復元する。普段のウィンドウ操作やコントローラーの生入力の自動録画は行わない。
+
+```sh
+target/release/asase --no-grain --observe scenes/shore-input/details.scene target/details-a
+target/release/asase --replay target/details-a target/details-b
+target/release/specimen --ivory --backlight --observe scenes/shore/head.scene target/head-a
+target/release/specimen --replay target/head-a target/head-b
+```
+
+- 起動オプションは `--observe` の前に書く。浅瀬は `--no-grain`、`--no-spill`、`--no-adaptation`、`--no-focus-drift`、`--no-dof`、`--no-probes`、`--no-micro`、`--no-bounce` または `--bank-light FILE`。外部の水際マップは検査後に `trial.bank` として記録内に保存し、付随する `.meta` もあれば同梱する。標本室は `--ivory`、`--backlight`、`--pikaia`、`--trilobite`。開始視点と時刻はシーンの先頭行が決める。
+- 診断設定は両機種の `IGARAPE_PASS_TRACE`（値が1）と、Windows の浅瀬での `IGARAPE_DRAW_ALL`、`IGARAPE_LIVE_ROAD`、`IGARAPE_WATER_LAYERS`、`IGARAPE_GPU_STAGES`（空でない値で有効。0も有効）。記録には有効な名前を接頭辞なしで残す。再生ではこの一覧のみを参照し、親プロセスの環境変数は変更しない。ウィンドウ試験や長時間試験の設定は含まない。
+- 再生時にはシーン、起動条件、読み込んだ事前計算データなどを描画前に照合する。終了時に実際の解像度・本体と反射の MSAA、全フレームの効果を照合し、相違をエラーにする。成功時のみ `render.txt` を確定する。機種名や OS は `device.txt` に残す。コード全体や画素、実行時間の一致を保証するものではない。画像と挙動は別途 `compare` で検査する。
+- 旧記録や別機種との比較、素材や設定を意図的に変える実験には `./observe-shore.sh capture target/shore-after target/shore-before/*/input.scene` で操作だけを引き継ぐ。旧版の条件は未記録として扱う。機種間の定番比較は描画 API と診断設定の違いを許し、画に関係する設定と毎フレームの効果を照合する。
+
+[details.scene](../scenes/shore-input/details.scene) はアノマロカリスの泳ぎを止め、I → L → I → L と順に切り替える。13フレーム目に間接光を切ると、生物への光も止まる。14で L を切ると、画は変わらず選択だけが変わる。15で I を戻しても生物への光は止まったまま。16で L を戻すと体に水底の光が返る。
 
 ## 基準とする6シーン
 
@@ -87,6 +105,7 @@ asase 5 0 20 100
 フレーム番号は昇順。同一番号の操作は記載順に描画の直前に適用し、`mark` はその描画後の PNG を保存する。助走中も撮影可能。少なくとも1枚を指定する。
 
 - 浅瀬は `keys`（左1、右2、後退4、前進8の和）、`look dx dy`、`pan dx dy`、`zoom delta`、`tap x y`（画面中央が原点、右と上が正、画面の高さの半分が1）、`walk`、`crouch`、`swimmer`、`crawler`、`previous`、`next`、`pause`。
+- 浅瀬の効果を切り替える命令は `grain`（G）、`spill`（B）、`adaptation`（E）、`focus-drift`（P）、`dof`（O）、`bounce`（I）、`probes`（L）、`micro`（M）。起動時に読み込まなかった素材を途中で有効にはできない。
 - 浅瀬のパッドは移動が `stick x y`、視線が `aim x y`（各軸 −1〜1）、ズームが `triggers left right`（各 0〜1）。キー、スティック、トリガーの値は次の入力まで保持する。`release` でフォーカスを失ったときと同じようにまとめて解除する。
 - 標本室は `species 0|1|2`（アノマロカリス、ピカイア、三葉虫）、`head`、`tail`、`rotate x y z`、`pan x y`、`zoom x y z`、`light`、`paper`、`play`、`step`、`feed`、`crossing`、`guard`。種を切り替えると姿勢と時刻もリセットされる。
 
@@ -96,6 +115,8 @@ asase 5 0 20 100
 
 | 記録 | 内容 |
 |---|---|
+| render.txt | 起動オプション、診断設定、入力と使用素材の識別値、路面再利用と描画対象の絞り込み、描画先。識別値は FNV-1a 64 bit |
+| effects.csv | 浅瀬は一時停止と各効果の有効状態。probes_requested は L の選択、probes は素材の有無と I を反映した実効値。標本室は種類、再生、動的な姿勢、捕食、照明、背景、展示方法 |
 | selection.csv | 歩行・観察のモードと対象。個体番号は1始まり。標本室は再生状態と種 |
 | camera.csv | 時刻、視点・向き、Rust が描画側に渡すフレーム定数の要約値。GPU 内の露出履歴などは画像で確認する |
 | animals.csv | 個体名、状態、世界座標（m）、前方向、捕獲後の進行度。1フレームにつき14行 |

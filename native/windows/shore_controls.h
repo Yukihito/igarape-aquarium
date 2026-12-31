@@ -4,7 +4,6 @@
 struct ShoreControls {
     void *state;
     bool walking;
-    UINT *detailMask;
     DWORD pad = XUSER_MAX_COUNT;
     ULONGLONG nextScan = 0;
     WORD buttons = 0;
@@ -246,13 +245,13 @@ struct ShoreControls {
                 command(hwnd, ShoreDepthOfField);
                 break;
             case 'I':
-                *detailMask ^= 1;
+                command(hwnd, ShoreBounce);
                 break;
             case 'L':
-                *detailMask ^= 2;
+                command(hwnd, ShoreProbes);
                 break;
             case 'M':
-                *detailMask ^= 4;
+                command(hwnd, ShoreMicro);
                 break;
             case '7':
                 command(hwnd, ShorePole);
@@ -414,7 +413,7 @@ struct ShoreControls {
             const char keys[] = "GBEPOILM";
             for (auto k : keys)
                 if (k) SendMessageW(hwnd, WM_KEYDOWN, k, 0);
-            if (*detailMask != (i == 16 ? 7u : 0u) ||
+            if (shoreDetails(state) != (i == 16 ? 7u : 0u) ||
                 shore_effect_enabled(state, ShoreDepthOfField) != (i == 17))
                 return false;
             SendMessageW(hwnd, WM_KEYDOWN, i == 16 ? '5' : '0', 0);

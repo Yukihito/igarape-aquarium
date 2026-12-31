@@ -1,6 +1,8 @@
 //! A short, deterministic input tape. Tick 0 renders the initial state.
 //! Ticks 1.. advance by 1/60 s, including every unmeasured warmup frame.
+mod conditions;
 use super::{Command, Frame, Subject, life};
+pub use conditions::arguments;
 use std::{
     ffi::{CString, c_char},
     fs::{self, File},
@@ -120,6 +122,8 @@ pub struct Recorder {
     pub tape: Tape,
     pub directory: CString,
     paths: Vec<CString>,
+    conditions: conditions::Conditions,
+    effects: BufWriter<File>,
     metrics: BufWriter<File>,
     camera: BufWriter<File>,
     animals: BufWriter<File>,
@@ -162,6 +166,8 @@ impl Recorder {
             tape,
             directory,
             paths,
+            conditions: conditions::Conditions::new(dir, source),
+            effects: log("effects.csv", Subject::EFFECTS)?,
             metrics: log("frames.csv", "warmup,cpu_ms,gpu_ms,thermal,road_reused")?,
             camera: log(
                 "camera.csv",
@@ -182,8 +188,13 @@ impl Recorder {
             )?,
         })
     }
-    pub fn finish(&mut self) -> io::Result<()> {
+    #[allow(dead_code)] // Only the shore viewer archives an external light map.
+    pub fn folder(&self) -> &Path {
+        &self.conditions.directory
+    }
+    pub fn finish(&mut self) -> Result<(), String> {
         for out in [
+            &mut self.effects,
             &mut self.metrics,
             &mut self.camera,
             &mut self.selection,
@@ -191,9 +202,9 @@ impl Recorder {
             &mut self.pose,
             &mut self.contact,
         ] {
-            out.flush()?;
+            out.flush().map_err(|e| e.to_string())?;
         }
-        Ok(())
+        self.conditions.finish()
     }
 }
 
@@ -366,28 +377,17 @@ unsafe extern "C" fn capture_sample(
         "{i},{warmup},{cpu:.6},{gpu:.6},{thermal},{}",
         u8::from(cached)
     );
-    if let Err(e) = line.and_then(|_| rec.write(i, f, state.trace())) {
+    if let Err(e) = line.and_then(|_| {
+        write!(rec.effects, "{i}")?;
+        state.write_effects(&mut rec.effects)?;
+        rec.write(i, f, state.trace())
+    }) {
         eprintln!("{e}");
         return false;
     }
     true
 }
 
-pub fn from_args<T: Into<PathBuf> + AsRef<std::ffi::OsStr>>(
-    args: &mut std::iter::Peekable<impl Iterator<Item = T>>,
-) -> Result<Option<Recorder>, String> {
-    if args.peek().is_none_or(|s| s.as_ref() != "--observe") {
-        return Ok(None);
-    }
-    let usage = "--observe INPUT.scene NEW_DIR";
-    args.next();
-    let source = args.next().ok_or(usage)?.into();
-    let dir = args.next().ok_or(usage)?.into();
-    if args.next().is_some() {
-        return Err(usage.into());
-    }
-    Recorder::open(&source, &dir).map(Some)
-}
 pub fn context(record: &mut Option<Recorder>) -> *mut std::ffi::c_void {
     record
         .as_mut()

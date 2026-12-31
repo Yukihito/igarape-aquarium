@@ -1,0 +1,22 @@
+# Hold the animal still. I mutes L, but turning I back on remembers L.
+asase 1 24.5 12 10
+0 look -85 67
+0 zoom -0.345
+12 pause
+12 mark
+13 bounce
+13 mark
+14 probes
+14 mark
+15 bounce
+15 mark
+16 probes
+16 mark
+17 micro
+17 mark
+18 micro
+18 mark
+19 dof
+19 mark
+20 dof
+21 mark

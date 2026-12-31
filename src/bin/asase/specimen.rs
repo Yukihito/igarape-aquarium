@@ -232,6 +232,25 @@ type Subject = Viewer;
 type Command = u32;
 impl Viewer {
     const APP: &'static str = "specimen";
+    const FLAGS: &[&str] = &["--ivory", "--backlight", "--pikaia", "--trilobite"];
+    const EFFECTS: &str = "species,playing,animated,feeding,light,ivory,mount";
+    fn write_effects(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        let mount = match self.mount {
+            Mount::Flat => "flat",
+            Mount::Crossing => "crossing",
+            Mount::Alert => "alert",
+        };
+        writeln!(
+            out,
+            ",{:?},{},{},{},{},{},{mount}",
+            self.species,
+            u8::from(self.playing),
+            u8::from(self.time.is_some()),
+            u8::from(self.feeding),
+            self.light,
+            u8::from(self.ivory)
+        )
+    }
     fn valid_start(view: u32, _: Option<f64>) -> bool {
         (1..=7).contains(&view)
     }
@@ -472,11 +491,20 @@ fn run() -> Option<i32> {
     #[cfg(not(windows))]
     let mut export_dir = None;
     let mut view = 1;
-    let mut args = std::env::args().skip(1).peekable();
-    let mut recorder = capture::from_args(&mut args)
+    let (args, mut recorder) = capture::arguments(std::env::args_os().skip(1).collect())
         .map_err(|e| eprintln!("{e}"))
         .ok()?;
-    if let Some(r) = &recorder {
+    let mut args = args
+        .into_iter()
+        .map(|a| a.into_string().ok())
+        .collect::<Option<Vec<_>>>()?
+        .into_iter();
+    if let Some(r) = &mut recorder {
+        r.asset(
+            "cuticle",
+            include_bytes!("../../../assets/asase_cuticle.png"),
+        );
+        r.check_inputs().map_err(|e| eprintln!("{e}")).ok()?;
         view = r.tape.view;
         viewer.time = r.tape.time.map(|v| v as f32);
         snapshot = Some(r.directory.clone());
@@ -569,7 +597,9 @@ fn run() -> Option<i32> {
             capture::context(&mut recorder),
         )
     };
-    if let Some(mut r) = recorder {
+    if result == 0
+        && let Some(mut r) = recorder
+    {
         r.finish().map_err(|e| eprintln!("{e}")).ok()?;
     }
     Some(result)

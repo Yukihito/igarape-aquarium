@@ -147,6 +147,9 @@ impl State {
                 cam.acquire(&self.poses);
             }
             Pause => self.frozen = !self.frozen,
+            Bounce => self.details.bounce_off ^= true,
+            Probes => self.details.probes_off ^= true,
+            Micro => self.details.micro_off ^= true,
             Grain => self.grain_off = !self.grain_off,
             Spill => self.spill_off = !self.spill_off,
             Adaptation => self.adaptation_off = !self.adaptation_off,

@@ -4,6 +4,7 @@ mod bank;
 mod camera;
 mod capture;
 mod charts;
+mod effects;
 mod input;
 mod observation;
 #[cfg(windows)]
@@ -174,6 +175,7 @@ struct State {
     pad: Pad,
     wait_for_neutral: bool,
     frozen: bool,
+    details: effects::Details,
     grain_off: bool,
     spill_off: bool,
     adaptation_off: bool,
@@ -331,6 +333,9 @@ unsafe extern "C" fn shore_event(state: *mut State, action: u32, x: f32, y: f32)
 unsafe extern "C" fn shore_effect_enabled(state: *const State, action: u32) -> bool {
     let state = unsafe { &*state };
     match Action::decode(action) {
+        Some(Action::Bounce) => state.details.bounce(),
+        Some(Action::Probes) => state.details.probes(),
+        Some(Action::Micro) => state.details.micro(),
         Some(Action::Grain) => !state.grain_off,
         Some(Action::Spill) => !state.spill_off,
         Some(Action::Adaptation) => !state.adaptation_off,
@@ -415,7 +420,8 @@ unsafe extern "C" {
     ) -> i32;
 }
 fn run() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1).peekable();
+    let (args, mut recorder) = capture::arguments(std::env::args_os().skip(1).collect())?;
+    let mut args = args.into_iter().peekable();
     match (args.len(), args.peek().and_then(|a| a.to_str())) {
         (1, Some("--check-bakes")) => return bank::check_all(),
         (3, Some("--record-bake")) => {
@@ -473,7 +479,6 @@ fn run() -> Result<(), String> {
     }
     let mut state = State::default();
     let mut png = None;
-    let mut recorder = capture::from_args(&mut args)?;
     let usage = "asase [--no-probes] [--no-micro] [--no-bounce | --bank-light FILE] [--snapshot PATH] [--view 0..20] [--time SECONDS] \
                  [--no-grain] [--no-spill] [--no-adaptation] [--no-focus-drift] [--no-dof]";
     // The geometry study opens on the road. Keep snapshots and tapes independent.
@@ -524,7 +529,15 @@ fn run() -> Result<(), String> {
     let (lightmap, probes) = if no_bounce {
         (None, &[] as &[u8])
     } else if let Some(p) = bounce {
-        (Some(bank::load(&mut m, end, p.as_ref())?), &[] as &[u8])
+        (
+            Some(bank::load(
+                &mut m,
+                end,
+                p.as_ref(),
+                recorder.as_ref().map(|r| r.folder()),
+            )?),
+            &[] as &[u8],
+        )
     } else {
         bank::bundled(&mut m, end)
     };
@@ -541,8 +554,16 @@ fn run() -> Result<(), String> {
         images.probes = raw_map(probes);
         defines.push_str("#define PROBE_LIGHT 1\n");
     }
-    if micro {
-        images.relief = raw_map(bank::surface());
+    let relief = if micro { bank::surface() } else { &[] };
+    images.relief = raw_map(relief);
+    state.details.maps = lightmap.is_some();
+    state.details.probes = images.probes.len != 0;
+    state.details.micro = !relief.is_empty();
+    if let Some(r) = &mut recorder {
+        r.asset("maps", lightmap.as_deref().unwrap_or_default());
+        r.asset("probes", if enable_probes { probes } else { &[] });
+        r.asset("micro", relief);
+        r.check_inputs()?;
     }
     let shader = CString::new(format!("{defines}{SHADER}")).unwrap();
     let status = unsafe {
@@ -563,10 +584,10 @@ fn run() -> Result<(), String> {
             capture::context(&mut recorder),
         )
     };
-    if let Some(mut r) = recorder {
-        r.finish().map_err(|e| e.to_string())?;
-    }
     if status == 0 {
+        if let Some(mut r) = recorder {
+            r.finish()?;
+        }
         Ok(())
     } else {
         Err("浅瀬を描画できませんでした".into())

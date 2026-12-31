@@ -187,7 +187,7 @@ impl Product {
     }
 }
 
-fn sidecar(file: &Path) -> PathBuf {
+pub(super) fn sidecar(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".meta");
     name.into()

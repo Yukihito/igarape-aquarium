@@ -13,6 +13,7 @@
 extern "C" {
 #include "../scene.h"
 
+bool capture_pass_trace(const void *);
 const char *capture_input(void *, void *, uint32_t, float);
 bool capture_sample(void *, void *, uint32_t, const AquaFrame *, double, double, int32_t, bool);
 }
@@ -116,6 +117,7 @@ struct Host {
 };
 template <class Scene> int replay(Scene &app, void *state, void *rec, const char *path, UINT w, UINT h) {
     Renderer &r = app.renderer;
+    if (rec) r.traceFlow = capture_pass_trace(rec);
     app.resize(w, h);
     if (rec) {
         wchar_t file[32768];

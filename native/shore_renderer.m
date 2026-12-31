@@ -38,10 +38,11 @@ typedef struct {
     ShoreLens _lens;
     ShoreHistory _accepted;
     FrameFlow _flow;
-    bool _traceFlow;
+    bool _traceFlow, _bankOff, _probeOff, _microOff;
     FrameStatus _status,_roadStatus;
 }
 - (MTLPixelFormat)colorFormat { return screen; }
+- (BOOL)hasBank { return _materials.bankLight!=nil; }
 - (BOOL)hasProbes { return _bed.probes!=nil; }
 - (BOOL)hasMicro { return _materials.micro!=nil; }
 - (BOOL)prepareBankToggle {
@@ -223,7 +224,7 @@ typedef struct {
         map.usage=MTLTextureUsageShaderRead;
         map.storageMode=MTLStorageModeShared;
         _materials.bankLight=[_device newTextureWithDescriptor:map];
-        if(!_materials.bankLight)return NO;
+        if(![self prepareBankToggle])return NO;
         [_materials.bankLight replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:bounce bytesPerRow:4*w];
     }
     _ranges=*ranges;
@@ -382,7 +383,7 @@ typedef struct {
     [e setFragmentTexture:_materials.fallen atIndex:23];
     [self bindRelief:e];
     if(_bed.probes){
-        const uint32_t enabled=!_bankOff && !_probeOff;
+        const uint32_t enabled=!_probeOff;
         [e setFragmentTexture:_bed.probes atIndex:26];
         [e setFragmentBytes:&enabled length:sizeof(enabled) atIndex:8];
     }
@@ -596,6 +597,9 @@ typedef struct {
     _status.stage="shore_tick";
     if(!shore_tick(_state,dt,(float)color.width/color.height,&draw,sizeof(draw))
        || draw.plumeCount>AquaSiltCapacity)return nil;
+    _bankOff=!shore_effect_enabled(_state,ShoreBounce);
+    _probeOff=!shore_effect_enabled(_state,ShoreProbes);
+    _microOff=!shore_effect_enabled(_state,ShoreMicro);
     // Keep the recorded camera unsnapped. All GPU passes borrow this packet.
     AquaFrame *frame=&draw.model.frame;
     if(out)*out=*frame;
@@ -633,6 +637,7 @@ typedef struct {
 }
 
 - (BOOL)record:(void *)recorder directory:(NSString *)dir {
+    _traceFlow=capture_pass_trace(recorder);
     id<MTLTexture> target=[self texture:screen w:2304 h:1296 samples:1];
     NSLog(@"Shore Metal allocated %llu bytes, bank %llu bytes",
           (unsigned long long)_device.currentAllocatedSize,(unsigned long long)_materials.bankLight.allocatedSize);

@@ -54,7 +54,49 @@ def sequence(folder):
     return script, frames, [f"{int(c[0]):04d}.png" for c in commands if c[1:] == ["mark"]]
 
 
+def render_conditions(folder, count):
+    manifest = folder / "render.txt"
+    effects = folder / "effects.csv"
+    if not manifest.exists() and not effects.exists():
+        return None  # Older captures have no reliable record of the initial switches.
+    if not manifest.is_file() or not effects.is_file():
+        raise ValueError(f"Incomplete rendering record in {folder}")
+    fields = dict(line.split("=", 1) for line in manifest.read_text().splitlines())
+    required = {"render", "app", "step", "input", "backend", "flags", "diagnostics", "target",
+                "maps", "probes", "micro", "culling", "road_cache"}
+    if (fields.keys() != required or fields["render"] != "1" or fields["app"] != "asase"
+            or fields["backend"] not in ("metal", "d3d12")
+            or not (folder / "device.txt").read_text().startswith(fields["target"] + " / ")):
+        raise ValueError(f"Unexpected render.txt in {folder}")
+    timeline = list(rows(effects))
+    columns = "tick paused grain spill adaptation focus_drift dof bounce maps probes micro probes_requested".split()
+    if len(timeline) != count or any(list(r) != columns or r["tick"] != str(i)
+            or any(r[k] not in ("0", "1") for k in columns[1:]) for i, r in enumerate(timeline)):
+        raise ValueError(f"Bad effects timeline in {folder}")
+    return fields, timeline
+
+
+def compare_conditions(left, right, count):
+    a, b = (render_conditions(folder, count) for folder in (left, right))
+    if a is None or b is None:
+        return "unrecorded"
+    # A film can mark different frames from the measurement using the same motion.
+    # Windows timing instrumentation is independent of Metal's tracing switches.
+    ignore = {"backend", "input"}
+    if a[0]["backend"] != b[0]["backend"]:
+        ignore.add("diagnostics")
+    different = sorted(k for k, v in a[0].items() if k not in ignore and v != b[0][k])
+    for tick, (old, new) in enumerate(zip(a[1], b[1], strict=True)):
+        if old != new:
+            names = ", ".join(k for k in old if old[k] != new[k])
+            raise ValueError(f"Rendering differs at tick {tick} ({names}): {left} vs {right}")
+    if different:
+        raise ValueError(f"Rendering differs ({', '.join(different)}): {left} vs {right}")
+    return "matched"
+
+
 def compare(mac, pc, count):
+    conditions = compare_conditions(mac, pc, count)
     def paired(name):
         return zip(rows(mac / name), rows(pc / name), strict=True)
 
@@ -87,7 +129,7 @@ def compare(mac, pc, count):
         if i + 1 != count:
             raise ValueError(f"Missing {name} records")
     deltas = {key: float(f"{val:.6g}") for key, val in largest.items()}
-    return {**deltas, **trace["compare_animals"](mac, pc, count)}
+    return {**deltas, "conditions": conditions, **trace["compare_animals"](mac, pc, count)}
 
 
 def image_delta(left, right):

@@ -175,6 +175,26 @@ class GpuTools(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Bad frame"):
                 checks["sequence"](folder)
 
+    def test_effects_and_backend_specific_diagnostics(self):
+        a, b = self.root / "mac", self.root / "pc"
+        compare = checks["compare_conditions"]
+        self.assertEqual(compare(a, b, 1), "unrecorded")
+        for folder, backend, diagnostics in ((a, "metal", ""), (b, "d3d12", "GPU_STAGES")):
+            folder.mkdir()
+            (folder / "device.txt").write_text("2304x1296 / MSAA 2 / mirror 4 / test")
+            (folder / "render.txt").write_text(
+                f"render=1\napp=asase\nstep=1/60\ninput=abcd\nbackend={backend}\nflags=\ndiagnostics={diagnostics}\n"
+                "target=2304x1296 / MSAA 2 / mirror 4\nmaps=x\nprobes=y\nmicro=z\nculling=1\nroad_cache=1\n")
+            header = "tick,paused,grain,spill,adaptation,focus_drift,dof,bounce,maps,probes,micro,probes_requested\n"
+            (folder / "effects.csv").write_text(header + "0,0,1,1,1,1,1,1,1,1,1,1\n")
+        self.assertEqual(compare(a, b, 1), "matched")
+        (b / "effects.csv").write_text(header + "0,0,1,1,1,1,0,1,1,1,1,1\n")
+        with self.assertRaisesRegex(ValueError, "tick 0 .*dof"):
+            compare(a, b, 1)
+        (b / "effects.csv").write_text(header)
+        with self.assertRaisesRegex(ValueError, "Bad effects"):
+            compare(a, b, 1)
+
     def test_gpu_timing_columns(self):
         path = self.root / "stages.csv"
         frames = [{"tick": "0", "gpu_ms": "3"}]

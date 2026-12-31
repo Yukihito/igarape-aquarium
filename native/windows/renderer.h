@@ -405,7 +405,7 @@ struct Renderer {
         cmd->RSSetScissorRects(1, &sc);
     }
     FrameFlow flow = {};
-    const bool traceFlow = traceFrames();
+    bool traceFlow = traceFrames();
     UINT timingGroup = 0;
     void startTiming() {
         flow = {};

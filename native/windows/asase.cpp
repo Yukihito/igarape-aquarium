@@ -12,7 +12,17 @@
 #include "ripples.h"
 #include "bed.h"
 #include "lens.h"
+extern "C" bool capture_draw_all(const void *);
+extern "C" bool capture_live_road(const void *);
+extern "C" bool capture_water_layers(const void *);
+extern "C" bool capture_gpu_stages(const void *);
 extern "C" bool shore_walking(const void *);
+// Translate effective settings, including unavailable resources, at the HLSL boundary.
+static UINT shoreDetails(const void *state) {
+    return (shore_effect_enabled(state, ShoreBounce) ? 0u : 1u) |
+           (shore_effect_enabled(state, ShoreProbes) ? 0u : 2u) |
+           (shore_effect_enabled(state, ShoreMicro) ? 0u : 4u);
+}
 #include "shore_controls.h"
 
 // The street uses reversed Z. The sun map keeps near=0.
@@ -209,6 +219,7 @@ struct Shore {
         const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
         lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
         renderer.begin(packet.model);
+        detailMask = shoreDetails(state);
         lens.setOptics(renderer, state, detailMask);
         wind.update(renderer, packet, grid);
         renderer.cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, renderer.srv->GetGPUDescriptorHandleForHeapStart());
@@ -257,7 +268,13 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     bool trace = GetEnvironmentVariableW(L"IGARAPE_FRAME_LOG", nullptr, 0) > 0;
     Host host(seconds || trace ? "" : path);
     Shore app(*ranges);
-    bool profile = (rec || seconds) && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
+    if (rec) {
+        app.cull = !capture_draw_all(rec);
+        app.reuse = !capture_live_road(rec);
+        app.water.layers = capture_water_layers(rec);
+    }
+    bool profile = rec ? capture_gpu_stages(rec)
+                       : seconds && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
     app.renderer.start(gpu::view::count, profile ? TimeCount - 1 : 0);
     if (profile) {
         printf("passes");
@@ -274,7 +291,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         return replay(app, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
     if (seconds)
         return endurance(app, state, seconds);
-    Window<ShoreControls> window({state, shore_walking(state), &app.detailMask});
+    Window<ShoreControls> window({state, shore_walking(state)});
     return window.run(app, host.test, trace);
 }
 

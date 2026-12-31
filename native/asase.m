@@ -175,7 +175,8 @@
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if(item.tag==ShoreGrain || item.tag==ShoreSpill || item.tag==ShoreAdaptation ||
-       item.tag==ShoreFocusDrift || item.tag==ShoreDepthOfField)
+       item.tag==ShoreFocusDrift || item.tag==ShoreDepthOfField || item.tag==ShoreBounce ||
+       item.tag==ShoreProbes || item.tag==ShoreMicro)
         item.state=shore_effect_enabled(self.shore.state,(uint32_t)item.tag)?NSControlStateValueOn:NSControlStateValueOff;
     if(item.tag==ShoreWalk)item.title=_walking?@"鑑賞に戻る":shore_can_resume(self.shore.state)?@"歩いていた場所に戻る":@"一人称で歩く";
     if(item.tag==ShoreSwimmer)item.title=_walking?@"目の前のアノマロカリスを追う":@"アノマロカリスを追う";
@@ -235,18 +236,6 @@
         _last=now;
     }
 }
-- (void)toggleDetail:(NSMenuItem *)item {
-    if(NSApp.currentEvent.type==NSEventTypeKeyDown && NSApp.currentEvent.isARepeat)return;
-    BOOL off=item.tag==1 ? !_renderer.probeOff : !_renderer.microOff;
-    if(item.tag==1)_renderer.probeOff=off;
-    else _renderer.microOff=off;
-    item.state=off?NSControlStateValueOff:NSControlStateValueOn;
-}
-- (void)toggleBankLight:(NSMenuItem *)item {
-    if(NSApp.currentEvent.type==NSEventTypeKeyDown && NSApp.currentEvent.isARepeat)return;
-    _renderer.bankOff=!_renderer.bankOff;
-    item.state=_renderer.bankOff?NSControlStateValueOff:NSControlStateValueOn;
-}
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     GCController.shouldMonitorBackgroundEvents=NO;
     NSRect rect=NSMakeRect(0,0,1152,648);
@@ -297,16 +286,9 @@
     add(ShoreAdaptation,@"明暗順応",@"e");
     add(ShoreFocusDrift,@"ピントの微細な変動",@"p");
     add(ShoreDepthOfField,@"被写界深度",@"o");
-    if([_renderer prepareBankToggle]){
-        NSMenuItem *item=[camera addItemWithTitle:@"間接光" action:@selector(toggleBankLight:) keyEquivalent:@"i"];
-        item.target=self;item.keyEquivalentModifierMask=0;item.state=NSControlStateValueOn;
-    }
-    for(NSInteger tag=1;tag<=2;tag++){
-        if(tag==1 ? ![_renderer hasProbes] : ![_renderer hasMicro])continue;
-        NSMenuItem *detail=[camera addItemWithTitle:(tag==1?@"生物への照り返し":@"接写の微細な凹凸")
-            action:@selector(toggleDetail:) keyEquivalent:(tag==1?@"l":@"m")];
-        detail.target=self;detail.keyEquivalentModifierMask=0;detail.tag=tag;detail.state=NSControlStateValueOn;
-    }
+    if([_renderer hasBank] || [_renderer hasProbes])add(ShoreBounce,@"間接光",@"i");
+    if([_renderer hasProbes])add(ShoreProbes,@"生物への照り返し",@"l");
+    if([_renderer hasMicro])add(ShoreMicro,@"接写の微細な凹凸",@"m");
     [camera addItem:[NSMenuItem separatorItem]];
     for(NSString *hint in @[@"歩行中は WASD とマウスで移動・見回し",@"矢印キー・右ドラッグで移動",@"ドラッグで角度、スクロールで距離を調整",@"水面をクリックして波紋を立てる"])
         [camera addItemWithTitle:hint action:NULL keyEquivalent:@""];
