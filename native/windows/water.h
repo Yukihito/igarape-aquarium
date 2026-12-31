@@ -1,10 +1,10 @@
 #pragma once
 // Camera pass writes display-like RGB and signed height, never opacity.
 // Keep MSAA colour + reversed depth readable until both resolves complete.
-// Heap: materials, resolved SRVs, reflection, wind and bed, MSAA SRVs, resolve UAVs, then daylight compute views.
+// Heap: materials, resolved SRVs, reflection, wind, bed and lens, MSAA SRVs, resolve UAVs, then daylight compute views.
 struct Water : Renderer {
     static constexpr DXGI_FORMAT scene = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    static constexpr UINT resolved = 23, bedSlots = 31, multisample = bedSlots + 4;
+    static constexpr UINT resolved = 23, bedSlots = 31, multisample = bedSlots + 7;
     static constexpr UINT outputs = multisample + 2, descriptors = outputs + 2;
     Ref<Resource> worldColor, worldZ;
     Ref<ID3D12RootSignature> resolveRoot;

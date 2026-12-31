@@ -30,10 +30,15 @@ float2 mapSize(Texture2D tex){
     tex.GetDimensions(w,h);
     return float2(w,h);
 }
+cbuffer Optics : register(b4) {
+    float focusMix;
+    uint depthOn, adaptOn, detailMask;
+};
+static const float skyHeight=1100.;
 bool hasMicro(Texture2DArray tex){
     uint w,h,layers;
     tex.GetDimensions(w,h,layers);
-    return w>1;
+    return w>1 && (detailMask&4)==0;
 }
 
 // @FUNCTIONS
@@ -97,7 +102,7 @@ void makeDome(uint2 id:SV_DispatchThreadID){
 }
 
 float4 daylight(Screen s):SV_Target {
-    return float4(skyLight(ray(s.uv,f),f,dawn,nextSky),1100.);
+    return float4(skyLight(ray(s.uv,f),f,dawn,nextSky),skyHeight);
 }
 Surface street(AquaVertex a){
     Surface v=(Surface)0;

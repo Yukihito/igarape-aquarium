@@ -82,6 +82,8 @@ template <class Controls> struct Window : Controls {
                 WaitMessage();
                 continue;
             }
+            if (!test)
+                this->poll(hwnd);
             dirty = false;
             // SSH has no interactive desktop. Exercise the real HWND messages,
             // camera, resizing and GPU commands against an offscreen target there.

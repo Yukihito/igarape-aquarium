@@ -6,11 +6,12 @@
 #include "daylight.h"
 #include "ripples.h"
 #include "bed.h"
+#include "lens.h"
 extern "C" bool shore_walking(const void *);
 #include "shore_controls.h"
 
 // The street uses reversed Z. The sun map keeps near=0.
-struct Shore : Bed {
+struct Shore : Lens {
     Ref<PSO> sky, cast, leafCast, world, leaves, body, fins, animalCast;
     Ref<PSO> roadLive, roadBake, roadLit;
     Ref<Resource> road;
@@ -35,6 +36,7 @@ struct Shore : Bed {
         windPipelines(source);
         bakePipelines(source);
         waterPipelines(source);
+        meterPipeline(source);
         D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
         d.pRootSignature = root.p;
         d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -113,12 +115,18 @@ struct Shore : Bed {
         d.InputLayout = {};
         d.DSVFormat = DXGI_FORMAT_UNKNOWN;
         d.DepthStencilState = {};
+        make(develop, "fullScreen", "develop");
         make(compose, "fullScreen", "water");
         if (layers) {
             make(dry, "fullScreen", "beforeWater");
             make(column, "fullScreen", "columnView");
             make(distance, "fullScreen", "distanceView");
         }
+        d.RTVFormats[0] = DXGI_FORMAT_R16G16_FLOAT;
+        make(scatter, "fullScreen", "shafts");
+        d.RTVFormats[0] = scene;
+        make(highlights, "fullScreen", "extractSun");
+        make(negative, "fullScreen", "water");
     }
     void draw(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
         if (!cull) {
@@ -144,6 +152,7 @@ struct Shore : Bed {
             return;
         Water::resize(width, height, hwnd);
         resizeMirror();
+        resizeLens();
         still = 0;
         road.reset();
         // Bind a null MSAA view until the first stationary frame.
@@ -200,6 +209,7 @@ struct Shore : Bed {
         const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
         lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
         begin(packet.model);
+        setOptics(state);
         updateWind(packet);
         cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
         illuminateBed(state, packet, ranges);
@@ -249,13 +259,14 @@ struct Shore : Bed {
         drawSediment(UINT(packet.plumeCount));
         cmd->SetPipelineState(fins.p);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
-        transition(shadow.p, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         resolveSamples();
-        display(dst, compose.p);
+        photograph(state, dt, dst, lightFrame.focus[2] > 0.f);
+        transition(shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         endTiming();
         return true;
     }
     void accept(void *state) {
+        acceptEye();
         printTick = pendingTick;
         shore_accept_view(state);
     }
@@ -274,7 +285,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         return 1;
     Host host(path);
     Shore r(*ranges);
-    r.start(Ripples::heapSize);
+    r.start(Lens::heapSize);
     r.pipelines(shader);
     r.landscape(*images, {bank, bankSize});
     r.shoreline(line, width, height);
@@ -284,6 +295,6 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
            r.cull ? "on" : "off");
     if (path)
         return replay(r, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
-    Window<ShoreControls> window({state, shore_walking(state)});
+    Window<ShoreControls> window({state, shore_walking(state), &r.detailMask});
     return window.run(r, host.test);
 }

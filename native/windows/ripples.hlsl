@@ -73,8 +73,3 @@ Surface sway(Surface v,AquaVertex a){
 float focusedLight(float3 p,float pixel){
     return caustic(p,f,pixel,curvature,shoreMap);
 }
-float4 composeWater(float4 scene,float3 dir,Screen s,Texture2D sceneColor){
-    float3 c=scene.rgb;
-    // @OPTICS
-    return float4(c,1.);
-}

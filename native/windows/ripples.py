@@ -42,18 +42,14 @@ def ripples(street):
     sparkle = sparkle.replace(".sample_compare(test,", ".SampleCmpLevelZero(pcf,")
     optics = take("    if(scene.a<0. && dir.y<-.001)", "    }else{\n        float2 uv=skylineRefraction")
     optics = optics.replace("steps,wakes,line", "shoreMap").replace("slope,line,packets,", "slopes,shoreMap,")
-    optics = optics.replace("in.uv", "s.uv").replace("f,a,b,", "f,dawn,nextSky,")
+    optics = optics.replace("in.uv", "v.uv").replace("f,a,b,", "f,dawn,nextSky,")
     optics = optics.replace("sunMap);", "shadow);")
     optics = optics.replace("world.sample(samp,bent)", "sceneColor.SampleLevel(waterSampler,bent,0)")
-    # Defocus and exposure belong to the lens pass in stage 6.
-    optics = region(optics, "    if(scene.a", "        // The mirror") + """
-        float4 detail=mirror.SampleGrad(edgeSampler,uv,dfdx(uv),dfdy(uv));
-""" + optics[optics.index("        float3 env="):]
-    optics = re.sub(r"float3 bottom=focusDetail.*?;", "float3 bottom=below.a<0.?below.rgb:scene.rgb;", optics)
+    optics = optics.replace("focusDetail(world,", "focusDetail(sceneColor,")
     # Emit complete blocks. Fail at build time if a source boundary drifts.
     optics += "    }"
     for key, block in [("g=value;", wind), ("waveTable[base+", wind), ("pixelTap(", wind),
-                       ("branches.SampleLevel", bend), ("float3 bottom=below.a", optics)]:
+                       ("branches.SampleLevel", bend), ("float3 bottom=focusDetail(", optics)]:
         if key not in block:
             raise ValueError(f"Review water shader conversion at {key}")
     return {name: adapt(src.replace("#pragma unroll", "[unroll]"))

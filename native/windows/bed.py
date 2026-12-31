@@ -21,7 +21,7 @@ def bed(street):
 
     probes = take("float3 incidentCube(", "#endif")
     probes = probes.replace("probes.sample(linearCube,coord,level(0.))", "probes.SampleLevel(waterSampler,coord,0)")
-    fill = take("    if(probeOn &&", "#endif").replace("probeOn &&", "")
+    fill = take("    if(probeOn &&", "#endif").replace("probeOn &&", "(detailMask&2)==0 &&")
     animals = take("    }else if(trilobitePart(v))", "#ifdef BANK_LIGHT")
     animals = animals.replace("    }else if(", "    if(", 1).replace("pigmentMap", "pigment")
 

@@ -1,8 +1,14 @@
+#include <xinput.h>
 // Mouse deltas use client coordinates. Recenter only while walking in the
 // foreground. A focus change always releases the pointer and held keys.
 struct ShoreControls {
     void *state;
     bool walking;
+    UINT *detailMask;
+    DWORD pad = XUSER_MAX_COUNT;
+    ULONGLONG nextScan = 0;
+    WORD buttons = 0;
+    bool neutral = false;
     bool playing = true, dirty = true;
     UINT width = 0, height = 0, held = 0;
     bool locked = false, resumePointer = false, tapPending = false;
@@ -37,6 +43,74 @@ struct ShoreControls {
             capture(hwnd);
         if (!shore_can_resume(state))
             resumePointer = false;
+    }
+    ShoreAction back() const {
+        return walking || shore_can_resume(state) ? ShoreWalk : ShoreReset;
+    }
+    void samplePad(HWND hwnd, const XINPUT_GAMEPAD &g) {
+        const WORD pressed = g.wButtons & ~buttons;
+        buttons = g.wButtons;
+        if (!neutral) {
+            // Reconnecting or returning from another app must not inherit a
+            // held command, drift the view or continue zooming.
+            auto centered = [](SHORT x, SHORT y) { return float(x) * x + float(y) * y < 4500.f * 4500.f; };
+            neutral = centered(g.sThumbLX, g.sThumbLY) && centered(g.sThumbRX, g.sThumbRY) &&
+                      g.bLeftTrigger < 20 && g.bRightTrigger < 20;
+            return;
+        }
+        auto axis = [](SHORT s) { return s / (s < 0 ? 32768.f : 32767.f); };
+        shore_event(state, ShoreStick, axis(g.sThumbLX), axis(g.sThumbLY));
+        // A mode transition sees the current movement before clearing it.
+        const struct { WORD mask; ShoreAction action; bool enabled; } map[] = {
+            {XINPUT_GAMEPAD_Y, ShoreWalk, true}, {XINPUT_GAMEPAD_B, back(), true},
+            {XINPUT_GAMEPAD_A, ShoreCrouch, walking}, {XINPUT_GAMEPAD_X, ShoreTap, true},
+            {XINPUT_GAMEPAD_START, ShorePause, true},
+            {XINPUT_GAMEPAD_LEFT_SHOULDER, ShorePrevious, !walking},
+            {XINPUT_GAMEPAD_RIGHT_SHOULDER, ShoreNext, !walking},
+            {XINPUT_GAMEPAD_DPAD_LEFT, ShoreSwimmer, true},
+            {XINPUT_GAMEPAD_DPAD_RIGHT, ShoreCrawler, true},
+            {XINPUT_GAMEPAD_DPAD_UP, ShoreOverview, !walking},
+            {XINPUT_GAMEPAD_DPAD_DOWN, walking ? ShoreReset : ShoreStreet, true}};
+        for (auto entry : map) {
+            if (entry.enabled && (pressed & entry.mask)) {
+                command(hwnd, entry.action);
+                break;
+            }
+        }
+        shore_event(state, ShoreAim, axis(g.sThumbRX), axis(g.sThumbRY));
+        shore_event(state, ShoreTriggers, g.bLeftTrigger / 255.f, g.bRightTrigger / 255.f);
+    }
+    void detachPad() {
+        pad = XUSER_MAX_COUNT;
+        neutral = false;
+        buttons = 0;
+        shore_event(state, ShoreStick, 0, 0);
+        shore_event(state, ShoreAim, 0, 0);
+        shore_event(state, ShoreTriggers, 0, 0);
+    }
+    void poll(HWND hwnd) {
+        if (GetForegroundWindow() != hwnd || GetFocus() != hwnd)
+            return;
+        XINPUT_STATE input = {};
+        if (pad != XUSER_MAX_COUNT) {
+            if (XInputGetState(pad, &input) == ERROR_SUCCESS) {
+                samplePad(hwnd, input.Gamepad);
+                return;
+            }
+            detachPad();
+        }
+        // Avoid querying absent devices at the display refresh rate.
+        ULONGLONG now = GetTickCount64();
+        if (now < nextScan)
+            return;
+        nextScan = now + 1000;
+        for (DWORD i = 0; i < XUSER_MAX_COUNT; i++) {
+            if (XInputGetState(i, &input) == ERROR_SUCCESS) {
+                pad = i;
+                samplePad(hwnd, input.Gamepad);
+                break;
+            }
+        }
     }
     void capture(HWND hwnd) {
         if (GetForegroundWindow() != hwnd)
@@ -76,6 +150,7 @@ struct ShoreControls {
         case WM_CANCELMODE:
         case WM_ENTERSIZEMOVE:
             resumePointer = false;
+            detachPad();
             clear(hwnd);
             return 0;
         case WM_CAPTURECHANGED:
@@ -96,7 +171,7 @@ struct ShoreControls {
                 return 0;
             switch (wp) {
             case VK_ESCAPE:
-                command(hwnd, walking || shore_can_resume(state) ? ShoreWalk : ShoreReset);
+                command(hwnd, back());
                 break;
             case '1':
                 command(hwnd, ShoreSwimmer);
@@ -130,6 +205,36 @@ struct ShoreControls {
                 break;
             case '5':
                 command(hwnd, ShoreSunrise);
+                break;
+            case '6':
+                command(hwnd, ShoreSunbeams);
+                break;
+            case '0':
+                command(hwnd, ShoreCutting);
+                break;
+            case 'G':
+                command(hwnd, ShoreGrain);
+                break;
+            case 'B':
+                command(hwnd, ShoreSpill);
+                break;
+            case 'E':
+                command(hwnd, ShoreAdaptation);
+                break;
+            case 'P':
+                command(hwnd, ShoreFocusDrift);
+                break;
+            case 'O':
+                command(hwnd, ShoreDepthOfField);
+                break;
+            case 'I':
+                *detailMask ^= 1;
+                break;
+            case 'L':
+                *detailMask ^= 2;
+                break;
+            case 'M':
+                *detailMask ^= 4;
                 break;
             case '7':
                 command(hwnd, ShorePole);
@@ -257,8 +362,48 @@ struct ShoreControls {
                 return false;
             SendMessageW(hwnd, WM_KEYDOWN, VK_OEM_4, 0);
             break;
-        case 15:
-            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler (offscreen) OK");
+        case 15: {
+            // Simulate a pad attached with Y already down, then a new
+            // press, a held button and a disconnect during a turn.
+            XINPUT_GAMEPAD g = {};
+            g.wButtons = XINPUT_GAMEPAD_Y;
+            samplePad(hwnd, g);
+            samplePad(hwnd, g);
+            if (walking)
+                return false;
+            samplePad(hwnd, {});
+            samplePad(hwnd, g);
+            samplePad(hwnd, g);
+            if (!walking)
+                return false;
+            g.sThumbRX = 32767;
+            samplePad(hwnd, g);
+            SendMessageW(hwnd, WM_KILLFOCUS, 0, 0);
+            samplePad(hwnd, g);
+            if (neutral || !walking)
+                return false;
+            samplePad(hwnd, {});
+            g = {};
+            g.wButtons = XINPUT_GAMEPAD_B;
+            samplePad(hwnd, g);
+            if (walking)
+                return false;
+            SendMessageW(hwnd, WM_KEYDOWN, '6', 0);
+            break;
+        }
+        case 16:
+        case 17: {
+            const char keys[] = "GBEPOILM";
+            for (auto k : keys)
+                if (k) SendMessageW(hwnd, WM_KEYDOWN, k, 0);
+            if (*detailMask != (i == 16 ? 7u : 0u) ||
+                shore_effect_enabled(state, ShoreDepthOfField) != (i == 17))
+                return false;
+            SendMessageW(hwnd, WM_KEYDOWN, i == 16 ? '5' : '0', 0);
+            break;
+        }
+        case 18:
+            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad OK");
             DestroyWindow(hwnd);
         }
         return true;

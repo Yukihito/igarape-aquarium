@@ -47,9 +47,9 @@ actions! {
     Cutting = 23;
     Sunbeams = 24;
     Sunrise = 25;
-    Grain = 26;
-    Spill = 27;
-    Adaptation = 28;
-    FocusDrift = 29;
-    DepthOfField = 30;
+    Grain = 26, "grain", 0;
+    Spill = 27, "spill", 0;
+    Adaptation = 28, "adaptation", 0;
+    FocusDrift = 29, "focus-drift", 0;
+    DepthOfField = 30, "dof", 0;
 }

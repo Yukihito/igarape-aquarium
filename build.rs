@@ -324,6 +324,9 @@ fn build_windows(out: &std::path::Path) {
                 .success()
         );
         println!("cargo:rustc-link-arg-bin={app}={}", obj.display());
+        if app == "asase" {
+            println!("cargo:rustc-link-arg-bin=asase=-lxinput1_4");
+        }
         for lib in [
             "user32",
             "dxgi",

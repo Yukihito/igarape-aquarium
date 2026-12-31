@@ -1,0 +1,21 @@
+# Freeze the bright sky, remove one effect per frame, then restore it.
+asase 12 0 20 16
+20 pause
+21 mark
+22 grain
+22 mark
+23 grain
+23 spill
+23 mark
+24 spill
+24 adaptation
+24 mark
+25 adaptation
+25 focus-drift
+25 mark
+26 focus-drift
+26 dof
+26 mark
+27 dof
+27 mark
+35 mark

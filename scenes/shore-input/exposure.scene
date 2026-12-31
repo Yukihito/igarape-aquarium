@@ -1,0 +1,19 @@
+# Meter the sun through the wires. Drop the gaze to the water and
+# watch the pupil settle, then look up again.
+asase 12 0 24 456
+24 mark
+58 mark
+60 look -535 737
+60 mark
+66 mark
+90 mark
+155 mark
+242 pause
+245 mark
+265 mark
+266 pause
+365 mark
+370 look 535 -737
+370 mark
+405 mark
+479 mark

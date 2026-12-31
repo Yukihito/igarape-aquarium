@@ -28,6 +28,7 @@ def adapt(text):
     text = re.sub(r"field\.SampleLevel\(volumeSampler,(.*?)\)\.([rg])",
                   r"field.SampleLevel(volumeSampler,\1,0).\2", text)
     text = re.sub(r"\.sample\(tap,(.*?),level\(lod\)\)",r".SampleLevel(edgeSampler,\1,lod)",text)
+    text = text.replace("float4 value=bank.sample", "if(detailMask&1)return 0.; float4 value=bank.sample")
     text = text.replace("bank.sample(s,xy/float2(bank.get_width(),bank.get_height()),level(0.))",
                         "bank.SampleLevel(edgeSampler,xy/mapSize(bank),0.)")
     text = text.replace("dome.sample(s,", "dome.Sample(edgeSampler,")

@@ -12,10 +12,10 @@ def read(folder, name):
         return list(csv.DictReader(f))
 
 
-def pixels(path):
+def pixels(path, size=(1600, 1000)):
     data = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path),
                                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
-    if len(data) != 1600 * 1000 * 3:
+    if len(data) != size[0] * size[1] * 3:
         raise ValueError(f"Unexpected resolution: {path}")
     return data
 
@@ -76,7 +76,7 @@ def discovery(mac, win, tape, camera, marks):
             raise ValueError(f"Invalid inspection images at {name}")
 
 
-def water_contacts(mac, win, tape, camera, marks):
+def water_contacts(mac, win, tape, camera, marks, scene):
     # Contact times/positions are shared Rust inputs to the water shader.
     # Do not require identical pose hashes across ARM and x86.
     touch, previous = [], ""
@@ -93,7 +93,18 @@ def water_contacts(mac, win, tape, camera, marks):
                     raise ValueError(f"Tap position mismatch at {i}")
     print(f"Water taps at {touch}, {wet} frames with active footsteps")
     pauses = [int(row[0]) for row in tape if row[1:] == ["pause"]]
-    if len(pauses) == 2 and int(next(row for row in tape if row)[1]) in (1, 13, 15):
+    if scene == "pad":
+        start, end = pauses
+        release = next(int(row[0]) for row in tape if row[1:] == ["release"])
+        held = camera[start:end]
+        if len({row["time"] for row in held}) != 1 or camera[end]["time"] == held[0]["time"]:
+            raise ValueError("Pad replay failed to freeze or resume")
+        if held[0]["forward_x"] == held[-1]["forward_x"]:
+            raise ValueError("Could not turn while paused")
+        if len({row["frame"] for row in camera[release:end]}) != 1:
+            raise ValueError("Camera drift after pad release")
+        print("Turned while paused, stationary after pad release")
+    elif len(pauses) == 2 and int(next(row for row in tape if row)[1]) in (1, 12, 13, 15):
         # The same camera on either side of a time pause must see the
         # same water and bed, regardless of how many frames were submitted.
         start, end = pauses
@@ -136,6 +147,35 @@ def animals(mac, win, tape, camera, scene):
             raise ValueError("Expected first Pikaia to be consumed at tick 158")
 
 
+def lens_check(mac, win, scene):
+    def frame(folder, tick):
+        return pixels(folder / f"{tick:04d}.png", (2304, 1296))
+
+    if scene == "optics":
+        # A static sky. Each of the five controls must have an independent
+        # visible effect, and toggling it back must restore the image.
+        for folder in (mac, win):
+            base = frame(folder, 21)
+            variants = {(folder / f"{i:04d}.png").read_bytes() for i in range(21, 27)}
+            if len(variants) != 6:
+                raise ValueError(f"Missing optical effect in {folder}")
+            for tick in (27, 35):
+                restored = frame(folder, tick)
+                if base != restored and sum(abs(x-y) for x, y in zip(base, restored)) > .01 * len(base):
+                    raise ValueError(f"Effects failed to reset at {tick} in {folder}")
+        print("Five independent effects, restored within 0.01 / 255 mean RGB error")
+    elif scene == "exposure":
+        for folder in (mac, win):
+            means = []
+            for tick in (60, 155, 365, 370, 405, 479):
+                data = frame(folder, tick)
+                means.append(sum(data) / len(data))
+            a, b, c, d, e, f = means
+            if not (a < b < c and c - a > 5 and d > e > f and d - f > 5):
+                raise ValueError(f"Unexpected adaptation in {folder}: {means}")
+            print(f"{folder.name}: mean RGB " + " ".join(f"{v:.2f}" for v in means))
+
+
 def street(mac, win, full, scene="", morning=False):
     # Compare camera motion across CPUs. Only compare images on
     # the same GPU, varying one optimization at a time.
@@ -176,9 +216,10 @@ def street(mac, win, full, scene="", morning=False):
         if not (mac / name).is_file() or (win / name).read_bytes() != (full / name).read_bytes():
             raise ValueError(f"Missing reference or {feature} mismatch: {name}")
     print(f"{len(marks)} identical Windows pictures with {feature} enabled and disabled")
-    water_contacts(mac, win, tape, right, marks)
+    water_contacts(mac, win, tape, right, marks, scene)
     if any(row[1:] == ["swimmer"] for row in tape):
         discovery(mac, win, tape, right, marks)
+    lens_check(mac, win, scene)
     if scene in ("trail", "tracks", "silt", "escape", "hunt"):
         animals(mac, win, tape, right, scene)
     timings((mac, win, full), "2304x1296 / MSAA 2 /")

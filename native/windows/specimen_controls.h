@@ -5,6 +5,7 @@ struct SpecimenControls {
     bool playing, dirty = true;
     UINT width = 0, height = 0;
     int lastX = 0, lastY = 0;
+    void poll(HWND) {}
     float scale() const { return 2.f / (height ? height : 1); }
     void send(UINT id, float x = 0, float y = 0, float z = 0) {
         if (!width || !height)

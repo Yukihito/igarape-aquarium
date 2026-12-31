@@ -15,14 +15,6 @@ void resolveStreet(uint3 at:SV_DispatchThreadID){
     sceneOut[p]=.5*(a+b);
 }
 
-Texture2D<float4> sceneColor : register(t23);
-Texture2D<float> sceneZ : register(t24);
-
-float4 water(Screen s):SV_Target {
-    float4 scene=sceneColor.Load(int3(s.clip.xy,0));
-    float3 dir=ray(s.uv,f);
-    return composeWater(scene,dir,s,sceneColor);
-}
 float4 beforeWater(Screen s):SV_Target {
     return float4(sceneColor.Load(int3(s.clip.xy,0)).rgb,1.);
 }

@@ -134,20 +134,23 @@ struct Ripples : Daylight {
         dev->CreateDepthStencilView(reflectedZ.p, nullptr, slot(dsv.p, 2));
         image(mirror, mw, mh, scene, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, sample, levels);
         dev->CreateShaderResourceView(mirror.p, nullptr, slot(srv.p, mirrorSlot));
-        for (UINT i = 1; i < levels; i++) {
-            UINT at = mipPairs + 2 * (i - 1);
+        mipViews(mirror.p, levels, mipPairs);
+    }
+    void mipViews(Resource *texture, UINT count, UINT first) {
+        for (UINT i = 1; i < count; i++) {
+            UINT at = first + 2 * (i - 1);
             D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
             sd.Format = scene;
             sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             sd.Texture2D.MostDetailedMip = i - 1;
             sd.Texture2D.MipLevels = 1;
-            dev->CreateShaderResourceView(mirror.p, &sd, slot(srv.p, at));
+            dev->CreateShaderResourceView(texture, &sd, slot(srv.p, at));
             D3D12_UNORDERED_ACCESS_VIEW_DESC ud = {};
             ud.Format = scene;
             ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
             ud.Texture2D.MipSlice = i;
-            dev->CreateUnorderedAccessView(mirror.p, nullptr, &ud, slot(srv.p, at + 1));
+            dev->CreateUnorderedAccessView(texture, nullptr, &ud, slot(srv.p, at + 1));
         }
     }
     void finishMirror() {
@@ -159,17 +162,22 @@ struct Ripples : Daylight {
         cmd->ResolveSubresource(mirror.p, 0, reflected.p, 0, scene);
         transition(reflected.p, src, target);
         transition(mirror.p, dst, read, 0);
+        reduceMips(mirror.p, levels, mipPairs, mw, mh);
+    }
+    // Base level enters in compute read state. Higher levels are still
+    // pixel resources. Return the complete chain ready for the lens pass.
+    void reduceMips(Resource *texture, UINT count, UINT first, UINT width, UINT height) {
         cmd->SetComputeRootSignature(windRoot.p);
         cmd->SetPipelineState(reduce.p);
-        for (UINT i = 1; i < levels; i++) {
-            UINT at = mipPairs + 2 * (i - 1);
-            transition(mirror.p, sample, write, i);
+        for (UINT i = 1; i < count; i++) {
+            UINT at = first + 2 * (i - 1);
+            transition(texture, sample, write, i);
             bind(4, at);
             bind(3, at + 1);
             auto groups = [i](UINT size) { return (size >> i) ? ((size >> i) + 7) / 8 : 1u; };
-            cmd->Dispatch(groups(mw), groups(mh), 1);
-            transition(mirror.p, write, read, i);
+            cmd->Dispatch(groups(width), groups(height), 1);
+            transition(texture, write, read, i);
         }
-        transition(mirror.p, read, sample);
+        transition(texture, read, sample);
     }
 };

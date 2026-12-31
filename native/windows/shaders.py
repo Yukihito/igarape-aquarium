@@ -91,10 +91,12 @@ sys.dont_write_bytecode = True
 from environment import environment
 from ripples import ripples
 from bed import bed
+from lens import lens
 scenery = (native / "windows/scenery.hlsl").read_text()
 scenery = replace(scenery, "// @RIPPLES", water)
 scenery = replace(scenery, "// @BED", bottom)
-blocks = {**environment(street, read("asase_sky")), **ripples(street), **bed(street)}
+scenery += "\n" + (native / "windows/lens.hlsl").read_text()
+blocks = {**lens(street), **environment(street, read("asase_sky")), **ripples(street), **bed(street)}
 for key, source in blocks.items():
     # Match complete placeholders, including when one prefixes another.
     scenery = replace(scenery, "// @" + key + "\n", source + "\n")
