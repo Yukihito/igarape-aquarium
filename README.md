@@ -8,6 +8,8 @@
 
 同じリポジトリから「浅瀬」を作れます。水槽は従来どおり `cargo run --release` や `./build-app.sh` で起動・ビルドできます。Mac 版は Rust と Apple のフレームワークだけを使います。
 
+[実験成果物の保存・整理・ギャラリー計画と進捗（7段階）](docs/experiment-storage.md)
+
 [**GPU 実験の計画と進捗（5フェーズ・20項目）**](docs/gpu-experiments.md)
 
 [Mac・Windows の連携から「浅瀬」の移植までの記録](docs/gpu-roadmap.md)
