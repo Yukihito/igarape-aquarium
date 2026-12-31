@@ -6,6 +6,35 @@
 #import "scene.h"
 typedef id<MTLCommandBuffer> (^CaptureDraw)(float dt,AquaFrame *frame,bool *cached);
 #import "frame.h"
+#import "check_lifetimes.h"
+
+// Deliberately replace attachments before waiting for the previous draw.
+// The queue must retain GPU references even after the local pool drains.
+static BOOL checkMetalLifetimes(id<MTLCommandBuffer> (^draw)(SizeTrial,unsigned,unsigned)) {
+    id<MTLCommandBuffer> previous=nil;
+    unsigned frame=0;
+    for(unsigned t=0;t<sizeof(sizeTrials)/sizeof(*sizeTrials);t++){
+        SizeTrial trial=sizeTrials[t];
+        for(unsigned i=0;i<trial.count;i++,frame++) @autoreleasepool {
+            id<MTLCommandBuffer> cmd=draw(trial,i,frame);
+            if(!cmd || !cmd.retainedReferences){
+                fprintf(stderr,"Lifetime check failed at frame %u\n",frame);
+                return NO;
+            }
+            [cmd commit];
+            [previous waitUntilCompleted];
+            if(previous && previous.status!=MTLCommandBufferStatusCompleted){
+                NSLog(@"%@",previous.error);
+                return NO;
+            }
+            previous=cmd;
+        }
+    }
+    [previous waitUntilCompleted];
+    if(previous.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",previous.error);return NO;}
+    printf("lifetimes,Metal,%u,OK\n",frame);
+    return YES;
+}
 
 extern bool capture_pass_trace(const void *recorder);
 extern const char *capture_input(void *recorder,void *state,uint32_t tick,float aspect);

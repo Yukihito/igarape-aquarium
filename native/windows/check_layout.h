@@ -65,7 +65,7 @@ static PacketResult verifyPackets(Renderer &r, const char *source, bool report) 
     r.cmd->Dispatch(1, 1, 1);
     r.transition(output.p, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     r.cmd->CopyResource(readback.p, output.p);
-    r.submit();
+    r.submitAndWait();
     auto actual = reinterpret_cast<const float *>(Renderer::map(readback.p, true));
     UINT index = 0;
     for (auto &p : packets) {

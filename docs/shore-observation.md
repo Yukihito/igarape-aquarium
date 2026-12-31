@@ -145,6 +145,29 @@ tools/gpu/compare-windows.sh asase encounters
 
 助走を除いた CPU と GPU の時間を路面の再利用有無で分け、昇順の N 個から切り上げ順位で中央値と p95 を求める。初回の路面生成は更新に含める。CPU はシミュレーション更新から描画コマンドの作成まで、GPU は Metal の実行開始から終了まで。入力適用、PNG・CSV 出力、完了待ちは CPU 値に含めない。1枚ごとに GPU 完了を待つため、ウィンドウ表示の FPS への換算や CPU と GPU の単純加算は避ける。負荷を判断するときは同じ機材・熱状態で同じシーンを複数回比較する。
 
+## 解像度変更をまたぐ GPU リソースを検査する
+
+通常ビルドの「浅瀬」「標本室」を引数なしで使う。画面を開かず、時刻を進めずに各30フレームを描く。強制的に路面を毎回描く設定や他のテスト用環境変数は外しておく。
+
+```sh
+cargo build --release --locked --offline --bin asase --bin specimen
+IGARAPE_TEST_LIFETIMES=1 target/release/asase
+IGARAPE_TEST_LIFETIMES=1 target/release/specimen
+```
+
+Windows では両 exe のある場所で、コマンドプロンプトから実行する。設定は各子プロセス内だけで有効になる。
+
+```bat
+cmd /d /c "set IGARAPE_TEST_LIFETIMES=1&& asase.exe"
+cmd /d /c "set IGARAPE_TEST_LIFETIMES=1&& specimen.exe"
+```
+
+成功時は各実行の末尾に `lifetimes,Metal,30,OK` または `lifetimes,D3D12,30,OK` が出る。終了コードも 0 であることを確認する。
+
+[両機種共通の試験](../native/check_lifetimes.h)では、640×360 → 672×378 → 641×361 → 640×360 と切り替える。初回と同じ縦横比、端数が出る反射・光の帯、元の寸法への復帰が検査対象。浅瀬は空と足跡を引き継ぎ、路面はフレーム 8、17、28 で焼き直し、それぞれ次のフレームで再利用する。標本室は路面を持たず、色と深度の描画先を交換する。
+
+Metal は前のフレームの完了待ちを次の送信後まで遅らせ、コマンドバッファが参照先を保持する設定も検査する。D3D12 は読み戻し用バッファの遅延確保、コピー完了番号とサイズ、リサイズによる破棄を検査する。いずれも画面外描画であり、実際のウィンドウの表示やデバイスの切断は含まない。
+
 ## 描画が中断した後の復旧を確認する
 
 [描画先の復旧 #103](https://github.com/Yukihito/igarape-aquarium/issues/103) の回帰テストは、リポジトリ直下で `./tests/recovery.sh` を実行する。専用ビルドを `target/recovery-build` に作り、実行ごとに `target/recovery.XXXXXX` 以下に正常時と失敗時の記録を保存する。各ケースの `log` で工程名・解像度・連続失敗回数・復旧を、`compare.html` で挙動と画像を確認できる。

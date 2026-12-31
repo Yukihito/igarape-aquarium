@@ -159,6 +159,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=native/draw_passes.h");
     println!("cargo:rerun-if-changed=native/frame_flow.h");
+    println!("cargo:rerun-if-changed=native/check_lifetimes.h");
     println!("cargo:rerun-if-changed=native/shore_history.h");
     println!("cargo:rerun-if-changed=src/abi.rs");
     println!("cargo:rerun-if-changed=src/math.rs");

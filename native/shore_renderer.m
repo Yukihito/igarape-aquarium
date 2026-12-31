@@ -16,7 +16,9 @@ typedef struct {
 
 typedef struct {
     id<MTLTexture> samples,worldZ,color,depth,road;
-} ShoreWorld;
+    id<MTLTexture> shafts,image;
+    ShoreMirror reflection;
+} ShoreTargets;
 
 @interface ShoreRenderer ()
 @property(nonatomic,strong,readwrite) id<MTLDevice> device;
@@ -33,8 +35,7 @@ typedef struct {
     ShoreDaylight _daylight;
     ShoreWind _waves;
     ShoreBed _bed;
-    ShoreMirror _reflection;
-    ShoreWorld _scene;
+    ShoreTargets _scene;
     ShoreLens _lens;
     ShoreHistory _accepted;
     FrameFlow _flow;
@@ -260,27 +261,20 @@ typedef struct {
 }
 
 - (void)discardTargets {
-    _reflection.color=nil;
-    _reflection.samples=nil;
-    _reflection.depth=nil;
-    _scene.worldZ=nil;
-    _scene.depth=nil;
-    _lens.shafts=nil;
-    _scene.samples=nil;
-    _scene.color=nil;
-    _lens.image=nil;
-    _scene.road=nil;
+    // ARC releases this size as a unit. Submitted command buffers still
+    // retain everything they use, including transient contact uploads.
+    _scene=(ShoreTargets){0};
     discardRoad(&_accepted);
 }
 
 - (BOOL)makeTargets:(NSUInteger)w height:(NSUInteger)h {
-    if(!makeMirror(&_reflection,_device,_mirrorAA,w,h,&_status))return NO;
+    if(!makeMirror(&_scene.reflection,_device,_mirrorAA,w,h,&_status))return NO;
     _scene.worldZ=FRAME_STAGE(_status,"worldZ",[self texture:depth w:w h:h samples:_aa]);
     if(!_scene.worldZ)return NO;
     _scene.depth=FRAME_STAGE(_status,"sceneZ",[self texture:depth w:w h:h samples:1]);
     if(!_scene.depth)return NO;
-    _lens.shafts=FRAME_STAGE(_status,"shafts",[self texture:metalFormat(TargetShafts) w:(w+2)/3 h:(h+2)/3 samples:1]);
-    if(!_lens.shafts)return NO;
+    _scene.shafts=FRAME_STAGE(_status,"shafts",[self texture:metalFormat(TargetShafts) w:(w+2)/3 h:(h+2)/3 samples:1]);
+    if(!_scene.shafts)return NO;
     _scene.samples=FRAME_STAGE(_status,"samples",[self texture:hdr w:w h:h samples:_aa]);
     if(!_scene.samples)return NO;
     _scene.color=FRAME_STAGE(_status,"world",[self texture:hdr w:w h:h samples:1]);
@@ -421,15 +415,15 @@ typedef struct {
     const BOOL shadow=pass.view==AquaViewShadow, mirror=pass.view==AquaViewMirror;
     const BOOL world=pass.view==AquaViewWorld;
     MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
-    p.depthAttachment.texture=shadow?_shadow:mirror?_reflection.depth:_scene.worldZ;
+    p.depthAttachment.texture=shadow?_shadow:mirror?_scene.reflection.depth:_scene.worldZ;
     p.depthAttachment.loadAction=MTLLoadActionClear;
     p.depthAttachment.clearDepth=drawClearDepth(drawRules[pass.solid].target);
     p.depthAttachment.storeAction=shadow?MTLStoreActionStore:MTLStoreActionDontCare;
     if(!shadow){
-        p.colorAttachments[0].texture=mirror?_reflection.samples:_scene.samples;
+        p.colorAttachments[0].texture=mirror?_scene.reflection.samples:_scene.samples;
         p.colorAttachments[0].loadAction=MTLLoadActionClear;
         p.colorAttachments[0].clearColor=mirror?MTLClearColorMake(0.,0.,0.,0.):MTLClearColorMake(0.61,0.8,1.,-9.);
-        p.colorAttachments[0].resolveTexture=mirror?_reflection.color:_scene.color;
+        p.colorAttachments[0].resolveTexture=mirror?_scene.reflection.color:_scene.color;
         p.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
         if(world){
             p.depthAttachment.resolveTexture=_scene.depth;
@@ -493,7 +487,7 @@ typedef struct {
 
 - (BOOL)lightShafts:(id<MTLCommandBuffer>)cmd frame:(const AquaFrame *)frame epoch:(int)epoch {
     MTLRenderPassDescriptor *air=[MTLRenderPassDescriptor renderPassDescriptor];
-    air.colorAttachments[0].texture=_lens.shafts;
+    air.colorAttachments[0].texture=_scene.shafts;
     air.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> scatter=FRAME_STAGE(_status,frameAccess[StepAir].label,[cmd renderCommandEncoderWithDescriptor:air]);
     if(!scatter)return NO;
@@ -513,12 +507,12 @@ typedef struct {
     const AquaFrame *frame=&draw->model.frame;
     _flow.lens=shore_effect_enabled(_state,ShoreDepthOfField);
     BOOL dof=_flow.lens;
-    if(dof && !_lens.image){
-        _lens.image=FRAME_STAGE(_status,"lensImage",[self texture:hdr w:color.width h:color.height samples:1]);
-        if(!_lens.image)return NO;
+    if(dof && !_scene.image){
+        _scene.image=FRAME_STAGE(_status,"lensImage",[self texture:hdr w:color.width h:color.height samples:1]);
+        if(!_scene.image)return NO;
     }
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture=dof?_lens.image:color;
+    pass.colorAttachments[0].texture=dof?_scene.image:color;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,frameAccess[StepWater].label,[cmd renderCommandEncoderWithDescriptor:pass]);
     if(!e)return NO;
@@ -548,8 +542,8 @@ typedef struct {
     [e setFragmentTexture:_waves.coast atIndex:8];
     [e setFragmentTexture:_shadow atIndex:9];
     [e setFragmentTexture:_scene.color atIndex:0];
-    [e setFragmentTexture:_reflection.color atIndex:1];
-    [e setFragmentTexture:_lens.shafts atIndex:4];
+    [e setFragmentTexture:_scene.reflection.color atIndex:1];
+    [e setFragmentTexture:_scene.shafts atIndex:4];
     [e setFragmentTexture:_scene.depth atIndex:5];
     [e setFragmentTexture:_lens.bloom atIndex:6];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -561,7 +555,7 @@ typedef struct {
         noteStep(&_flow,StepDevelop);
         bindMetalDraw(&_draws,lensPass,PassDevelop);
         [lensPass setFragmentBytes:frame length:sizeof(*frame) atIndex:1];
-        [lensPass setFragmentTexture:_lens.image atIndex:0];
+        [lensPass setFragmentTexture:_scene.image atIndex:0];
         [lensPass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [lensPass endEncoding];
     }
@@ -574,14 +568,14 @@ typedef struct {
         return nil;
     }
     ShoreHistory next=_accepted;
-    _flow=(FrameFlow){0};
+    _flow=(FrameFlow){.validCache=validShoreCache(&_accepted,_scene.road!=nil)};
     id<MTLCommandBuffer> cmd=[self encode:color delta:dt capture:out cached:reuse cache:&next];
     if(cmd && !finishFlow(&_flow,_traceFlow)){
         _status.stage="frame dependencies";
         cmd=nil;
     }
     frameResult(&_status,@"浅瀬",color,cmd!=nil);
-    // All three callers immediately submit a non-nil buffer on this queue.
+    // All callers immediately submit a non-nil buffer on this queue.
     if(cmd){
         _accepted=next;
         shore_accept_view(_state);
@@ -626,10 +620,10 @@ typedef struct {
         if(![self drawPass:scenePasses[i] command:cmd packet:&draw history:next cached:cached])return nil;
     }
     noteStep(&_flow,StepResolve);
-    if(!finishMirror(ctx,&_reflection))return nil;
+    if(!finishMirror(ctx,&_scene.reflection))return nil;
 
     if(![self lightShafts:cmd frame:frame epoch:next->skyEpoch])return nil;
-    MeterInputs inputs={_scene.color,_scene.depth,_reflection.color};
+    MeterInputs inputs={_scene.color,_scene.depth,_scene.reflection.color};
     if(!meterEye(ctx,&_lens,frame,inputs,planMeter(next,dt),shore_focus_distance(_state)))return nil;
     if(!extractSun(ctx,&_lens,frame,_scene.color))return nil;
     if(![self compositeWater:cmd color:color packet:&draw epoch:next->skyEpoch])return nil;
@@ -646,6 +640,21 @@ typedef struct {
             return [self render:target delta:dt capture:frame cached:cached];
         });
 }
+- (BOOL)checkLifetimes {
+    __block id<MTLBuffer> exposure=nil,focus=nil;
+    return checkMetalLifetimes(^id<MTLCommandBuffer>(SizeTrial trial,unsigned i,unsigned frame){
+        NSUInteger w=trial.w,h=trial.h;
+        id<MTLTexture> dst=[self texture:screen w:w h:h samples:1];
+        id<MTLCommandBuffer> cmd=[self render:dst delta:0 capture:NULL cached:NULL];
+        if(!cmd || !checkImports(trial,i,frame,&self->_flow))return nil;
+        if(!frame){exposure=self->_lens.exposure;focus=self->_lens.focus;}
+        if(!exposure || !focus || exposure!=self->_lens.exposure || focus!=self->_lens.focus)return nil;
+        const ShoreTargets *s=&self->_scene;
+        if(s->color.width!=w || s->depth.height!=h || s->reflection.color.width!=(w+1)/2 ||
+           s->shafts.height!=(h+2)/3 || (!i && s->road))return nil;
+        return cmd;
+    });
+}
 - (BOOL)save:(NSString *)path {
     NSUInteger w=1600,h=900;
     id<MTLTexture> target=[self texture:screen w:w h:h samples:1];
@@ -658,11 +667,15 @@ typedef struct {
 - (void)present:(id<CAMetalDrawable>)drawable delta:(float)dt {
     id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:dt capture:NULL cached:NULL];
     if(!cmd)return;
+    __weak ShoreRenderer *owner=self;
     [cmd addCompletedHandler:^(id<MTLCommandBuffer> done){
         if(done.status!=MTLCommandBufferStatusError)return;
         NSLog(@"浅瀬 GPU 描画失敗 %@",done.error);
         // The GPU may have written only part of a shared texture.
-        dispatch_async(dispatch_get_main_queue(),^{self->_accepted=emptyShoreHistory();});
+        dispatch_async(dispatch_get_main_queue(),^{
+            ShoreRenderer *renderer=owner;
+            if(renderer)renderer->_accepted=emptyShoreHistory();
+        });
     }];
     [cmd presentDrawable:drawable];[cmd commit];
 }

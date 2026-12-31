@@ -311,6 +311,7 @@ int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const 
         renderer.state=state;
         if(![renderer prepare:@(shader) vertices:v count:n indices:indices ranges:ranges
                    images:images waterline:line width:width height:height bounce:bounce length:bounceBytes])return 1;
+        if(!png && getenv("IGARAPE_TEST_LIFETIMES"))return [renderer checkLifetimes]?0:1;
         if(recorder)return [renderer record:recorder directory:@(png)]?0:1;
         if(png)return [renderer save:@(png)]?0:1;
         __attribute__((objc_precise_lifetime)) Shore *shore=[Shore new];

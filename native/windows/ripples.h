@@ -34,7 +34,7 @@ struct Ripples {
         dst.pResource = coast.p;
         r.cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         r.transition(coast.p, D3D12_RESOURCE_STATE_COPY_DEST, both);
-        r.submit();
+        r.submitAndWait();
         r.dev->CreateShaderResourceView(coast.p, nullptr, r.slot(r.srv.p, gpu::view::shoreMap));
         static_assert(sizeof(AquaWindPacket) == 32 && AquaPacketsPerGust == 10);
         static_assert(AquaSplashes <= 32 && AquaSplashes <= AquaWaveCount);

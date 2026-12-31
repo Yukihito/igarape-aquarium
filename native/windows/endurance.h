@@ -72,10 +72,10 @@ static int endurance(Shore &app, void *state, UINT seconds) {
         app.resize(w, h);
         double resized = now();
         AquaFrame f;
-        if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.result.p, f))
+        if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.targets.result.p, f))
             return 1;
         double encoded = now();
-        r.submit();
+        r.submitAndWait();
         app.accept(state);
         double done = now();
         double gpu = r.gpuMS();

@@ -1,5 +1,6 @@
 #pragma once
 #include "scene.h"
+#include "frame_flow.h"
 #include <math.h>
 #include <string.h>
 
@@ -55,6 +56,13 @@ static inline SkyUpdate planSky(ShoreHistory *next, AquaFrame *f) {
 // reallocating at the same aspect can count as a stationary frame.
 static inline void discardRoad(ShoreHistory *h) {
     h->stillFrames = 0;
+}
+
+// Snapshot before encoding. A texture that still exists after a failed
+// bake is not proof that the GPU was ever asked to populate it.
+static inline uint32_t validShoreCache(const ShoreHistory *h, bool hasRoad) {
+    return (h->skyEpoch >= 0 ? ImgSky : 0) | (h->printTick >= 0 ? ImgTracks : 0) |
+           (hasRoad && h->stillFrames == RoadDelay ? ImgRoad : 0);
 }
 
 typedef enum { RoadLive, RoadBake, RoadReuse } RoadAction;

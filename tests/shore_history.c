@@ -33,6 +33,10 @@ static void sky_rotation(void) {
 static void pavement(void) {
     ShoreHistory h = emptyShoreHistory();
     AquaFrame f = {};
+    assert(!validShoreCache(&h,true));
+    planSky(&h,&f);
+    updateTracks(&h,0.f);
+    assert(validShoreCache(&h,true)==WorldCache);
     f.eyeTime[1] = 1.f;
     f.upTan[3] = .5f;
     for (int i = 0; i < 8; ++i) {
@@ -46,6 +50,8 @@ static void pavement(void) {
     // Optional target unavailable: a submitted live fallback is not a bake.
     assert(planRoad(&h, &f, false, true) == RoadBake);
     roadBaked(&h);
+    assert(validShoreCache(&h,false)==WorldCache);
+    assert(validShoreCache(&h,true)==(WorldCache|ViewCache));
     f.light[3] = .1f;
     f.focus[0] = .5f;
     assert(planRoad(&h, &f, false, true) == RoadReuse);
@@ -77,7 +83,10 @@ static void clocks_and_resize(void) {
     h.patches[0][0] = 2.f;
     planSky(&h, &f);
     roadBaked(&h);
+    assert(validShoreCache(&h,false)==WorldCache);
+    assert(validShoreCache(&h,true)==(WorldCache|ViewCache));
     discardRoad(&h);
+    assert(validShoreCache(&h,true)==WorldCache);
     assert(planRoad(&h, &f, false, true) == RoadLive);
     assert(!updateTracks(&h, .124f) && h.patches[0][0] == 2.f);
     SkyUpdate sky = planSky(&h, &f);

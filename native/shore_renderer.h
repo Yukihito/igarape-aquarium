@@ -15,6 +15,7 @@
         images:(const AquaShoreImages *)images
      waterline:(const uint8_t *)line width:(size_t)width height:(size_t)height
         bounce:(const uint8_t *)bounce length:(size_t)bounceBytes;
+- (BOOL)checkLifetimes;
 - (BOOL)save:(NSString *)path;
 - (BOOL)record:(void *)recorder directory:(NSString *)dir;
 - (void)present:(id<CAMetalDrawable>)drawable delta:(float)dt;

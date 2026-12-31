@@ -49,6 +49,7 @@ struct Specimen {
         render(draw, dst);
         return true;
     }
+    bool checkTargets(SizeTrial, unsigned, unsigned) const { return renderer.flow.specimen; }
     void accept(void *) {}
 };
 #include "specimen_controls.h"
@@ -62,6 +63,8 @@ int specimen_run(void *state, const char *shader, const AquaVertex *v, size_t le
     app.renderer.textures(*png);
     app.split = (UINT)ranges->translucentStart;
     app.renderer.geometry(v, len, ix, ranges->end);
+    if (host.lifetimes)
+        return checkLifetimes(app, state);
     if (path)
         return replay(app, state, rec, path, 1600, 1000);
 

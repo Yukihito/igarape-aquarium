@@ -41,6 +41,15 @@ template <class T> struct Ref {
     Ref() = default;
     Ref(const Ref &) = delete;
     Ref &operator=(const Ref &) = delete;
+    Ref(Ref &&other) : p(other.p) { other.p = nullptr; }
+    Ref &operator=(Ref &&other) {
+        if (this != &other) {
+            reset();
+            p = other.p;
+            other.p = nullptr;
+        }
+        return *this;
+    }
     ~Ref() { reset(); }
     void reset() {
         if (p)
@@ -98,6 +107,7 @@ static void compile(const char *shader, const char *name, const char *target, Re
 }
 #include "images.h"
 #include "renderer.h"
+#include "../check_lifetimes.h"
 static double now() {
     LARGE_INTEGER t, f;
     QueryPerformanceCounter(&t);
@@ -105,16 +115,45 @@ static double now() {
     return double(t.QuadPart) / f.QuadPart;
 }
 struct Host {
-    bool test;
+    bool test, lifetimes;
     Host(const char *path) {
         test = GetEnvironmentVariableW(L"IGARAPE_TEST_WINDOW", nullptr, 0) > 0;
-        interactive = !path && !test;
+        lifetimes = !path && GetEnvironmentVariableW(L"IGARAPE_TEST_LIFETIMES", nullptr, 0) > 0;
+        interactive = !path && !test && !lifetimes;
         if (interactive)
             FreeConsole();
         CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     }
     ~Host() { CoUninitialize(); }
 };
+template <class Scene> int checkLifetimes(Scene &app, void *state) {
+    Renderer &r = app.renderer;
+    unsigned frame = 0;
+    for (SizeTrial trial : sizeTrials) {
+        for (unsigned i = 0; i < trial.count; ++i, ++frame) {
+            app.resize(trial.w, trial.h);
+            auto &t = r.targets;
+            if (t.color->GetDesc().Width != trial.w || t.z->GetDesc().Height != trial.h ||
+                (!i && (t.staging.p || t.copyFence)))
+                return 1;
+            AquaFrame f;
+            if (!app.encode(state, 0, t.result.p, f) || !app.checkTargets(trial, i, frame))
+                return 1;
+            // No readback during warmup. Reuse the allocation for two
+            // copies, then verify its retirement at the next resize.
+            bool copy = trial.bake >= 0 && (int)i >= trial.bake;
+            if (copy) r.copy();
+            r.submitAndWait();
+            app.accept(state);
+            if (copy != bool(t.staging.p) || (copy && (t.copyFence != r.serial ||
+                t.staging->GetDesc().Width != UINT64(trial.h) * r.stride())))
+                return 1;
+        }
+    }
+    printf("lifetimes,D3D12,%u,OK\n", frame);
+    return 0;
+}
+
 template <class Scene> int replay(Scene &app, void *state, void *rec, const char *path, UINT w, UINT h) {
     Renderer &r = app.renderer;
     if (rec) r.traceFlow = capture_pass_trace(rec);
@@ -138,12 +177,12 @@ template <class Scene> int replay(Scene &app, void *state, void *rec, const char
             return 0;
         AquaFrame frame;
         double t = now();
-        if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.result.p, frame))
+        if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.targets.result.p, frame))
             return 1;
         double cpu = (now() - t) * 1000.;
         if (*png)
             r.copy();
-        r.submit();
+        r.submitAndWait();
         app.accept(state);
         double gpu = r.gpuMS();
         if (*png) {

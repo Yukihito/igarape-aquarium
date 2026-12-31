@@ -10,9 +10,13 @@ struct MeterInputs {
     Resource *color, *depth, *mirror;
 };
 
+struct LensTargets {
+    Ref<Resource> shafts, filmImage;
+};
+
 struct Lens {
     static constexpr UINT sunSize = 256, sunLevels = gpu::view::sunLevels;
-    Ref<Resource> shafts, glow, filmImage, history;
+    Ref<Resource> glow, history;
     Ref<ID3D12RootSignature> meterRoot;
     Ref<PSO> meter;
     UINT readPair = 0;
@@ -46,14 +50,14 @@ struct Lens {
         grid.mipViews(r, glow.p, sunLevels, gpu::view::sunMips);
     }
     void accept() { readPair = 2 - readPair; }
-    void resize(Renderer &r) {
+    void resize(Renderer &r, LensTargets &images) {
         const auto flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-        r.image(shafts, (r.w + 2) / 3, (r.h + 2) / 3, drawFormat(TargetShafts), 1, flags, sample);
-        r.image(filmImage, r.w, r.h, drawFormat(TargetLens), 1, flags, sample);
-        r.dev->CreateRenderTargetView(shafts.p, nullptr, r.slot(r.rtv.p, colorSlot(TargetShafts)));
-        r.dev->CreateRenderTargetView(filmImage.p, nullptr, r.slot(r.rtv.p, colorSlot(TargetLens)));
-        r.dev->CreateShaderResourceView(shafts.p, nullptr, r.slot(r.srv.p, gpu::view::air));
-        r.dev->CreateShaderResourceView(filmImage.p, nullptr, r.slot(r.srv.p, gpu::view::lensImage));
+        r.image(images.shafts, (r.w + 2) / 3, (r.h + 2) / 3, drawFormat(TargetShafts), 1, flags, sample);
+        r.image(images.filmImage, r.w, r.h, drawFormat(TargetLens), 1, flags, sample);
+        r.dev->CreateRenderTargetView(images.shafts.p, nullptr, r.slot(r.rtv.p, colorSlot(TargetShafts)));
+        r.dev->CreateRenderTargetView(images.filmImage.p, nullptr, r.slot(r.rtv.p, colorSlot(TargetLens)));
+        r.dev->CreateShaderResourceView(images.shafts.p, nullptr, r.slot(r.srv.p, gpu::view::air));
+        r.dev->CreateShaderResourceView(images.filmImage.p, nullptr, r.slot(r.srv.p, gpu::view::lensImage));
     }
     void setOptics(Renderer &r, void *state, UINT detailMask) {
         r.flow.lens = shore_effect_enabled(state, ShoreDepthOfField);
@@ -90,11 +94,11 @@ struct Lens {
         r.endTarget();
         r.transition(texture, target, after, 0);
     }
-    void photograph(Renderer &r, void *state, MeterUpdate eye, Resource *dst, bool sunlight,
+    void photograph(Renderer &r, const LensTargets &images, void *state, MeterUpdate eye, Resource *dst, bool sunlight,
                     MeterInputs inputs, const Grid &grid) {
         r.viewport((r.w + 2) / 3, (r.h + 2) / 3);
         r.recordStep(StepAir);
-        expose(r, shafts.p, PassShafts);
+        expose(r, images.shafts.p, PassShafts);
         r.recordStep(StepMeter);
         meterEye(r, state, eye, inputs);
         r.flow.sunlight = sunlight;
@@ -108,7 +112,7 @@ struct Lens {
         r.viewport(r.w, r.h);
         if (r.flow.lens) {
             r.recordStep(StepWaterLens);
-            expose(r, filmImage.p, PassWaterLens);
+            expose(r, images.filmImage.p, PassWaterLens);
             r.recordStep(StepDevelop);
             r.display(dst, PassDevelop);
         } else {

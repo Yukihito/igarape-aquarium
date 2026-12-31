@@ -97,11 +97,11 @@ template <class Controls> struct Window : Controls {
             double t = now();
             AquaFrame frame;
             float dt = previous ? float(t - previous) : 0;
-            if (!app.encode(state, dt, test ? r.result.p : back.p, frame))
+            if (!app.encode(state, dt, test ? r.targets.result.p : back.p, frame))
                 return 1;
             previous = t;
             double encoded = trace ? now() : 0;
-            r.submit();
+            r.submitAndWait();
             app.accept(state);
             double submitted = trace ? now() : 0;
             HRESULT hr = S_OK;

@@ -30,7 +30,7 @@ struct Bed {
             nullView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             nullView.Texture3D.MipLevels = 1;
             r.dev->CreateShaderResourceView(nullptr, &nullView, r.slot(r.srv.p, gpu::view::probes));
-            r.submit();
+            r.submitAndWait();
             return;
         }
         constexpr UINT x = 71, y = 105, layers = 6 * 4;
@@ -52,7 +52,7 @@ struct Bed {
         dst.pResource = irradiance.p;
         r.cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         r.transition(irradiance.p, D3D12_RESOURCE_STATE_COPY_DEST, sample);
-        r.submit();
+        r.submitAndWait();
         r.dev->CreateShaderResourceView(irradiance.p, nullptr, r.slot(r.srv.p, gpu::view::probes));
     }
     UINT copyTracks(Renderer &r, void *state, ShoreHistory &next) {

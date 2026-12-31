@@ -30,7 +30,13 @@ struct Renderer {
     const UINT samples;
     UINT mirrorSamples = 0;
     explicit Renderer(UINT count) : samples(count) {}
-    Ref<Resource> vertex, index, model, pigment, shadow, color, z, staging, result, clockData;
+    Ref<Resource> vertex, index, model, pigment, shadow, clockData;
+    struct Targets {
+        Ref<Resource> color, z, result, staging;
+        State resultState = D3D12_RESOURCE_STATE_RESOLVE_DEST;
+        UINT64 copyFence = 0;
+    } targets;
+    UINT64 frameFence = 0;
     Ref<IDXGISwapChain3> chain;
     UINT w = 0, h = 0, end = 0;
     UINT64 serial = 0, hz = 0;
@@ -87,15 +93,18 @@ struct Renderer {
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, gpu::dsv::count);
         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }
-    void submit() {
+    // One list and allocator. No descriptor overwrite, CPU readback or
+    // destruction of a local upload until this submission has retired.
+    void submitAndWait() {
         CHECK(cmd->Close());
         ID3D12CommandList *list[] = {cmd.p};
         queue->ExecuteCommandLists(1, list);
-        CHECK(queue->Signal(fence.p, ++serial));
-        CHECK(fence->SetEventOnCompletion(serial, done));
+        CHECK(queue->Signal(fence.p, serial + 1));
+        CHECK(fence->SetEventOnCompletion(serial + 1, done));
         if (WaitForSingleObject(done, 15000) != WAIT_OBJECT_0)
             fail("GPU timeout", E_FAIL);
         CHECK(dev->GetDeviceRemovedReason());
+        ++serial; // Last completed submission, never a pending one.
         CHECK(alloc->Reset());
         CHECK(cmd->Reset(alloc.p, nullptr));
     }
@@ -163,7 +172,7 @@ struct Renderer {
         buffer(dst, bytes, D3D12_HEAP_TYPE_DEFAULT);
         cmd->CopyResource(dst.p, tmp.p);
         transition(dst.p, D3D12_RESOURCE_STATE_COPY_DEST, state);
-        submit();
+        submitAndWait();
     }
     void geometry(const AquaVertex *v, size_t bytes, const uint32_t *ix, size_t count) {
         if (!bytes || bytes % sizeof(AquaVertex) || bytes > UINT_MAX || !count || count > UINT_MAX / 4)
@@ -225,7 +234,7 @@ struct Renderer {
         }
         tmp->Unmap(0, nullptr);
         transition(dstImage.p, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        submit();
+        submitAndWait();
         dev->CreateShaderResourceView(dstImage.p, nullptr, slot(srv.p, binding));
     }
     void textures(const AquaPng &png) {
@@ -359,27 +368,31 @@ struct Renderer {
         CHECK(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
                                        IID_PPV_ARGS(root.put())));
     }
-    State resultState = D3D12_RESOURCE_STATE_RESOLVE_DEST;
+    void requireIdle() const {
+        if (frameFence > serial || targets.copyFence > serial)
+            fail("unfinished frame", E_UNEXPECTED);
+    }
     void resize(UINT width, UINT height, HWND window = nullptr, DXGI_FORMAT sceneFormat = screen) {
         if (w == width && h == height)
             return;
+        requireIdle();
+        targets = {};
         w = width;
         h = height;
         bool post = sceneFormat != screen;
-        image(color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        image(targets.color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
               D3D12_RESOURCE_STATE_RENDER_TARGET);
-        dev->CreateRenderTargetView(color.p, nullptr, slot(rtv.p, colorSlot(post ? TargetStreet : TargetSpecimen)));
-        image(z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+        dev->CreateRenderTargetView(targets.color.p, nullptr, slot(rtv.p, colorSlot(post ? TargetStreet : TargetSpecimen)));
+        image(targets.z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
               D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
         dd.Format = depth;
         dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
-        dev->CreateDepthStencilView(z.p, &dd, slot(dsv.p, gpu::dsv::world));
+        dev->CreateDepthStencilView(targets.z.p, &dd, slot(dsv.p, gpu::dsv::world));
         if (!window) {
-            resultState = post ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_RESOLVE_DEST;
-            image(result, w, h, screen, 1, post ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
-                                                 : D3D12_RESOURCE_FLAG_NONE, resultState);
-            buffer(staging, UINT64(h) * stride(), D3D12_HEAP_TYPE_READBACK);
+            targets.resultState = post ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_RESOLVE_DEST;
+            image(targets.result, w, h, screen, 1, post ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                                                 : D3D12_RESOURCE_FLAG_NONE, targets.resultState);
         } else if (chain.p) {
             CHECK(chain->ResizeBuffers(2, w, h, screen, 0));
         } else {
@@ -408,6 +421,8 @@ struct Renderer {
     bool traceFlow = traceFrames();
     UINT timingGroup = 0;
     void startTiming() {
+        requireIdle();
+        frameFence = serial + 1;
         flow = {};
         timingGroup = 0;
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0);
@@ -436,13 +451,13 @@ struct Renderer {
         cmd->IASetIndexBuffer(&ib);
     }
     void finish(Resource *dst) {
-        transition(color.p, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+        transition(targets.color.p, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
         if (chain.p)
             transition(dst, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RESOLVE_DEST);
-        cmd->ResolveSubresource(dst, 0, color.p, 0, screen);
+        cmd->ResolveSubresource(dst, 0, targets.color.p, 0, screen);
         if (chain.p)
             transition(dst, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_PRESENT);
-        transition(color.p, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(targets.color.p, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
         endTiming();
     }
     void endTiming() {
@@ -463,20 +478,29 @@ struct Renderer {
             transition(dst, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     }
     void save(const char *file) {
-        images.save(file, w, h, stride(), map(staging.p, true));
-        staging->Unmap(0, nullptr);
+        if (!targets.copyFence || targets.copyFence != serial)
+            fail("no completed capture", E_UNEXPECTED);
+        images.save(file, w, h, stride(), map(targets.staging.p, true));
+        targets.staging->Unmap(0, nullptr);
     }
     void copy() {
-        transition(result.p, resultState, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        if (!targets.result.p || targets.copyFence > serial)
+            fail("invalid capture", E_UNEXPECTED);
+        if (!targets.staging.p)
+            buffer(targets.staging, UINT64(h) * stride(), D3D12_HEAP_TYPE_READBACK);
+        targets.copyFence = serial + 1;
+        transition(targets.result.p, targets.resultState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
-        dst.pResource = staging.p;
+        dst.pResource = targets.staging.p;
         dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         dst.PlacedFootprint.Footprint = {screen, w, h, 1, stride()};
-        src.pResource = result.p;
+        src.pResource = targets.result.p;
         cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-        transition(result.p, D3D12_RESOURCE_STATE_COPY_SOURCE, resultState);
+        transition(targets.result.p, D3D12_RESOURCE_STATE_COPY_SOURCE, targets.resultState);
     }
     double gpuMS() {
+        if (!frameFence || frameFence != serial)
+            fail("no completed timestamps", E_UNEXPECTED);
         auto ptr = (UINT64 *)map(clockData.p, true);
         double ms = 1000. * (ptr[timeCount - 1] - ptr[0]) / hz;
         if (timeCount > 2) {

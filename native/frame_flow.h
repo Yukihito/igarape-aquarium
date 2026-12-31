@@ -18,6 +18,23 @@ enum {
     ExhibitResult = 1u<<22, FutureSky = 1u<<23
 };
 
+// The allocation can outlive its contents. Only completed, still valid
+// cached images can skip a producer. Metering runs even with warm history.
+enum {
+    WorldCache = ImgSky|ImgTracks,
+    ViewCache = ImgRoad,
+    InternalHistory = FutureSky|MeterHistory,
+    FixedWork = WindPackets|PlantField|WaveField|ImgMembranes|ImgShadow|SunImage|SunChain,
+    ViewWork = ImgMirror|MirrorChain|StreetBase|StreetPaved|StreetSamples|SceneColor|
+               SceneDepth|ImgAir|LensImage|ExhibitSamples,
+    FrameOutput = StreetResult|ExhibitResult,
+    AllProducts = (FutureSky << 1) - 1
+};
+static_assert((WorldCache|ViewCache|InternalHistory|FixedWork|ViewWork|FrameOutput) == AllProducts,
+              "Missing image lifetime");
+static_assert(WorldCache+ViewCache+InternalHistory+FixedWork+ViewWork+FrameOutput == AllProducts,
+              "Overlapping image lifetimes");
+
 // Stable columns in IGARAPE_GPU_STAGES. Metal can order independent work
 // differently and does not issue a timestamp for each of these groups.
 typedef enum {
@@ -77,7 +94,7 @@ static_assert(sizeof(frameAccess)/sizeof(*frameAccess)==StepCount, "Missing fram
 
 typedef struct {
     bool waves, mirrorMips, sunlight, adaptation, lens, specimen;
-    uint32_t imported;
+    uint32_t validCache, imported;
     unsigned count;
     FrameStep order[StepCount];
 } FrameFlow;
@@ -104,12 +121,17 @@ static inline FrameAccess stepAccess(const FrameFlow *flow, FrameStep step) {
     return a;
 }
 
-typedef enum { FlowOK, BadStep, MissingInput, DuplicateOutput, MissingResult, UnusedOutput } FlowIssue;
+typedef enum { FlowOK, BadStep, MissingInput, DuplicateOutput, MissingResult, UnusedOutput, ExpiredImage } FlowIssue;
 typedef struct { FlowIssue issue; FrameStep step; uint32_t images; } FlowCheck;
 
 static inline FlowCheck checkFlow(const FrameFlow *flow) {
     const FlowCheck bad = {BadStep, StepCount, 0};
-    if (flow->count > StepCount || (flow->imported & ~(ImgTracks|ImgSky|ImgRoad))) return bad;
+    if (flow->count > StepCount) return bad;
+    uint32_t allowed = flow->specimen ? 0 : flow->validCache & (WorldCache|ViewCache);
+    if (flow->imported & ~allowed) {
+        FlowCheck expired = {ExpiredImage, StepCount, flow->imported & ~allowed};
+        return expired;
+    }
     uint32_t available = flow->imported, pending = 0;
     for (unsigned i=0; i<flow->count; ++i) {
         FrameStep step = flow->order[i];
@@ -172,7 +194,7 @@ static inline bool finishFlow(const FrameFlow *flow, bool trace) {
     FlowCheck c = checkFlow(flow);
     if (c.issue != FlowOK) {
         static const char *const errors[] = {"ok","invalid step","missing input","duplicate output",
-                                             "missing result","unused output"};
+                                             "missing result","unused output","expired image"};
         fprintf(stderr, "Frame: %s at %s:", errors[c.issue],
                 c.step == StepCount ? "frame boundary" : frameAccess[c.step].label);
         printImages(stderr, c.images);

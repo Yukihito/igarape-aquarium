@@ -4,7 +4,7 @@
 
 namespace shore {
 // One frame in flight. Scratch descriptors for generating mips are reused
-// only after submit() has retired the previous material. The dome rotates
+// only after submitAndWait() has retired the previous material. The dome rotates
 // between three fixed UAVs without rewriting descriptors mid-dispatch.
 struct Daylight {
     static constexpr UINT volumeSize = 128;
@@ -84,7 +84,7 @@ struct Daylight {
         }
         for (auto tex : pair)
             r.transition(tex->p, read, sample);
-        r.submit();
+        r.submitAndWait();
         for (UINT k = 0; k < 2; k++)
             r.dev->CreateShaderResourceView(pair[k]->p, nullptr, r.slot(r.srv.p, k ? detail : albedo));
     }
@@ -144,7 +144,7 @@ struct Daylight {
         // The sky samples this volume in compute, sediment in the pixel shader.
         r.transition(noise.p, write, both);
         r.dev->CreateShaderResourceView(noise.p, nullptr, r.slot(r.srv.p, gpu::view::cloudField));
-        r.submit();
+        r.submitAndWait();
     }
     void updateSky(Renderer &r, AquaFrame &f, ShoreHistory &next) {
         auto sky = planSky(&next, &f);

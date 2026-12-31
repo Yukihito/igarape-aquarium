@@ -2,7 +2,7 @@
 #import "encoding.h"
 
 typedef struct {
-    id<MTLTexture> shafts,bloom,image;
+    id<MTLTexture> bloom;
     id<MTLBuffer> exposure,focus;
     id<MTLComputePipelineState> adapt,extractSun;
 } ShoreLens;

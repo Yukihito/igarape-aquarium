@@ -4,13 +4,16 @@
 #import "metal_draw.h"
 #include "frame_flow.h"
 
+typedef struct { id<MTLTexture> colorMS,depthMS; } SpecimenTargets;
+
 enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Species, Crossing, Guard };
 @interface SpecimenView : MTKView <MTKViewDelegate,NSApplicationDelegate> {
     void *state;
     id<MTLCommandQueue> queue;
     id<MTLBuffer> vertices,indices;
     NSUInteger opaqueEnd,end;
-    id<MTLTexture> pigment,shadow,colorMS,depthMS;
+    id<MTLTexture> pigment,shadow;
+    SpecimenTargets _targets;
     MetalDraws _draws;
     bool _traceFlow;
     CFTimeInterval previous;
@@ -76,15 +79,13 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
 - (id<MTLCommandBuffer>)encode:(id<MTLTexture>)target delta:(float)dt capture:(AquaFrame *)out {
     NSUInteger w=target.width,h=target.height;
     if(!w || !h)return nil;
-    if(colorMS.width!=w || colorMS.height!=h || !depthMS){
-        colorMS=nil;
-        depthMS=nil;
+    if(_targets.colorMS.width!=w || _targets.colorMS.height!=h || !_targets.depthMS){
+        _targets=(SpecimenTargets){0};
         id<MTLTexture> color=FRAME_STAGE(_status,"colorMS",[self attachment:screen width:w height:h samples:4]);
         if(!color)return nil;
         id<MTLTexture> z=FRAME_STAGE(_status,"depthMS",[self attachment:depth width:w height:h samples:4]);
         if(!z)return nil;
-        colorMS=color;
-        depthMS=z;
+        _targets=(SpecimenTargets){color,z};
     }
     id<MTLCommandBuffer> cmd=FRAME_STAGE(_status,"command",[queue commandBuffer]);
     if(!cmd)return nil;
@@ -95,12 +96,12 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
     FrameFlow flow={.specimen=true};
     for(int pass=0;pass<2;pass++){
         MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
-        p.depthAttachment.texture=pass ? depthMS : shadow;
+        p.depthAttachment.texture=pass ? _targets.depthMS : shadow;
         p.depthAttachment.clearDepth=drawClearDepth(pass?TargetSpecimen:TargetShadow);
         p.depthAttachment.loadAction=MTLLoadActionClear;
         p.depthAttachment.storeAction=pass ? MTLStoreActionDontCare : MTLStoreActionStore;
         if(pass){
-            p.colorAttachments[0].texture=colorMS;
+            p.colorAttachments[0].texture=_targets.colorMS;
             p.colorAttachments[0].resolveTexture=target;
             p.colorAttachments[0].loadAction=MTLLoadActionDontCare;
             p.colorAttachments[0].storeAction=MTLStoreActionMultisampleResolve;
@@ -157,10 +158,11 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
         previous=now;
         id<MTLCommandBuffer> cmd=[self render:drawable.texture delta:dt capture:NULL];
         if(!cmd){[self retryIfPaused];return;}
+        __weak SpecimenView *owner=self;
         [cmd addCompletedHandler:^(id<MTLCommandBuffer> done){
             if(done.status!=MTLCommandBufferStatusError)return;
             NSLog(@"標本室 GPU 描画失敗 %@",done.error);
-            dispatch_async(dispatch_get_main_queue(),^{[self retryIfPaused];});
+            dispatch_async(dispatch_get_main_queue(),^{[owner retryIfPaused];});
         }];
         [cmd presentDrawable:drawable];
         [cmd commit];
@@ -174,6 +176,14 @@ enum { Light=7, Paper, Play, Reset, Rotate, Pan, Zoom, Center, Step, Feed, Speci
             (void)cached;
             return [self render:target delta:dt capture:frame];
         });
+}
+- (BOOL)checkLifetimes {
+    return checkMetalLifetimes(^id<MTLCommandBuffer>(SizeTrial trial,unsigned i,unsigned frame){
+        id<MTLTexture> dst=[self attachment:screen width:trial.w height:trial.h samples:1];
+        id<MTLCommandBuffer> cmd=[self render:dst delta:0 capture:NULL];
+        if(self->_targets.colorMS.width!=trial.w || self->_targets.depthMS.height!=trial.h)return nil;
+        return cmd;
+    });
 }
 - (BOOL)save:(NSString *)path {
     NSUInteger w=1600,h=1000;
@@ -402,6 +412,7 @@ int specimen_run(void *context,const char *shader,const AquaVertex *v,size_t len
             [[SpecimenView alloc] initWithFrame:NSMakeRect(0,0,1160,760) device:device];
         if(![view prepare:context shader:shader vertices:v bytes:len indices:ix opaque:ranges->translucentStart
             count:ranges->end texture:png])return 1;
+        if(!path && getenv("IGARAPE_TEST_LIFETIMES"))return [view checkLifetimes]?0:1;
         if(recorder)return [view record:recorder directory:@(path)]?0:1;
         if(path)return [view save:@(path)] ? 0 : 1;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

@@ -6,6 +6,7 @@
 static FrameFlow street(bool metal, int road, int sky, unsigned options) {
     FrameFlow f = {.waves=options&1, .mirrorMips=options&2, .sunlight=options&4,
                    .adaptation=options&8, .lens=options&16};
+    f.validCache=WorldCache|ViewCache;
     if (sky) f.imported |= ImgSky;
     if (sky!=2) noteStep(&f,sky ? StepSkyRows : StepSky);
     if (options&32) f.imported |= ImgTracks;
@@ -96,6 +97,18 @@ int main(void) {
     f.imported&=~ImgRoad;
     expect(f,MissingInput,StepCached,ImgRoad);
 
+    f=street(false,2,2,32);
+    f.validCache=WorldCache; // A resize preserves world-space images only.
+    expect(f,ExpiredImage,StepCount,ImgRoad);
+    f.validCache=0;
+    expect(f,ExpiredImage,StepCount,WorldCache|ImgRoad);
+    f.validCache=AllProducts;
+    for (unsigned bit=1;bit<=FutureSky;bit<<=1) {
+        if (bit & (WorldCache|ViewCache)) continue;
+        f.imported=WorldCache|ImgRoad|bit;
+        expect(f,ExpiredImage,StepCount,bit);
+    }
+
     FrameFlow exhibit={.specimen=true};
     noteStep(&exhibit,StepExhibitShadow);
     noteStep(&exhibit,StepExhibit);
@@ -103,8 +116,9 @@ int main(void) {
     assert(checkFlow(&exhibit).issue==FlowOK);
     expect(omit(exhibit,StepExhibitShadow),MissingInput,StepExhibit,ImgShadow);
     expect(omit(exhibit,StepExhibitResolve),MissingResult,StepCount,ExhibitResult);
-    exhibit.imported=SceneColor;
-    assert(checkFlow(&exhibit).issue==BadStep);
+    exhibit.validCache=WorldCache;
+    exhibit.imported=ImgSky;
+    expect(exhibit,ExpiredImage,StepCount,ImgSky);
     for (unsigned i=0;i<=StepCount;++i) noteStep(&exhibit,StepExhibit);
     exhibit.imported=0;
     assert(checkFlow(&exhibit).issue==BadStep);
