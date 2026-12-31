@@ -28,7 +28,7 @@ for mode in off on; do
     done
 done
 for scene in bank kerb; do
-    for csv in camera pose selection contact; do
+    for csv in camera pose animals selection contact; do
         cmp "$result/off/$scene/$csv.csv" "$result/on/$scene/$csv.csv"
     done
 done

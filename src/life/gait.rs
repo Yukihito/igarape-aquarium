@@ -18,7 +18,7 @@ pub(super) fn route_rate(i: f32) -> f32 {
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
-pub(super) struct Swimmer {
+pub struct Swimmer {
     pub center: V,
     pub size: f32,
     pub forward: V,
@@ -143,7 +143,7 @@ pub(super) fn workload(id: usize, t: f32) -> f32 {
 // +Z flank is inside. Looking ahead lets the lobes initiate the turn
 // before the trajectory bends, without state that would break seeking.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
-pub(super) struct Steering {
+pub struct Steering {
     pub now: f32,
     pub ahead: f32,
 }

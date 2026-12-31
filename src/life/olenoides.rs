@@ -1,7 +1,7 @@
 //! Olenoides serratus. Coordinates are millimetres above a flat bed, head +X.
 //! The thoracic articulations and the fused tail deliberately use different
 //! surfaces. See docs/olenoides.md for fossil constraints vs reconstruction.
-use super::{Mesh, Pose, Skin, TAU, V, four, gait::ease, part};
+use super::{Mesh, Skin, TAU, V, four, gait::ease, part};
 use crate::scene::Material as Mat;
 mod behavior;
 mod forage;

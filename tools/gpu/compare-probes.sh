@@ -26,7 +26,7 @@ for mode in off probes relief on; do
             exit 1
         fi
         if [ "$mode" != off ]; then
-            for csv in camera pose selection contact; do
+            for csv in camera pose animals selection contact; do
                 cmp "$result/off/$scene/$csv.csv" "$dest/$scene/$csv.csv"
             done
         fi

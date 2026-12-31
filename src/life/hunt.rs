@@ -213,23 +213,23 @@ mod tests {
         assert!(look.reach > 0.9 && p.speed > swimmer(0, at - 0.38).speed);
         let mut state = Poses::default();
         alarms.sample(&mut state, at + 0.20);
-        let [x, y, z, feed] = state.prey.center;
+        let prey = state.pikaia[0].unwrap();
+        let feed = prey.feeding.unwrap();
         assert!((0.25..0.30).contains(&feed));
         let head = Head::new(&state.swimmers[0], &state.joints[0]);
         let [a, b] = state.joints[0].hooks();
-        assert!((V(x, y, z) - head.at((a + b) * 0.5)).len() < 0.0051);
+        assert!((prey.center - head.at((a + b) * 0.5)).len() < 0.0051);
         alarms.sample(&mut state, at + 0.8675);
-        let [x, y, z, feed] = state.prey.center;
+        let prey = state.pikaia[0].unwrap();
+        let feed = prey.feeding.unwrap();
         assert!((feed - 1.565).abs() < 0.001);
         let head = Head::new(&state.swimmers[0], &state.joints[0]);
-        let (s, c) = state.prey.pelvic[0].sin_cos();
-        let (u, v) = state.prey.gaze[0].sin_cos();
-        let tip = V(x, y, z) - V(c * v, u, s * v) * 0.017;
+        let tip = prey.center - prey.forward * 0.017;
         assert!((tip - head.at(V(0.123, -0.0206, 0.))).len() < 1e-5);
         alarms.sample(&mut state, at + 1.2);
-        assert!(state.prey.center[3] < 0.);
+        assert!(state.pikaia[0].is_none());
         alarms.sample(&mut state, at + 0.8675);
-        assert_eq!(state.prey.center, [x, y, z, feed]);
+        assert_eq!(state.pikaia[0], Some(prey));
     }
 
     #[test]

@@ -122,6 +122,7 @@ pub struct Recorder {
     paths: Vec<CString>,
     metrics: BufWriter<File>,
     camera: BufWriter<File>,
+    animals: BufWriter<File>,
     pose: BufWriter<File>,
     contact: BufWriter<File>,
     selection: BufWriter<File>,
@@ -167,6 +168,10 @@ impl Recorder {
                 "time,x,y,z,forward_x,forward_y,forward_z,frame",
             )?,
             selection: log("selection.csv", "mode,subject")?,
+            animals: log(
+                "animals.csv",
+                "subject,state,x,y,z,forward_x,forward_y,forward_z,feeding",
+            )?,
             pose: log(
                 "pose.csv",
                 "id,x,y,z,attitude_x,attitude_y,attitude_z,pose,rig",
@@ -182,6 +187,7 @@ impl Recorder {
             &mut self.metrics,
             &mut self.camera,
             &mut self.selection,
+            &mut self.animals,
             &mut self.pose,
             &mut self.contact,
         ] {
@@ -200,10 +206,68 @@ fn fingerprint(values: impl IntoIterator<Item = [f32; 4]>) -> u64 {
             (hash ^ u64::from(x.to_bits())).wrapping_mul(0x100000001b3)
         })
 }
+// Sampled world state, independent of palette order and shader conventions.
+// Use the same one-based names as selection.csv, including on a paused tick.
+pub(super) fn body_id(i: usize) -> (&'static str, usize) {
+    if i < life::SWIMMERS {
+        ("swimmer", i + 1)
+    } else {
+        ("crawler", i + 1 - life::SWIMMERS)
+    }
+}
+
+fn animals(
+    out: &mut impl Write,
+    tick: u32,
+    poses: &life::Poses,
+    sampled: std::ops::Range<usize>,
+) -> io::Result<()> {
+    use igarape::math::V;
+    for i in 0..life::COUNT {
+        let (species, id) = body_id(i);
+        if !sampled.contains(&i) {
+            writeln!(out, "{tick},{species}-{id},unsampled,,,,,,,")?;
+            continue;
+        }
+        let body = poses.body(i);
+        let V(x, y, z) = body.center;
+        let V(a, b, c) = body.forward;
+        writeln!(
+            out,
+            "{tick},{species}-{id},present,{x},{y},{z},{a},{b},{c},"
+        )?;
+    }
+    for (i, prey) in poses.pikaia.iter().enumerate() {
+        let id = i + 1;
+        if !sampled.contains(&i) {
+            writeln!(out, "{tick},pikaia-{id},unsampled,,,,,,,")?;
+            continue;
+        }
+        let Some(p) = prey else {
+            writeln!(out, "{tick},pikaia-{id},absent,,,,,,,")?;
+            continue;
+        };
+        let V(x, y, z) = p.center;
+        let V(a, b, c) = p.forward;
+        if let Some(progress) = p.feeding {
+            writeln!(
+                out,
+                "{tick},pikaia-{id},held,{x},{y},{z},{a},{b},{c},{progress}"
+            )?;
+        } else {
+            writeln!(out, "{tick},pikaia-{id},swimming,{x},{y},{z},{a},{b},{c},")?;
+        }
+    }
+    Ok(())
+}
+
 pub struct Trace<'a> {
     pub mode: &'static str,
     pub subject: String,
     pub poses: &'a life::Poses,
+    // Only include the active rig on the specimen stand. Other entries
+    // can retain poses from a previously selected species.
+    pub sampled: std::ops::Range<usize>,
     pub waves: super::abi::Waves,
     pub tracks: &'a [super::abi::Imprint],
     pub tap: Option<[f32; 4]>,
@@ -230,6 +294,8 @@ impl Recorder {
         )?;
         writeln!(self.selection, "{i},{},{}", t.mode, t.subject)?;
 
+        animals(&mut self.animals, i, t.poses, t.sampled)?;
+        // Retain the raw transfer fingerprints for same-device regressions.
         for (id, p) in t.poses.palette().enumerate() {
             let [x, y, z, _] = p.center;
             let [a, b, c, _] = p.attitude;
@@ -331,6 +397,49 @@ pub fn context(record: &mut Option<Recorder>) -> *mut std::ffi::c_void {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encounter_log_distinguishes_origin_first_contact_and_absence() {
+        use igarape::math::V;
+        let mut poses = life::Poses::default();
+        let at_origin = life::Pikaia {
+            center: V::default(),
+            forward: V(0., 0., 1.),
+            feeding: None,
+        };
+        poses.pikaia = [
+            Some(at_origin),
+            None,
+            Some(life::Pikaia {
+                feeding: Some(0.),
+                ..at_origin
+            }),
+        ];
+        let mut out = Vec::new();
+        animals(&mut out, 17, &poses, 0..life::COUNT).unwrap();
+        let log = String::from_utf8(out).unwrap();
+        assert_eq!(
+            log.lines().skip(life::COUNT).collect::<Vec<_>>(),
+            [
+                "17,pikaia-1,swimming,0,0,0,0,0,1,",
+                "17,pikaia-2,absent,,,,,,,",
+                "17,pikaia-3,held,0,0,0,0,0,1,0",
+            ]
+        );
+    }
+
+    #[test]
+    fn inactive_specimen_rigs_do_not_report_stale_animals() {
+        let mut poses = life::Poses::default();
+        life::Alarms::default().sample(&mut poses, 26.75);
+        assert!(poses.pikaia[0].is_some());
+        let mut out = Vec::new();
+        animals(&mut out, 0, &poses, life::SWIMMERS..life::SWIMMERS + 1).unwrap();
+        let rows = String::from_utf8(out).unwrap();
+        assert!(rows.contains("0,pikaia-1,unsampled,"));
+        assert!(rows.contains("0,crawler-1,present,"));
+        assert_eq!(rows.matches(",present,").count(), 1);
+    }
 
     #[test]
     fn invalid_tapes_do_not_start_rendering() {

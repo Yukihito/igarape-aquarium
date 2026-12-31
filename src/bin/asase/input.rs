@@ -144,7 +144,7 @@ impl State {
                 self.walk = None;
                 self.keys = 0;
                 cam.preset(action.preset());
-                cam.acquire(&self.poses.animals);
+                cam.acquire(&self.poses);
             }
             Pause => self.frozen = !self.frozen,
             Grain => self.grain_off = !self.grain_off,
@@ -162,7 +162,7 @@ impl State {
                     };
                     cam.follow =
                         Some(lo + (i - lo + if action == Previous { n - 1 } else { 1 }) % n);
-                    cam.acquire(&self.poses.animals);
+                    cam.acquire(&self.poses);
                 }
             }
             Look => {

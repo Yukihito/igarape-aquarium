@@ -76,17 +76,19 @@ fn sample() -> Result<String, String> {
     for (case, time) in CASES {
         viewer.time = Some(time);
         let draw = transfer::model(viewer.frame(0., 1.6), &viewer.poses);
-        let root = draw.poses[0];
-        let feed = draw.poses[life::PREY_SLOT].center[3];
+        let root = viewer.poses.swimmers[0];
+        let prey = viewer.poses.pikaia[0];
         let matches = match case {
             "straight" => {
-                root.gaze[1].abs() < 0.05
-                    && root.gaze[3].abs() < 0.05
-                    && root.breathing[1] > 0.1
-                    && feed < 0.
+                root.steering.now.abs() < 0.05
+                    && root.steering.ahead.abs() < 0.05
+                    && root.speed > 0.1
+                    && prey.is_none()
             }
-            "turn" => root.gaze[1].abs() > 0.7 && feed < 0.,
-            "feeding" => (0.0..1.0).contains(&feed) && feed > 0.,
+            "turn" => root.steering.now.abs() > 0.7 && prey.is_none(),
+            "feeding" => prey
+                .and_then(|p| p.feeding)
+                .is_some_and(|f| f > 0. && f < 1.),
             _ => false,
         };
         if !matches {

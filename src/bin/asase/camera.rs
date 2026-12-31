@@ -38,8 +38,7 @@ impl State {
             // Focus stays on the animal even while it moves ahead of the
             // centre of the frame. Only automatic translation has inertia.
             let subject = cam.follow.map(|i| {
-                let [x, y, z, _] = self.poses.animals[i].center;
-                let p = V(x, y, z);
+                let p = self.poses.body(i).center;
                 let anchor = if i < life::SWIMMERS {
                     self.observation.swim(p, scene_dt, cam.distance, aspect)
                 } else {

@@ -1,4 +1,5 @@
 use super::{Head, Spine, Swimmer, V, ease};
+use crate::life::Pikaia;
 
 // The turn is driven by the comb on the tail side folding first. The
 // other comb follows, holding the head out while the tail is presented.
@@ -52,10 +53,14 @@ pub(in crate::life) enum Prey {
 }
 
 impl Prey {
-    pub(in crate::life) fn pose(self, p: &Swimmer, spine: &Spine) -> (V, V, f32) {
+    pub(in crate::life) fn pose(self, p: &Swimmer, spine: &Spine) -> Option<Pikaia> {
         match self {
-            Self::Hidden => (V::default(), V(1., 0., 0.), -1.),
-            Self::Swimming(q, dir) => (q, dir, 0.),
+            Self::Hidden => None,
+            Self::Swimming(center, forward) => Some(Pikaia {
+                center,
+                forward,
+                feeding: None,
+            }),
             Self::Held {
                 age,
                 hit,
@@ -63,7 +68,7 @@ impl Prey {
                 tail_side,
             } => {
                 if age >= END {
-                    return Self::Hidden.pose(p, spine);
+                    return None;
                 }
                 let head = Head::new(p, spine);
                 let [left, right] = spine.hooks();
@@ -88,7 +93,11 @@ impl Prey {
                 let carried = grip - dir * (slide * head.size);
                 let seated = head.at(MOUTH) + out * (0.017 * head.size);
                 let q = hit.lerp(carried, wrap).lerp(seated, seat);
-                (q, dir, progress(age))
+                Some(Pikaia {
+                    center: q,
+                    forward: dir,
+                    feeding: Some(progress(age)),
+                })
             }
         }
     }
@@ -137,11 +146,17 @@ mod tests {
                     let (p, look) = alarms.pose(id, t);
                     let spine = Spine::new(id, t, &p, look);
                     let head = Head::new(&p, &spine);
-                    let (q, dir, phase) = look.prey.pose(&p, &spine);
+                    let prey = look.prey.pose(&p, &spine);
                     if age >= END {
-                        assert!(phase < 0.);
+                        assert!(prey.is_none());
                         continue;
                     }
+                    let Pikaia {
+                        center: q,
+                        forward: dir,
+                        feeding,
+                    } = prey.unwrap();
+                    let phase = feeding.unwrap();
                     let mouth = head.at(MOUTH);
                     let tail = q - dir * (0.017 * head.size);
                     assert!(dir.dot(head.forward) > 0.);

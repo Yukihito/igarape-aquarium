@@ -1,7 +1,7 @@
 // Daley & Edgecombe (2014), fig. 5: the trunk flaps L1–L13 are
 // distinct from the small anterior flaps. Use their insertions as rig
 // stations. Joint travel and timing are animation choices, not fossil data.
-use super::{COUNT, Pose, SWIMMERS, Swimmer, V, four, velocity};
+use super::{COUNT, Poses, SWIMMERS, Swimmer, V, four, velocity};
 
 pub(crate) const SEGMENTS: usize = 13;
 const FIRST: f32 = 0.101;
@@ -25,10 +25,6 @@ fn binding(x: f32) -> (usize, f32) {
 pub(super) fn bind(id: usize, x: f32) -> [f32; 2] {
     let (joint, weight) = binding(x);
     [(COUNT + id * SEGMENTS + joint) as f32, weight]
-}
-
-fn xyz([x, y, z, _]: [f32; 4]) -> V {
-    V(x, y, z)
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
@@ -151,44 +147,18 @@ impl Spine {
     }
 }
 
-// CPU state. Only palette() defines the order sent to the renderer.
-#[derive(Default)]
-pub struct Poses {
-    pub(super) swimmers: [Swimmer; SWIMMERS],
-    pub animals: [Pose; COUNT],
-    pub(super) joints: [Spine; SWIMMERS],
-    pub(super) prey: Pose,
-    pub feet: crate::abi::Feet,
-    pub plates: crate::abi::Plates,
-}
-pub const PREY_SLOT: usize = COUNT + SEGMENTS * SWIMMERS;
-pub const POSE_COUNT: usize = PREY_SLOT + 1;
-
 impl Poses {
-    // Explicit transfer order. The renderer never borrows the storage of Poses.
-    pub fn palette(&self) -> impl Iterator<Item = Pose> {
-        self.animals
-            .iter()
-            .copied()
-            .chain(
-                self.joints
-                    .iter()
-                    .flat_map(|s| s.0.iter().copied().map(Joint::pack)),
-            )
-            .chain([self.prey])
-    }
-
     // World-space samples along the visible body, with the same bend
     // and scale used by the renderer. A crawler's origin is at its feet.
     pub fn sight_points(&self, id: usize) -> [V; 3] {
-        let pose = self.animals[id];
-        let origin = xyz(pose.center);
-        let size = pose.center[3];
+        let pose = self.body(id);
+        let origin = pose.center;
+        let size = pose.size;
         if id < SWIMMERS {
             [0., 0.125, -0.15].map(|x| origin + self.joints[id].axis(x).0 * size)
         } else {
-            let back = origin + xyz(pose.pelvic) * (0.011 * size);
-            let axis = xyz(pose.attitude) * (0.027 * size);
+            let back = origin + self.crawlers[id - SWIMMERS].up * (0.011 * size);
+            let axis = pose.forward * (0.027 * size);
             [back, back + axis, back - axis]
         }
     }
@@ -197,7 +167,8 @@ impl Poses {
     // height, including the lip of the hollow and individual stones.
     pub fn shadows(&self) -> [crate::abi::SwimmerShadow; SWIMMERS] {
         std::array::from_fn(|i| {
-            let center = self.animals[i].center;
+            let root = self.swimmers[i];
+            let center = four(root.center, root.size);
             let bank = self.swimmers[i].steering.bank();
             let belly = [0.121, 0.063, 0., -0.065, -0.138].map(|x| {
                 let (p, axis) = self.joints[i].axis(x);
@@ -205,8 +176,8 @@ impl Poses {
                 let down = axis.cross(side) * bank.cos() - side * bank.sin();
                 let V(radius, _, depth) = super::cuticle::section(x);
                 four(
-                    xyz(center) + (p + down * depth) * center[3],
-                    radius * center[3],
+                    root.center + (p + down * depth) * root.size,
+                    radius * root.size,
                 )
             });
             crate::abi::SwimmerShadow { center, belly }
@@ -218,7 +189,7 @@ impl Poses {
 mod tests {
     use super::*;
     use crate::Mesh;
-    use crate::life::{cuticle, geometry, swimmer};
+    use crate::life::{PREY_SLOT, cuticle, geometry, swimmer};
     use crate::scene::Material as Mat;
 
     // Locate the same bends in the route regardless of the swimming pace.
@@ -241,9 +212,9 @@ mod tests {
         let mut clearance = |time| {
             crate::life::sample(&mut poses, time);
             let shadows = poses.shadows();
-            for (body, root) in shadows.iter().zip(poses.animals) {
-                assert_eq!(body.center, root.center);
-                let size = root.center[3];
+            for (body, root) in shadows.iter().zip(poses.swimmers) {
+                assert_eq!(body.center, four(root.center, root.size));
+                let size = root.size;
                 assert!((body.belly[2][3] - cuticle::section(0.).0 * size).abs() < 1e-6);
                 assert!(body.belly[4][3] < body.belly[2][3] * 0.5);
                 for [x, y, z, w] in body.belly {

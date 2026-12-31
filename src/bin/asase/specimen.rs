@@ -266,6 +266,11 @@ impl Viewer {
             mode: if self.playing { "play" } else { "still" },
             subject: format!("{:?}", self.species),
             poses: &self.poses,
+            sampled: match (self.time, self.species) {
+                (Some(_), Species::Anomalocaris) => 0..1,
+                (Some(_), Species::Trilobite) => life::SWIMMERS..life::SWIMMERS + 1,
+                _ => 0..0, // Static meshes and the standalone Pikaia have no world trajectory.
+            },
             waves: abi::Waves {
                 splashes: [[0.; 4]; abi::SPLASHES],
                 trains: [[0.; 4]; abi::WAVE_COUNT],
@@ -820,11 +825,11 @@ mod tests {
         let mut poses = life::Poses::default();
         life::Alarms::default().sample(&mut poses, 0.05);
         assert_eq!(f.focus[2], species.animal());
-        let phase = viewer.poses.animals[life::SWIMMERS].breathing[0];
-        assert_eq!(phase, poses.animals[life::SWIMMERS].breathing[0]);
+        let phase = viewer.poses.crawlers[0].stride;
+        assert_eq!(phase, poses.crawlers[0].stride);
         assert!(!action(&mut viewer, 15));
         viewer.frame(0., 1.6);
-        assert!(viewer.poses.animals[life::SWIMMERS].breathing[0] > phase);
+        assert!(viewer.poses.crawlers[0].stride > phase);
         action(&mut viewer, 10);
         assert_eq!(viewer.species, species);
         assert_eq!(viewer.frame(0., 1.6).forward[3], 0.);
@@ -876,7 +881,7 @@ mod tests {
         v.advance(4.75);
         assert!(!event(&mut v, 9));
         assert_eq!(v.frame(0.02, 1.6).focus[3], 0.);
-        assert_eq!(v.poses.animals[life::SWIMMERS].attitude[3], 1.);
+        assert_eq!(v.poses.crawlers[0].curl, 1.);
         let held = v.poses.plates.probes[0];
         event(&mut v, 15);
         assert!(v.time.unwrap() > 4.75);
@@ -888,7 +893,7 @@ mod tests {
         assert_eq!(v.time, Some(0.));
         event(&mut v, 18);
         assert_eq!(v.frame(0., 1.6).focus[3], 1.);
-        assert_eq!(v.poses.animals[life::SWIMMERS].attitude[3], 0.);
+        assert_eq!(v.poses.crawlers[0].curl, 0.);
     }
 
     #[test]

@@ -82,11 +82,14 @@ def report(roots, dest):
                 if label in SIDES:
                     # Unlike cross-platform comparisons, keep bit-level changes
                     # in the remaining joints, feet and trails visible as well.
-                    for name in ("camera", "pose", "contact", "selection"):
+                    for name in ("camera", "pose", "contact", "selection", "animals"):
                         files = [folders[k] / (name + ".csv") for k in (i, j)]
+                        if name == "animals" and delta["prey_coverage"] != "full":
+                            delta["animals_identical"] = ""
+                            continue
                         delta[name + "_identical"] = int(files[0].read_bytes() == files[1].read_bytes())
                 else:
-                    delta.update({n + "_identical": "" for n in ("camera", "pose", "contact", "selection")})
+                    delta.update({n + "_identical": "" for n in ("camera", "pose", "contact", "selection", "animals")})
                 motion.append(dict(scene=scene, run=run, pair=label, ticks=len(frames), **delta))
             if run == 1:
                 for mark in marks:

@@ -146,6 +146,43 @@ class GpuTools(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             checks["timing_rows"](path, frames)
 
+    def test_semantic_animals_do_not_depend_on_transfer_rows(self):
+        trace = checks["trace"]
+        a, b = self.root / "left", self.root / "right"
+        header = "tick,subject,state,x,y,z,forward_x,forward_y,forward_z,feeding\n"
+        bodies = [f"0,{kind}-{i+1},present,1,2,3,0,1,0,\n"
+                  for kind, count in (("swimmer", 3), ("crawler", 8)) for i in range(count)]
+        prey = ["0,pikaia-1,absent,,,,,,,\n",
+                "0,pikaia-2,swimming,0,0,0,1,0,0,\n",
+                "0,pikaia-3,held,1,2,3,0,1,0,0\n"]
+        for folder in (a, b):
+            folder.mkdir()
+            (folder / "animals.csv").write_text(header + "".join(bodies + prey))
+        path = b / "animals.csv"
+        path.write_text(header + "".join(reversed(bodies + prey)))
+        compare = trace["compare_animals"]
+        self.assertEqual(compare(a, b, 1)["prey_coverage"], "full")
+        for before, after, reason in [
+                ("held,1,2,3", "held,1,2,4", "pikaia-3 prey"),
+                ("1,0,0,\n", "0,1,0,\n", "pikaia-2 prey_angle_deg"),
+                ("held,1,2,3,0,1,0,0", "held,1,2,3,0,1,0,0.7", "feeding"),
+                ("held,1,2,3,0,1,0,0", "swimming,1,2,3,0,1,0,", "state"),
+                ("pikaia-3", "pikaia-1", "Unexpected animal"),
+                ("absent,,,,,,,", "absent,0,,,,,,", "Unexpected state"),
+                ("held,1", "held,nan", "Invalid observation"),
+                (prey[2], "", "Missing or invalid animal"),
+                ("0,pikaia-1", "1,pikaia-1", "Missing or invalid animal")]:
+            with self.subTest(reason=reason):
+                path.write_text((a / path.name).read_text().replace(before, after))
+                with self.assertRaisesRegex(ValueError, reason):
+                    compare(a, b, 1)
+
+    def test_pikaia_direction_is_measured_as_an_angle(self):
+        angle = checks["trace"]["angle"]
+        self.assertEqual(angle((0, 1, 0), (0, 1, 0)), 0)
+        self.assertAlmostEqual(angle((1, 0, 0), (-1, 0, 0)), 180)
+        self.assertAlmostEqual(angle((1, 0, 0), (1, .0001, 0)), .00572958)
+
     def test_motion(self):
         a, b = self.root / "a", self.root / "b"
         for folder in (a, b):
@@ -155,7 +192,10 @@ class GpuTools(unittest.TestCase):
             (folder / "contact.csv").write_text("tick,tap_time,steps,escaping,prints\n0,,0,0,0\n")
             (folder / "pose.csv").write_text("tick,id,x,y,z,attitude_x,attitude_y,attitude_z\n" +
                                              "".join(f"0,{i},1,2,3,0,1,0\n" for i in range(51)))
-        self.assertEqual(checks["compare"](a, b, 1)["prey"], 0)
+        delta = checks["compare"](a, b, 1)
+        self.assertEqual(delta["prey"], 0)
+        self.assertEqual(delta["prey_coverage"], "legacy-positions")
+        self.assertIsNone(delta["feeding"])
         pose = b / "pose.csv"
         pose.write_text(pose.read_text().replace("0,50,1,", "0,50,1.001,"))
         with self.assertRaisesRegex(ValueError, "prey"):

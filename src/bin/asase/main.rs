@@ -17,7 +17,7 @@ mod transfer;
 mod visibility;
 mod walk;
 
-use abi::{Frame, Pose, Vertex};
+use abi::{Frame, Vertex};
 use action::Action;
 use igarape::{abi, four, life, math, mesh, street, tracking};
 use input::Pad;
@@ -144,10 +144,9 @@ impl Camera {
             _ => Self::default(),
         };
     }
-    fn acquire(&mut self, poses: &[Pose]) {
+    fn acquire(&mut self, poses: &life::Poses) {
         if let Some(i) = self.follow {
-            let [x, y, z, _] = poses[i].center;
-            self.center_on(V(x, y, z));
+            self.center_on(poses.body(i).center);
         }
     }
     fn center_on(&mut self, anchor: V) {
@@ -209,14 +208,17 @@ impl State {
     }
     fn trace(&mut self) -> capture::Trace<'_> {
         let subject = match self.camera.follow.filter(|_| self.walk.is_none()) {
-            Some(i) if i < life::SWIMMERS => format!("swimmer-{}", i + 1),
-            Some(i) => format!("crawler-{}", i + 1 - life::SWIMMERS),
+            Some(i) => {
+                let (species, id) = capture::body_id(i);
+                format!("{species}-{id}")
+            }
             None => String::new(),
         };
         capture::Trace {
             mode: if self.walk.is_some() { "walk" } else { "orbit" },
             subject,
             poses: &self.poses,
+            sampled: 0..life::COUNT,
             waves: self.foot_waves(),
             tap: (self.ring[3] > 0.).then_some(self.ring),
             escaping: self.alarms.escaping(self.time as f32),
@@ -770,7 +772,7 @@ mod tests {
                 let frame = s.advance(1. / 30., 1.5);
                 let [x, y, z, _] = frame.eye_time;
                 let [u, v, w, _] = frame.forward;
-                let [a, b, c, _] = s.poses.animals[s.camera.follow.unwrap()].center;
+                let V(a, b, c) = s.poses.body(s.camera.follow.unwrap()).center;
                 let mu = (V(x, y, z) - V(a, b, c)).unit().1;
                 let apparent = V(a, b * mu / (0.7778 + mu * mu).sqrt(), c);
                 let offset = apparent - V(x, y, z) - V(u, v, w) * s.focus_distance();
@@ -993,7 +995,7 @@ mod tests {
             s.event(Action::Next, 0., 0.);
             assert_eq!(s.camera.follow, Some(start));
             let frame = s.advance(0.1, 1.6);
-            assert_eq!(frame.light_right[0], s.poses.animals[start].center[0]);
+            assert_eq!(frame.light_right[0], s.poses.body(start).center.0);
             s.event(Action::Keys, 8., 0.);
             s.advance(0.1, 1.6);
             assert!(s.camera.follow.is_none());
@@ -1010,16 +1012,16 @@ mod tests {
         s.event(Action::Swimmer, 0., 0.);
         s.event(Action::Pause, 0., 0.);
         s.advance(0., 1.);
-        let here = s.poses.animals[0].center;
+        let here = s.poses.swimmers[0].center;
         s.event(Action::Tap, 0., 0.);
         s.advance(2., 1.);
-        assert_eq!(s.poses.animals[0].center, here);
+        assert_eq!(s.poses.swimmers[0].center, here);
         s.event(Action::Pause, 0., 0.);
         for _ in 0..120 {
             s.advance(1. / 60., 1.);
         }
-        assert!(s.poses.animals[0].center[0] - here[0] > 0.08);
-        let [x, _, z, _] = s.poses.animals[0].center;
+        assert!(s.poses.swimmers[0].center.0 - here.0 > 0.08);
+        let V(x, _, z) = s.poses.swimmers[0].center;
         assert!((x - s.camera.target.0).hypot(z - s.camera.target.2) < 0.10);
     }
 

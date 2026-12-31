@@ -190,10 +190,15 @@ impl Report {
         for (kind, label) in [
             ("selection", "個体"),
             ("camera", "カメラ"),
-            ("pose", "姿勢"),
+            ("animals", "生物"),
+            ("pose", "転送姿勢"),
             ("contact", "接触"),
         ] {
             let file = format!("{kind}.csv");
+            if kind == "animals" && !dir.join(&file).try_exists()? {
+                out += " 生物記録なし ";
+                continue;
+            }
             let current = read(dir, &file)?;
             if current
                 .lines()
@@ -205,11 +210,14 @@ impl Report {
             }
             let mut status = String::new();
             if let Some(old) = old {
-                status = " 一致".into();
-                if let Some(tick) = first_change(&read(old, &file)?, &current) {
+                if kind == "animals" && !old.join(&file).try_exists()? {
+                    status = " 比較元に記録なし".into();
+                } else if let Some(tick) = first_change(&read(old, &file)?, &current) {
                     status = format!(" <b>差あり #{}</b>", html(tick));
                     println!("  {label} 最初の差 #{tick}");
                     diff = true;
+                } else {
+                    status = " 一致".into();
                 }
             }
             out += &format!("<a href='{name}/{file}'>{label}{status}</a>");

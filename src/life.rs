@@ -1,5 +1,5 @@
 use super::{
-    Mesh, Pose, V, four,
+    Mesh, V, four,
     mesh::Skin,
     street::{HOLLOWS, Hollow, height},
 };
@@ -28,11 +28,12 @@ mod spine;
 mod tail;
 mod wake;
 pub use alarm::{Alarms, step_radius};
-use gait::{Swimmer, swimmer};
+use gait::swimmer;
+pub use gait::{Steering, Swimmer};
+pub use packing::{POSE_COUNT, PREY_SLOT};
 pub use sediment::Sediment;
 pub(crate) use spine::SEGMENTS;
 use spine::Spine;
-pub use spine::{POSE_COUNT, PREY_SLOT, Poses};
 pub use wake::WakeHistory;
 
 // The phase is continuous across the lip. A longer beat occasionally
@@ -94,6 +95,69 @@ fn crawler_at(i: usize, theta: f32) -> V {
     crawler_center(i) + V(TRACK_X * c, 0., TRACK_Z * s)
 }
 
+/// World-space root shared by camera tracking, culling and observations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub center: V,
+    pub forward: V,
+    pub size: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Crawler {
+    pub center: V,
+    pub forward: V,
+    pub up: V,
+    pub size: f32,
+    pub curl: f32,
+    pub stride: f32,
+    pub time: f32,
+    pub probe: f32,
+    pub mount_height: f32,
+}
+
+/// A visible Pikaia. At the instant of capture progress is Some(0),
+/// distinct from a freely swimming individual.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pikaia {
+    pub center: V,
+    pub forward: V,
+    pub feeding: Option<f32>,
+}
+
+#[derive(Default)]
+pub struct Poses {
+    pub swimmers: [Swimmer; SWIMMERS],
+    pub crawlers: [Crawler; CRAWLERS.len()],
+    /// One encounter per swimmer. None before appearance and after ingestion.
+    pub pikaia: [Option<Pikaia>; SWIMMERS],
+    launches: [rest::Launch; SWIMMERS],
+    joints: [Spine; SWIMMERS],
+    pub feet: crate::abi::Feet,
+    pub plates: crate::abi::Plates,
+}
+
+impl Poses {
+    /// Follow IDs enumerate swimmers then crawlers, independent of the GPU rig.
+    pub fn body(&self, id: usize) -> Body {
+        if id < SWIMMERS {
+            let s = self.swimmers[id];
+            Body {
+                center: s.center,
+                forward: s.forward,
+                size: s.size,
+            }
+        } else {
+            let c = self.crawlers[id - SWIMMERS];
+            Body {
+                center: c.center,
+                forward: c.forward,
+                size: c.size,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn sample(state: &mut Poses, t: f32) {
     Alarms::default().sample(state, t);
@@ -105,19 +169,17 @@ impl Alarms {
     }
 
     pub fn sample_on_bed(&self, state: &mut Poses, t: f32, mut touch: Option<&mut Touch>) {
-        let prey = std::array::from_fn(|index| {
+        for index in 0..SWIMMERS {
             let (root, mut look) = self.pose(index, t);
             if let Some(bed) = touch.as_deref_mut() {
                 look.probe = bed.response(self, index, t, &root, look);
             }
             let spine = Spine::new(index, self.clock(index, t), &root, look);
-            let prey = look.prey.pose(&root, &spine);
+            state.pikaia[index] = look.prey.pose(&root, &spine);
             state.joints[index] = spine;
             state.swimmers[index] = root;
-            state.animals[index] = root.pack(look.launch);
-            prey
-        });
-        state.prey = packing::pack_prey(prey);
+            state.launches[index] = look.launch;
+        }
         for i in 0..CRAWLERS.len() {
             olenoides::place(
                 state,
@@ -249,8 +311,8 @@ mod tests {
         for step in 0..STEPS {
             let t = step as f32 * 0.05;
             sample(&mut poses, t);
-            for (id, p) in poses.animals.iter().enumerate() {
-                let [x, y, z, _] = p.center;
+            for id in 0..COUNT {
+                let V(x, y, z) = poses.body(id).center;
                 assert!(y < 0.);
                 if id >= SWIMMERS {
                     continue;
@@ -264,8 +326,7 @@ mod tests {
                     shallow[id] += 1;
                     on_shelf[id] = true;
                 }
-                let [a, b, c, _] = p.attitude;
-                let f = V(a, b, c);
+                let f = poses.swimmers[id].forward;
                 if step > 0 {
                     peak[id] = peak[id].max((f - last[id]).len() * 20.);
                 }

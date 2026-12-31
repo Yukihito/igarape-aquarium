@@ -1,9 +1,46 @@
 //! Conversion to the existing AquaPose layout. No simulation inputs are
 //! overwritten when the trunk has finished consuming pitch and settling.
-use super::{POSE_COUNT, Pose, SWIMMERS, Swimmer, V, four, rest::Launch, spine::Joint};
+use super::{
+    COUNT, Crawler, Pikaia, Poses, SWIMMERS, Swimmer, four,
+    rest::Launch,
+    spine::{Joint, SEGMENTS},
+};
+use crate::abi::Pose;
+
+pub const PREY_SLOT: usize = COUNT + SEGMENTS * SWIMMERS;
+pub const POSE_COUNT: usize = PREY_SLOT + 1;
+
+impl Poses {
+    /// Only this boundary assigns GPU addresses to the sampled poses.
+    pub fn palette(&self) -> impl Iterator<Item = Pose> {
+        self.swimmers
+            .iter()
+            .zip(&self.launches)
+            .map(|(&root, &launch)| root.pack(launch))
+            .chain(self.crawlers.iter().copied().map(Crawler::pack))
+            .chain(
+                self.joints
+                    .iter()
+                    .flat_map(|s| s.0.iter().copied().map(Joint::pack)),
+            )
+            .chain([pack_prey(self.pikaia)])
+    }
+}
+
+impl Crawler {
+    fn pack(self) -> Pose {
+        Pose {
+            center: four(self.center, self.size),
+            attitude: four(self.forward, self.curl),
+            pelvic: four(self.up, self.mount_height),
+            breathing: [self.stride, self.time, self.probe, 1.],
+            ..Pose::default()
+        }
+    }
+}
 
 impl Swimmer {
-    pub(super) fn pack(self, launch: Launch) -> Pose {
+    fn pack(self, launch: Launch) -> Pose {
         Pose {
             center: four(self.center, self.size),
             attitude: four(self.forward, self.route),
@@ -36,11 +73,16 @@ impl Joint {
 
 // Pikaia and the oral tissue address prey by swimmer ID. One fixed
 // array per lane means no fallback slot and no repeated writes for an ID.
-pub(super) fn pack_prey(prey: [(V, V, f32); SWIMMERS]) -> Pose {
+fn pack_prey(prey: [Option<Pikaia>; SWIMMERS]) -> Pose {
     let mut out = Pose::default();
     let slots = [&mut out.center, &mut out.attitude, &mut out.breathing];
-    for (id, (q, dir, feed)) in prey.into_iter().enumerate() {
-        *slots[id] = four(q, feed);
+    for (id, animal) in prey.into_iter().enumerate() {
+        let Some(p) = animal else {
+            slots[id][3] = -1.;
+            continue;
+        };
+        *slots[id] = four(p.center, p.feeding.unwrap_or(0.));
+        let dir = p.forward;
         out.pelvic[id] = dir.2.atan2(dir.0);
         out.gaze[id] = dir.1.atan2(dir.0.hypot(dir.2));
     }
@@ -69,9 +111,7 @@ const _: () = check_layout(SWIMMERS, POSE_COUNT, size_of::<crate::abi::Feet>());
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::life::{
-        COUNT, PREY_SLOT, Poses, appendage::Rotation, gait::Steering, sample, spine::SEGMENTS,
-    };
+    use crate::life::{V, appendage::Rotation, gait::Steering, sample};
 
     fn xyz([x, y, z, _]: [f32; 4]) -> V {
         V(x, y, z)
@@ -132,7 +172,7 @@ mod tests {
             assert_eq!(spine.0, state.joints[id].0, "swimmer {id}");
             assert_eq!(spine.hooks(), state.joints[id].hooks());
         }
-        assert!(palette[PREY_SLOT] == state.prey);
+        assert!(palette[PREY_SLOT] == pack_prey(state.pikaia));
     }
 
     #[test]
@@ -142,7 +182,13 @@ mod tests {
             (V(4., 5., 6.), V(1., -0.5, 2.).unit(), 0.7),
             (V(7., 8., 9.), V(1., 0.2, -1.).unit(), 1.4),
         ];
-        let p = pack_prey(prey);
+        let p = pack_prey(prey.map(|(center, forward, feed)| {
+            Some(Pikaia {
+                center,
+                forward,
+                feeding: Some(feed),
+            })
+        }));
         for (id, (center, dir, feed)) in prey.into_iter().enumerate() {
             let slot = [p.center, p.attitude, p.breathing][id];
             assert_eq!(
@@ -154,6 +200,35 @@ mod tests {
             let (u, v) = p.gaze[id].sin_cos();
             assert!((V(c * v, u, s * v) - dir).len() < 1e-6, "prey heading {id}");
         }
+    }
+
+    #[test]
+    fn hidden_and_free_swimmers_keep_the_shader_conventions() {
+        let free = Pikaia {
+            center: V(1., 2., 3.),
+            forward: V(0., 0., 1.),
+            feeding: None,
+        };
+        let p = pack_prey([None, Some(free), None]);
+        assert_eq!(p.center, [0., 0., 0., -1.]);
+        assert_eq!(p.attitude, [1., 2., 3., 0.]);
+        assert_eq!(p.breathing, [0., 0., 0., -1.]);
+        assert_eq!(p.pelvic, [0., std::f32::consts::FRAC_PI_2, 0., 0.]);
+        assert_eq!(p.gaze, [0.; 4]);
+    }
+
+    #[test]
+    fn crawler_mount_uses_the_same_root_as_the_camera() {
+        use crate::life::{Mount, mounted};
+        let mut state = Poses::default();
+        mounted(&mut state, 1.2, Mount::Crossing);
+        let root = state.body(SWIMMERS);
+        let c = state.crawlers[0];
+        let p = state.palette().nth(SWIMMERS).unwrap();
+        assert_eq!(p.center, four(root.center, root.size));
+        assert_eq!(p.attitude, four(root.forward, c.curl));
+        assert_eq!(p.pelvic, four(c.up, c.mount_height));
+        assert_eq!(p.breathing, [c.stride, c.time, c.probe, 1.]);
     }
 
     #[test]

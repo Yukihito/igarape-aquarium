@@ -240,7 +240,7 @@ impl State {
         self.camera.follow = Some(id);
         self.camera.yaw = view.yaw();
         self.camera.pitch = view.pitch().clamp(0.70, 1.55);
-        self.camera.acquire(&self.poses.animals);
+        self.camera.acquire(&self.poses);
         self.change_controls();
     }
 
@@ -308,14 +308,14 @@ mod tests {
         for _ in 0..60 {
             s.advance(1. / 60., 1.6);
         }
-        let [x, _, z, _] = s.poses.animals[0].center;
+        let V(x, _, z) = s.poses.swimmers[0].center;
         assert!((s.camera.target.0 - x).hypot(s.camera.target.2 - z) > 0.01);
         s.event(Action::Pause, 0., 0.);
         let frame = s.advance(0., 1.6);
         assert_eq!(frame, s.advance(0.25, 1.6));
         s.event(Action::Next, 0., 0.);
         let cut = s.advance(0., 1.6);
-        let [x, _, z, _] = s.poses.animals[1].center;
+        let V(x, _, z) = s.poses.swimmers[1].center;
         assert_eq!([cut.light_right[0], cut.light_right[2]], [x, z]);
     }
 

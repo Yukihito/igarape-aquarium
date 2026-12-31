@@ -1,7 +1,7 @@
 //! Contact is evaluated in world space at the middle of each stance.
 //! The animal moves over planted tips, even on the inside of a turn.
 use super::{
-    Pose, TAIL, TAU, V,
+    TAIL, TAU, V,
     behavior::{Posture, Startle},
     ease,
     forage::{Contact, Walker},
@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     abi::{PLATE_COUNT, PROBE_NODES},
-    life::{Poses, SWIMMERS, crawler_center},
+    life::{Crawler, Poses, crawler_center},
     street::{Stones, height},
 };
 
@@ -262,12 +262,16 @@ pub(in crate::life) fn place(
     poses.plates.frames[i] = frames;
     let side = forward.cross(up).unit();
     let along = up.cross(side);
-    let pose = Pose {
-        center: four(center, size),
-        attitude: four(along, posture.curl),
-        pelvic: four(up, 0.),
-        breathing: [stride(theta), t + i as f32 * 2.61, posture.probe, 1.],
-        ..Pose::default()
+    poses.crawlers[i] = Crawler {
+        center,
+        size,
+        forward: along,
+        up,
+        curl: posture.curl,
+        stride: stride(theta),
+        time: t + i as f32 * 2.61,
+        probe: posture.probe,
+        mount_height: 0.,
     };
     if let Some(b) = bed {
         let mm = 0.001 * size;
@@ -315,7 +319,6 @@ pub(in crate::life) fn place(
             );
         }
     }
-    poses.animals[SWIMMERS + i] = pose;
 }
 
 // Bend successive lengths, rather than fanning a rigid whisker sideways.
@@ -398,14 +401,15 @@ pub fn mounted(poses: &mut Poses, t: f32, mount: Mount) {
     let mut walker = Walker::default();
     walker.alarm = alarm;
     place(poses, 0, t, Some(bed), &walker);
-    let pose = &mut poses.animals[SWIMMERS];
-    let [x, y, z, _] = pose.center;
-    pose.pelvic[3] = y - bed.interpolate(&bed.substrate, V(x, 0., z));
+    let pose = &mut poses.crawlers[0];
+    let V(x, y, z) = pose.center;
+    pose.mount_height = y - bed.interpolate(&bed.substrate, V(x, 0., z));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::life::SWIMMERS;
     use crate::scene::Material as Mat;
     use crate::{Mesh, street};
 
@@ -430,8 +434,8 @@ mod tests {
         for frame in 0..80 * 60 {
             let t = frame as f32 / 60.;
             place(&mut poses, 0, t, Some(&bed), &walker);
-            let pose = poses.animals[SWIMMERS];
-            let center = xyz(pose.center);
+            let pose = poses.crawlers[0];
+            let center = pose.center;
             let frames = poses.plates.frames[0];
             for j in 0..TAIL {
                 let p = hinge(j);
@@ -452,8 +456,8 @@ mod tests {
                 speed = speed.max((center - old).len());
             }
             previous = Some(center);
-            let f = xyz(pose.attitude);
-            let up = xyz(pose.pelvic);
+            let f = pose.forward;
+            let up = pose.up;
             assert!(f.dot(up).abs() < 0.0001);
             for (i, prior) in last.iter_mut().enumerate() {
                 let tip = poses.feet.tips[0][i];
@@ -553,7 +557,7 @@ mod tests {
                 frames[plate(pair)],
                 leg.foot + xyz(poses.feet.tips[0][slot]),
             );
-            let altitude = p.1 + poses.animals[SWIMMERS].pelvic[3] * 1000.;
+            let altitude = p.1 + poses.crawlers[0].mount_height * 1000.;
             if matches!(pair, 4 | 7 | 10) {
                 assert!(altitude < 0.10, "support {slot}: {altitude}");
             } else {

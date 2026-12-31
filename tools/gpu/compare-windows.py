@@ -1,10 +1,13 @@
 """Compare two --observe directories without third-party Python packages."""
 import csv
 import math
+import runpy
 import statistics
 import subprocess
 import sys
 from pathlib import Path
+
+trace = runpy.run_path(str(Path(__file__).with_name("animal-trace.py")))
 
 
 def read(folder, name):
@@ -36,26 +39,6 @@ def timings(folders, format_prefix):
               f"p95 {times[math.ceil(.95 * len(times)) - 1]:.4f} ms")
 
 
-def compare_poses(mac, win, camera, ids):
-    # Compare visible components, not bit patterns of rig data computed
-    # with different math libraries. Check all three pools throughout.
-    def poses(folder):
-        return (row for row in read(folder, "pose") if int(row["id"]) in ids)
-
-    expected = ((str(i), str(j)) for i in range(len(camera)) for j in ids)
-    delta = [0., 0.]
-    for key, a, b in zip(expected, poses(mac), poses(win), strict=True):
-        if any((p["tick"], p["id"]) != key for p in (a, b)):
-            raise ValueError(f"Pose mismatch at {key}")
-        for j, prefix in enumerate(("", "attitude_")):
-            for axis in "xyz":
-                diff = abs(float(a[prefix+axis]) - float(b[prefix+axis]))
-                if not math.isfinite(diff) or diff > 1e-5:
-                    raise ValueError(f"Pose mismatch at {key}: {prefix}{axis} {diff}")
-                delta[j] = max(delta[j], diff)
-    return delta
-
-
 def discovery(mac, win, tape, camera, marks):
     enter, = (int(row[0]) for row in tape if row[1:] == ["swimmer"])
     leave, = (int(row[0]) for row in tape if row[1:] == ["walk"])
@@ -66,9 +49,7 @@ def discovery(mac, win, tape, camera, marks):
     for axis in ("x", "y", "z", "forward_x", "forward_y", "forward_z"):
         if abs(float(camera[-1][axis]) - float(camera[enter-1][axis])) > .003:
             raise ValueError(f"Failed to resume crouched view: {axis}")
-    delta = compare_poses(mac, win, camera, range(3))
-    print(f"Swimmer 2 from tick {enter} to {leave-1}, resumed crouch; "
-          f"max swimmer position delta {delta[0]:.6g} m, attitude delta {delta[1]:.6g}")
+    print(f"Swimmer 2 from tick {enter} to {leave-1}, resumed crouch")
     for name in marks:
         layers = [(win / f"{name}.{layer}.png").read_bytes()
                   for layer in ("before", "water", "distance")]
@@ -117,16 +98,11 @@ def water_contacts(mac, win, tape, camera, marks, scene):
 
 
 def animals(mac, win, tape, camera, scene):
-    # Slot 50 packs the first two Pikaia positions into the logged
-    # center and attitude lanes. The third is in an unlogged lane.
-    delta = compare_poses(mac, win, camera, range(11))
-    prey_delta = compare_poses(mac, win, camera, (50,))
     contacts = read(win, "contact")
     for a, b in zip(read(mac, "contact"), contacts, strict=True):
         if a["escaping"] != b["escaping"] or a["prints"] != b["prints"]:
             raise ValueError(f"Escape or imprint mismatch at {a['tick']}")
-    print(f"Max animal position delta {delta[0]:.6g} m, attitude delta {delta[1]:.6g}; "
-          f"prey delta {max(prey_delta):.6g} m; escape states and imprint counts agree over {len(camera)} frames")
+    print(f"Escape states and imprint counts agree over {len(camera)} frames")
     if scene in ("trail", "tracks"):
         subject = 7
         events = {int(row[0]): row[1] for row in tape if row[1:] in (["next"], ["previous"])}
@@ -140,11 +116,17 @@ def animals(mac, win, tape, camera, scene):
         if escape - tap != 14:
             raise ValueError(f"Unexpected escape delay: {escape - tap}")
         print(f"Swimmer 1 escaped at {escape}, 14 ticks after tap")
+    elif scene == "encounters":
+        frames = trace["observations"](win, len(camera))
+        states = [tuple(f[name].state for name in trace["PREY"]) for f in frames]
+        expected = [("swimming", "swimming" if i < 35 else "held" if i < 90 else "absent",
+                     "absent" if i < 3 else "swimming") for i in range(len(camera))]
+        if states != expected:
+            raise ValueError("Expected three concurrent Pikaia and a catch in the second pool")
     elif scene == "hunt":
-        prey = [p for p in read(win, "pose") if p["id"] == "50"]
-        visible = [any(float(p[k]) for k in "xyz") for p in prey]
-        if visible != [i < 158 for i in range(len(camera))]:
-            raise ValueError("Expected first Pikaia to be consumed at tick 158")
+        states = [frame["pikaia-1"].state for frame in trace["observations"](win, len(camera))]
+        if states != ["swimming"] * 102 + ["held"] * 56 + ["absent"] * (len(camera) - 158):
+            raise ValueError("Expected capture at tick 102 and ingestion at tick 158")
 
 
 def lens_check(mac, win, scene):
@@ -216,11 +198,12 @@ def street(mac, win, full, scene="", morning=False):
         if not (mac / name).is_file() or (win / name).read_bytes() != (full / name).read_bytes():
             raise ValueError(f"Missing reference or {feature} mismatch: {name}")
     print(f"{len(marks)} identical Windows pictures with {feature} enabled and disabled")
+    print("Animal deltas", trace["compare_animals"](mac, win, count))
     water_contacts(mac, win, tape, right, marks, scene)
     if any(row[1:] == ["swimmer"] for row in tape):
         discovery(mac, win, tape, right, marks)
     lens_check(mac, win, scene)
-    if scene in ("trail", "tracks", "silt", "escape", "hunt"):
+    if scene in ("trail", "tracks", "silt", "escape", "hunt", "encounters"):
         animals(mac, win, tape, right, scene)
     timings((mac, win, full), "2304x1296 / MSAA 2 /")
 
@@ -230,6 +213,7 @@ def compare(a, b):
         if (a / file).read_text() != (b / file).read_text():
             raise ValueError(f"Replay mismatch: {file}")
     timings((a, b), "1600x1000 / MSAA 4 /")
+    print("Animal deltas", trace["compare_animals"](a, b, len(read(a, "camera"))))
     # Rust's math functions can round differently on arm64 and x86_64.
     # Report that separately from the six visible lanes of each pose.
     changes, delta = 0, 0

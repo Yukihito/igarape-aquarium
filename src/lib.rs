@@ -10,7 +10,7 @@ pub mod scene;
 pub mod street;
 pub mod tracking;
 
-use abi::{Pose, Vertex};
+use abi::Vertex;
 use math::V;
 use mesh::Mesh;
 

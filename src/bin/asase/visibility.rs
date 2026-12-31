@@ -73,12 +73,12 @@ impl Location {
             Self::Always => None,
             Self::Static(b) => Some(b),
             Self::Body(i) => {
-                let p = poses.animals[i].center;
+                let p = poses.body(i);
                 // Include fully extended frontal appendages, fan, antennae
                 // and walking legs even on a heavily pitched animal.
-                let r = p[3] * if i < SWIMMERS { 0.40 } else { 0.20 };
+                let r = p.size * if i < SWIMMERS { 0.40 } else { 0.20 };
                 Some(Bounds {
-                    center: xyz(p),
+                    center: p.center,
                     half: V(r, r, r),
                 })
             }
@@ -338,7 +338,8 @@ mod tests {
         };
         let mut poses = Poses::default();
         let end = 3 * BLOCK + 6;
-        poses.animals[0].center = [0., 0., 5., 1.];
+        poses.swimmers[0].size = 1.;
+        poses.swimmers[0].center = V(0., 0., 5.);
         assert_eq!(
             v.collect(View::new(&frame(), ShoreView::World), &poses, 3, end),
             &[[3, BLOCK], [2 * BLOCK, end]]
@@ -352,7 +353,7 @@ mod tests {
             )
             .is_empty()
         );
-        poses.animals[0].center = [0.7, 0., -1., 1.];
+        poses.swimmers[0].center = V(0.7, 0., -1.);
         assert_eq!(
             v.collect(View::new(&frame(), ShoreView::World), &poses, 3, end),
             &[[3, end]]

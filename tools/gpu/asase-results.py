@@ -1,10 +1,13 @@
 """Analyse the matched replays and the separate, paced 4K endurance test."""
 import csv
 import math
+import runpy
 import statistics
 import subprocess
 import sys
 from pathlib import Path
+
+trace = runpy.run_path(str(Path(__file__).with_name("animal-trace.py")))
 
 SCENES = "entry walk escape tracks discovery wind hunt shafts flats exposure".split()
 BUDGET = 1000 / 60
@@ -55,7 +58,7 @@ def compare(mac, pc, count):
     def paired(name):
         return zip(rows(mac / name), rows(pc / name), strict=True)
 
-    largest = {"camera": 0., "direction": 0., "tap": 0., "position": 0., "attitude": 0., "prey": 0.}
+    largest = {"camera": 0., "direction": 0., "tap": 0.}
 
     def check(a, b, label, *fields):
         for field in fields:
@@ -83,18 +86,8 @@ def compare(mac, pc, count):
                 raise ValueError(f"{mac} {name} differs at {i}")
         if i + 1 != count:
             raise ValueError(f"Missing {name} records")
-    # IDs 0..10 are whole animals. Slot 50 contains two Pikaia positions.
-    j = -1
-    for j, (a, b) in enumerate(paired("pose.csv")):
-        t, idx = divmod(j, 51)
-        if any((int(r["tick"]), int(r["id"])) != (t, idx) for r in (a, b)):
-            raise ValueError(f"Unexpected pose order at {j}")
-        if idx < 11 or idx == 50:
-            check(a, b, "prey" if idx == 50 else "position", *"xyz")
-            check(a, b, "prey" if idx == 50 else "attitude", "attitude_x", "attitude_y", "attitude_z")
-    if j + 1 != count * 51:
-        raise ValueError("Missing poses")
-    return {key: float(f"{val:.6g}") for key, val in largest.items()}
+    deltas = {key: float(f"{val:.6g}") for key, val in largest.items()}
+    return {**deltas, **trace["compare_animals"](mac, pc, count)}
 
 
 def image_delta(left, right):

@@ -334,8 +334,8 @@ mod tests {
             let mut poses = Poses::default();
             let quiet = Alarms::default();
             quiet.sample(&mut poses, t);
-            let [x, _, z, _] = poses.animals[id].center;
-            let [a, _, b, _] = poses.animals[id].attitude;
+            let V(x, _, z) = poses.body(id).center;
+            let V(a, _, b) = poses.body(id).forward;
             let at = V(x, 0., z) + V(-b, 0., a).unit() * 0.16;
             let mut water = Waterline {
                 pixels: vec![[255, 0]; WIDTH * HEIGHT],
@@ -348,10 +348,10 @@ mod tests {
                 alarms.tap(water.contact(at).unwrap(), t);
                 let mut poses = Poses::default();
                 alarms.sample(&mut poses, t + 0.91);
-                poses.animals[id]
+                poses.body(id)
             };
             quiet.sample(&mut poses, t + 0.91);
-            let baseline = poses.animals[id];
+            let baseline = poses.body(id);
             assert!(impact(&water) != baseline);
             for row in j - 6..=j + 6 {
                 for col in i - 6..=i + 6 {

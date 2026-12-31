@@ -109,11 +109,15 @@ table($('avg'),['RGB 平均絶対差 / 255','Mac A → B','Windows A → B','A �
   [['全'+d.images.length+'枚',...Object.keys(pairs).map(k=>mean(d.images.map(r=>r[k])).toFixed(6))],
    ['全画素一致',...Object.keys(pairs).map(k=>d.images.filter(r=>r[k+'_max']===0).length+' 枚')]]);
 $('motion').textContent='各組 '+d.motion.filter(r=>r.pair==='mac').reduce((v,r)=>v+r.ticks,0).toLocaleString()+
-  ' フレームを照合。選択、着水、逃避、足跡数の記録が一致。カメラと生物の位置・姿勢などの検査成分の差は 0.00001 以内。';
+  ' フレームを照合。選択、着水、逃避、足跡数の記録が一致。カメラと生物の位置、視線、アノマロカリスと三葉虫の方向の成分差は 0.00001 以内。';
+const limited=d.motion.filter(r=>r.prey_coverage==='legacy-positions').length;
+$('motion').textContent+=limited?' 旧記録を含む '+limited+' 組ではピカイアは2匹の位置のみ照合。':' ピカイア3匹の出現・捕獲状態、位置、方向（0.01度以内）、摂食の進行度も照合。';
 for(const [key,platform] of [['mac','Mac'],['win','Windows']]){
   const logs=d.motion.filter(r=>r.pair===key);
   const exact=logs.filter(r=>r.camera_identical&&r.pose_identical&&r.contact_identical&&r.selection_identical);
-  $('motion').textContent+=' '+platform+' の変更前後で4種の記録が完全一致した回数は '+exact.length+' / '+logs.length+'。'
+  const animals=logs.filter(r=>r.animals_identical!=='');
+  $('motion').textContent+=' '+platform+' の変更前後で従来の4種の記録が完全一致した回数は '+exact.length+' / '+logs.length+'。';
+  if(animals.length)$('motion').textContent+=' 個体別の記録は '+animals.filter(r=>r.animals_identical).length+' / '+animals.length+'。';
 }
 d.extra.forEach((data,i)=>{
   for(const [k,v] of Object.entries(data)){
