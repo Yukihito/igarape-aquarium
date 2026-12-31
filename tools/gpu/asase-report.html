@@ -40,6 +40,11 @@ const pairs={mac:[0,2],win:[1,3],before:[0,1],after:[2,3]};
 const names={entry:'入口',walk:'歩行と追跡',escape:'逃避',tracks:'足跡',discovery:'一匹を発見',wind:'風',hunt:'捕食',shafts:'木漏れ日',flats:'団地',exposure:'明暗順応'};
 const scenes=[...new Set(d.images.map(r=>r.scene))];
 $('title').textContent='A　'+d.names[0]+'　／　B　'+d.names[1];
+d.revisions.forEach((r,i)=>{
+  const text=document.createElement('small');
+  text.textContent='AB'[i]+'　'+(r?'収録時の HEAD '+r.slice(0,9)+'　':'旧形式の記録　');
+  $('devices').append(text)
+});
 d.devices.forEach((v,i)=>{if(i<2 || v!==d.devices[i-2]) {
   const p=document.createElement('div'); p.textContent=(v===d.devices[i^2]?'A・B':labels[i])+'　'+v;$('devices').append(p);
 }});
@@ -88,20 +93,28 @@ async function load(){
   const request=++serial, shot=image(), key=$('pair').value, [a,b]=pairs[key];
   loaded=null;ctx.clearRect(0,0,w,h);stats();
   $('left').textContent=labels[a];$('right').textContent=labels[b];
-  $('mae').textContent='平均絶対差　'+shot[key].toFixed(6)+' / 255';
+  $('mae').textContent=shot[key+'_max']===0?'全画素一致':'平均 '+shot[key].toFixed(6)+'　最大 '+shot[key+'_max']+' / 255';
   try {
-    const imgs=await Promise.all([a,b].map(async i=>{
-      const pic=new Image(); pic.src=shot.scene+'-'+i+'-'+shot.file; await pic.decode();return pic
-    }));
+    const imgs=await Promise.all([a,b].map(i=>new Promise((resolve,reject)=>{
+      const pic=new Image();
+      pic.onload=()=>resolve(pic);pic.onerror=reject;
+      pic.src=shot.scene+'-'+i+'-'+shot.file
+    })));
     if(serial===request){loaded=imgs;draw()}
   }catch(e){if(serial===request)$('mae').textContent='画像を読み込めません'}
 }
 $('shot').onchange=$('pair').onchange=load;$('pos').oninput=draw;
 $('diff').onchange=()=>{$('pos').disabled=$('diff').checked;draw()};$('metric').onchange=stats;
 table($('avg'),['RGB 平均絶対差 / 255','Mac A → B','Windows A → B','A 機種間','B 機種間'],
-  [['全'+d.images.length+'枚',...Object.keys(pairs).map(k=>mean(d.images.map(r=>r[k])).toFixed(6))]]);
+  [['全'+d.images.length+'枚',...Object.keys(pairs).map(k=>mean(d.images.map(r=>r[k])).toFixed(6))],
+   ['全画素一致',...Object.keys(pairs).map(k=>d.images.filter(r=>r[k+'_max']===0).length+' 枚')]]);
 $('motion').textContent='各組 '+d.motion.filter(r=>r.pair==='mac').reduce((v,r)=>v+r.ticks,0).toLocaleString()+
   ' フレームを照合。選択、着水、逃避、足跡数の記録が一致。カメラと生物の位置・姿勢などの検査成分の差は 0.00001 以内。';
+for(const [key,platform] of [['mac','Mac'],['win','Windows']]){
+  const logs=d.motion.filter(r=>r.pair===key);
+  const exact=logs.filter(r=>r.camera_identical&&r.pose_identical&&r.contact_identical&&r.selection_identical);
+  $('motion').textContent+=' '+platform+' の変更前後で4種の記録が完全一致した回数は '+exact.length+' / '+logs.length+'。'
+}
 d.extra.forEach((data,i)=>{
   for(const [k,v] of Object.entries(data)){
     const link=document.createElement('a');link.href=i+'-'+k+'.csv';link.textContent='　'+'AB'[i]+' '+k+' CSV';$('extra').append(link);

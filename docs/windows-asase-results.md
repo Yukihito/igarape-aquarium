@@ -142,3 +142,5 @@ open target/comparison/index.html
 tools/gpu/measure-asase.sh mac after film
 tools/gpu/measure-asase.sh windows after film
 ```
+
+**転送が中断した場合**　Windows で集計用のアーカイブ作成まで完了していれば、`tools/gpu/measure-asase.sh collect after matched` のように、元と同じ名前・モードで回収だけ再試行できる。最初の実行で作られた `windows-matched/job`（動画は `windows-film-info/job`）で転送元を確認する。再回収は同じ測定の Windows 側のファイルを再展開する。

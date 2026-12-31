@@ -1,0 +1,68 @@
+"""Offline checks for the porting tools. Run with python3 -I -S -B tests/gpu_tools.py."""
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+report = runpy.run_path(str(ROOT / "tools/gpu/asase-report.py"))
+checks = report["results"]
+declarations = runpy.run_path(str(ROOT / "native/windows/packets.py"))["declarations"]
+
+
+class GpuTools(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_declarations(self):
+        source = "\n".join((ROOT / "native" / name).read_text()
+                           for name in ("gpu.h", "scene.h", "windows/packets.h"))
+        model, street = declarations(source)
+        self.assertIn("float4 probes[AquaCrawlers][AquaProbes][AquaProbeNodes];", model)
+        self.assertIn("AquaPose poses[AquaShorePoses];", model)
+        self.assertIn("AquaWaves steps;", street)
+        self.assertIn("AquaPlume plumes[AquaSiltCapacity];", street)
+        with self.assertRaises(ValueError):
+            declarations(source.replace("AquaPose poses", "AquaPose *poses"))
+
+    def test_revisions(self):
+        self.assertIsNone(report["revisions"](self.root, "matched"))
+        for name in ("mac", "windows"):
+            folder = self.root / (name + "-matched")
+            folder.mkdir()
+            (folder / "revision").write_text(name)
+        with self.assertRaisesRegex(ValueError, "Mixed revisions"):
+            report["revisions"](self.root, "matched")
+
+    def test_replay_integrity(self):
+        folder = self.root
+        (folder / "device.txt").write_text("2304x1296 / MSAA 2 / mirror 4 / test")
+        (folder / "input.scene").write_text("asase 0 0 1 1\n1 mark\n")
+        log = folder / "frames.csv"
+        log.write_text("tick,warmup,gpu_ms\n0,1,9\n1,0,2\n")
+        self.assertEqual(checks["sequence"](folder)[2], ["0001.png"])
+        for bad in ("1,1,2", "2,0,2", "1,0,nan", "1,0,inf", ""):
+            log.write_text("tick,warmup,gpu_ms\n0,1,9\n" + bad)
+            with self.assertRaisesRegex(ValueError, "Bad frame"):
+                checks["sequence"](folder)
+
+    def test_motion(self):
+        a, b = self.root / "a", self.root / "b"
+        for folder in (a, b):
+            folder.mkdir()
+            (folder / "selection.csv").write_text("tick,mode,subject\n0,orbit,\n")
+            (folder / "camera.csv").write_text("tick,time,x,y,z,forward_x,forward_y,forward_z\n0,0,1,2,3,0,1,0\n")
+            (folder / "contact.csv").write_text("tick,tap_time,steps,escaping,prints\n0,,0,0,0\n")
+            (folder / "pose.csv").write_text("tick,id,x,y,z,attitude_x,attitude_y,attitude_z\n" +
+                                             "".join(f"0,{i},1,2,3,0,1,0\n" for i in range(51)))
+        self.assertEqual(checks["compare"](a, b, 1)["prey"], 0)
+        pose = b / "pose.csv"
+        pose.write_text(pose.read_text().replace("0,50,1,", "0,50,1.001,"))
+        with self.assertRaisesRegex(ValueError, "prey"):
+            checks["compare"](a, b, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

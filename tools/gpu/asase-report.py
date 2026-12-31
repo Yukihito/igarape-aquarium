@@ -12,14 +12,30 @@ SIDES = ("mac", "win")
 PAIRS = (("mac", 0, 2), ("win", 1, 3), ("before", 0, 1), ("after", 2, 3))
 
 
+def revisions(root, kind):
+    paths = [root / f"{side}-{kind}" / "revision" for side in ("mac", "windows")]
+    if not any(p.exists() for p in paths):
+        return None  # Captures from the original port predate these manifests.
+    first, second = [p.read_text() for p in paths]
+    if first != second:
+        raise ValueError(f"Mixed revisions in {root} ({kind})")
+    return first
+
+
 def film(root, dest):
+    capture = revisions(root, "film-info")
+    if revisions(root, "matched") != capture:
+        raise ValueError("Film and measured scenes are from different revisions")
     left, right = [root / f"{side}-film" for side in SIDES]
     tape, frames, marks = results["sequence"](left)
-    if results["sequence"](right)[0] != tape or tape != (root / "film.scene").read_text():
+    expected = root / "mac-film-info/film.scene" if capture else root / "film.scene"
+    if results["sequence"](right)[0] != tape or tape != expected.read_text():
         raise ValueError("Film tapes differ")
     if marks != [f"{i:04}.png" for i in range(0, len(frames), 2)]:
         raise ValueError("Expected one mark every other tick")
     results["compare"](left, right, len(frames))
+    for side, folder in zip(SIDES, (left, right)):
+        results["compare"](folder, root / f"{side}1-discovery", len(frames))
     command = ["ffmpeg", "-v", "error", "-n"]
     for folder in (left, right):
         if sorted(p.name for p in folder.glob("*.png")) != marks:
@@ -42,6 +58,7 @@ def film(root, dest):
 
 def report(roots, dest):
     devices, samples, motion, images = {}, [], [], []
+    revisions_used = [revisions(root, "matched") for root in roots]
     for scene in results["SCENES"]:
         print(scene, flush=True)
         ref = None
@@ -49,6 +66,8 @@ def report(roots, dest):
             folders = [root / f"{side}{run}-{scene}" for root in roots for side in SIDES]
             for idx, folder in enumerate(folders):
                 tape, frames, marks = results["sequence"](folder)
+                if not marks or len(set(marks)) != len(marks):
+                    raise ValueError(f"Missing or duplicate marks in {folder}")
                 if ref is not None and tape != ref:
                     raise ValueError(f"Different tape in {folder}")
                 ref = tape
@@ -60,17 +79,28 @@ def report(roots, dest):
                                     **results["measured"](selected, "cpu_ms", "gpu_ms")))
             for label, i, j in PAIRS:
                 delta = results["compare"](folders[i], folders[j], len(frames))
+                if label in SIDES:
+                    # Unlike cross-platform comparisons, keep bit-level changes
+                    # in the remaining joints, feet and trails visible as well.
+                    for name in ("camera", "pose", "contact", "selection"):
+                        files = [folders[k] / (name + ".csv") for k in (i, j)]
+                        delta[name + "_identical"] = int(files[0].read_bytes() == files[1].read_bytes())
+                else:
+                    delta.update({n + "_identical": "" for n in ("camera", "pose", "contact", "selection")})
                 motion.append(dict(scene=scene, run=run, pair=label, ticks=len(frames), **delta))
             if run == 1:
                 for mark in marks:
                     files = [folder / mark for folder in folders]
-                    values = {key: results["difference"](files[i], files[j]) for key, i, j in PAIRS}
+                    values = {}
+                    for key, i, j in PAIRS:
+                        mean, peak, changed = results["image_delta"](files[i], files[j])
+                        values.update({key: mean, key + "_max": peak, key + "_channels": changed})
                     for idx, path in enumerate(files):
                         shutil.copyfile(path, dest / f"{scene}-{idx}-{mark}")
                     images.append(dict(scene=scene, file=mark, **values))
     for name, rows in [("times", samples), ("motion", motion), ("images", images)]:
         results["write"](dest / (name + ".csv"), rows)
-    data = dict(names=[r.name for r in roots], devices=list(devices.values()),
+    data = dict(names=[r.name for r in roots], revisions=revisions_used, devices=list(devices.values()),
                 samples=samples, motion=motion, images=images, extra=[])
     for idx, root in enumerate(roots):
         extra = {}

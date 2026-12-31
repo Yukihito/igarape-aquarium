@@ -45,7 +45,7 @@ def sequence(folder):
         raise ValueError(device)
     frames = list(rows(folder / "frames.csv"))
     if len(frames) != warm + count or any(
-            int(r["tick"]) != i or int(r["warmup"]) != int(i < warm) or not float(r["gpu_ms"]) > 0
+            int(r["tick"]) != i or int(r["warmup"]) != int(i < warm) or not 0 < float(r["gpu_ms"]) < math.inf
             for i, r in enumerate(frames)):
         raise ValueError(f"Bad frame sequence in {folder}")
     return script, frames, [f"{int(c[0]):04d}.png" for c in commands if c[1:] == ["mark"]]
@@ -97,7 +97,7 @@ def compare(mac, pc, count):
     return {key: float(f"{val:.6g}") for key, val in largest.items()}
 
 
-def difference(left, right):
+def image_delta(left, right):
     # Keep 8-bit RGB throughout. Each byte is one absolute channel difference.
     data = subprocess.check_output([
         "ffmpeg", "-v", "error", "-i", str(left), "-i", str(right), "-filter_complex",
@@ -105,7 +105,11 @@ def difference(left, right):
         "-f", "rawvideo", "-pix_fmt", "gbrp", "-"])
     if len(data) != 2304 * 1296 * 3:
         raise ValueError(f"Unexpected image size at {left}")
-    return round(sum(data) / len(data), 6)
+    return sum(data) / len(data), max(data), len(data) - data.count(0)
+
+
+def difference(left, right):
+    return round(image_delta(left, right)[0], 6)
 
 
 def matched(root):

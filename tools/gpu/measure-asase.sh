@@ -3,8 +3,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
-    mac|windows) ;;
-    *) echo "usage: $0 mac|windows NAME" >&2; exit 2 ;;
+    mac|windows|collect) ;;
+    *) echo "usage: $0 mac|windows|collect NAME [full|matched|film]" >&2; exit 2 ;;
 esac
 case "${2:-}" in
     ''|*[!A-Za-z0-9_-]*) echo 'Use a new alphanumeric experiment name' >&2; exit 2 ;;
@@ -19,17 +19,39 @@ case "$mode" in
 esac
 scenes=$(python3 -I -S -B tools/gpu/asase-results.py --scenes)
 tape() {
-    if [ "$1" = film ]; then echo "$out/film.scene"; return; fi
+    if [ "$1" = film ]; then echo "$out/$platform-film-info/film.scene"; return; fi
     if [ -f "scenes/shore/$1.scene" ]; then echo "scenes/shore/$1.scene"
     else echo "scenes/shore-input/$1.scene"; fi
 }
 kind=matched
+platform=$1
 if [ "$mode" = film ]; then
-    kind=film
+    kind=film-info
     scenes=film
-    python3 -I -S -B tools/gpu/asase-results.py --film-tape > "$out/film.scene"
+fi
+cfg=$HOME/.ssh/igarape_config
+pc=igarape-gpu
+job="$job-$mode"
+windows="$out/windows-$kind"
+collect() {
+    # A disconnected SFTP session must not leave a partial archive for analysis.
+    [ "$(cat "$windows/job")" = "$job" ] || exit 1
+    /usr/bin/sftp -F "$cfg" -b - "$pc" <<END
+cd $job
+get measurements.tar $windows/incoming.tar
+END
+    tar -tf "$windows/incoming.tar" > /dev/null
+    mv "$windows/incoming.tar" "$windows/measurements.tar"
+    tar -xf "$windows/measurements.tar" -C "$out"
+}
+if [ "$1" = collect ]; then
+    collect
+    exit
 fi
 mkdir "$out/$1-$kind"
+if [ "$mode" = film ]; then
+    python3 -I -S -B tools/gpu/asase-results.py --film-tape > "$(tape film)"
+fi
 git rev-parse HEAD > "$out/$1-$kind/revision"
 git diff HEAD --binary | shasum -a 256 >> "$out/$1-$kind/revision"
 git status --porcelain > "$out/$1-$kind/status"
@@ -37,7 +59,7 @@ if [ "$1" = mac ]; then
     cargo build --release --locked --offline --bin asase
     shasum -a 256 target/release/asase > "$out/mac-$kind/app.sha256"
     if [ "$mode" = film ]; then
-        target/release/asase --observe "$out/film.scene" "$out/mac-film"
+        target/release/asase --observe "$(tape film)" "$out/mac-film"
         exit
     fi
     for n in 1 2 3; do
@@ -49,11 +71,9 @@ if [ "$1" = mac ]; then
 fi
 
 tools/gpu/build-windows.sh asase
-cfg=$HOME/.ssh/igarape_config
-pc=igarape-gpu
 exe=target/x86_64-pc-windows-gnu/release/asase.exe
-shasum -a 256 "$exe" > "$out/windows-$kind/app.sha256"
-job="$job-$mode"
+shasum -a 256 "$exe" > "$windows/app.sha256"
+echo "$job" > "$windows/job"
 # Avoid PowerShell's text conversion when redirecting the native counters.
 # Wait for the end of each run before copying or archiving any captures.
 {
@@ -93,18 +113,16 @@ job="$job-$mode"
         files="$files stages.csv"
     fi
     echo "tar.exe -cf measurements.tar --exclude=win2-*/*.png --exclude=win3-*/*.png $files"
-} | awk '{printf "%s\r\n", $0}' > "$out/run.cmd"
+} | awk '{printf "%s\r\n", $0}' > "$windows/run.cmd"
 {
     echo "mkdir $job"
     echo "cd $job"
     echo "put $exe"
-    echo "put $out/run.cmd"
+    echo "put $windows/run.cmd"
     for s in $scenes; do echo "put $(tape "$s")"; done
 } | /usr/bin/sftp -F "$cfg" -b - "$pc"
-/usr/bin/ssh -T -F "$cfg" "$pc" "cd $job && run.cmd"
-cd "$out"
-/usr/bin/sftp -F "$cfg" -b - "$pc" <<END
-cd $job
-get measurements.tar
-END
-tar -xf measurements.tar
+run_windows() {
+    /usr/bin/ssh -T -F "$cfg" "$pc" "cd $job && run.cmd"
+    collect
+}
+run_windows
