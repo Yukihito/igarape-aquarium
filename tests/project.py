@@ -36,6 +36,28 @@ class Project(unittest.TestCase):
         self.reject("build", "mac", "specimen", "unexpected")
         self.reject("gpu", "core")
 
+    def test_zig_is_not_discovered_in_old_experiments(self):
+        home = self.root / "home"
+        name = "zig-aarch64-macos-0.15.2/zig"
+        old = self.root / "target/windows-link/stage6" / name
+        default = home / ".local/opt" / name
+        old.parent.mkdir(parents=True)
+        old.write_text('#!/bin/sh\necho 0.15.2\n')
+        old.chmod(0o755)
+
+        def resolve(zig=""):
+            return subprocess.run(
+                ["/bin/sh", "-ec", '. "$1"; echo "$ZIG"', "test", ROOT / "tools/gpu/windows-env.sh"],
+                cwd=self.root, env={"HOME": str(home), "ZIG": zig},
+                capture_output=True, text=True)
+
+        self.assertEqual(resolve().returncode, 2)
+        self.assertEqual(resolve(str(old)).stdout.strip(), str(old))
+        default.parent.mkdir(parents=True)
+        old.rename(default)
+        self.assertEqual(resolve().stdout.strip(), str(default))
+        self.assertEqual(resolve(str(old)).returncode, 2)
+
     def test_missing_or_unexpanded_assets_stop_packaging(self):
         self.assertIn("asase_concrete.png", self.reject("package", "mac", "asase"))
         path = self.root / "assets/asase_cuticle.png"

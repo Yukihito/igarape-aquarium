@@ -1,12 +1,5 @@
-# Source from the repository root. Never install a tool during a build.
-zig_name=zig-aarch64-macos-0.15.2
-if [ -z "${ZIG:-}" ]; then
-    ZIG="$HOME/.local/opt/$zig_name/zig"
-    # Existing development machines may have the original stage 6 layout.
-    if [ ! -x "$ZIG" ] && [ -x "$PWD/target/windows-link/stage6/$zig_name/zig" ]; then
-        ZIG="$PWD/target/windows-link/stage6/$zig_name/zig"
-    fi
-fi
+# Never auto-discover a compiler in historical outputs under target/.
+ZIG="${ZIG:-$HOME/.local/opt/zig-aarch64-macos-0.15.2/zig}"
 case $ZIG in
     /*) ;;
     *) echo "ZIG には実行ファイルの絶対パスを指定してください" >&2; exit 2 ;;

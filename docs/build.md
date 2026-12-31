@@ -46,7 +46,9 @@ rustup target add x86_64-pc-windows-gnu
 ./project doctor windows asase
 ```
 
-探索順は明示した `ZIG`、上記の配置、従来の `target/windows-link/stage6/zig-aarch64-macos-0.15.2/zig`。旧配置だけの場合は `cargo clean` でツールも消えるため注意。Windows PC の開発環境も SSH 接続も、exe の作成には不要。
+明示した `ZIG` を優先し、未指定なら `$HOME/.local/opt/zig-aarch64-macos-0.15.2/zig` を使う。コンパイラは実験成果物を置く `target` から自動検出しない。Windows PC の開発環境も SSH 接続も、exe の作成には不要。
+
+**以前の構成から移行する場合**　旧配置の `target/windows-link/stage6/zig-aarch64-macos-0.15.2` だけがある場合は、`lib` を含むディレクトリ全体を `$HOME/.local/opt/` の下へ移す。移動先が既にあれば上書きせず、`./project doctor windows asase` で採用されたパスを確認する。過去の実験スクリプトで旧パスを既定値にしている場合は、実行時に `ZIG="$HOME/.local/opt/zig-aarch64-macos-0.15.2/zig"` を環境変数として渡す。詳しくは[実験成果物の保存計画](experiment-storage.md)を参照。
 
 ## 目的ごとの入口
 
