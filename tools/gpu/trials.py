@@ -15,7 +15,7 @@ FRAMES = 180
 class Trials:
     def __init__(self, axis, crops):
         self.axis = axis
-        self.levels = {"msaa": (2, 4, 8), "internal_k": (4, 6, 8)}[axis]
+        self.levels = {"msaa": (2, 4, 8), "internal_k": (4, 6, 8), "lighting": (1, 2, 4)}[axis]
         self.crops = crops
 
     def fetch(self, root, kind, trial):
@@ -36,8 +36,10 @@ class Trials:
         tag = f"{kind}-{trial}-{n}"
         folder = root / tag
         device = (folder / "device.txt").read_text().strip()
-        samples = 2 if self.axis == "internal_k" else n
+        samples = n if self.axis == "msaa" else 2
         scale = f" SSAA_{n}K" if self.axis == "internal_k" and n != 4 else ""
+        if self.axis == "lighting" and n != 1:
+            scale = f" FILM_{n}" if kind == "blade" else f" SUN_{n}"
         target = f"3840x2160 / MSAA {samples} / mirror 4"
         require(device.startswith(target + " / NVIDIA GeForce RTX 4070 Ti SUPER / Direct3D 12"), device)
         config = (folder / "render.txt").read_text()
@@ -55,6 +57,16 @@ class Trials:
             raster, = [r for r in raw if r and r[0] == "raster"]
             require(list(map(int,raster[1:5])) == [960*n,540*n,3840,2160], raster)
             memory += (int(raster[5]),)
+        if self.axis == "lighting":
+            layout, = [r for r in raw if r and r[0] == "lighting"]
+            width, height, sun_bytes, atlas, tile, film_bytes = map(int,layout[1:])
+            sun = 2048 if kind == "blade" else 2048*n
+            film = 384*n if kind == "blade" else 384
+            require((width,height,atlas,tile) == (sun,sun,3*film,film), layout)
+            require(sun_bytes >= sun*sun*4 and film_bytes >= 3*film*film*4, layout)
+            memory += (sun_bytes, film_bytes)
+            membranes = [float(r[1]) for r in raw if r and r[0] == "membrane"]
+            require(len(membranes) == FRAMES, tag)
         times = [r[1:] for r in raw if r and r[0] == "passes"]
         header = times.pop(0)
         with (folder / "frames.csv").open() as f:
@@ -67,6 +79,10 @@ class Trials:
             stages = dict(zip(header, map(float, groups), strict=True))
             require(all(math.isfinite(t) and t >= 0 for t in stages.values())
                     and stages["resolve"] > 0 and abs(sum(stages.values()) - gpu) < .00001, tag)
+            if self.axis == "lighting":
+                # Nested in prepare. Never include it in the sum of top-level stages.
+                require(0 <= membranes[i] <= stages["prepare"], (tag,i))
+                stages["membrane"] = membranes[i]
             if i >= 24:
                 rows.append(dict(scene=kind, trial=trial, **{self.axis: n}, tick=i, gpu_ms=gpu,
                                  road=int(frame["road_reused"]), **stages))
@@ -74,6 +90,8 @@ class Trials:
 
     def timing(self, root):
         hashes, sizes, runs = {}, {}, []
+        def allocation_key(kind, n):
+            return (kind == "blade" and self.axis == "lighting", n)
         for kind in self.crops:
             for trial in ("clip", "1", "2", "3"):
                 table = json.loads((root / f"files-{kind}-{trial}.json").read_text())
@@ -87,23 +105,33 @@ class Trials:
                         require(hashes.setdefault((kind, trace), sha(trace)) == sha(trace), (tag,trace))
                     require(hashes.setdefault((kind,n), sha("0020.png")) == sha("0020.png"), tag)
                     rows, size, effective = self.read_run(root, kind, trial, n)
-                    require(sizes.setdefault(n, size) == size and hashes.setdefault("config", effective) == effective, tag)
+                    require(sizes.setdefault(allocation_key(kind,n), size) == size, tag)
+                    require(hashes.setdefault("config", effective) == effective, tag)
                     require(hashes.setdefault(kind, [r["road"] for r in rows]) == [r["road"] for r in rows], tag)
                     if trial != "clip":
                         runs.extend(rows)
+        if self.axis == "lighting":
+            # Both swimmer trials use the very same camera and motion.
+            for key in (*TRACES, 1):
+                require(hashes["body",key] == hashes["blade",key], key)
         write_csv(root / "samples.csv", runs)
         results = []
         for kind in self.crops:
             for n in self.levels:
+                memory = sizes[allocation_key(kind,n)]
                 for trial in ["1","2","3","all"]:
                     rows = [r for r in runs if r["scene"] == kind and r[self.axis] == n
                             and (trial == "all" or trial == r["trial"])]
                     result = dict(scene=kind, **{self.axis: n}, trial=trial, frames=len(rows),
-                                  color_bytes=sizes[n][0], depth_bytes=sizes[n][1],
+                                  color_bytes=memory[0], depth_bytes=memory[1],
                                   reused=sum(r["road"] for r in rows))
                     if self.axis == "internal_k":
-                        result["raster_bytes"] = sizes[n][2]
-                    for key in ("gpu_ms", "street", "pavement", "detail", "resolve", "mirror", "film"):
+                        result["raster_bytes"] = memory[2]
+                    keys = ("gpu_ms", "street", "pavement", "detail", "resolve", "mirror", "film")
+                    if self.axis == "lighting":
+                        result["sun_bytes"], result["membrane_bytes"] = memory[2:]
+                        keys += ("shadow","membrane")
+                    for key in keys:
                         result[key+"_p50"], result[key+"_p95"] = stats([r[key] for r in rows])
                     result["over60"] = sum(r["gpu_ms"] > 1000/60 for r in rows)
                     results.append(result)
