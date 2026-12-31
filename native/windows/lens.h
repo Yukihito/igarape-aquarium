@@ -2,9 +2,7 @@
 // World and reflection are resolved before metering. Keep the history
 // across a resize and only advance it on the same boundary as the camera.
 struct Lens : Bed {
-    static constexpr UINT sunSize = 256, sunLevels = 6, sunPairs = Ripples::heapSize;
-    static constexpr UINT heapSize = sunPairs + (sunLevels - 1) * 2;
-    static constexpr UINT airSlot = bedSlots + 4, glowSlot = airSlot + 1, lensSlot = glowSlot + 1;
+    static constexpr UINT sunSize = 256, sunLevels = gpu::view::sunLevels;
     Ref<Resource> shafts, glow, filmImage, history;
     Ref<ID3D12RootSignature> meterRoot;
     Ref<PSO> meter, scatter, highlights, negative, develop;
@@ -13,23 +11,17 @@ struct Lens : Bed {
     static constexpr State target = D3D12_RESOURCE_STATE_RENDER_TARGET;
 
     void meterPipeline(const char *source) {
-        D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 23};
-        D3D12_ROOT_PARAMETER params[4] = {};
-        params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-        params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        params[1].DescriptorTable = {1, &range};
-        params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-        params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[3].Constants = {5, 0, 4};
+        D3D12_ROOT_PARAMETER params[gpu::meter::count] = {};
+        gpu::meter::setup(params);
         D3D12_STATIC_SAMPLER_DESC samplers[2] = {};
         for (UINT i = 0; i < 2; i++) {
             auto &s = samplers[i];
             s.Filter = i ? D3D12_FILTER_MIN_MAG_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
             s.AddressU = s.AddressV = s.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
             s.MaxLOD = D3D12_FLOAT32_MAX;
-            s.ShaderRegister = 5 + i;
+            s.ShaderRegister = i ? gpu::reg::nearestLens : gpu::reg::waterSampler;
         }
-        D3D12_ROOT_SIGNATURE_DESC desc = {4, params, 2, samplers};
+        D3D12_ROOT_SIGNATURE_DESC desc = {gpu::meter::count, params, 2, samplers};
         Ref<ID3DBlob> bytes;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, bytes.put(), nullptr));
         CHECK(dev->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
@@ -41,24 +33,24 @@ struct Lens : Bed {
         create(history, b, D3D12_HEAP_TYPE_DEFAULT, sample);
         // Reuse the half-float mirror reducer. Only the red channel is sampled.
         image(glow, sunSize, sunSize, scene, 1, uav | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample, sunLevels);
-        dev->CreateRenderTargetView(glow.p, nullptr, slot(rtv.p, 6));
-        dev->CreateShaderResourceView(glow.p, nullptr, slot(srv.p, glowSlot));
-        mipViews(glow.p, sunLevels, sunPairs);
+        dev->CreateRenderTargetView(glow.p, nullptr, slot(rtv.p, gpu::rtv::glow));
+        dev->CreateShaderResourceView(glow.p, nullptr, slot(srv.p, gpu::view::glow));
+        mipViews(glow.p, sunLevels, gpu::view::sunMips);
     }
     void resizeLens() {
         const auto flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         image(shafts, (w + 2) / 3, (h + 2) / 3, DXGI_FORMAT_R16G16_FLOAT, 1, flags, sample);
         image(filmImage, w, h, scene, 1, flags, sample);
-        dev->CreateRenderTargetView(shafts.p, nullptr, slot(rtv.p, 7));
-        dev->CreateRenderTargetView(filmImage.p, nullptr, slot(rtv.p, 8));
-        dev->CreateShaderResourceView(shafts.p, nullptr, slot(srv.p, airSlot));
-        dev->CreateShaderResourceView(filmImage.p, nullptr, slot(srv.p, lensSlot));
+        dev->CreateRenderTargetView(shafts.p, nullptr, slot(rtv.p, gpu::rtv::shafts));
+        dev->CreateRenderTargetView(filmImage.p, nullptr, slot(rtv.p, gpu::rtv::film));
+        dev->CreateShaderResourceView(shafts.p, nullptr, slot(srv.p, gpu::view::air));
+        dev->CreateShaderResourceView(filmImage.p, nullptr, slot(srv.p, gpu::view::lensImage));
     }
     void setOptics(void *state) {
         blur = shore_effect_enabled(state, ShoreDepthOfField);
         struct { float drift; UINT depth, adaptation, mask; } optics = {
             shore_focus_mix(state), blur, shore_effect_enabled(state, ShoreAdaptation), detailMask};
-        cmd->SetGraphicsRoot32BitConstants(5, 4, &optics, 0);
+        cmd->SetGraphicsRoot32BitConstants(gpu::draw::Optics, 4, &optics, 0);
     }
     void meterEye(void *state, float dt) {
         Resource *sources[] = {worldColor.p, worldZ.p, mirror.p};
@@ -68,16 +60,16 @@ struct Lens : Bed {
             transition(texture, sample, read);
         transition(history.p, sample, write);
         cmd->SetComputeRootSignature(meterRoot.p);
-        cmd->SetComputeRootConstantBufferView(0, model->GetGPUVirtualAddress());
-        bind(1, resolved);
-        cmd->SetComputeRootUnorderedAccessView(2, history->GetGPUVirtualAddress());
-        cmd->SetComputeRoot32BitConstants(3, 4, &lens, 0);
+        cmd->SetComputeRootConstantBufferView(gpu::meter::Model, model->GetGPUVirtualAddress());
+        bind(gpu::meter::exposure, gpu::base::exposure);
+        cmd->SetComputeRootUnorderedAccessView(gpu::meter::historyBuffer, history->GetGPUVirtualAddress());
+        cmd->SetComputeRoot32BitConstants(gpu::meter::Meter, 4, &lens, 0);
         cmd->SetPipelineState(meter.p);
         cmd->Dispatch(1, 1, 1);
         transition(history.p, write, sample);
         for (auto texture : sources)
             transition(texture, read, sample);
-        cmd->SetGraphicsRootShaderResourceView(6, history->GetGPUVirtualAddress() +
+        cmd->SetGraphicsRootShaderResourceView(gpu::draw::eye, history->GetGPUVirtualAddress() +
                                                    (2 - readPair) * sizeof(AquaFloat4));
     }
     void acceptEye() {
@@ -95,16 +87,16 @@ struct Lens : Bed {
     }
     void photograph(void *state, float dt, Resource *dst, bool sunlight) {
         viewport((w + 2) / 3, (h + 2) / 3);
-        expose(shafts.p, 7, scatter.p);
+        expose(shafts.p, gpu::rtv::shafts, scatter.p);
         meterEye(state, dt);
         if (sunlight) {
             viewport(sunSize, sunSize);
-            expose(glow.p, 6, highlights.p, read);
-            reduceMips(glow.p, sunLevels, sunPairs, sunSize, sunSize);
+            expose(glow.p, gpu::rtv::glow, highlights.p, read);
+            reduceMips(glow.p, sunLevels, gpu::view::sunMips, sunSize, sunSize);
         }
         viewport(w, h);
         if (blur)
-            expose(filmImage.p, 8, negative.p);
+            expose(filmImage.p, gpu::rtv::film, negative.p);
         display(dst, blur ? develop.p : compose.p);
     }
 };

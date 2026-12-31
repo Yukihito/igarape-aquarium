@@ -2,7 +2,7 @@
 import re
 
 
-def declarations(headers):
+def declarations(headers, registers):
     source = re.sub(r"//[^\n]*", "", headers)
     fields = dict(reversed(pair) for pair in re.findall(r"typedef\s+struct\s*\{([^{}]*)\}\s*(\w+)\s*;", source))
     fields.update(re.findall(r"struct\s+(\w+)\s*\{([^{}]*)\}\s*;", source))
@@ -26,10 +26,10 @@ def declarations(headers):
     def structs(names):
         return "".join(f"struct {name} {{\n{body(name)}\n}};\n" for name in names.split())
 
-    def buffer(name, slot, host):
-        return f"cbuffer {name} : register(b{slot}) {{\n{body(host)}\n}};\n"
+    def buffer(name, host):
+        return f"cbuffer {name} : register({registers[name]}) {{\n{body(host)}\n}};\n"
 
-    model = structs("AquaFrame AquaPose AquaFeet AquaPlates") + buffer("Model", 0, "AquaModelDraw")
+    model = structs("AquaFrame AquaPose AquaFeet AquaPlates") + buffer("Model", "AquaModelDraw")
     street = structs("AquaWaves AquaWake AquaWindPacket AquaSwimmerShadow AquaPlume AquaImprint")
-    street += buffer("Contacts", 2, "ContactFrame") + buffer("Bed", 3, "BedFrame")
+    street += buffer("Contacts", "ContactFrame") + buffer("Bed", "BedFrame")
     return model, street

@@ -53,7 +53,7 @@ struct Specimen : Renderer {
     void render(const AquaModelDraw &draw, Resource *dst) {
         startTiming();
         begin(draw);
-        auto light = slot(dsv.p), view = slot(dsv.p, 1), rt = slot(rtv.p);
+        auto light = slot(dsv.p, gpu::dsv::shadow), view = slot(dsv.p, gpu::dsv::world), rt = slot(rtv.p, gpu::rtv::world);
         viewport(shadowSize, shadowSize);
         cmd->OMSetRenderTargets(0, nullptr, FALSE, &light);
         cmd->ClearDepthStencilView(light, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
@@ -64,7 +64,7 @@ struct Specimen : Renderer {
         cmd->OMSetRenderTargets(1, &rt, FALSE, &view);
         cmd->ClearDepthStencilView(view, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
         cmd->SetDescriptorHeaps(1, &srv.p);
-        cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
+        cmd->SetGraphicsRootDescriptorTable(gpu::specimen::exhibit, srv->GetGPUDescriptorHandleForHeapStart());
         cmd->SetPipelineState(sky.p);
         cmd->DrawInstanced(3, 1, 0, 0);
         cmd->SetPipelineState(solid.p);

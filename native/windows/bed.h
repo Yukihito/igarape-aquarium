@@ -2,7 +2,6 @@
 // Static in world space. Camera moves, inspection changes and resizes
 // do not invalidate the crawler patches or change the sun tile scale.
 struct Bed : Ripples {
-    static constexpr UINT filmSlot = 31, printSlot = 32, cloudSlot = 33, probeSlot = 34;
     static constexpr UINT filmWidth = 384 * AquaSwimWakes, filmHeight = 384;
     static constexpr UINT printWidth = AquaTrackColumns * AquaTrackTile;
     static constexpr UINT printHeight = (AquaCrawlers / AquaTrackColumns) * AquaTrackTile;
@@ -20,19 +19,19 @@ struct Bed : Ripples {
             dev->CreateRenderTargetView(texture.p, nullptr, slot(rtv.p, rt));
             dev->CreateShaderResourceView(texture.p, nullptr, slot(srv.p, index));
         };
-        target(membranes, filmFormat, filmWidth, filmHeight, filmSlot, 4);
-        target(tracks, printFormat, printWidth, printHeight, printSlot, 5);
+        target(membranes, filmFormat, filmWidth, filmHeight, gpu::view::membraneMap, gpu::rtv::membranes);
+        target(tracks, printFormat, printWidth, printHeight, gpu::view::printMap, gpu::rtv::tracks);
         buffer(bedFrame, (sizeof(BedFrame) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
         // The same volume feeds the compute sky and the pixel shader for silt.
         transition(noise.p, read, both);
-        dev->CreateShaderResourceView(noise.p, nullptr, slot(srv.p, cloudSlot));
+        dev->CreateShaderResourceView(noise.p, nullptr, slot(srv.p, gpu::view::cloudField));
         if (!probes.len) {
             D3D12_SHADER_RESOURCE_VIEW_DESC nullView = {};
             nullView.Format = rgba8;
             nullView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
             nullView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             nullView.Texture3D.MipLevels = 1;
-            dev->CreateShaderResourceView(nullptr, &nullView, slot(srv.p, probeSlot));
+            dev->CreateShaderResourceView(nullptr, &nullView, slot(srv.p, gpu::view::probes));
             submit();
             return;
         }
@@ -56,7 +55,7 @@ struct Bed : Ripples {
         cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         transition(irradiance.p, D3D12_RESOURCE_STATE_COPY_DEST, sample);
         submit();
-        dev->CreateShaderResourceView(irradiance.p, nullptr, slot(srv.p, probeSlot));
+        dev->CreateShaderResourceView(irradiance.p, nullptr, slot(srv.p, gpu::view::probes));
     }
     UINT copyTracks(void *state) {
         AquaTracks data;
@@ -93,11 +92,11 @@ struct Bed : Ripples {
         memcpy(data.plumes, packet.plumes, sizeof(AquaPlume) * packet.plumeCount);
         memcpy(map(bedFrame.p), &data, sizeof(data));
         bedFrame->Unmap(0, nullptr);
-        cmd->SetGraphicsRootConstantBufferView(3, bedFrame->GetGPUVirtualAddress());
+        cmd->SetGraphicsRootConstantBufferView(gpu::draw::Bed, bedFrame->GetGPUVirtualAddress());
         if (tick != printTick) {
-            clearedTarget(tracks.p, 5, printWidth, printHeight);
+            clearedTarget(tracks.p, gpu::rtv::tracks, printWidth, printHeight);
             if (count) {
-                cmd->SetGraphicsRootShaderResourceView(4, marks->GetGPUVirtualAddress());
+                cmd->SetGraphicsRootShaderResourceView(gpu::draw::marks, marks->GetGPUVirtualAddress());
                 cmd->SetPipelineState(prints.p);
                 cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
                 cmd->DrawInstanced(4, count, 0, 0);
@@ -105,7 +104,7 @@ struct Bed : Ripples {
             }
             transition(tracks.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
         }
-        clearedTarget(membranes.p, 4, filmWidth, filmHeight);
+        clearedTarget(membranes.p, gpu::rtv::membranes, filmWidth, filmHeight);
         cmd->SetPipelineState(film.p);
         cmd->DrawIndexedInstanced(UINT(ranges.end - ranges.translucentStart), 1,
                                   UINT(ranges.translucentStart), 0, 0);

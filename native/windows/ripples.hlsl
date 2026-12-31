@@ -1,14 +1,11 @@
 // @GLINT
 
-RWStructuredBuffer<AquaWindPacket> packetOut : register(u7);
 [numthreads(AquaGustSlots*AquaPacketsPerGust,1,1)]
 void prepareWind(uint lane:SV_DispatchThreadID){
     packetOut[lane]=windPacket(lane,f.eyeTime.w);
 }
 
 // Only one of these passes runs at a time. Each binds its own output at u0.
-RWTexture2D<float4> gridOut : register(u0);
-RWTexture2D<float4> curvatureOut : register(u1);
 [numthreads(8,8,1)]
 void plantWind(uint2 id:SV_DispatchThreadID){
     uint2 size;

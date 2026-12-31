@@ -39,7 +39,7 @@ struct Renderer {
             CloseHandle(done);
     }
     UINT timeCount = 2;
-    void start(UINT descriptors = 2, UINT checkpoints = 0) {
+    void start(UINT descriptors = gpu::view::specimenCount, UINT checkpoints = 0) {
         timeCount = 2 + checkpoints;
         CHECK(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())));
         Ref<IDXGIAdapter1> adapter;
@@ -81,8 +81,8 @@ struct Renderer {
         CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
         buffer(clockData, sizeof(UINT64) * timeCount, D3D12_HEAP_TYPE_READBACK);
         buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
-        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 9);
-        heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 3);
+        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count);
+        heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, gpu::dsv::count);
         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }
     void submit() {
@@ -107,7 +107,10 @@ struct Renderer {
     }
     D3D12_CPU_DESCRIPTOR_HANDLE slot(ID3D12DescriptorHeap *obj, UINT i = 0) {
         auto handle = obj->GetCPUDescriptorHandleForHeapStart();
-        handle.ptr += i * dev->GetDescriptorHandleIncrementSize(obj->GetDesc().Type);
+        auto desc = obj->GetDesc();
+        if (i >= desc.NumDescriptors)
+            fail("descriptor heap index", E_INVALIDARG);
+        handle.ptr += i * dev->GetDescriptorHandleIncrementSize(desc.Type);
         return handle;
     }
     void create(Ref<Resource> &obj, D3D12_RESOURCE_DESC d, D3D12_HEAP_TYPE type, State state) {
@@ -224,43 +227,25 @@ struct Renderer {
         dev->CreateShaderResourceView(dstImage.p, nullptr, slot(srv.p, binding));
     }
     void textures(const AquaPng &png) {
-        texture(png, pigment, 0);
+        texture(png, pigment, gpu::view::pigment);
         image(shadow, shadowSize, shadowSize, DXGI_FORMAT_R32_TYPELESS, 1,
               D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
         dd.Format = depth;
         dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-        dev->CreateDepthStencilView(shadow.p, &dd, slot(dsv.p));
+        dev->CreateDepthStencilView(shadow.p, &dd, slot(dsv.p, gpu::dsv::shadow));
         D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
         sd.Format = DXGI_FORMAT_R32_FLOAT;
         sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         sd.Texture2D.MipLevels = 1;
-        dev->CreateShaderResourceView(shadow.p, &sd, slot(srv.p, 1));
+        dev->CreateShaderResourceView(shadow.p, &sd, slot(srv.p, gpu::view::shadow));
     }
-    void signature(UINT textures = 2, bool street = false) {
-        // The four bed textures follow the street. t31..36 are compute-only.
-        D3D12_DESCRIPTOR_RANGE ranges[] = {
-            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 0, 0, 0},
-            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 37, 0, textures},
-            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 42, 0, textures + 4}};
-        D3D12_ROOT_PARAMETER params[7] = {};
-        params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-        params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        params[1].ShaderVisibility = street ? D3D12_SHADER_VISIBILITY_ALL : D3D12_SHADER_VISIBILITY_PIXEL;
-        params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-        params[2].Descriptor.ShaderRegister = 2;
-        params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-        params[3].Descriptor.ShaderRegister = 3;
-        params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-        params[4].Descriptor.ShaderRegister = 41;
-        params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
-        params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[5].Constants = {4, 0, 4};
-        params[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-        params[6].Descriptor.ShaderRegister = 45;
-        params[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        params[1].DescriptorTable = {street ? 3u : 1u, ranges};
+    static_assert(UINT(gpu::draw::Model) == UINT(gpu::specimen::Model));
+    void signature(bool street = false) {
+        D3D12_ROOT_PARAMETER draw[gpu::draw::count] = {}, specimen[gpu::specimen::count] = {};
+        gpu::draw::setup(draw);
+        gpu::specimen::setup(specimen);
         D3D12_STATIC_SAMPLER_DESC samplers[8] = {};
         for (UINT i = 0; i < 2; i++) {
             auto &s = samplers[i];
@@ -270,30 +255,31 @@ struct Renderer {
             s.MaxAnisotropy = 4;
             s.ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
             s.MaxLOD = D3D12_FLOAT32_MAX;
-            s.ShaderRegister = i;
+            s.ShaderRegister = i ? gpu::reg::pcf : gpu::reg::skin;
             s.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
         samplers[2] = samplers[0];
-        samplers[2].ShaderRegister = 2;
+        samplers[2].ShaderRegister = gpu::reg::groundTile;
         samplers[2].AddressU = samplers[2].AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
         samplers[3] = samplers[0];
-        samplers[3].ShaderRegister = 3;
+        samplers[3].ShaderRegister = gpu::reg::edgeSampler;
         samplers[3].AddressU = samplers[3].AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         samplers[4] = samplers[3];
-        samplers[4].ShaderRegister = 5;
+        samplers[4].ShaderRegister = gpu::reg::waterSampler;
         samplers[4].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         samplers[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         samplers[5] = samplers[4];
-        samplers[5].ShaderRegister = 4;
+        samplers[5].ShaderRegister = gpu::reg::volumeSampler;
         samplers[5].AddressU = samplers[5].AddressV = samplers[5].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
         samplers[6] = samplers[4];
-        samplers[6].ShaderRegister = 6;
+        samplers[6].ShaderRegister = gpu::reg::nearestLens;
         samplers[6].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
         samplers[7] = samplers[4];
-        samplers[7].ShaderRegister = 7;
+        samplers[7].ShaderRegister = gpu::reg::darkBorder;
         samplers[7].AddressU = samplers[7].AddressV = samplers[7].AddressW = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
         samplers[7].BorderColor = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK;
-        D3D12_ROOT_SIGNATURE_DESC desc = {street ? 7u : 2u, params, street ? 8u : 4u, samplers,
+        D3D12_ROOT_SIGNATURE_DESC desc = {street ? UINT(gpu::draw::count) : UINT(gpu::specimen::count),
+                                          street ? draw : specimen, street ? 8u : 4u, samplers,
                                           D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         Ref<ID3DBlob> blob;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr));
@@ -309,13 +295,13 @@ struct Renderer {
         bool post = sceneFormat != screen;
         image(color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
               D3D12_RESOURCE_STATE_RENDER_TARGET);
-        dev->CreateRenderTargetView(color.p, nullptr, slot(rtv.p));
+        dev->CreateRenderTargetView(color.p, nullptr, slot(rtv.p, gpu::rtv::world));
         image(z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
               D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
         dd.Format = depth;
         dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
-        dev->CreateDepthStencilView(z.p, &dd, slot(dsv.p, 1));
+        dev->CreateDepthStencilView(z.p, &dd, slot(dsv.p, gpu::dsv::world));
         if (!window) {
             resultState = post ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_RESOLVE_DEST;
             image(result, w, h, screen, 1, post ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
@@ -350,7 +336,7 @@ struct Renderer {
         memcpy(map(model.p), &draw, sizeof(draw));
         model->Unmap(0, nullptr);
         cmd->SetGraphicsRootSignature(root.p);
-        cmd->SetGraphicsRootConstantBufferView(0, model->GetGPUVirtualAddress());
+        cmd->SetGraphicsRootConstantBufferView(gpu::draw::Model, model->GetGPUVirtualAddress());
         cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         D3D12_VERTEX_BUFFER_VIEW vb = {vertex->GetGPUVirtualAddress(), (UINT)vertex->GetDesc().Width,
                                        sizeof(AquaVertex)};

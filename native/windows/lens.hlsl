@@ -1,13 +1,5 @@
 // The world retains signed physical height. Only the developed image
 // repurposes alpha as the signed radius of the circle of confusion.
-Texture2D sceneColor : register(t23);
-Texture2D<float> sceneZ : register(t24);
-Texture2D air : register(t42);
-Texture2D glow : register(t43);
-Texture2D lensImage : register(t44);
-StructuredBuffer<float4> eye : register(t45);
-SamplerState nearestLens : register(s6);
-SamplerState darkBorder : register(s7);
 
 // @AIR_LENGTH
 float2 shafts(Screen v):SV_Target {
@@ -23,8 +15,6 @@ float4 extractSun(Screen v):SV_Target {
 
 // A single group owns both histories. Read the last accepted pair and
 // write the other one. The camera can still refocus while time is frozen.
-cbuffer Meter : register(b5) { float2 lens; uint fresh; uint readPair; };
-RWStructuredBuffer<float4> historyBuffer : register(u0);
 groupshared float4 sums[256];
 [numthreads(256,1,1)]
 void adaptEye(uint id:SV_GroupIndex) {

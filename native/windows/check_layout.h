@@ -1,5 +1,4 @@
 #pragma once
-#include <d3d12shader.h>
 
 // The probe shares the actual embedded HLSL and runs only in the offline check.
 // Check sizes before dispatch. A bounded UAV also limits writes if the probe drifts.
@@ -9,11 +8,14 @@ static PacketResult verifyPackets(Renderer &r, const char *source, bool report) 
     compile(source, "verifyPackets", "cs_5_0", shader);
     Ref<ID3D12ShaderReflection> reflection;
     CHECK(D3DReflect(shader->GetBufferPointer(), shader->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
-    struct Packet { const char *name; UINT slot, size; };
-    constexpr Packet packets[] = {{"Model", 0, sizeof(AquaModelDraw)},
-                                  {"Contacts", 2, sizeof(ContactFrame)}, {"Bed", 3, sizeof(BedFrame)}};
+    struct Packet { const char *name; UINT slot, parameter, size; };
+    constexpr Packet packets[] = {
+        {"Model", gpu::reg::Model, gpu::probe::Model, sizeof(AquaModelDraw)},
+        {"Contacts", gpu::reg::Contacts, gpu::probe::Contacts, sizeof(ContactFrame)},
+        {"Bed", gpu::reg::Bed, gpu::probe::Bed, sizeof(BedFrame)}};
     constexpr UINT total = sizeof(AquaModelDraw) + sizeof(ContactFrame) + sizeof(BedFrame);
-    D3D12_ROOT_PARAMETER params[4] = {};
+    D3D12_ROOT_PARAMETER params[gpu::probe::count] = {};
+    gpu::probe::setup(params);
     for (UINT i = 0; i < 3; i++) {
         const auto &p = packets[i];
         D3D12_SHADER_BUFFER_DESC desc = {};
@@ -26,13 +28,8 @@ static PacketResult verifyPackets(Renderer &r, const char *source, bool report) 
                         binding.BindPoint, desc.Size);
             return PacketResult::Layout;
         }
-        params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-        params[i].Descriptor.ShaderRegister = p.slot;
     }
-    D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0};
-    params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    params[3].DescriptorTable = {1, &range};
-    D3D12_ROOT_SIGNATURE_DESC desc = {4, params};
+    D3D12_ROOT_SIGNATURE_DESC desc = {gpu::probe::count, params};
     Ref<ID3D12RootSignature> root;
     CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, bytes.put(), nullptr));
     CHECK(r.dev->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
@@ -52,7 +49,7 @@ static PacketResult verifyPackets(Renderer &r, const char *source, bool report) 
         for (UINT j = 0; j < packets[i].size / sizeof(float); j++)
             values[j] = float(next++);
         input[i]->Unmap(0, nullptr);
-        r.cmd->SetComputeRootConstantBufferView(i, input[i]->GetGPUVirtualAddress());
+        r.cmd->SetComputeRootConstantBufferView(packets[i].parameter, input[i]->GetGPUVirtualAddress());
     }
     r.buffer(readback, total, D3D12_HEAP_TYPE_READBACK);
     auto buffer = readback->GetDesc();
@@ -64,7 +61,7 @@ static PacketResult verifyPackets(Renderer &r, const char *source, bool report) 
     uav.Buffer.NumElements = total / sizeof(AquaFloat4);
     r.dev->CreateUnorderedAccessView(output.p, nullptr, &uav, r.slot(r.srv.p));
     r.cmd->SetDescriptorHeaps(1, &r.srv.p);
-    r.cmd->SetComputeRootDescriptorTable(3, r.srv->GetGPUDescriptorHandleForHeapStart());
+    r.cmd->SetComputeRootDescriptorTable(gpu::probe::readback, r.srv->GetGPUDescriptorHandleForHeapStart());
     r.cmd->Dispatch(1, 1, 1);
     r.transition(output.p, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     r.cmd->CopyResource(readback.p, output.p);

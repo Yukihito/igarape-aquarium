@@ -1,6 +1,5 @@
 // Independent wire order. Read by name so swapping even equal-sized fields is observable.
 // Only this entry point binds u0 during the probe.
-RWStructuredBuffer<float4> verifiedRows : register(u0);
 [numthreads(1,1,1)]
 void verifyPackets() {
     uint row = 0;

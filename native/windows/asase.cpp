@@ -33,7 +33,7 @@ struct Shore : Lens {
             if (!info.NumQualityLevels)
                 mirrorSamples = 2;
         }
-        signature(bedSlots, true);
+        signature(true);
         windPipelines(source);
         bakePipelines(source);
         waterPipelines(source);
@@ -161,7 +161,7 @@ struct Shore : Lens {
         sd.Format = scene;
         sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
         sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        dev->CreateShaderResourceView(nullptr, &sd, slot(srv.p, 22));
+        dev->CreateShaderResourceView(nullptr, &sd, slot(srv.p, gpu::view::savedRoad));
     }
     // Cache only pavement colour. Every visible pixel still receives
     // the current shadow and illumination on every frame.
@@ -182,11 +182,11 @@ struct Shore : Lens {
             return false;
         if (!road.p) {
             image(road, w, h, scene, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
-            dev->CreateRenderTargetView(road.p, nullptr, slot(rtv.p, 2));
-            dev->CreateShaderResourceView(road.p, nullptr, slot(srv.p, 22));
+            dev->CreateRenderTargetView(road.p, nullptr, slot(rtv.p, gpu::rtv::road));
+            dev->CreateShaderResourceView(road.p, nullptr, slot(srv.p, gpu::view::savedRoad));
         }
         transition(road.p, sample, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        auto rt = slot(rtv.p, 2), camera = slot(dsv.p, 1);
+        auto rt = slot(rtv.p, gpu::rtv::road), camera = slot(dsv.p, gpu::dsv::world);
         cmd->OMSetRenderTargets(1, &rt, FALSE, &camera);
         cmd->ClearDepthStencilView(camera, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
         cmd->SetPipelineState(roadBake.p);
@@ -213,10 +213,10 @@ struct Shore : Lens {
         begin(packet.model);
         setOptics(state);
         updateWind(packet);
-        cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
+        cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, srv->GetGPUDescriptorHandleForHeapStart());
         illuminateBed(state, packet, ranges);
         checkpoint(Preparation);
-        auto light = slot(dsv.p), camera = slot(dsv.p, 1), rt = slot(rtv.p);
+        auto light = slot(dsv.p, gpu::dsv::shadow), camera = slot(dsv.p, gpu::dsv::world), rt = slot(rtv.p, gpu::rtv::world);
         viewport(shadowSize, shadowSize);
         cmd->OMSetRenderTargets(0, nullptr, FALSE, &light);
         cmd->ClearDepthStencilView(light, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
@@ -232,7 +232,7 @@ struct Shore : Lens {
         // The mirrored view has its own frustum and a clip plane at y=0.
         // Resolve against clear black to keep partial coverage of thin wires.
         viewport(mw, mh);
-        auto reflection = slot(rtv.p, 3), mirrorZ = slot(dsv.p, 2);
+        auto reflection = slot(rtv.p, gpu::rtv::mirror), mirrorZ = slot(dsv.p, gpu::dsv::mirror);
         cmd->OMSetRenderTargets(1, &reflection, FALSE, &mirrorZ);
         const float black[4] = {};
         cmd->ClearRenderTargetView(reflection, black, 0, nullptr);
@@ -307,7 +307,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     Host host(seconds || trace ? "" : path);
     Shore r(*ranges);
     bool profile = (rec || seconds) && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
-    r.start(Lens::heapSize, profile ? Shore::Resolve : 0);
+    r.start(gpu::view::count, profile ? Shore::Resolve : 0);
     if (profile)
         puts("passes,prepare,shadow,mirror,bake,street,pavement,detail,resolve,film");
     r.pipelines(shader);
@@ -330,7 +330,7 @@ extern "C" int shore_check_shaders(const char *source) {
     auditShaders = true;
     Host host("");
     Shore r({});
-    r.start(Lens::heapSize);
+    r.start(gpu::view::count);
     r.layers = true;
     r.pipelines(source);
     puts("OK,asase");

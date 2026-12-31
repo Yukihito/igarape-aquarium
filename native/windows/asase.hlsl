@@ -1,8 +1,3 @@
-Texture2DMS<float4,2> colorSamples : register(t35);
-Texture2DMS<float,2> zSamples : register(t36);
-RWTexture2D<float4> sceneOut : register(u0);
-RWTexture2D<float> nearestOut : register(u1);
-
 [numthreads(8,8,1)]
 void resolveStreet(uint3 at:SV_DispatchThreadID){
     uint w,h;

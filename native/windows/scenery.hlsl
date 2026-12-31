@@ -1,7 +1,3 @@
-cbuffer Optics : register(b4) {
-    float focusMix;
-    uint depthOn, adaptOn, detailMask;
-};
 static const float skyHeight=1100.;
 bool hasMicro(Texture2DArray tex){
     uint w,h,layers;
@@ -15,15 +11,6 @@ bool hasMicro(Texture2DArray tex){
 
 // Initialization and staggered sky updates use separate descriptors
 // from the graphics passes. Store normalized maps like the Metal originals.
-Texture2D src : register(t32);
-Texture2D detailSrc : register(t33);
-Texture3D field : register(t34);
-RWTexture2D<unorm float4> albedoOut : register(u2);
-RWTexture2D<unorm float4> detailOut : register(u3);
-RWTexture2D<unorm float> boundsOut : register(u4);
-RWTexture3D<unorm float2> noiseOut : register(u5);
-RWTexture2D<unorm float4> domeOut : register(u6);
-cbuffer Bake : register(b1) { float4 lightTime; uint firstRow; uint bark; };
 
 [numthreads(8,8,1)]
 void bakeRelief(uint2 id:SV_DispatchThreadID){

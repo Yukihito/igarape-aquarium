@@ -3,30 +3,19 @@
 // only after submit() has retired the previous material. The dome rotates
 // between three fixed UAVs without rewriting descriptors mid-dispatch.
 struct Daylight : Water {
-    static constexpr UINT volumeSize = 128, domeSize = 2048, albedos = 3, details = 8;
-    static constexpr UINT scratch = Water::descriptors, noiseRead = scratch + 4 * 16;
-    static constexpr UINT crackWrite = noiseRead + 1, noiseWrite = noiseRead + 2;
-    static constexpr UINT skyWrite = noiseRead + 3, heapSize = skyWrite + 3;
+    static constexpr UINT volumeSize = 128, domeSize = 2048;
     static constexpr auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     static constexpr auto sample = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     static constexpr auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     static constexpr auto rgba8 = DXGI_FORMAT_R8G8B8A8_UNORM;
-    Ref<Resource> maps[20], noise, dome[3];
+    Ref<Resource> maps[gpu::view::drawCount], noise, dome[gpu::view::skyCount];
     Ref<ID3D12RootSignature> bakeRoot;
     Ref<PSO> relief, shrink, cracks, volume, skyMap;
     int epoch = -1;
     UINT rowsReady = 0;
     void bakePipelines(const char *source) {
-        using Range = D3D12_DESCRIPTOR_RANGE;
-        constexpr auto S = D3D12_DESCRIPTOR_RANGE_TYPE_SRV, U = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-        Range bindings[] = {{S,2,32}, {U,2,2}, {S,1,34}, {U,1,4}, {U,1,5}, {U,1,6}};
-        D3D12_ROOT_PARAMETER params[7] = {};
-        for (UINT i = 0; i < 6; i++) {
-            params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-            params[i].DescriptorTable = {1, bindings + i};
-        }
-        params[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[6].Constants = {1, 0, 6};
+        D3D12_ROOT_PARAMETER params[gpu::bake::count] = {};
+        gpu::bake::setup(params);
         D3D12_STATIC_SAMPLER_DESC samplers[2] = {};
         for (UINT i = 0; i < 2; i++) {
             auto &s = samplers[i];
@@ -34,9 +23,9 @@ struct Daylight : Water {
             s.AddressU = s.AddressV = s.AddressW =
                 i ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
             s.MaxLOD = D3D12_FLOAT32_MAX;
-            s.ShaderRegister = 3 + i;
+            s.ShaderRegister = i ? gpu::reg::volumeSampler : gpu::reg::edgeSampler;
         }
-        D3D12_ROOT_SIGNATURE_DESC desc = {7, params, 2, samplers};
+        D3D12_ROOT_SIGNATURE_DESC desc = {gpu::bake::count, params, 2, samplers};
         Ref<ID3DBlob> bytes;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, bytes.put(), nullptr));
         CHECK(dev->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
@@ -48,28 +37,33 @@ struct Daylight : Water {
         computePipeline(source, bakeRoot.p, skyMap, "makeDome");
     }
     void bind(UINT parameter, UINT index) {
+        auto desc = srv->GetDesc();
+        if (index >= desc.NumDescriptors)
+            fail("descriptor table index", E_INVALIDARG);
         auto gpu = srv->GetGPUDescriptorHandleForHeapStart();
-        gpu.ptr += index * dev->GetDescriptorHandleIncrementSize(srv->GetDesc().Type);
+        gpu.ptr += index * dev->GetDescriptorHandleIncrementSize(desc.Type);
         cmd->SetComputeRootDescriptorTable(parameter, gpu);
     }
-    void bakeTile(const AquaPng &png, UINT i) {
+    void bakeTile(const AquaPng &png, UINT color, UINT detail) {
         Ref<Resource> src;
-        texture(png, src, scratch);
+        texture(png, src, gpu::view::src);
         auto d = src->GetDesc();
-        if (d.MipLevels > 16)
+        if (d.MipLevels > gpu::view::tileLevels)
             fail("relief mip count", E_INVALIDARG);
         transition(src.p, sample, read);
         UINT x = UINT(d.Width), y = d.Height;
-        Ref<Resource> *pair[] = {&maps[albedos + i], &maps[details + i]};
+        Ref<Resource> *pair[] = {&maps[color], &maps[detail]};
         for (auto tex : pair)
             image(*tex, x, y, rgba8, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, write, d.MipLevels);
         cmd->SetDescriptorHeaps(1, &srv.p);
         cmd->SetComputeRootSignature(bakeRoot.p);
-        cmd->SetComputeRoot32BitConstant(6, i == 4, 5);
+        cmd->SetComputeRoot32BitConstant(gpu::bake::Bake, color == gpu::view::barkColor, 5);
         // Both input slots of the first dispatch refer to the source tile.
-        dev->CreateShaderResourceView(src.p, nullptr, slot(srv.p, scratch + 1));
+        dev->CreateShaderResourceView(src.p, nullptr, slot(srv.p, gpu::view::detailSrc));
         for (UINT level = 0; level < d.MipLevels; level++) {
-            UINT offset = scratch + 4 * level;
+            UINT offset = gpu::view::tileStride * level;
+            const UINT inputs[] = {gpu::view::src, gpu::view::detailSrc};
+            const UINT outputs[] = {gpu::view::albedoOut, gpu::view::detailOut};
             for (UINT k = 0; k < 2; k++) {
                 Resource *tex = pair[k]->p;
                 if (level) {
@@ -79,16 +73,16 @@ struct Daylight : Water {
                     prev.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                     prev.Texture2D.MostDetailedMip = level - 1;
                     prev.Texture2D.MipLevels = 1;
-                    dev->CreateShaderResourceView(tex, &prev, slot(srv.p, offset + k));
+                    dev->CreateShaderResourceView(tex, &prev, slot(srv.p, offset + inputs[k]));
                 }
                 D3D12_UNORDERED_ACCESS_VIEW_DESC dst = {};
                 dst.Format = rgba8;
                 dst.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
                 dst.Texture2D.MipSlice = level;
-                dev->CreateUnorderedAccessView(tex, nullptr, &dst, slot(srv.p, offset + 2 + k));
+                dev->CreateUnorderedAccessView(tex, nullptr, &dst, slot(srv.p, offset + outputs[k]));
             }
-            bind(0, offset);
-            bind(1, offset + 2);
+            bind(gpu::bake::tileInput, offset + gpu::view::src);
+            bind(gpu::bake::tileOutput, offset + gpu::view::albedoOut);
             cmd->SetPipelineState(level ? shrink.p : relief.p);
             cmd->Dispatch((x + 7) / 8, (y + 7) / 8, 1);
             for (auto tex : pair)
@@ -100,7 +94,7 @@ struct Daylight : Water {
             transition(tex->p, read, sample);
         submit();
         for (UINT k = 0; k < 2; k++)
-            dev->CreateShaderResourceView(pair[k]->p, nullptr, slot(srv.p, (k ? details : albedos) + i));
+            dev->CreateShaderResourceView(pair[k]->p, nullptr, slot(srv.p, k ? detail : color));
     }
     void raw(AquaRawMap map, UINT x, UINT y, UINT layers, UINT index) {
         if (!map.len)
@@ -118,38 +112,41 @@ struct Daylight : Water {
     }
     void landscape(const AquaShoreImages &im, AquaRawMap bank) {
         textures(im.cuticle);
-        texture(im.sprigs, maps[2], 2);
-        const AquaPng tiles[] = {im.silt, im.asphalt, im.concrete, im.humus, im.bark};
-        for (UINT i = 0; i < 5; i++)
-            bakeTile(tiles[i], i);
-        texture(im.zinc, maps[13], 13);
-        texture(im.plates, maps[14], 14);
-        texture(im.danchi, maps[15], 15);
-        texture(im.fallen, maps[16], 16);
+        using namespace gpu::view;
+        texture(im.sprigs, maps[leavesMap], leavesMap);
+        bakeTile(im.silt, silt, siltDetail);
+        bakeTile(im.asphalt, asphalt, asphaltDetail);
+        bakeTile(im.concrete, poleColor, poleDetail);
+        bakeTile(im.humus, humus, soilDetail);
+        bakeTile(im.bark, barkColor, barkDetail);
+        texture(im.zinc, maps[zinc], zinc);
+        texture(im.plates, maps[env_plates], env_plates);
+        texture(im.danchi, maps[flats], flats);
+        texture(im.fallen, maps[fallen], fallen);
         bool study = bank.len == 768 * 640 * 4;
-        raw(bank, study ? 768 : 1024, study ? 640 : 2688, 1, 18);
-        raw(im.relief, 512, 512, 3, 19);
+        raw(bank, study ? 768 : 1024, study ? 640 : 2688, 1, gpu::view::bank);
+        raw(im.relief, 512, 512, 3, micro);
 
         constexpr auto flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        image(maps[17], 2200, 5504, DXGI_FORMAT_R8_UNORM, 1, flags, write);
-        dev->CreateUnorderedAccessView(maps[17].p, nullptr, nullptr, slot(srv.p, crackWrite));
-        dev->CreateShaderResourceView(maps[17].p, nullptr, slot(srv.p, 17));
+        image(maps[gpu::view::cracks], 2200, 5504, DXGI_FORMAT_R8_UNORM, 1, flags, write);
+        dev->CreateUnorderedAccessView(maps[gpu::view::cracks].p, nullptr, nullptr, slot(srv.p, gpu::view::boundsOut));
+        dev->CreateShaderResourceView(maps[gpu::view::cracks].p, nullptr, slot(srv.p, gpu::view::cracks));
         D3D12_RESOURCE_DESC d = {D3D12_RESOURCE_DIMENSION_TEXTURE3D, 0, volumeSize, volumeSize,
                                  volumeSize, 1, DXGI_FORMAT_R8G8_UNORM, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, flags};
         create(noise, d, D3D12_HEAP_TYPE_DEFAULT, write);
-        dev->CreateUnorderedAccessView(noise.p, nullptr, nullptr, slot(srv.p, noiseWrite));
-        dev->CreateShaderResourceView(noise.p, nullptr, slot(srv.p, noiseRead));
-        for (UINT i = 0; i < 3; i++) {
+        dev->CreateUnorderedAccessView(noise.p, nullptr, nullptr, slot(srv.p, gpu::view::noiseOut));
+        dev->CreateShaderResourceView(noise.p, nullptr, slot(srv.p, gpu::view::field));
+        for (UINT i = 0; i < gpu::view::skyCount; i++) {
             image(dome[i], domeSize, domeSize, rgba8, 1, flags, sample);
-            dev->CreateUnorderedAccessView(dome[i].p, nullptr, nullptr, slot(srv.p, skyWrite + i));
+            dev->CreateUnorderedAccessView(dome[i].p, nullptr, nullptr, slot(srv.p, gpu::view::domeOut + i));
         }
         cmd->SetDescriptorHeaps(1, &srv.p);
         cmd->SetComputeRootSignature(bakeRoot.p);
-        bind(3, crackWrite);
+        bind(gpu::bake::bounds, gpu::base::bounds);
         cmd->SetPipelineState(cracks.p);
         cmd->Dispatch(2200 / 8, 5504 / 8, 1);
-        transition(maps[17].p, write, sample);
-        bind(4, noiseWrite);
+        transition(maps[gpu::view::cracks].p, write, sample);
+        bind(gpu::bake::noise, gpu::base::noise);
         cmd->SetPipelineState(volume.p);
         cmd->Dispatch(volumeSize / 8, volumeSize / 4, volumeSize / 4);
         transition(noise.p, write, read);
@@ -167,7 +164,7 @@ struct Daylight : Water {
             epoch = now;
             rowsReady = 0;
             for (UINT i = 0; i < 2; i++)
-                dev->CreateShaderResourceView(dome[(epoch + i) % 3].p, nullptr, slot(srv.p, 20 + i));
+                dev->CreateShaderResourceView(dome[(epoch + i) % gpu::view::skyCount].p, nullptr, slot(srv.p, i ? gpu::view::nextSky : gpu::view::dawn));
         }
         // Finish one maximum simulation step before the next swap.
         float progress = f.focus[0] * interval / (interval - .11f);
@@ -178,15 +175,15 @@ struct Daylight : Water {
             return;
         cmd->SetComputeRootSignature(bakeRoot.p);
         cmd->SetPipelineState(skyMap.p);
-        bind(2, noiseRead);
+        bind(gpu::bake::cloud, gpu::base::cloud);
         for (int i = reset ? 0 : 2; i <= 2; i++) {
             UINT start = i == 2 ? rowsReady : 0;
             UINT end = i == 2 ? rows : domeSize;
-            UINT index = (epoch + i) % 3;
+            UINT index = (epoch + i) % gpu::view::skyCount;
             float sun[] = {f.light[0], f.light[1], f.light[2], (epoch + i) * interval};
-            cmd->SetComputeRoot32BitConstants(6, 4, sun, 0);
-            cmd->SetComputeRoot32BitConstant(6, start, 4);
-            bind(5, skyWrite + index);
+            cmd->SetComputeRoot32BitConstants(gpu::bake::Bake, 4, sun, 0);
+            cmd->SetComputeRoot32BitConstant(gpu::bake::Bake, start, 4);
+            bind(gpu::bake::sky, gpu::view::domeOut + index);
             transition(dome[index].p, sample, write);
             cmd->Dispatch(domeSize / 8, (end - start) / 8, 1);
             transition(dome[index].p, write, sample);

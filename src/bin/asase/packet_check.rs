@@ -10,7 +10,10 @@ pub fn verify(source: &str) -> bool {
             longer: *const c_char,
         ) -> i32;
     }
-    let probe = include_str!("../../../native/windows/check_layout.hlsl");
+    let probe = concat!(
+        include_str!(concat!(env!("OUT_DIR"), "/probe.hlsl")),
+        include_str!("../../../native/windows/check_layout.hlsl"),
+    );
     let full = format!("{source}\n{probe}");
     let swapped = full.replacen(
         "float4 eyeTime;\n    float4 rightAspect;",

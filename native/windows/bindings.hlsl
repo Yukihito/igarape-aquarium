@@ -21,10 +21,6 @@ struct Surface {
     float3 trunkAxis : TEXCOORD7;
 };
 struct Screen { float4 clip : SV_Position; float2 uv : TEXCOORD0; };
-Texture2D pigment : register(t0);
-Texture2D<float> shadow : register(t1);
-SamplerState skin : register(s0);
-SamplerComparisonState pcf : register(s1);
 float2 copysign(float2 x,float2 y) {
     return asfloat((asuint(x)&0x7fffffffu) | (asuint(y)&0x80000000u));
 }

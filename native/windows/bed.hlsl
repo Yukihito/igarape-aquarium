@@ -1,9 +1,3 @@
-Texture2D membraneMap : register(t37);
-Texture2D printMap : register(t38);
-Texture3D cloudField : register(t39);
-Texture3D probes : register(t40);
-StructuredBuffer<AquaImprint> marks : register(t41);
-
 // @FILM
 struct MembraneVertex {
     float4 clip : SV_Position;

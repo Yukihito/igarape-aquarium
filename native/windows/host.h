@@ -6,6 +6,8 @@
 #include <dxgi1_4.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
+#include <d3d12shader.h>
+#include "gpu_bindings.h"
 #include <wincodec.h>
 #include <stdio.h>
 extern "C" {
@@ -51,6 +53,32 @@ template <class T> struct Ref {
     }
 };
 
+// Only the offline audit pays for reflection. Check the actual resources
+// retained by FXC for each entry point, including the dimension of each map.
+static void checkBindings(const char *entry, ID3DBlob *shader) {
+    Ref<ID3D12ShaderReflection> reflection;
+    CHECK(D3DReflect(shader->GetBufferPointer(), shader->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
+    D3D12_SHADER_DESC desc = {};
+    CHECK(reflection->GetDesc(&desc));
+    for (UINT i = 0; i < desc.BoundResources; i++) {
+        D3D12_SHADER_INPUT_BIND_DESC b = {};
+        CHECK(reflection->GetResourceBindingDesc(i, &b));
+        bool found = false;
+        for (const auto &expected : gpu::expected) {
+            if (strcmp(b.Name, expected.name))
+                continue;
+            found = b.BindCount == 1 && b.BindPoint == expected.slot && b.Type == expected.type &&
+                    (expected.dimension == D3D_SRV_DIMENSION_UNKNOWN || b.Dimension == expected.dimension);
+            break;
+        }
+        if (!found) {
+            fprintf(stderr, "%s: unexpected binding %s at %u (type %u, dimension %u)\n",
+                    entry, b.Name, b.BindPoint, UINT(b.Type), UINT(b.Dimension));
+            fail("shader binding", E_INVALIDARG);
+        }
+    }
+}
+
 static double now();
 static bool auditShaders = false;
 static void compile(const char *shader, const char *name, const char *target, Ref<ID3DBlob> &blob) {
@@ -62,8 +90,10 @@ static void compile(const char *shader, const char *name, const char *target, Re
         fprintf(stderr, "%s\n", (const char *)errors->GetBufferPointer());
     if (FAILED(hr))
         fail(name, hr);
-    if (auditShaders)
+    if (auditShaders) {
         printf("compile,%s,%s,%.4f,%zu\n", name, target, (now() - start) * 1000., blob->GetBufferSize());
+        checkBindings(name, blob.p);
+    }
 }
 #include "images.h"
 #include "renderer.h"

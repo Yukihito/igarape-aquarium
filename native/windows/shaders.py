@@ -5,6 +5,8 @@ from pathlib import Path
 
 # Isolated Python omits the script directory. Add only our helpers after the stdlib.
 sys.path.append(str(Path(__file__).resolve().parent))
+import bindings as layout
+import resources as r
 from packets import declarations
 from environment import environment
 from ripples import ripples
@@ -31,7 +33,20 @@ def assemble(template, *groups):
 def generate(out):
     native = Path(__file__).resolve().parents[1]
     headers = (native / "gpu.h").read_text() + (native / "scene.h").read_text()
-    bindings, packets = declarations(headers + (native / "windows/packets.h").read_text())
+    registers = layout.inventory(r.VIEWS)
+    (out / "gpu_bindings.h").write_text(layout.cpp(registers, r.HEAP))
+    (out / "gpu_bindings.tsv").write_text(layout.inventory_report())
+    bindings, packets = declarations(headers + (native / "windows/packets.h").read_text(), registers)
+    bindings += layout.hlsl(r.MODEL + r.MODEL_SAMPLERS)
+    packets += layout.hlsl(r.DRAW[len(r.MODEL):] + r.STREET_SAMPLERS + r.TILE + r.BAKE + r.DOME
+                           + r.WIND + r.RESOLVE + r.DIRECT)
+    for name, body in [
+        ("Bake", "float4 lightTime; uint firstRow; uint bark;"),
+        ("Optics", "float focusMix; uint depthOn, adaptOn, detailMask;"),
+        ("Meter", "float2 lens; uint fresh; uint readPair;"),
+    ]:
+        packets += f"cbuffer {name} : register({registers[name]}) {{ {body} }};\n"
+    (out / "probe.hlsl").write_text(layout.hlsl((r.PROBE,)))
     water = (native / "windows/ripples.hlsl").read_text()
     bottom = (native / "windows/bed.hlsl").read_text()
     # Include the GPU enum constants even if only a shared header uses them.

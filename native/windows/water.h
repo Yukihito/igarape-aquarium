@@ -1,11 +1,8 @@
 #pragma once
 // Camera pass writes display-like RGB and signed height, never opacity.
 // Keep MSAA colour + reversed depth readable until both resolves complete.
-// Heap: materials, resolved SRVs, reflection, wind, bed and lens, MSAA SRVs, resolve UAVs, then daylight compute views.
 struct Water : Renderer {
     static constexpr DXGI_FORMAT scene = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    static constexpr UINT resolved = 23, bedSlots = 31, multisample = bedSlots + 7;
-    static constexpr UINT outputs = multisample + 2, descriptors = outputs + 2;
     Ref<Resource> worldColor, worldZ;
     Ref<ID3D12RootSignature> resolveRoot;
     Ref<PSO> resolve, compose, dry, column, distance;
@@ -20,13 +17,9 @@ struct Water : Renderer {
         CHECK(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(result.put())));
     }
     void waterPipelines(const char *source) {
-        D3D12_DESCRIPTOR_RANGE ranges[] = {
-            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 35, 0, 0},
-            {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 2}};
-        D3D12_ROOT_PARAMETER table = {};
-        table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        table.DescriptorTable = {2, ranges};
-        D3D12_ROOT_SIGNATURE_DESC desc = {1, &table};
+        D3D12_ROOT_PARAMETER params[gpu::resolve::count] = {};
+        gpu::resolve::setup(params);
+        D3D12_ROOT_SIGNATURE_DESC desc = {gpu::resolve::count, params};
         Ref<ID3DBlob> bytes;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, bytes.put(), nullptr));
         CHECK(dev->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
@@ -41,17 +34,17 @@ struct Water : Renderer {
         read.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
         read.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         read.Format = scene;
-        dev->CreateShaderResourceView(color.p, &read, slot(srv.p, multisample));
+        dev->CreateShaderResourceView(color.p, &read, slot(srv.p, gpu::view::colorSamples));
         read.Format = DXGI_FORMAT_R32_FLOAT;
-        dev->CreateShaderResourceView(z.p, &read, slot(srv.p, multisample + 1));
-        auto target = [&](Ref<Resource> &obj, DXGI_FORMAT format, UINT index) {
+        dev->CreateShaderResourceView(z.p, &read, slot(srv.p, gpu::view::zSamples));
+        auto target = [&](Ref<Resource> &obj, DXGI_FORMAT format, UINT input, UINT output) {
             image(obj, w, h, format, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            dev->CreateUnorderedAccessView(obj.p, nullptr, nullptr, slot(srv.p, outputs + index));
-            dev->CreateShaderResourceView(obj.p, nullptr, slot(srv.p, resolved + index));
+            dev->CreateUnorderedAccessView(obj.p, nullptr, nullptr, slot(srv.p, output));
+            dev->CreateShaderResourceView(obj.p, nullptr, slot(srv.p, input));
         };
-        target(worldColor, scene, 0);
-        target(worldZ, DXGI_FORMAT_R32_FLOAT, 1);
+        target(worldColor, scene, gpu::view::sceneColor, gpu::view::sceneOut);
+        target(worldZ, DXGI_FORMAT_R32_FLOAT, gpu::view::sceneZ, gpu::view::nearestOut);
     }
     void resolveSamples() {
         cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
@@ -63,9 +56,9 @@ struct Water : Renderer {
         transition(worldColor.p, sample, write);
         transition(worldZ.p, sample, write);
         auto table = srv->GetGPUDescriptorHandleForHeapStart();
-        table.ptr += multisample * dev->GetDescriptorHandleIncrementSize(srv->GetDesc().Type);
+        table.ptr += gpu::base::samples * dev->GetDescriptorHandleIncrementSize(srv->GetDesc().Type);
         cmd->SetComputeRootSignature(resolveRoot.p);
-        cmd->SetComputeRootDescriptorTable(0, table);
+        cmd->SetComputeRootDescriptorTable(gpu::resolve::samples, table);
         cmd->SetPipelineState(resolve.p);
         cmd->Dispatch((w + 7) / 8, (h + 7) / 8, 1);
         transition(worldColor.p, write, sample);
@@ -76,7 +69,7 @@ struct Water : Renderer {
     void display(Resource *dst, PSO *pass) {
         if (chain.p)
             transition(dst, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        auto view = slot(rtv.p, 1);
+        auto view = slot(rtv.p, gpu::rtv::display);
         dev->CreateRenderTargetView(dst, nullptr, view);
         cmd->OMSetRenderTargets(1, &view, FALSE, nullptr);
         cmd->SetPipelineState(pass);
@@ -92,8 +85,8 @@ struct Water : Renderer {
         auto output = [&](PSO *pass, const char *suffix) {
             cmd->SetDescriptorHeaps(1, &srv.p);
             cmd->SetGraphicsRootSignature(root.p);
-            cmd->SetGraphicsRootConstantBufferView(0, model->GetGPUVirtualAddress());
-            cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
+            cmd->SetGraphicsRootConstantBufferView(gpu::draw::Model, model->GetGPUVirtualAddress());
+            cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, srv->GetGPUDescriptorHandleForHeapStart());
             cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             viewport(w, h);
             display(result.p, pass);
