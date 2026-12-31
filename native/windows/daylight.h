@@ -41,19 +41,11 @@ struct Daylight : Water {
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, bytes.put(), nullptr));
         CHECK(dev->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
                                        IID_PPV_ARGS(bakeRoot.put())));
-        auto make = [&](Ref<PSO> &p, const char *entry) {
-            Ref<ID3DBlob> cs;
-            compile(source, entry, "cs_5_0", cs);
-            D3D12_COMPUTE_PIPELINE_STATE_DESC d = {};
-            d.pRootSignature = bakeRoot.p;
-            d.CS = {cs->GetBufferPointer(), cs->GetBufferSize()};
-            CHECK(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(p.put())));
-        };
-        make(relief, "bakeRelief");
-        make(shrink, "downsample");
-        make(cracks, "bakeCracks");
-        make(volume, "makeCloudNoise");
-        make(skyMap, "makeDome");
+        computePipeline(source, bakeRoot.p, relief, "bakeRelief");
+        computePipeline(source, bakeRoot.p, shrink, "downsample");
+        computePipeline(source, bakeRoot.p, cracks, "bakeCracks");
+        computePipeline(source, bakeRoot.p, volume, "makeCloudNoise");
+        computePipeline(source, bakeRoot.p, skyMap, "makeDome");
     }
     void bind(UINT parameter, UINT index) {
         auto gpu = srv->GetGPUDescriptorHandleForHeapStart();

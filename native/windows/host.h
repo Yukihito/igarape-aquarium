@@ -89,7 +89,8 @@ template <class Scene> int replay(Scene &r, void *state, void *rec, const char *
         FILE *out = _wfopen(file, L"wb");
         if (!out)
             return 1;
-        fprintf(out, "%ux%u / MSAA %u / mirror 0 / %s / Direct3D 12\n", r.w, r.h, r.samples, r.name);
+        fprintf(out, "%ux%u / MSAA %u / mirror %u / %s / Direct3D 12\n",
+                r.w, r.h, r.samples, r.mirrorSamples, r.name);
         fclose(out);
     }
     float aspect = float(r.w) / r.h;

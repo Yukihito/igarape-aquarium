@@ -9,8 +9,8 @@ app=${1:-specimen}
 case "$app/${2:-}" in
     specimen/) tape=scenes/specimen/swim.scene ;;
     asase/|asase/route) tape=scenes/shore-input/route.scene ;;
-    asase/discovery|asase/morning) tape=scenes/shore-input/$2.scene ;;
-    *) echo "usage: $0 [specimen|asase [route|discovery|morning]]" >&2; exit 2 ;;
+    asase/discovery|asase/morning|asase/wind|asase/bank) tape=scenes/shore-input/$2.scene ;;
+    *) echo "usage: $0 [specimen|asase [route|discovery|morning|wind|bank]]" >&2; exit 2 ;;
 esac
 cargo build --locked --offline --release --bin "$app"
 tools/gpu/build-windows.sh "$app"

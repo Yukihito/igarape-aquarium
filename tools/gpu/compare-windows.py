@@ -71,6 +71,35 @@ def discovery(mac, win, tape, camera, marks):
             raise ValueError(f"Invalid inspection images at {name}")
 
 
+def water_contacts(mac, win, tape, camera, marks):
+    # Contact times/positions are shared Rust inputs to the water shader.
+    # Do not require identical pose hashes across ARM and x86.
+    touch, previous = [], ""
+    wet = 0
+    for i, (a, b, _) in enumerate(zip(read(mac, "contact"), read(win, "contact"), camera, strict=True)):
+        if any(a[key] != b[key] for key in ("tick", "tap_time", "steps")):
+            raise ValueError(f"Water contact mismatch at {i}")
+        wet += int(b["steps"]) > 0
+        if b["tap_time"] != previous:
+            touch.append(i)
+            previous = b["tap_time"]
+            for key in ("tap_x", "tap_z"):
+                if not abs(float(a[key]) - float(b[key])) <= 1e-5:
+                    raise ValueError(f"Tap position mismatch at {i}")
+    print(f"Water taps at {touch}, {wet} frames with active footsteps")
+    pauses = [int(row[0]) for row in tape if row[1:] == ["pause"]]
+    if len(pauses) == 2 and int(next(row for row in tape if row)[1]) == 15:
+        # The same camera on either side of a time pause must see the
+        # same gust, regardless of how many frames were submitted.
+        start, end = pauses
+        held = [name for name in marks if start <= int(name[:-4]) < end]
+        if len(held) < 2 or len({(win / name).read_bytes() for name in held}) != 1:
+            raise ValueError("Reflection changed during pause or missing samples")
+        if (win / marks[0]).read_bytes() == (win / held[0]).read_bytes():
+            raise ValueError("No change from still water to gust")
+        print(f"Paused reflection identical at {held}")
+
+
 def street(mac, win, full, morning=False):
     # Compare camera motion across CPUs. Only compare images on
     # the same GPU, varying one optimization at a time.
@@ -111,6 +140,7 @@ def street(mac, win, full, morning=False):
         if not (mac / name).is_file() or (win / name).read_bytes() != (full / name).read_bytes():
             raise ValueError(f"Missing reference or {feature} mismatch: {name}")
     print(f"{len(marks)} identical Windows pictures with {feature} enabled and disabled")
+    water_contacts(mac, win, tape, right, marks)
     if any(row[1:] == ["swimmer"] for row in tape):
         discovery(mac, win, tape, right, marks)
     timings((mac, win, full), "2304x1296 / MSAA 2 /")

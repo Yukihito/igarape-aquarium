@@ -5,14 +5,15 @@ struct ShoreControls {
     bool walking;
     bool playing = true, dirty = true;
     UINT width = 0, height = 0, held = 0;
-    bool locked = false, resumePointer = false;
+    bool locked = false, resumePointer = false, tapPending = false;
     int lastX = 0, lastY = 0;
     float initialHeight = 0;
     static constexpr const wchar_t *title =
         L"浅瀬    /    %ls    ·    DirectX 12       |       F  歩行・鑑賞     WASD  移動     クリック  "
-        L"見回す     C  しゃがむ     1  アノマロカリス     Esc  戻る";
+        L"見回す・水面を叩く     C  しゃがむ     1  アノマロカリス     Esc  戻る";
     static constexpr int ratioW = 16, ratioH = 9;
     void release(HWND hwnd) {
+        tapPending = false;
         if (locked)
             SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
         locked = false;
@@ -78,6 +79,7 @@ struct ShoreControls {
             clear(hwnd);
             return 0;
         case WM_CAPTURECHANGED:
+            tapPending = false;
             if (locked)
                 release(hwnd);
             return 0;
@@ -141,8 +143,12 @@ struct ShoreControls {
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK:
         case WM_RBUTTONDOWN:
+            // The first click only locks the walking camera. Subsequent
+            // clicks hit its centre. In orbit use the released cursor.
+            tapPending = msg != WM_RBUTTONDOWN && (!walking || locked);
             if (walking && msg != WM_RBUTTONDOWN && GetForegroundWindow() == hwnd) {
-                capture(hwnd);
+                if (!locked)
+                    capture(hwnd);
             } else if (!locked) {
                 lastX = x;
                 lastY = y;
@@ -151,6 +157,13 @@ struct ShoreControls {
             return 0;
         case WM_LBUTTONUP:
         case WM_RBUTTONUP:
+            if (msg == WM_LBUTTONUP && tapPending && GetCapture() == hwnd && height && width) {
+                if (locked)
+                    shore_event(state, ShoreTap, 0, 0);
+                else if (UINT(x) < width && UINT(y) < height)
+                    shore_event(state, ShoreTap, (2.f * x - width) / height, (height - 2.f * y) / height);
+            }
+            tapPending = false;
             if (!locked)
                 release(hwnd);
             return 0;
@@ -171,10 +184,13 @@ struct ShoreControls {
                     return 0;
                 int dx = p.x - int(width / 2), dy = p.y - int(height / 2);
                 if (dx || dy) {
+                    tapPending = false;
                     shore_event(state, ShoreLook, float(dx), float(dy));
                     center(hwnd);
                 }
             } else {
+                if (x != lastX || y != lastY)
+                    tapPending = false;
                 bool pan = !walking && (wp & (MK_RBUTTON | MK_SHIFT));
                 float scale = pan ? .69f / height : 1.f;
                 shore_event(state, pan ? ShorePan : ShoreLook, (x - lastX) * scale, (y - lastY) * scale);
@@ -225,7 +241,13 @@ struct ShoreControls {
             SendMessageW(hwnd, WM_KEYDOWN, VK_OEM_4, 0);
             break;
         case 12:
-            puts("Win32 walk / crouch / focus / resize / swimmer controls (offscreen) OK");
+            SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(width / 2, height / 2));
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(width / 2, height / 2));
+            break;
+        case 13:
+            if (f.lightUp[3] <= 0.f || tapPending)
+                return false;
+            puts("Win32 walk / crouch / focus / resize / swimmer / tap (offscreen) OK");
             DestroyWindow(hwnd);
         }
         return true;

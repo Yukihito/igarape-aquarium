@@ -37,6 +37,7 @@ bool hasMicro(Texture2DArray tex){
 }
 
 // @FUNCTIONS
+// @RIPPLES
 
 // Initialization and staggered sky updates use separate descriptors
 // from the graphics passes. Store normalized maps like the Metal originals.
@@ -114,7 +115,14 @@ Surface street(AquaVertex a){
     if(k==ShoreEnamel || k==ShorePavement)v.local.x=a.motion;
     if(k==ShorePavement)v.local.yz=a.jawGill;
     if(k==ShoreSoil || k==ShorePole || k==ShoreSteel || k==ShoreManhole)v.local.y=a.motion;
+    v=sway(v,a);
     v.clip=submergedClip(v.world,f);
+    return v;
+}
+Surface reflectedStreet(AquaVertex a,out float cut:SV_ClipDistance){
+    Surface v=street(a);
+    cut=v.world.y;
+    v.clip=project(v.world*float3(1,-1,1),f);
     return v;
 }
 Surface sun(AquaVertex a){
@@ -134,9 +142,14 @@ float4 leafWorld(Surface v,out uint mask:SV_Coverage):SV_Target {
     return float4(foliage(v,leaf,f,shadow),v.world.y);
 }
 
-float4 surface(Surface v):SV_Target {
+float4 leafMirror(Surface v):SV_Target {
+    float4 leaf=leavesMap.Sample(edgeSampler,v.uv);
+    clip(leaf.a-.49);
+    return float4(foliage(v,leaf,f,shadow),1.);
+}
+float4 streetColor(Surface v,bool reflection){
     float3 p=v.world;
-    float alpha=p.y;
+    float alpha=reflection?1.:p.y;
     float3 n=normalize(v.normal);
     float3 view=normalize(f.eyeTime.xyz-p),light=f.light.xyz;
     // @OBJECTS
@@ -144,9 +157,13 @@ float4 surface(Surface v):SV_Target {
 #ifdef BANK_LIGHT
     // @BOUNCE
 #endif
+    if(!reflection)c+=focusedLight(p,pixel);
     c*=lerp(1.,float3(.51,.575,.665),shadeAmount*(v.kind==ShoreButterbur?.43:.65));
     return float4(lerp(c+bounce,float3(.81,.88,.955),morningHaze(p,f)),alpha);
 }
+
+float4 surface(Surface v):SV_Target {return streetColor(v,false);}
+float4 surfaceMirror(Surface v):SV_Target {return streetColor(v,true);}
 
 // Never cache moving shadows, or the water and animals above the road.
 float3 baseRoad(Surface v){
@@ -161,6 +178,7 @@ float4 lightRoad(float3 c,Surface v){
 #ifdef BANK_LIGHT
     bounce=c*groundGain(v.world.xz,bank)*lerp(.34,.48,amount);
 #endif
+    c+=focusedLight(v.world,max(.00006,length(fwidth(v.world.xz))*.64));
     c*=lerp(1.,float3(.51,.575,.665),amount*.72);
     return float4(lerp(c+bounce,float3(.81,.88,.955),morningHaze(v.world,f)),v.world.y);
 }

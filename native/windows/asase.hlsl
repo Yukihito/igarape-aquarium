@@ -21,12 +21,13 @@ float4 shell(Surface v):SV_Target {
     if(v.kind==ShoreCuticle && hasMicro(micro)) n=skinRelief(v,n,micro);
     float alpha=v.world.y;
     float3 c=radiodontColor(v,n,viewDir,f.light.xyz,pigment,true,alpha,shadeAmount);
+    c+=focusedLight(v.world,max(.00006,length(fwidth(v.world.xz))*.64));
     c*=lerp(float3(1.,1.,1.),float3(.51,.575,.665),shadeAmount*.65);
     return float4(c,alpha);
 }
 
-Texture2DMS<float4,2> colorSamples : register(t25);
-Texture2DMS<float,2> zSamples : register(t26);
+Texture2DMS<float4,2> colorSamples : register(t35);
+Texture2DMS<float,2> zSamples : register(t36);
 RWTexture2D<float4> sceneOut : register(u0);
 RWTexture2D<float> nearestOut : register(u1);
 
@@ -45,21 +46,10 @@ void resolveStreet(uint3 at:SV_DispatchThreadID){
 Texture2D<float4> sceneColor : register(t23);
 Texture2D<float> sceneZ : register(t24);
 
-// Apparent depth at the flat interface is already in submergedClip.
-// Absorption, on the other hand, uses the true height below the surface.
 float4 water(Screen s):SV_Target {
-    float4 under=sceneColor.Load(int3(s.clip.xy,0));
+    float4 scene=sceneColor.Load(int3(s.clip.xy,0));
     float3 dir=ray(s.uv,f);
-    if(under.a>=0. || dir.y>=-.001) return float4(under.rgb,1.);
-    float3 env=skyLight(dir*float3(1,-1,1),f,dawn,nextSky,false);
-    float fresnel=pow(1.-saturate(-dir.y),4.);
-    float coverage=smoothstep(0.,.0015,-under.a);
-    float depth=max(0.,-under.a-.10);
-    float3 attenuated=under.rgb*exp(-float3(1.42,.53,.30)*depth);
-    float3 submerged=lerp(attenuated,float3(.49,.625,.65),saturate(-under.a*.88));
-    float3 c=lerp(submerged,env,.086+.73*fresnel);
-    c+=max(env-.94,0.)*(.105+.35*fresnel);
-    return float4(lerp(under.rgb,c,coverage),1.);
+    return composeWater(scene,dir,s,sceneColor);
 }
 float4 beforeWater(Screen s):SV_Target {
     return float4(sceneColor.Load(int3(s.clip.xy,0)).rgb,1.);

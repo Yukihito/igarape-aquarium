@@ -1,0 +1,16 @@
+# Hold the reflected cables across a gust, including the 4.2 s packet
+# rotation. Stop time at the height of the ripples, then let them settle.
+asase 15 0 24 456
+20 mark
+80 mark
+144 mark
+206 mark
+251 mark
+252 mark
+258 pause
+260 mark
+273 mark
+274 pause
+335 mark
+400 mark
+479 mark

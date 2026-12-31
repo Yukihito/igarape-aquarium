@@ -4,11 +4,12 @@
 #include "window.h"
 #include "water.h"
 #include "daylight.h"
+#include "ripples.h"
 extern "C" bool shore_walking(const void *);
 #include "shore_controls.h"
 
 // The street uses reversed Z. The sun map keeps near=0.
-struct Shore : Daylight {
+struct Shore : Ripples {
     Ref<PSO> sky, cast, leafCast, world, leaves, body, fins, animalCast;
     Ref<PSO> roadLive, roadBake, roadLit;
     Ref<Resource> road;
@@ -21,7 +22,16 @@ struct Shore : Daylight {
     Shore(const AquaShoreRanges &spans)
         : ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
     void pipelines(const char *source) {
-        signature(multisample);
+        mirrorSamples = 4;
+        const DXGI_FORMAT formats[] = {scene, depth};
+        for (auto format : formats) {
+            D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS info = {format, 4};
+            CHECK(dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &info, sizeof(info)));
+            if (!info.NumQualityLevels)
+                mirrorSamples = 2;
+        }
+        signature(multisample, true);
+        windPipelines(source);
         bakePipelines(source);
         waterPipelines(source);
         D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
@@ -52,6 +62,10 @@ struct Shore : Daylight {
         d.InputLayout = {layout, 8};
         d.DepthStencilState.DepthEnable = TRUE;
         d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        d.SampleDesc.Count = mirrorSamples;
+        make(streetMirror, "reflectedStreet", "surfaceMirror");
+        make(leavesMirror, "reflectedStreet", "leafMirror");
+        d.SampleDesc.Count = samples;
         make(world, "street", "surface");
         make(roadLive, "street", "liveRoad");
         make(roadBake, "street", "bakeRoad");
@@ -115,6 +129,7 @@ struct Shore : Daylight {
         if (width == w && height == h)
             return;
         Water::resize(width, height, hwnd);
+        resizeMirror();
         still = 0;
         road.reset();
         // Bind a null MSAA view until the first stationary frame.
@@ -168,7 +183,10 @@ struct Shore : Daylight {
         startTiming();
         cmd->SetDescriptorHeaps(1, &srv.p);
         updateSky(lightFrame);
+        const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
+        lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
         begin(packet.model);
+        updateWind(packet);
         cmd->SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
         auto light = slot(dsv.p), camera = slot(dsv.p, 1), rt = slot(rtv.p);
         viewport(shadowSize, shadowSize);
@@ -182,6 +200,19 @@ struct Shore : Daylight {
         cmd->SetPipelineState(leafCast.p);
         draw(state, lightFrame, AquaViewShadow, ranges.foliageStart, ranges.pavementStart);
         transition(shadow.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        // The mirrored view has its own frustum and a clip plane at y=0.
+        // Resolve against clear black to keep partial coverage of thin wires.
+        viewport(mw, mh);
+        auto reflection = slot(rtv.p, 3), mirrorZ = slot(dsv.p, 2);
+        cmd->OMSetRenderTargets(1, &reflection, FALSE, &mirrorZ);
+        const float black[4] = {};
+        cmd->ClearRenderTargetView(reflection, black, 0, nullptr);
+        cmd->ClearDepthStencilView(mirrorZ, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
+        cmd->SetPipelineState(streetMirror.p);
+        draw(state, lightFrame, AquaViewMirror, 0, ranges.foliageStart);
+        cmd->SetPipelineState(leavesMirror.p);
+        draw(state, lightFrame, AquaViewMirror, ranges.foliageStart, ranges.pavementStart);
+        finishMirror();
         viewport(w, h);
         const bool ready = still >= cacheAfter;
         const bool useRoad = prepareRoad(state, f);
@@ -212,7 +243,8 @@ struct Shore : Daylight {
 };
 
 int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, const uint32_t *ix,
-              const AquaShoreRanges *ranges, const AquaShoreImages *images, const uint8_t *, size_t, size_t,
+              const AquaShoreRanges *ranges, const AquaShoreImages *images, const uint8_t *line,
+              size_t width, size_t height,
               const uint8_t *bank, size_t bankSize, const char *path, void *rec) {
     if (!state || !shader || !v || !ix || !ranges || !images || n > UINT_MAX / sizeof(AquaVertex) ||
         ranges->foliageStart > ranges->pavementStart || ranges->pavementStart > ranges->detailsStart ||
@@ -223,9 +255,10 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         return 1;
     Host host(path);
     Shore r(*ranges);
-    r.start(Daylight::heapSize);
+    r.start(Ripples::heapSize);
     r.pipelines(shader);
     r.landscape(*images, {bank, bankSize});
+    r.shoreline(line, width, height);
     r.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
            r.cull ? "on" : "off");

@@ -1,33 +1,37 @@
 #pragma once
 // Camera pass writes display-like RGB and signed height, never opacity.
 // Keep MSAA colour + reversed depth readable until both resolves complete.
-// Heap: materials, resolved SRVs, MSAA SRVs, resolve UAVs, then daylight compute views.
+// Heap: materials, resolved SRVs, reflection and wind, MSAA SRVs, resolve UAVs, then daylight compute views.
 struct Water : Renderer {
     static constexpr DXGI_FORMAT scene = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    static constexpr UINT materials = 23, resolved = materials, multisample = resolved + 2;
+    static constexpr UINT resolved = 23, multisample = 31;
     static constexpr UINT outputs = multisample + 2, descriptors = outputs + 2;
     Ref<Resource> worldColor, worldZ;
     Ref<ID3D12RootSignature> resolveRoot;
     Ref<PSO> resolve, compose, dry, column, distance;
     bool layers = GetEnvironmentVariableW(L"IGARAPE_WATER_LAYERS", nullptr, 0) > 0;
     Water() : Renderer(2) {}
+    void computePipeline(const char *source, ID3D12RootSignature *layout, Ref<PSO> &result, const char *entry) {
+        Ref<ID3DBlob> cs;
+        compile(source, entry, "cs_5_0", cs);
+        D3D12_COMPUTE_PIPELINE_STATE_DESC d = {};
+        d.pRootSignature = layout;
+        d.CS = {cs->GetBufferPointer(), cs->GetBufferSize()};
+        CHECK(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(result.put())));
+    }
     void waterPipelines(const char *source) {
         D3D12_DESCRIPTOR_RANGE ranges[] = {
-            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, multisample, 0, 0},
+            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 35, 0, 0},
             {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 2}};
         D3D12_ROOT_PARAMETER table = {};
         table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         table.DescriptorTable = {2, ranges};
         D3D12_ROOT_SIGNATURE_DESC desc = {1, &table};
-        Ref<ID3DBlob> bytes, cs;
+        Ref<ID3DBlob> bytes;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, bytes.put(), nullptr));
         CHECK(dev->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
                                        IID_PPV_ARGS(resolveRoot.put())));
-        compile(source, "resolveStreet", "cs_5_0", cs);
-        D3D12_COMPUTE_PIPELINE_STATE_DESC d = {};
-        d.pRootSignature = resolveRoot.p;
-        d.CS = {cs->GetBufferPointer(), cs->GetBufferSize()};
-        CHECK(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(resolve.put())));
+        computePipeline(source, resolveRoot.p, resolve, "resolveStreet");
     }
     void resize(UINT width, UINT height, HWND hwnd = nullptr) {
         if (width == w && height == h)
