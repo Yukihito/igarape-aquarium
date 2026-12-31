@@ -39,6 +39,8 @@ struct Renderer {
     UINT64 frameFence = 0;
     Ref<IDXGISwapChain3> chain;
     UINT w = 0, h = 0, end = 0;
+    // Observation only: render the scene at w x h, then develop into the output.
+    UINT outputW = 0, outputH = 0;
     UINT64 serial = 0, hz = 0;
     HANDLE done = nullptr;
     char name[512] = {};
@@ -372,13 +374,21 @@ struct Renderer {
         if (frameFence > serial || targets.copyFence > serial)
             fail("unfinished frame", E_UNEXPECTED);
     }
-    void resize(UINT width, UINT height, HWND window = nullptr, DXGI_FORMAT sceneFormat = screen) {
-        if (w == width && h == height)
+    void resize(UINT width, UINT height, HWND window = nullptr, DXGI_FORMAT sceneFormat = screen,
+                UINT internalHeight = 0) {
+        if (internalHeight && (window || sceneFormat == screen || width != 3840 || height != 2160 ||
+                               (internalHeight != 3240 && internalHeight != 4320)))
+            fail("supersample target", E_INVALIDARG);
+        UINT sceneWidth = internalHeight ? internalHeight * 16 / 9 : width;
+        UINT sceneHeight = internalHeight ? internalHeight : height;
+        if (w == sceneWidth && h == sceneHeight && outputW == width && outputH == height)
             return;
         requireIdle();
         targets = {};
-        w = width;
-        h = height;
+        w = sceneWidth;
+        h = sceneHeight;
+        outputW = width;
+        outputH = height;
         bool post = sceneFormat != screen;
         image(targets.color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
               D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -391,7 +401,7 @@ struct Renderer {
         dev->CreateDepthStencilView(targets.z.p, &dd, slot(dsv.p, gpu::dsv::world));
         if (!window) {
             targets.resultState = post ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_RESOLVE_DEST;
-            image(targets.result, w, h, screen, 1, post ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+            image(targets.result, outputW, outputH, screen, 1, post ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
                                                  : D3D12_RESOURCE_FLAG_NONE, targets.resultState);
         } else if (chain.p) {
             CHECK(chain->ResizeBuffers(2, w, h, screen, 0));
@@ -410,7 +420,7 @@ struct Renderer {
             CHECK(factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER));
         }
     }
-    UINT stride() const { return (w * 4 + 255) & ~255u; }
+    UINT stride() const { return (outputW * 4 + 255) & ~255u; }
     void viewport(UINT x, UINT y) {
         D3D12_VIEWPORT vp = {0, 0, (float)x, (float)y, 0, 1};
         D3D12_RECT sc = {0, 0, (LONG)x, (LONG)y};
@@ -480,20 +490,20 @@ struct Renderer {
     void save(const char *file) {
         if (!targets.copyFence || targets.copyFence != serial)
             fail("no completed capture", E_UNEXPECTED);
-        images.save(file, w, h, stride(), map(targets.staging.p, true));
+        images.save(file, outputW, outputH, stride(), map(targets.staging.p, true));
         targets.staging->Unmap(0, nullptr);
     }
     void copy() {
         if (!targets.result.p || targets.copyFence > serial)
             fail("invalid capture", E_UNEXPECTED);
         if (!targets.staging.p)
-            buffer(targets.staging, UINT64(h) * stride(), D3D12_HEAP_TYPE_READBACK);
+            buffer(targets.staging, UINT64(outputH) * stride(), D3D12_HEAP_TYPE_READBACK);
         targets.copyFence = serial + 1;
         transition(targets.result.p, targets.resultState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
         dst.pResource = targets.staging.p;
         dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        dst.PlacedFootprint.Footprint = {screen, w, h, 1, stride()};
+        dst.PlacedFootprint.Footprint = {screen, outputW, outputH, 1, stride()};
         src.pResource = targets.result.p;
         cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         transition(targets.result.p, D3D12_RESOURCE_STATE_COPY_SOURCE, targets.resultState);

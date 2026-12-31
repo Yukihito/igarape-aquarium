@@ -186,7 +186,7 @@ template <class Scene> int replay(Scene &app, void *state, void *rec, const char
         if (!out)
             return 1;
         fprintf(out, "%ux%u / MSAA %u / mirror %u / %s / Direct3D 12\n",
-                r.w, r.h, r.samples, r.mirrorSamples, r.name);
+                r.outputW, r.outputH, r.samples, r.mirrorSamples, r.name);
         fclose(out);
         if (crop) {
             if (crop->width > w || crop->height > h || crop->x > w - crop->width || crop->y > h - crop->height)

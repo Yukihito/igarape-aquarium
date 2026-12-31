@@ -29,6 +29,9 @@ fn switches() -> &'static [&'static str] {
             "MSAA_2",
             "MSAA_4",
             "MSAA_8",
+            "SSAA_6K",
+            "SSAA_8K",
+            "CLIP_GLINT",
             "CLIP_LEAF",
             "CLIP_FEELER",
             "CLIP_FIN",
@@ -184,7 +187,18 @@ unsafe extern "C" fn capture_mirror_height(rec: *const Recorder) -> u32 {
 option!(capture_mirror_clip, "MIRROR_CLIP");
 
 const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
-const CROPS: [&str; 3] = ["CLIP_LEAF", "CLIP_FEELER", "CLIP_FIN"];
+const CROPS: [&str; 4] = ["CLIP_LEAF", "CLIP_FEELER", "CLIP_FIN", "CLIP_GLINT"];
+const SUPER: [(&str, u32); 2] = [("SSAA_6K", 3240), ("SSAA_8K", 4320)];
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_internal_height(rec: *const Recorder) -> u32 {
+    let switches = &unsafe { &*rec }.conditions.switches;
+    SUPER
+        .iter()
+        .find(|(key, _)| switches.contains(key))
+        .map_or(0, |s| s.1)
+}
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
@@ -201,9 +215,10 @@ unsafe extern "C" fn capture_scene_samples(rec: *const Recorder) -> u32 {
 unsafe extern "C" fn capture_detail_clip(rec: *const Recorder, x: *mut u32, y: *mut u32) -> bool {
     let switches = &unsafe { &*rec }.conditions.switches;
     // 512 x 288 pixels in the 4K observation frame.
-    for (name, (left, top)) in CROPS
-        .into_iter()
-        .zip([(768, 496), (2192, 1216), (1536, 1232)])
+    for (name, (left, top)) in
+        CROPS
+            .into_iter()
+            .zip([(768, 496), (2192, 1216), (1536, 1232), (1192, 992)])
     {
         if switches.contains(&name) {
             unsafe {
@@ -281,6 +296,20 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         || (crops == 1 && (samples != 1 || selected.contains(&"MIRROR_CLIP")))
     {
         return Err("invalid MSAA observation or clip selection".into());
+    }
+    let scales = SUPER
+        .iter()
+        .filter(|(key, _)| selected.contains(key))
+        .count();
+    if scales > 1
+        || (scales == 1
+            && (!selected.contains(&"MIRROR_1080")
+                || !selected.contains(&"MSAA_2")
+                || selected.contains(&"WATER_LAYERS")))
+    {
+        return Err(
+            "supersampling requires 1080p mirror, 2x scene and no water diagnostic views".into(),
+        );
     }
     allowed(&flags)?;
     // Keep the same ordering as the application's startup parser.

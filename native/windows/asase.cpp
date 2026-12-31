@@ -17,6 +17,7 @@ extern "C" bool capture_live_road(const void *);
 extern "C" bool capture_water_layers(const void *);
 extern "C" bool capture_gpu_stages(const void *);
 extern "C" uint32_t capture_mirror_height(const void *);
+extern "C" uint32_t capture_internal_height(const void *);
 extern "C" uint32_t capture_scene_samples(const void *);
 extern "C" bool capture_detail_clip(const void *, uint32_t *, uint32_t *);
 extern "C" bool capture_mirror_clip(const void *);
@@ -42,7 +43,7 @@ struct Shore {
     Lens lens;
     UINT detailMask = 0;
     bool roadReused = false;
-    UINT trialHeight = 0;
+    UINT trialHeight = 0, internalHeight = 0;
     struct ShoreTargets {
         WaterTargets water;
         Mirror reflection;
@@ -78,11 +79,12 @@ struct Shore {
         // Specialize the embedded shader once per observation. Leave the default
         // source (also used by the offline shader audit) on its native 2x path.
         char *variant = nullptr;
-        if (renderer.samples != 2) {
-            size_t size = strlen(source) + 64;
+        if (renderer.samples != 2 || internalHeight) {
+            size_t size = strlen(source) + 128;
             variant = (char *)malloc(size);
             if (!variant) fail("MSAA source", E_OUTOFMEMORY);
-            snprintf(variant, size, "#define SCENE_SAMPLES %u\n%s", renderer.samples, source);
+            snprintf(variant, size, "#define SCENE_SAMPLES %u\n#define SSAA_HEIGHT %u\n%s",
+                     renderer.samples, internalHeight, source);
             source = variant;
         }
         renderer.signature(true);
@@ -140,12 +142,12 @@ struct Shore {
         }
     }
     void resize(UINT width, UINT height, HWND hwnd = nullptr) {
-        if (width == renderer.w && height == renderer.h)
+        if (width == renderer.outputW && height == renderer.outputH)
             return;
         renderer.requireIdle();
         targets = {};
         discardRoad(&accepted);
-        renderer.resize(width, height, hwnd, scene);
+        renderer.resize(width, height, hwnd, scene, internalHeight);
         if (trialHeight) {
             auto color = renderer.targets.color->GetDesc(), z = renderer.targets.z->GetDesc();
             printf("scene,%u,%llu,%llu\n", renderer.samples,
@@ -155,6 +157,17 @@ struct Shore {
         water.resize(renderer, targets.water);
         targets.reflection.resize(renderer, grid, trialHeight);
         lens.resize(renderer, targets.lens);
+        if (trialHeight) {
+            UINT64 bytes = 0;
+            Resource *images[] = {renderer.targets.color.p, renderer.targets.z.p,
+                targets.water.worldColor.p, targets.water.worldZ.p, targets.lens.filmImage.p,
+                targets.lens.shafts.p, renderer.targets.result.p};
+            for (auto *image : images) {
+                auto desc = image->GetDesc();
+                bytes += renderer.dev->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+            }
+            printf("raster,%u,%u,%u,%u,%llu\n", renderer.w, renderer.h, renderer.outputW, renderer.outputH, bytes);
+        }
         // Bind a null MSAA view until the first stationary frame.
         D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
         sd.Format = scene;
@@ -311,6 +324,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     Shore app(*ranges, rec ? capture_scene_samples(rec) : 2);
     if (rec) {
         app.trialHeight = capture_mirror_height(rec);
+        app.internalHeight = capture_internal_height(rec);
         app.cull = !capture_draw_all(rec);
         app.reuse = !capture_live_road(rec);
         app.water.layers = capture_water_layers(rec);

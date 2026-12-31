@@ -60,10 +60,12 @@ struct Lens {
         r.dev->CreateShaderResourceView(images.filmImage.p, nullptr, r.slot(r.srv.p, gpu::view::lensImage));
     }
     void setOptics(Renderer &r, void *state, UINT detailMask) {
-        r.flow.lens = shore_effect_enabled(state, ShoreDepthOfField);
+        bool depth = shore_effect_enabled(state, ShoreDepthOfField);
+        // Supersampling needs the film target even if focus is switched off.
+        r.flow.lens = depth || r.outputH != r.h;
         r.flow.adaptation = shore_effect_enabled(state, ShoreAdaptation);
         struct { float drift; UINT depth, adaptation, mask; } optics = {
-            shore_focus_mix(state), r.flow.lens, r.flow.adaptation, detailMask};
+            shore_focus_mix(state), depth, r.flow.adaptation, detailMask};
         r.cmd->SetGraphicsRoot32BitConstants(gpu::draw::Optics, 4, &optics, 0);
     }
     void meterEye(Renderer &r, void *state, MeterUpdate eye, MeterInputs inputs) {
@@ -114,6 +116,7 @@ struct Lens {
             r.recordStep(StepWaterLens);
             expose(r, images.filmImage.p, PassWaterLens);
             r.recordStep(StepDevelop);
+            r.viewport(r.outputW, r.outputH);
             r.display(dst, PassDevelop);
         } else {
             r.recordStep(StepWater);
