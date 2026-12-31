@@ -109,7 +109,7 @@ tools/gpu/measure-asase.sh windows morning01
 python3 -I -S -B tools/gpu/asase-results.py target/windows-link/Asase7-morning01
 ```
 
-- [収録スクリプト](../tools/gpu/measure-asase.sh) は専用アカウントに同名の新規ディレクトリを作り、双方の記録を Mac で照合できるようにする。全試行の計測ログと初回の比較用 PNG を回収。既存の同名データを上書きする再実行は避ける。
+- [収録スクリプト](../tools/gpu/measure-asase.sh) は[D ドライブの実験領域](experiment-storage.md#段階5-windows-の実験領域)に実験名とモード別の新規ディレクトリを作り、双方の記録を Mac で照合できるようにする。全試行の計測ログと初回の比較用 PNG を回収。既存の同名データを上書きする再実行は避ける。
 - [集計](../tools/gpu/asase-results.py) の出力は各試行の timings、挙動の deltas、画像の pictures、5分ごとの laps、60フレームごとの seconds、描画サイズを変えた120枚の resizes、GPU内訳の breakdown。元の long.csv と stages.csv は機種名などの前置きがあるのでこの集計を使う。
 - `IGARAPE_SOAK_SECONDS=1800` で [連続試験](../native/windows/endurance.h) を起動。1〜3600秒の整数を指定できる。さらに `IGARAPE_GPU_STAGES=1` で工程別タイムスタンプを有効にする。通常描画では追加の記録とディスク出力はしない。
 - 基準コードは `6f69a8b`。今回の長時間試験は連続試験を追加した時点の exe、同条件比較、工程別計測、非表示ウィンドウの再検査は追加計測機能も含めた配布版で行った。両者の間にシェーダーや状態更新、画質設定の変更はない。
@@ -143,4 +143,4 @@ tools/gpu/measure-asase.sh mac after film
 tools/gpu/measure-asase.sh windows after film
 ```
 
-**転送が中断した場合**　Windows で集計用のアーカイブ作成まで完了していれば、`tools/gpu/measure-asase.sh collect after matched` のように、元と同じ名前・モードで回収だけ再試行できる。最初の実行で作られた `windows-matched/job`（動画は `windows-film-info/job`）で転送元を確認する。再回収は同じ測定の Windows 側のファイルを再展開する。
+**転送が中断した場合**　Windows で集計用のアーカイブ作成まで完了していれば、`tools/gpu/measure-asase.sh collect after matched` のように、元と同じ名前・モードで回収だけ再試行できる。最初の実行で作られた `windows-matched/job`（動画は `windows-film-info/job`）で転送元を確認する。以前の名前だけの記録は C の専用ユーザー直下を参照する。途中の `incoming.tar` があれば続きから転送し、サイズ、SHA-256 と内容一覧を検査してから展開する。既に検証済みのアーカイブがあれば再照合して再展開する。

@@ -35,7 +35,7 @@
 
 - Mac の専用設定は `~/.ssh/igarape_config`、接続名は `igarape-gpu`。鍵・ホストの照合情報・IP アドレスはリポジトリ外で管理する。Windows 側のホスト秘密鍵は生成後に所有者とアクセス権を確認する。個人アカウントの権限を外し、SYSTEM と Administrators に限定するとサービスが起動した。
 - Windows では専用ユーザーの `%LOCALAPPDATA%\Igarape\tools\blender-5.2.6-windows-x64` に公式 ZIP を展開した。導入時に配布元の SHA-256 と実行ファイルの署名を照合した。通常のアプリのビルドと実行には使わない。
-- [Mac の送受信](../tools/gpu/test-optix.sh) → [Windows の実行と計測](../tools/gpu/run-optix.ps1) → [テストシーン](../tools/gpu/optix_probe.py)。画像とログは `target/windows-link/optix-*/` に保存する。成功時は Windows の一時作業フォルダーを削除し、失敗時は調査用に残す。
+- [Mac の送受信](../tools/gpu/test-optix.sh) → [Windows の実行と計測](../tools/gpu/run-optix.ps1) → [テストシーン](../tools/gpu/optix_probe.py)。画像とログは `target/windows-link/optix-*/` に保存する。Windows の一時作業フォルダーは [D ドライブの実験領域](experiment-storage.md#段階5-windows-の実験領域)に作る。成功時は削除し、失敗時は調査用に残す。
 - 2026年12月30日の最終試行は 1600×900、96サンプルで描画呼び出しから PNG 保存まで1.849秒。アプリ起動、シーン生成、転送を含まない。GPU 使用率の観測最大値は96%。描画デバイスの判定には使用率に加え、Cycles の `Path tracing on` と `Denoising on` を使う。
 
 ### 2. 「標本室」のアノマロカリスをパストレーシングで見る

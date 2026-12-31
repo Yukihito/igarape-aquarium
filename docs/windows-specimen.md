@@ -15,7 +15,7 @@
 
 出力は `target/x86_64-pc-windows-gnu/release/specimen.exe`。以前の `tools/gpu/build-windows.sh` も同じ入口を呼ぶ。操作説明を同梱した ZIP は `./project package windows specimen` で作れる。
 
-[比較スクリプト](../tools/gpu/compare-windows.sh) は Mac の ffmpeg と、段階1で用意した SSH 設定を使う。両方をビルドし、専用アカウント直下に毎回別の作業ディレクトリを作る。exe と [遊泳シーン](../scenes/specimen/swim.scene) だけを転送し、計測結果と PNG を Mac の `target/windows-link/specimen-dx12-*/` に回収する。Windows 側にも exe と計測結果が残る。
+[比較スクリプト](../tools/gpu/compare-windows.sh) は Mac の ffmpeg と、段階1で用意した SSH 設定を使う。両方をビルドし、[専用の保存先](experiment-storage.md#段階5-windows-の実験領域)に毎回別の作業ディレクトリを作る。exe と [遊泳シーン](../scenes/specimen/swim.scene) だけを転送し、計測結果と PNG を Mac の `target/windows-link/specimen-dx12-*/` に回収する。Windows 側にも exe と計測結果が残る。
 
 ```sh
 tools/gpu/compare-windows.sh

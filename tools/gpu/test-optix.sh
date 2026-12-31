@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 . tools/build.sh
+. tools/gpu/windows-job.sh
 cfg=$HOME/.ssh/igarape_config
 host=igarape-gpu
 area=bank
@@ -12,10 +13,11 @@ transfer() {
 }
 render() {
     out=$1 job=$2 study=$3 image=$4
+    prepare_windows_job "$job" 2048
     echo "Local results: $out"
     {
-        echo "mkdir $job"
-        echo "cd $job"
+        echo "mkdir $job_sftp"
+        echo "cd $job_sftp"
         echo "put tools/gpu/optix_job.py"
         echo "put tools/gpu/$study.py study.py"
         if [ "$study" = specimen ]; then
@@ -32,15 +34,15 @@ render() {
     } | transfer
     # Send the commands on stdin rather than changing PowerShell execution policy.
     {
-        printf "& {\n  Set-Location -LiteralPath '%s' -ErrorAction Stop\n" "$job"
+        printf "& {\n  Set-Location -LiteralPath '%s' -ErrorAction Stop\n" "$job_path"
         cat tools/gpu/run-optix.ps1
         printf '\n}\n\n'
     } | /usr/bin/ssh -T -F "$cfg" "$host" 'powershell.exe -NoLogo -NoProfile -NonInteractive -Command -' || {
-        echo "Render failed. Remote job folder retained: $job" >&2
+        echo "Render failed. Remote job folder retained: $job_path" >&2
         exit 1
     }
     {
-        echo "cd $job"
+        echo "cd $job_sftp"
         echo "lcd $out"
         printf 'get %s\n' render.log cycles.log gpu.csv report.json
         echo "get probe.png $image"
@@ -55,13 +57,13 @@ render() {
         python3 -I -S -B tools/gpu/verify-bake.py "$product" "$out"
         if ! sed -n '/BANK_BAKE_BEGIN GPU/,/BANK_BAKE_END/p' "$out/render.log" |
              grep -i -E 'Path tracing on:.*4070 Ti SUPER.*OptiX'; then
-            echo "Could not verify the bake itself on OptiX. Remote job retained: $job" >&2
+            echo "Could not verify the bake itself on OptiX. Remote job retained: $job_path" >&2
             exit 1
         fi
     fi
     for stage in "Path tracing" "Denoising"; do
         if ! grep -i -E "$stage on:.*4070 Ti SUPER.*OptiX" "$out/render.log" "$out/cycles.log"; then
-            echo "Could not verify $stage on OptiX. Remote job folder retained: $job" >&2
+            echo "Could not verify $stage on OptiX. Remote job folder retained: $job_path" >&2
             exit 1
         fi
     done
@@ -69,7 +71,7 @@ render() {
         "$mac_bin/asase" --record-bake "$product" "$out/light.bank"
     fi
     {
-        echo "cd $job"
+        echo "cd $job_sftp"
         if [ "$study" = specimen ]; then
             printf 'rm %s\n' scene.json mesh.bin asase_cuticle.png specimen-landmarks.csv control.png
         elif [ "$study" = bank ] || [ "$study" = probes ]; then

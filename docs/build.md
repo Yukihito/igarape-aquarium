@@ -65,7 +65,7 @@ rustup target add x86_64-pc-windows-gnu
 | `./project package mac specimen` | 新しいフォルダにアドホック署名を検証した .app。公証は含まない |
 | `./project package windows asase` | 1本の exe と操作説明だけを含む ZIP。展開検査後に ZIP の SHA-256 を隣に保存。exe は未署名 |
 
-`./project` の中で **Windows に接続するのは `gpu windows` だけ**。[専用接続の準備](gpu-roadmap.md)と起動済みの sshd が必要。SSH 設定は `~/.ssh/igarape_config`、接続名は `igarape-gpu`。専用アカウントの実行別フォルダに exe を2本送信して残す。実画面での表示は含まない。両機種の GPU 検査ログは `target/windows-link/shaders-*/` に残る。[画像・挙動の比較](shore-observation.md)と[連続計測](windows-asase-results.md)は別途実行する。
+`./project` の中で **Windows に接続するのは `gpu windows` だけ**。[専用接続の準備](gpu-roadmap.md)と起動済みの sshd が必要。SSH 設定は `~/.ssh/igarape_config`、接続名は `igarape-gpu`。[専用の保存先](experiment-storage.md#段階5-windows-の実験領域)を準備し、`D:\Igarape\experiments` の実行別フォルダに exe を2本送信して残す。実画面での表示は含まない。両機種の GPU 検査ログは `target/windows-link/shaders-*/` に残る。[画像・挙動の比較](shore-observation.md)と[連続計測](windows-asase-results.md)は別途実行する。
 
 配布物は `target/packages/` 以下に毎回別のフォルダを作る。公開や転送は行わない。Windows 版の照合は ZIP のあるフォルダで `shasum -a 256 -c *.zip.sha256`。操作は [浅瀬](windows-asase-release.md)・[標本室](windows-specimen-release.md) を参照。
 

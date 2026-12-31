@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 . tools/build.sh
+. tools/gpu/windows-job.sh
 cfg=$HOME/.ssh/igarape_config
 host=igarape-gpu
 app=${1:-specimen}
@@ -20,22 +21,23 @@ build_windows "$app"
 mkdir -p target/windows-link
 dir=$(mktemp -d "target/windows-link/$app-dx12-XXXXXXXX")
 job=$(basename "$dir")
+prepare_windows_job "$job" 2048
 cp "$win_bin/$app.exe" "$dir/$app.exe"
 echo "Local results: $dir"
 git rev-parse HEAD > "$dir/revision.txt"
 if ! git diff --quiet HEAD --; then echo '+ modified' >> "$dir/revision.txt"; fi
 "$mac_bin/$app" --observe "$tape" "$dir/metal"
 /usr/bin/sftp -F "$cfg" -b - "$host" <<END
-mkdir $job
-cd $job
+mkdir $job_sftp
+cd $job_sftp
 put $dir/$app.exe
 put $tape
 END
 layers=''
 if [ "${2:-}" = discovery ]; then layers='set "IGARAPE_WATER_LAYERS=1" && '; fi
-/usr/bin/ssh -T -F "$cfg" "$host" "cd $job && ${layers}$app.exe --observe ${tape##*/} windows && set \"IGARAPE_TEST_WINDOW=1\" && $app.exe"
+/usr/bin/ssh -T -F "$cfg" "$host" "cd /d $job_cmd && ${layers}$app.exe --observe ${tape##*/} windows && set \"IGARAPE_TEST_WINDOW=1\" && $app.exe"
 /usr/bin/sftp -F "$cfg" -b - "$host" <<END
-cd $job
+cd $job_sftp
 lcd $dir
 get -R windows
 END
@@ -46,9 +48,9 @@ if [ "$app" = asase ]; then
         mode=--morning
         flag=IGARAPE_LIVE_ROAD
     fi
-    /usr/bin/ssh -T -F "$cfg" "$host" "cd $job && set \"$flag=1\" && asase.exe --observe ${tape##*/} full"
+    /usr/bin/ssh -T -F "$cfg" "$host" "cd /d $job_cmd && set \"$flag=1\" && asase.exe --observe ${tape##*/} full"
     /usr/bin/sftp -F "$cfg" -b - "$host" <<END
-cd $job
+cd $job_sftp
 lcd $dir
 get -R full
 END

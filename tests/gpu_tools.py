@@ -1,9 +1,13 @@
 """Offline checks for the porting tools. Run with python3 -I -S -B tests/gpu_tools.py."""
+import hashlib
+import io
 import json
 import runpy
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 report = runpy.run_path(str(ROOT / "tools/gpu/asase-report.py"))
@@ -11,6 +15,87 @@ checks = report["results"]
 shaders = runpy.run_path(str(ROOT / "native/windows/shaders.py"))
 layout = shaders["layout"]
 resources = shaders["r"]
+
+
+class WindowsCollection(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "windows-matched"
+        self.folder.mkdir()
+        self.job = "Asase7-example-matched"
+        self.path = "D:/Igarape/experiments/" + self.job
+        (self.folder / "job").write_text(self.path + "\n")
+        self.partial = self.folder / "incoming.tar"
+        self.final = self.folder / "measurements.tar"
+        self.image = self.folder.parent / "win1-entry/0000.png"
+        self.collect = runpy.run_path(str(ROOT / "tools/gpu/collect-windows.py"))["collect"]
+        self.receive = Mock()
+        self.info = Mock()
+        self.usage = Mock()
+        self.usage.return_value.free = 2 * 1024**3
+        self.enterContext(patch.dict(self.collect.__globals__, remote_info=self.info, receive=self.receive,
+                                     shutil=Mock(disk_usage=self.usage)))
+        self.archive("win1-entry/0000.png")
+
+    def archive(self, name):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as tar:
+            file = tarfile.TarInfo(name)
+            file.size = 3
+            tar.addfile(file, io.BytesIO(b"png"))
+        self.data = data.getvalue()
+        self.info.return_value = len(self.data), hashlib.sha256(self.data).hexdigest()
+
+    def fetch(self):
+        self.collect(self.folder, self.job, self.path)
+
+    def test_resume_and_reuse(self):
+        def transfer(remote, partial, resume):
+            self.assertEqual(remote, "/" + self.path)
+            self.assertFalse(self.final.exists() or self.image.exists())
+            if not resume:
+                partial.write_bytes(self.data[:100])
+                raise ConnectionError
+            with partial.open("ab") as f:
+                f.write(self.data[100:])
+        self.receive.side_effect = transfer
+        with self.assertRaises(ConnectionError):
+            self.fetch()
+        self.fetch()
+        self.assertEqual(self.image.read_bytes(), b"png")
+        self.assertFalse(self.partial.exists())
+        self.fetch()
+        self.assertEqual(self.receive.call_count, 2)
+
+    def test_legacy_and_wrong_name(self):
+        marker = self.folder / "job"
+        marker.write_text(self.job)
+        self.usage.return_value.free = 0
+        with self.assertRaisesRegex(ValueError, "Insufficient space"):
+            self.fetch()
+        self.info.assert_called_once_with(self.job)
+        self.receive.assert_not_called()
+        marker.write_text(self.path + "-different")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.fetch()
+        self.assertEqual(self.info.call_count, 1)
+
+    def test_bad_digest_retains_files(self):
+        for path in (self.partial, self.final):
+            path.write_bytes(bytes(len(self.data)))
+            with self.assertRaises(ValueError):
+                self.fetch()
+            self.assertFalse(self.image.exists())
+            self.assertEqual(path.read_bytes(), bytes(len(self.data)))
+        self.receive.assert_not_called()
+
+    def test_unexpected_output(self):
+        self.archive("windows-matched/job")
+        self.partial.write_bytes(self.data)
+        with self.assertRaisesRegex(ValueError, "Unexpected archive entry"):
+            self.fetch()
+        self.assertFalse(self.final.exists())
 
 
 class BakeChecks(unittest.TestCase):
