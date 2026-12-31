@@ -25,6 +25,7 @@ fn switches() -> &'static [&'static str] {
             "GPU_CULL",
             "CHECK_CULL",
             "WORLD_ONLY",
+            "CULL_CLOCK",
             "MIRROR_1080",
             "MIRROR_1620",
             "MIRROR_2160",
@@ -186,6 +187,8 @@ option!(capture_gpu_cull, "GPU_CULL");
 option!(capture_check_cull, "CHECK_CULL");
 #[cfg(windows)]
 option!(capture_world_only, "WORLD_ONLY");
+#[cfg(windows)]
+option!(capture_cull_clock, "CULL_CLOCK");
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]

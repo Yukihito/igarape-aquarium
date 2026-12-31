@@ -7,6 +7,7 @@
 #include "shore_formats.h"
 #include "grid.h"
 #include "visibility.h"
+extern "C" bool capture_cull_clock(const void *);
 extern "C" bool capture_world_only(const void *);
 extern "C" bool capture_gpu_cull(const void *);
 extern "C" bool capture_check_cull(const void *);
@@ -59,7 +60,8 @@ struct Shore {
     ShoreHistory accepted = emptyShoreHistory(), pending = {};
     bool reuse = !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0);
     AquaShoreRanges ranges;
-    bool cull, worldOnly = false;
+    bool cull, worldOnly = false, clockSelection = false;
+    double recordTime = 0;
     Shore(const AquaShoreRanges &spans, UINT count = 2)
         : renderer(count), ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
     void upload(const AquaShoreImages &images, AquaRawMap bank, const BYTE *line, size_t width, size_t height) {
@@ -131,6 +133,12 @@ struct Shore {
         free(variant);
     }
     void draw(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
+        if (!clockSelection) return issue(state, f, view, start, stop);
+        double t = now();
+        issue(state, f, view, start, stop);
+        recordTime += now() - t;
+    }
+    void issue(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
         if (selection.enabled) {
             selection.draw(renderer, view, start, stop);
             return;
@@ -280,7 +288,12 @@ struct Shore {
         const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
         lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
         renderer.begin(packet.model);
-        if (selection.enabled) selection.prepare(renderer, lightFrame);
+        if (clockSelection) recordTime = 0;
+        if (selection.enabled) {
+            double t = clockSelection ? now() : 0;
+            selection.prepare(renderer, lightFrame);
+            if (clockSelection) recordTime += now() - t;
+        }
         detailMask = shoreDetails(state);
         lens.setOptics(renderer, state, detailMask);
         wind.update(renderer, packet, grid);
@@ -306,6 +319,7 @@ struct Shore {
     void accept(void *state) {
         // submitAndWait() has retired all commands for this frame.
         renderer.requireIdle();
+        if (clockSelection) printf("record_us,%.3f\n", recordTime * 1e6);
         if (selection.audit) selection.verify(renderer, state);
         accepted = pending;
         lens.accept();
@@ -348,6 +362,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.selection.enabled = capture_gpu_cull(rec);
         app.selection.audit = capture_check_cull(rec);
         app.worldOnly = capture_world_only(rec);
+        app.clockSelection = capture_cull_clock(rec);
         app.reuse = !capture_live_road(rec);
         app.water.layers = capture_water_layers(rec);
     }

@@ -5,7 +5,11 @@ cd "$(dirname "$0")/../.."
 . tools/build.sh
 . tools/gpu/windows-job.sh
 case "${1:-}" in ''|*[!A-Za-z0-9_-]*) echo "usage: $0 NAME" >&2; exit 2 ;; esac
-job="CULL-$1"
+case "${2:-}" in
+    "") job="CULL-$1"; rounds="sample 1 2 3 4"; scenes="canopy water walk" ;;
+    clock) job="CULL-$1-clock"; rounds="1 2"; scenes="walk" ;;
+    *) exit 2 ;;
+esac
 out="target/windows-link/$job"
 prepare_windows_job "$job" 4096
 build_windows asase
@@ -24,14 +28,15 @@ done
 {
     echo '@echo off'
     echo 'setlocal'
-    for key in LIVE_ROAD DRAW_ALL PASS_TRACE WATER_LAYERS GPU_CULL CHECK_CULL WORLD_ONLY MIRROR_1620 MIRROR_2160 MIRROR_CLIP MSAA_4 MSAA_8 SSAA_6K SSAA_8K SUN_2 SUN_4 FILM_2 FILM_4 CLIP_GLINT CLIP_LEAF CLIP_FEELER CLIP_FIN CLIP_CANOPY CLIP_BODY CLIP_BLADE; do
+    for key in LIVE_ROAD DRAW_ALL PASS_TRACE WATER_LAYERS GPU_CULL CHECK_CULL WORLD_ONLY CULL_CLOCK MIRROR_1620 MIRROR_2160 MIRROR_CLIP MSAA_4 MSAA_8 SSAA_6K SSAA_8K SUN_2 SUN_4 FILM_2 FILM_4 CLIP_GLINT CLIP_LEAF CLIP_FEELER CLIP_FIN CLIP_CANOPY CLIP_BODY CLIP_BLADE; do
         echo "set IGARAPE_$key="
     done
     echo 'set IGARAPE_GPU_STAGES=1'
     echo 'set IGARAPE_MIRROR_1080=1'
     echo 'set IGARAPE_MSAA_2=1'
-    for round in sample 1 2 3 4; do
-        for kind in canopy water walk; do
+    if [ "${2:-}" = clock ]; then echo 'set IGARAPE_CULL_CLOCK=1'; fi
+    for round in $rounds; do
+        for kind in $scenes; do
             scene=$kind-time
             case "$round" in
                 sample) order='audit cpu world'; scene=$kind
