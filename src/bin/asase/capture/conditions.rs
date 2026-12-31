@@ -26,6 +26,12 @@ fn switches() -> &'static [&'static str] {
             "MIRROR_1620",
             "MIRROR_2160",
             "MIRROR_CLIP",
+            "MSAA_2",
+            "MSAA_4",
+            "MSAA_8",
+            "CLIP_LEAF",
+            "CLIP_FEELER",
+            "CLIP_FIN",
         ]
     } else {
         &["PASS_TRACE"]
@@ -177,6 +183,39 @@ unsafe extern "C" fn capture_mirror_height(rec: *const Recorder) -> u32 {
 #[cfg(windows)]
 option!(capture_mirror_clip, "MIRROR_CLIP");
 
+const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
+const CROPS: [&str; 3] = ["CLIP_LEAF", "CLIP_FEELER", "CLIP_FIN"];
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_scene_samples(rec: *const Recorder) -> u32 {
+    let switches = &unsafe { &*rec }.conditions.switches;
+    SAMPLES
+        .iter()
+        .find(|(name, _)| switches.contains(name))
+        .map_or(2, |s| s.1)
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_detail_clip(rec: *const Recorder, x: *mut u32, y: *mut u32) -> bool {
+    let switches = &unsafe { &*rec }.conditions.switches;
+    // 512 x 288 pixels in the 4K observation frame.
+    for (name, (left, top)) in CROPS
+        .into_iter()
+        .zip([(768, 496), (2192, 1216), (1536, 1232)])
+    {
+        if switches.contains(&name) {
+            unsafe {
+                *x = left;
+                *y = top;
+            }
+            return true;
+        }
+    }
+    false
+}
+
 const MIRRORS: [(&str, u32); 3] = [
     ("MIRROR_1080", 1080),
     ("MIRROR_1620", 1620),
@@ -230,6 +269,18 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .count();
     if mirrors > 1 || (mirrors == 0 && selected.contains(&"MIRROR_CLIP")) {
         return Err("select exactly one mirror resolution for the 4K experiment".into());
+    }
+    let samples = SAMPLES
+        .iter()
+        .filter(|(key, _)| selected.contains(key))
+        .count();
+    let crops = CROPS.iter().filter(|key| selected.contains(key)).count();
+    if samples > 1
+        || (samples == 1 && mirrors != 1)
+        || crops > 1
+        || (crops == 1 && (samples != 1 || selected.contains(&"MIRROR_CLIP")))
+    {
+        return Err("invalid MSAA observation or clip selection".into());
     }
     allowed(&flags)?;
     // Keep the same ordering as the application's startup parser.

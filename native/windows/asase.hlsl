@@ -4,10 +4,15 @@ void resolveStreet(uint3 at:SV_DispatchThreadID){
     sceneOut.GetDimensions(w,h);
     if(at.x>=w || at.y>=h) return;
     uint2 p=at.xy;
-    float4 a=colorSamples.Load(p,0), b=colorSamples.Load(p,1);
-    // Reverse Z, including at a pebble or the edge of a kerb.
-    nearestOut[p]=max(zSamples.Load(p,0),zSamples.Load(p,1));
-    sceneOut[p]=.5*(a+b);
+    float4 sum=colorSamples.Load(p,0);
+    float nearest=zSamples.Load(p,0);
+    // Average signed waterline height with colour. Reverse Z keeps the closest surface.
+    [unroll] for(uint i=1;i<SCENE_SAMPLES;i++){
+        sum+=colorSamples.Load(p,i);
+        nearest=max(nearest,zSamples.Load(p,i));
+    }
+    nearestOut[p]=nearest;
+    sceneOut[p]=sum/SCENE_SAMPLES;
 }
 
 float4 beforeWater(Screen s):SV_Target {

@@ -98,8 +98,15 @@ void cutout(Surface v){
 }
 float4 leafWorld(Surface v,out uint mask:SV_Coverage):SV_Target {
     float4 leaf=leavesMap.Sample(edgeSampler,v.uv);
+    // The existing .32/.67 thresholds quantize a .145 to .845 alpha ramp.
+#if SCENE_SAMPLES == 2
     clip(leaf.a-.32);
     mask=leaf.a<.67?1u:3u;
+#else
+    uint count=uint(saturate((leaf.a-.145)/.7)*SCENE_SAMPLES+.5);
+    clip(float(count)-.5);
+    mask=(1u<<count)-1u;
+#endif
     return float4(foliage(v,leaf,f,shadow),v.world.y);
 }
 
@@ -158,7 +165,17 @@ float4 bakeRoad(Surface v,uint face:SV_PrimitiveID):SV_Target {
 }
 float4 litRoad(Surface v,uint mask:SV_Coverage,uint face:SV_PrimitiveID):SV_Target {
     uint2 pixel=uint2(v.clip.xy);
-    float4 cached=savedRoad.Load(pixel,firstbitlow(max(1u,mask)));
-    if((mask&3u)==3u && cached.a!=float(face&2047u))cached=savedRoad.Load(pixel,1);
+    // The bake can contain several faces at a shared edge. Search only covered samples.
+    uint bits=max(1u,mask&((1u<<SCENE_SAMPLES)-1u));
+    float4 cached=savedRoad.Load(pixel,firstbitlow(bits));
+#if SCENE_SAMPLES == 2
+    if(bits==3u && cached.a!=float(face&2047u))cached=savedRoad.Load(pixel,1);
+#else
+    bits&=bits-1u;
+    [loop] while(bits!=0 && cached.a!=float(face&2047u)){
+        cached=savedRoad.Load(pixel,firstbitlow(bits));
+        bits&=bits-1u;
+    }
+#endif
     return lightRoad(cached.rgb,v);
 }

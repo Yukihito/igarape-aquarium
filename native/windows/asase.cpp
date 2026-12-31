@@ -17,6 +17,8 @@ extern "C" bool capture_live_road(const void *);
 extern "C" bool capture_water_layers(const void *);
 extern "C" bool capture_gpu_stages(const void *);
 extern "C" uint32_t capture_mirror_height(const void *);
+extern "C" uint32_t capture_scene_samples(const void *);
+extern "C" bool capture_detail_clip(const void *, uint32_t *, uint32_t *);
 extern "C" bool capture_mirror_clip(const void *);
 extern "C" bool shore_walking(const void *);
 // Translate effective settings, including unavailable resources, at the HLSL boundary.
@@ -31,7 +33,7 @@ static UINT shoreDetails(const void *state) {
 namespace shore {
 struct Shore {
     // Construct the device first and release it after the last resource.
-    Renderer renderer{2};
+    Renderer renderer;
     Grid grid;
     Daylight daylight;
     Ripples wind;
@@ -51,8 +53,8 @@ struct Shore {
     bool reuse = !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0);
     AquaShoreRanges ranges;
     bool cull;
-    Shore(const AquaShoreRanges &spans)
-        : ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
+    Shore(const AquaShoreRanges &spans, UINT count = 2)
+        : renderer(count), ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
     void upload(const AquaShoreImages &images, AquaRawMap bank, const BYTE *line, size_t width, size_t height) {
         daylight.landscape(renderer, images, bank);
         wind.shoreline(renderer, line, width, height);
@@ -66,6 +68,22 @@ struct Shore {
             CHECK(renderer.dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &info, sizeof(info)));
             if (!info.NumQualityLevels)
                 renderer.mirrorSamples = 2;
+            if (trialHeight) {
+                info = {format, renderer.samples};
+                CHECK(renderer.dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &info, sizeof(info)));
+                if (!info.NumQualityLevels)
+                    fail("unsupported scene MSAA", DXGI_ERROR_UNSUPPORTED);
+            }
+        }
+        // Specialize the embedded shader once per observation. Leave the default
+        // source (also used by the offline shader audit) on its native 2x path.
+        char *variant = nullptr;
+        if (renderer.samples != 2) {
+            size_t size = strlen(source) + 64;
+            variant = (char *)malloc(size);
+            if (!variant) fail("MSAA source", E_OUTOFMEMORY);
+            snprintf(variant, size, "#define SCENE_SAMPLES %u\n%s", renderer.samples, source);
+            source = variant;
         }
         renderer.signature(true);
         grid.pipelines(renderer, source);
@@ -100,6 +118,7 @@ struct Shore {
             {PassWaterLens,      "fullScreen",       "water"},
         };
         renderer.makeDraws(source, programs, water.layers);
+        free(variant);
     }
     void draw(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
         if (!cull) {
@@ -127,6 +146,12 @@ struct Shore {
         targets = {};
         discardRoad(&accepted);
         renderer.resize(width, height, hwnd, scene);
+        if (trialHeight) {
+            auto color = renderer.targets.color->GetDesc(), z = renderer.targets.z->GetDesc();
+            printf("scene,%u,%llu,%llu\n", renderer.samples,
+                   renderer.dev->GetResourceAllocationInfo(0, 1, &color).SizeInBytes,
+                   renderer.dev->GetResourceAllocationInfo(0, 1, &z).SizeInBytes);
+        }
         water.resize(renderer, targets.water);
         targets.reflection.resize(renderer, grid, trialHeight);
         lens.resize(renderer, targets.lens);
@@ -283,7 +308,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     }
     bool trace = GetEnvironmentVariableW(L"IGARAPE_FRAME_LOG", nullptr, 0) > 0;
     Host host(seconds || trace ? "" : path);
-    Shore app(*ranges);
+    Shore app(*ranges, rec ? capture_scene_samples(rec) : 2);
     if (rec) {
         app.trialHeight = capture_mirror_height(rec);
         app.cull = !capture_draw_all(rec);
@@ -307,6 +332,9 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     if (host.lifetimes)
         return checkLifetimes(app, state);
     if (path && app.trialHeight) {
+        ReplayCrop detail{0, 0, 512, 288};
+        if (capture_detail_clip(rec, &detail.x, &detail.y))
+            return replay(app, state, rec, path, 3840, 2160, &detail);
         ReplayCrop wires{2496, 480, 512, 224};
         return replay(app, state, rec, path, 3840, 2160, capture_mirror_clip(rec) ? &wires : nullptr);
     }

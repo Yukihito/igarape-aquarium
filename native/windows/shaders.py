@@ -38,6 +38,7 @@ def generate(out):
     (out / "gpu_bindings.tsv").write_text(layout.inventory_report())
     bindings, packets = declarations(headers + (native / "windows/packets.h").read_text(), registers)
     bindings += layout.hlsl(r.MODEL + r.MODEL_SAMPLERS)
+    packets += "\n#ifndef SCENE_SAMPLES\n#define SCENE_SAMPLES 2\n#endif\n"
     packets += layout.hlsl(r.DRAW[len(r.MODEL):] + r.STREET_SAMPLERS + r.TILE + r.BAKE + r.DOME
                            + r.WIND + r.RESOLVE + r.DIRECT)
     for name, body in [

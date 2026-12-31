@@ -29,7 +29,7 @@ DRAW = MODEL + (
     ("micro", "t19", "Texture2DArray", "Fine surface relief"),
     ("dawn", "t20", "Texture2D", "Current sky"),
     ("nextSky", "t21", "Texture2D", "Following sky"),
-    ("savedRoad", "t22", "Texture2DMS<float4,2>", "Cached road"),
+    ("savedRoad", "t22", "Texture2DMS<float4,SCENE_SAMPLES>", "Cached road"),
     ("sceneColor", "t23", "Texture2D", "Resolved scene and height"),
     ("sceneZ", "t24", "Texture2D<float>", "Nearest depth"),
     ("mirror", "t25", "Texture2D", "Reflection"),
@@ -48,8 +48,8 @@ DRAW = MODEL + (
 )
 
 RESOLVE = (
-    ("colorSamples", "t35", "Texture2DMS<float4,2>", "Scene samples"),
-    ("zSamples", "t36", "Texture2DMS<float,2>", "Reversed depth samples"),
+    ("colorSamples", "t35", "Texture2DMS<float4,SCENE_SAMPLES>", "Scene samples"),
+    ("zSamples", "t36", "Texture2DMS<float,SCENE_SAMPLES>", "Reversed depth samples"),
     ("sceneOut", "u0", "RWTexture2D<float4>", "Resolve colour"),
     ("nearestOut", "u1", "RWTexture2D<float>", "Resolve depth"),
 )
