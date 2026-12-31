@@ -3,6 +3,7 @@
 #import <MetalKit/MetalKit.h>
 #import "capture.h"
 #import "shore_passes.h"
+#import "shore_history.h"
 #import "shore_actions.h"
 
 enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
@@ -225,20 +226,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 }
 @end
 
-enum { NoiseSize=128, DomeSize=2048, BloomSize=256, WaveSize=1024 };
-static const float SkyInterval=2.;
-
-// These keys describe commands already handed to the serial Metal queue.
-// A frame edits its own copy until all encoders have succeeded.
-typedef struct {
-    int skyEpoch, printTick;
-    uint32_t rowsReady;
-    AquaFloat4 patches[AquaCrawlers];
-    AquaFrame roadView;
-    NSUInteger stillFrames;
-} ShoreCache;
-
-static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
+enum { NoiseSize=128, BloomSize=256, WaveSize=1024 };
 
 @implementation Shore {
     id<MTLCommandQueue> _queue;
@@ -253,7 +241,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     BOOL _bankOff,_probeOff,_microOff;
     id<MTLTexture> _probes,_micro,_flatMicro;
     id<MTLTexture> _cloudNoise,_dome[3],_bloom;
-    ShoreCache _cache;
+    ShoreHistory _accepted;
     FrameStatus _status,_roadStatus;
     AquaShoreRanges _ranges;
     NSUInteger _aa,_mirrorAA;
@@ -446,7 +434,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _shadow=[self texture:depth w:2048 h:2048 samples:1];
     // One small sun-space tile per swimmer, independent of camera zoom.
     _membranes=[self texture:metalFormat(TargetMembranes) w:384*AquaSwimWakes h:384 samples:1];
-    _cache=emptyCache;
+    _accepted=emptyShoreHistory();
     _prints=[self texture:metalFormat(TargetTracks) w:AquaTrackTile*AquaTrackColumns
                         h:AquaTrackTile*(AquaCrawlers/AquaTrackColumns) samples:1];
     if(!_membranes || !_prints)return NO;
@@ -479,11 +467,6 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     field.height=192;
     _wind=[_device newTextureWithDescriptor:field];
     if(!_wind)return NO;
-    const float initial[]={-1.f,1.f,0.f,1.f};
-    _exposure=[_device newBufferWithBytes:initial length:sizeof(initial) options:MTLResourceStorageModeShared];
-    const float startFocus=0.f;
-    _focus=[_device newBufferWithBytes:&startFocus length:sizeof(startFocus) options:MTLResourceStorageModeShared];
-    if(!_exposure || !_focus)return NO;
     MTLTextureDescriptor *bloom=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
         width:BloomSize height:BloomSize mipmapped:YES];
     bloom.storageMode=MTLStorageModePrivate;
@@ -529,7 +512,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _world=nil;
     _lensImage=nil;
     _road=nil;
-    _cache.stillFrames=0;
+    discardRoad(&_accepted);
 }
 
 - (BOOL)makeTargets:(NSUInteger)w height:(NSUInteger)h {
@@ -590,38 +573,23 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 }
 // Two complete sky maps are shared by the sky and puddles. Build the
 // third one in strips during the interval before it will first be sampled.
-- (BOOL)updateSky:(id<MTLCommandBuffer>)cmd frame:(AquaFrame *)frame cache:(ShoreCache *)cache {
-    float clock=frame->eyeTime[3]/SkyInterval;
-    int epoch=(int)clock;
-    float fraction=clock-epoch;
-    frame->focus[0]=fraction;
-    frame->focus[1]=SkyInterval;
-    BOOL fresh=cache->skyEpoch<0;
-    BOOL reset=fresh;
-    if(epoch!=cache->skyEpoch){
-        // At a normal transition the previous pair's second map and the
-        // completed strips already contain the two times we need.
-        reset=fresh || epoch!=cache->skyEpoch+1 || cache->rowsReady!=DomeSize;
-        cache->skyEpoch=epoch;
-        cache->rowsReady=0;
-    }
-    // Finish at least one maximum simulation step (0.1 s) before the swap.
-    float progress=fraction*SkyInterval/(SkyInterval-.11f);
-    uint32_t rows=MIN(DomeSize,((uint32_t)(progress*DomeSize)/8+1)*8);
-    if(!reset)_flow.imported|=ImgSky;
-    if(!reset && rows<=cache->rowsReady)return YES;
-    noteStep(&_flow,reset?StepSky:StepSkyRows);
+- (BOOL)updateSky:(id<MTLCommandBuffer>)cmd frame:(AquaFrame *)frame cache:(ShoreHistory *)next {
+    SkyUpdate sky=planSky(next,frame);
+    int epoch=next->skyEpoch;
+    if(!sky.reset)_flow.imported|=ImgSky;
+    if(sky.start==sky.end)return YES;
+    noteStep(&_flow,sky.reset?StepSky:StepSkyRows);
     id<MTLComputeCommandEncoder> e=FRAME_STAGE(_status,frameAccess[StepSky].label,[cmd computeCommandEncoder]);
     if(!e)return NO;
-    if(fresh){
+    if(sky.fresh){
         [e setComputePipelineState:_makeNoise];
         [e setTexture:_cloudNoise atIndex:0];
         [e dispatchThreadgroups:MTLSizeMake(NoiseSize/8,NoiseSize/4,NoiseSize/4) threadsPerThreadgroup:MTLSizeMake(8,4,4)];
     }
     [e setComputePipelineState:_makeDome];
     [e setTexture:_cloudNoise atIndex:0];
-    for(int i=reset?0:2;i<=2;i++){
-        uint32_t start=i==2?cache->rowsReady:0, end=i==2?rows:DomeSize;
+    for(int i=sky.reset?0:2;i<=2;i++){
+        uint32_t start=i==2?sky.start:0, end=i==2?sky.end:DomeSize;
         float sun[4]={frame->light[0],frame->light[1],frame->light[2],(epoch+i)*SkyInterval};
         [e setTexture:_dome[(epoch+i)%3] atIndex:1];
         [e setBytes:sun length:sizeof(sun) atIndex:0];
@@ -629,31 +597,13 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         [e dispatchThreadgroups:MTLSizeMake(DomeSize/8,(end-start)/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
     }
     [e endEncoding];
-    cache->rowsReady=rows;
     return YES;
 }
 - (void)bindSky:(id<MTLRenderCommandEncoder>)e epoch:(int)epoch {
     [e setFragmentTexture:_dome[epoch%3] atIndex:2];
     [e setFragmentTexture:_dome[(epoch+1)%3] atIndex:3];
 }
-// Never quantize a slow pan into a stationary view. Reuse only the
-// material under exactly the same projection, eye and sun direction.
-- (BOOL)roadReady:(id<MTLCommandBuffer>)cmd frame:(const AquaFrame *)f model:(const AquaModelDraw *)model cache:(ShoreCache *)cache {
-    if(memcmp(cache->roadView.eyeTime,f->eyeTime,3*sizeof(float)) ||
-       memcmp(cache->roadView.forward,f->forward,sizeof(f->forward)) ||
-       memcmp(cache->roadView.rightAspect,f->rightAspect,sizeof(f->rightAspect)) ||
-       memcmp(cache->roadView.upTan,f->upTan,sizeof(f->upTan)) ||
-       memcmp(cache->roadView.light,f->light,3*sizeof(float))){
-        cache->roadView=*f;
-        cache->stillFrames=0;
-        return NO;
-    }
-    if(f->forward[1]>f->upTan[3])return NO;
-    if(cache->stillFrames>=8){
-        _flow.imported|=ImgRoad;
-        return YES;
-    }
-    if(cache->stillFrames<7){cache->stillFrames++;return NO;}
+- (BOOL)bakeRoad:(id<MTLCommandBuffer>)cmd frame:(const AquaFrame *)f model:(const AquaModelDraw *)model {
     // The cache is optional. Draw the live road on failure, and try again
     // next frame without counting an unsubmitted bake as ready.
     if(!_road)_road=FRAME_STAGE(_roadStatus,"road",[self texture:hdr w:_world.width h:_world.height samples:_aa]);
@@ -686,16 +636,13 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [e setFragmentTexture:_detail[Humus] atIndex:13];
     BOOL drawn=[self draw:e from:_ranges.pavementStart to:_ranges.detailsStart view:AquaViewWorld frame:f];
     [e endEncoding];
-    if(!drawn)return NO;
-    cache->stillFrames=8;
-    return YES;
+    return drawn;
 }
 
 // Rebuild the height patches only when the fixed contact clock advances.
 // No readback and no dependence on the previous frame or its camera.
-- (BOOL)trackSand:(id<MTLCommandBuffer>)cmd time:(float)t cache:(ShoreCache *)cache {
-    int tick=(int)floorf(t*AquaContactHz);
-    if(tick==cache->printTick){
+- (BOOL)trackSand:(id<MTLCommandBuffer>)cmd time:(float)t cache:(ShoreHistory *)next {
+    if(!updateTracks(next,t)){
         _flow.imported|=ImgTracks;
         return YES;
     }
@@ -703,7 +650,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     AquaTracks tracks;
     _status.stage="shore_tracks";
     if(!shore_tracks(_state,&tracks,sizeof(tracks)))return NO;
-    memcpy(cache->patches,tracks.patches,sizeof(tracks.patches));
+    memcpy(next->patches,tracks.patches,sizeof(tracks.patches));
     size_t count=tracks.imprintCount;
     if(count>SIZE_MAX/sizeof(AquaImprint) || (count && !tracks.imprints))return NO;
     // newBufferWithBytes copies the slice before the next Rust callback.
@@ -719,14 +666,13 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,frameAccess[StepTracks].label,[cmd renderCommandEncoderWithDescriptor:pass]);
     if(!e)return NO;
     if(count){
-        float now=(float)tick/AquaContactHz;
+        float now=(float)next->printTick/AquaContactHz;
         bindMetalDraw(&_draws,e,PassFootprints);
         [e setVertexBuffer:instances offset:0 atIndex:0];
         [e setVertexBytes:&now length:sizeof(now) atIndex:1];
         [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:count];
     }
     [e endEncoding];
-    cache->printTick=tick;
     return YES;
 }
 
@@ -735,7 +681,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         frameResult(&_status,@"浅瀬",color,NO);
         return nil;
     }
-    ShoreCache next=_cache;
+    ShoreHistory next=_accepted;
     _flow=(FrameFlow){0};
     id<MTLCommandBuffer> cmd=[self encode:color delta:dt capture:out cached:reuse cache:&next];
     if(cmd && !finishFlow(&_flow,_traceFlow)){
@@ -745,14 +691,14 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     frameResult(&_status,@"浅瀬",color,cmd!=nil);
     // All three callers immediately submit a non-nil buffer on this queue.
     if(cmd){
-        _cache=next;
+        _accepted=next;
         shore_accept_view(_state);
     }
     return cmd;
 }
 
 - (id<MTLCommandBuffer>)encode:(id<MTLTexture>)color delta:(float)dt capture:(AquaFrame *)out
-                       cached:(bool *)reuse cache:(ShoreCache *)cache {
+                       cached:(bool *)reuse cache:(ShoreHistory *)next {
     id<MTLCommandBuffer> cmd=FRAME_STAGE(_status,"command",[_queue commandBuffer]);
     if(!cmd)return nil;
     AquaShoreDraw draw;
@@ -766,8 +712,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     float pitch=2.f*frame.lightRight[3]/_shadow.width;
     frame.lightRight[0]=roundf(frame.lightRight[0]/pitch)*pitch;
     frame.lightRight[2]=roundf(frame.lightRight[2]/pitch)*pitch;
-    if(![self trackSand:cmd time:frame.eyeTime[3] cache:cache])return nil;
-    if(![self updateSky:cmd frame:&frame cache:cache])return nil;
+    if(![self trackSand:cmd time:frame.eyeTime[3] cache:next])return nil;
+    if(![self updateSky:cmd frame:&frame cache:next])return nil;
     // Near the horizon very little of the field would be visible. Keep
     // using direct evaluation there, including when looking up at the sky.
     float coverage=fminf(1.f,fmaxf(0.f,(-frame.forward[1]-.18f)/.11f));
@@ -796,9 +742,14 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
         [wind dispatchThreadgroups:MTLSizeMake(_slope.width/8,_slope.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
     }
     [wind endEncoding];
-    BOOL ready=cache->stillFrames>=8;
-    BOOL cached=[self roadReady:cmd frame:&frame model:&draw.model cache:cache];
-    if(reuse)*reuse=cached && ready;
+    RoadAction road=planRoad(next,&frame,_microOff,true);
+    BOOL cached=road==RoadReuse;
+    if(cached)_flow.imported|=ImgRoad;
+    if(reuse)*reuse=cached;
+    if(road==RoadBake && [self bakeRoad:cmd frame:&frame model:&draw.model]){
+        roadBaked(next);
+        cached=YES;
+    }
     MTLRenderPassDescriptor *film=[MTLRenderPassDescriptor renderPassDescriptor];
     film.colorAttachments[0].texture=_membranes;
     film.colorAttachments[0].loadAction=MTLLoadActionClear;
@@ -862,7 +813,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             [e setFragmentTexture:_shadow atIndex:0];
             [e setFragmentTexture:_membranes atIndex:21];
             [e setFragmentTexture:_prints atIndex:22];
-            [e setFragmentBytes:cache->patches length:sizeof(cache->patches) atIndex:3];
+            [e setFragmentBytes:next->patches length:sizeof(next->patches) atIndex:3];
             const uint32_t reflection=mirror;
             [e setFragmentBytes:&reflection length:sizeof(reflection) atIndex:4];
             [e setFragmentBytes:draw.shadows length:sizeof(draw.shadows) atIndex:2];
@@ -877,7 +828,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             [e setFragmentTexture:_detail[Silt] atIndex:11];
             [e setFragmentTexture:_albedo[Humus] atIndex:12];
             [e setFragmentTexture:_detail[Humus] atIndex:13];
-            [self bindSky:e epoch:cache->skyEpoch];
+            [self bindSky:e epoch:next->skyEpoch];
             [e setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
             if(world){
                 bindMetalDraw(&_draws,e,PassSky);
@@ -938,7 +889,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [scatter setFragmentBytes:&frame length:sizeof(frame) atIndex:1];
     [scatter setFragmentTexture:_shadow atIndex:0];
     [scatter setFragmentTexture:_sceneZ atIndex:1];
-    [self bindSky:scatter epoch:cache->skyEpoch];
+    [self bindSky:scatter epoch:next->skyEpoch];
     [scatter drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [scatter endEncoding];
     // Meter the unexposed scene even during A/B comparisons. The queue
@@ -946,12 +897,21 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     id<MTLComputeCommandEncoder> meter=FRAME_STAGE(_status,frameAccess[StepMeter].label,[cmd computeCommandEncoder]);
     if(!meter)return nil;
     noteStep(&_flow,StepMeter);
+    MeterUpdate eye=planMeter(next,dt);
+    if(eye.fresh){
+        // Replace both buffers after a GPU error. Older commands may still
+        // reference the old pair, so never reset its contents from the CPU.
+        const float initial[]={-1.f,1.f,0.f,1.f}, startFocus=0.f;
+        _exposure=[_device newBufferWithBytes:initial length:sizeof(initial) options:MTLResourceStorageModeShared];
+        _focus=[_device newBufferWithBytes:&startFocus length:sizeof(startFocus) options:MTLResourceStorageModeShared];
+        if(!_exposure || !_focus){[meter endEncoding];return nil;}
+    }
     [meter setComputePipelineState:_adapt];
     [meter setBytes:&frame length:sizeof(frame) atIndex:0];
     [meter setBuffer:_exposure offset:0 atIndex:1];
     // A positive distance locks to the orbit subject. Smooth autofocus
     // with real frame time so looking around still works while paused.
-    const float lens[]={shore_focus_distance(_state),dt>0.f?1.f-expf(-dt*9.f):1.f};
+    const float lens[]={shore_focus_distance(_state),eye.blend};
     [meter setBytes:lens length:sizeof(lens) atIndex:2];
     [meter setBuffer:_focus offset:0 atIndex:3];
     [meter setTexture:_world atIndex:0];
@@ -988,7 +948,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,frameAccess[StepWater].label,[cmd renderCommandEncoderWithDescriptor:pass]);
     if(!e)return nil;
-    [self bindSky:e epoch:cache->skyEpoch];
+    [self bindSky:e epoch:next->skyEpoch];
     noteStep(&_flow,dof?StepWaterLens:StepWater);
     bindMetalDraw(&_draws,e,dof?PassWaterLens:PassWater);
     if(dof){
@@ -1070,7 +1030,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
             if(done.status!=MTLCommandBufferStatusError)return;
             NSLog(@"浅瀬 GPU 描画失敗 %@",done.error);
             // The GPU may have written only part of a shared texture.
-            dispatch_async(dispatch_get_main_queue(),^{self->_cache=emptyCache;});
+            dispatch_async(dispatch_get_main_queue(),^{self->_accepted=emptyShoreHistory();});
         }];
         [cmd presentDrawable:drawable];[cmd commit];
     }
@@ -1079,7 +1039,6 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     if(NSApp.currentEvent.type==NSEventTypeKeyDown && NSApp.currentEvent.isARepeat)return;
     BOOL *off=item.tag==1 ? &_probeOff : &_microOff;
     *off=!*off;
-    if(item.tag==2)_cache.stillFrames=0;
     item.state=*off?NSControlStateValueOff:NSControlStateValueOn;
 }
 - (void)toggleBankLight:(NSMenuItem *)item {

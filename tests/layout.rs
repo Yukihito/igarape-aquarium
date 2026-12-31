@@ -170,3 +170,23 @@ fn frame_dependencies_cover_both_backends_and_optional_passes() {
     assert!(status.success());
     assert!(Command::new(executable).status().unwrap().success());
 }
+
+#[test]
+fn shore_history_handles_cancelled_frames_and_independent_clocks() {
+    let executable = std::path::Path::new(env!("OUT_DIR")).join("shore-history-test");
+    let status = Command::new("xcrun")
+        .args([
+            "clang",
+            "-I",
+            "native",
+            "-I",
+            env!("OUT_DIR"),
+            "tests/shore_history.c",
+            "-o",
+        ])
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(executable).status().unwrap().success());
+}

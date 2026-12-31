@@ -53,9 +53,9 @@ impl State {
     pub(super) fn apply_inputs(&mut self, inputs: &[capture::Input], aspect: f32) {
         // A tape can start with a tap. Establish its opening shot before
         // processing the first batch, just like an already visible window.
-        if self.view.is_none() {
+        if self.observation.candidate.is_none() {
             self.tick(0., aspect);
-            self.accept_view();
+            self.observation.accept();
         }
         for &capture::Input(action, [x, y, _]) in inputs {
             self.event(action, x, y);
@@ -227,6 +227,25 @@ mod tests {
         let u = delta.dot(vec(previous.right_aspect)) / scale;
         let v = delta.dot(vec(previous.up_tan)) / scale;
         assert!((u - x).hypot(v - y) < 0.00001, "({u}, {v}) vs ({x}, {y})");
+    }
+
+    #[test]
+    fn dropped_camera_updates_do_not_redirect_a_tap() {
+        let mut s = State::default();
+        s.start_view(1);
+        let first = s.advance(0., 1.6);
+        // Encode two different views without handing either to the GPU.
+        for _ in 0..2 {
+            s.event(Action::Look, 50., 10.);
+            s.tick(0., 1.6);
+            assert_ne!(s.frame().unwrap().forward, first.forward);
+            s.event(Action::Tap, 0.1, 0.);
+            check_tap(&s, &first, 0.1, 0.);
+        }
+        let latest = s.frame().unwrap();
+        unsafe { crate::shore_accept_view(&mut s) };
+        s.event(Action::Tap, 0.1, 0.);
+        check_tap(&s, &latest, 0.1, 0.);
     }
 
     #[test]

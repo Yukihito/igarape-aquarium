@@ -113,18 +113,23 @@ struct Travel {
 #[derive(Default)]
 pub(super) struct Observation {
     pub(super) back: Option<ReturnPoint>,
-    last: Option<View>,
+    // Rendering and lens queries use the latest tick. Picking and travel
+    // use only a view accepted by the renderer, even after a dropped frame.
+    pub(super) candidate: Option<View>,
+    accepted: Option<View>,
     travel: Option<Travel>,
     swimmer: Option<Spring>,
 }
 
 impl Observation {
     pub fn displayed(&self) -> Option<View> {
-        self.last
+        self.accepted
     }
 
-    pub fn accept(&mut self, view: View) {
-        self.last = Some(view);
+    pub fn accept(&mut self) {
+        if let Some(view) = self.candidate {
+            self.accepted = Some(view);
+        }
     }
 
     pub fn reset(&mut self) {
@@ -134,7 +139,7 @@ impl Observation {
 
     fn begin(&mut self) {
         self.swimmer = None;
-        self.travel = self.last.map(|from| Travel { from, elapsed: 0. });
+        self.travel = self.accepted.map(|from| Travel { from, elapsed: 0. });
     }
 
     pub fn cancel(&mut self) {
@@ -216,7 +221,7 @@ impl State {
     }
 
     pub(super) fn inspect(&mut self, key: Action) {
-        let Some(view) = self.observation.last else {
+        let Some(view) = self.observation.displayed() else {
             return;
         };
         let Some(id) = view.pick(&self.poses, key) else {

@@ -85,7 +85,7 @@ impl State {
                 aspect,
             }
         };
-        self.view = Some(self.observation.transition(view, dt));
+        self.observation.candidate = Some(self.observation.transition(view, dt));
     }
 
     pub(super) fn frame(&self) -> Option<Frame> {
@@ -98,7 +98,7 @@ impl State {
             distance: d,
             aspect,
             ..
-        } = self.view?;
+        } = self.observation.candidate?;
         let up = right.cross(forward);
         let sun = sun();
         // Keep the bloom pass while any part of its angular footprint can

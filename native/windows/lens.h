@@ -7,7 +7,6 @@ struct Lens : Bed {
     Ref<ID3D12RootSignature> meterRoot;
     Ref<PSO> meter;
     UINT readPair = 0, detailMask = 0;
-    bool fresh = true;
     static constexpr State target = D3D12_RESOURCE_STATE_RENDER_TARGET;
 
     void meterPipeline(const char *source) {
@@ -53,10 +52,10 @@ struct Lens : Bed {
             shore_focus_mix(state), flow.lens, flow.adaptation, detailMask};
         cmd->SetGraphicsRoot32BitConstants(gpu::draw::Optics, 4, &optics, 0);
     }
-    void meterEye(void *state, float dt) {
+    void meterEye(void *state, MeterUpdate eye) {
         Resource *sources[] = {worldColor.p, worldZ.p, mirror.p};
         struct { float distance, blend; UINT reset, pair; } lens = {
-            shore_focus_distance(state), dt > 0 ? 1.f - expf(-9.f * dt) : 1.f, fresh, readPair};
+            shore_focus_distance(state), eye.blend, eye.fresh, readPair};
         for (auto texture : sources)
             transition(texture, sample, read);
         transition(history.p, sample, write);
@@ -73,10 +72,6 @@ struct Lens : Bed {
         cmd->SetGraphicsRootShaderResourceView(gpu::draw::eye, history->GetGPUVirtualAddress() +
                                                    (2 - readPair) * sizeof(AquaFloat4));
     }
-    void acceptEye() {
-        readPair = 2 - readPair;
-        fresh = false;
-    }
     void expose(Resource *texture, DrawPass pass, State after = sample) {
         transition(texture, sample, target, 0);
         beginTarget(pass);
@@ -85,12 +80,12 @@ struct Lens : Bed {
         endTarget();
         transition(texture, target, after, 0);
     }
-    void photograph(void *state, float dt, Resource *dst, bool sunlight) {
+    void photograph(void *state, MeterUpdate eye, Resource *dst, bool sunlight) {
         viewport((w + 2) / 3, (h + 2) / 3);
         recordStep(StepAir);
         expose(shafts.p, PassShafts);
         recordStep(StepMeter);
-        meterEye(state, dt);
+        meterEye(state, eye);
         flow.sunlight = sunlight;
         if (sunlight) {
             recordStep(StepSun);

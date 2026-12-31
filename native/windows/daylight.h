@@ -3,7 +3,7 @@
 // only after submit() has retired the previous material. The dome rotates
 // between three fixed UAVs without rewriting descriptors mid-dispatch.
 struct Daylight : Water {
-    static constexpr UINT volumeSize = 128, domeSize = 2048;
+    static constexpr UINT volumeSize = 128;
     static constexpr auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     static constexpr auto sample = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     static constexpr auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -11,8 +11,8 @@ struct Daylight : Water {
     Ref<Resource> maps[gpu::view::drawCount], noise, dome[gpu::view::skyCount];
     Ref<ID3D12RootSignature> bakeRoot;
     Ref<PSO> relief, shrink, cracks, volume, skyMap;
-    int epoch = -1;
-    UINT rowsReady = 0;
+    // A CPU descriptor write survives a discarded command list.
+    int boundEpoch = -1;
     void bakePipelines(const char *source) {
         D3D12_ROOT_PARAMETER params[gpu::bake::count] = {};
         gpu::bake::setup(params);
@@ -137,7 +137,7 @@ struct Daylight : Water {
         dev->CreateUnorderedAccessView(noise.p, nullptr, nullptr, slot(srv.p, gpu::view::noiseOut));
         dev->CreateShaderResourceView(noise.p, nullptr, slot(srv.p, gpu::view::field));
         for (UINT i = 0; i < gpu::view::skyCount; i++) {
-            image(dome[i], domeSize, domeSize, rgba8, 1, flags, sample);
+            image(dome[i], DomeSize, DomeSize, rgba8, 1, flags, sample);
             dev->CreateUnorderedAccessView(dome[i].p, nullptr, nullptr, slot(srv.p, gpu::view::domeOut + i));
         }
         cmd->SetDescriptorHeaps(1, &srv.p);
@@ -152,45 +152,33 @@ struct Daylight : Water {
         transition(noise.p, write, read);
         submit();
     }
-    void updateSky(AquaFrame &f) {
-        constexpr float interval = 2.f;
-        float clock = f.eyeTime[3] / interval;
-        int now = int(clock);
-        f.focus[0] = clock - now;
-        f.focus[1] = interval;
-        bool reset = false;
-        if (epoch != now) {
-            reset = epoch < 0 || now != epoch + 1 || rowsReady != domeSize;
-            epoch = now;
-            rowsReady = 0;
+    void updateSky(AquaFrame &f, ShoreHistory &next) {
+        auto sky = planSky(&next, &f);
+        int epoch = next.skyEpoch;
+        if (boundEpoch != epoch) {
+            boundEpoch = epoch;
             for (UINT i = 0; i < 2; i++)
                 dev->CreateShaderResourceView(dome[(epoch + i) % gpu::view::skyCount].p, nullptr, slot(srv.p, i ? gpu::view::nextSky : gpu::view::dawn));
         }
-        // Finish one maximum simulation step before the next swap.
-        float progress = f.focus[0] * interval / (interval - .11f);
-        UINT rows = (UINT(progress * domeSize) / 8 + 1) * 8;
-        if (rows > domeSize)
-            rows = domeSize;
-        if (!reset)
+        if (!sky.reset)
             flow.imported |= ImgSky;
-        if (rows <= rowsReady)
+        if (sky.start == sky.end)
             return;
         cmd->SetComputeRootSignature(bakeRoot.p);
-        recordStep(reset ? StepSky : StepSkyRows);
+        recordStep(sky.reset ? StepSky : StepSkyRows);
         cmd->SetPipelineState(skyMap.p);
         bind(gpu::bake::cloud, gpu::base::cloud);
-        for (int i = reset ? 0 : 2; i <= 2; i++) {
-            UINT start = i == 2 ? rowsReady : 0;
-            UINT end = i == 2 ? rows : domeSize;
+        for (int i = sky.reset ? 0 : 2; i <= 2; i++) {
+            UINT start = i == 2 ? sky.start : 0;
+            UINT end = i == 2 ? sky.end : DomeSize;
             UINT index = (epoch + i) % gpu::view::skyCount;
-            float sun[] = {f.light[0], f.light[1], f.light[2], (epoch + i) * interval};
+            float sun[] = {f.light[0], f.light[1], f.light[2], (epoch + i) * SkyInterval};
             cmd->SetComputeRoot32BitConstants(gpu::bake::Bake, 4, sun, 0);
             cmd->SetComputeRoot32BitConstant(gpu::bake::Bake, start, 4);
             bind(gpu::bake::sky, gpu::view::domeOut + index);
             transition(dome[index].p, sample, write);
-            cmd->Dispatch(domeSize / 8, (end - start) / 8, 1);
+            cmd->Dispatch(DomeSize / 8, (end - start) / 8, 1);
             transition(dome[index].p, write, sample);
         }
-        rowsReady = rows;
     }
 };

@@ -8,8 +8,6 @@ struct Bed : Ripples {
     static_assert(AquaCrawlers % AquaTrackColumns == 0);
 
     Ref<Resource> membranes, tracks, irradiance, bedFrame, marks;
-    int printTick = -1;
-    AquaFloat4 patches[AquaCrawlers] = {};
 
     void bedResources(AquaRawMap probes) {
         auto target = [&](Ref<Resource> &texture, DrawTarget id, UINT x, UINT y, UINT index) {
@@ -55,12 +53,12 @@ struct Bed : Ripples {
         submit();
         dev->CreateShaderResourceView(irradiance.p, nullptr, slot(srv.p, gpu::view::probes));
     }
-    UINT copyTracks(void *state) {
+    UINT copyTracks(void *state, ShoreHistory &next) {
         AquaTracks data;
         if (!shore_tracks(state, &data, sizeof(data)) || data.imprintCount > UINT_MAX / sizeof(AquaImprint)
             || (data.imprintCount && !data.imprints))
             fail("shore_tracks", E_INVALIDARG);
-        memcpy(patches, data.patches, sizeof(patches));
+        memcpy(next.patches, data.patches, sizeof(next.patches));
         if (!data.imprintCount)
             return 0;
         // Copy the borrowed Rust slice before any visibility query. Only one
@@ -77,18 +75,19 @@ struct Bed : Ripples {
         viewport(width, height);
         beginTarget(pass, true);
     }
-    void illuminateBed(void *state, const AquaShoreDraw &packet, const AquaShoreRanges &ranges) {
-        int tick = int(floorf(packet.model.frame.eyeTime[3] * AquaContactHz));
-        UINT count = tick == printTick ? 0 : copyTracks(state);
+    void illuminateBed(void *state, const AquaShoreDraw &packet, const AquaShoreRanges &ranges,
+                       ShoreHistory &next) {
+        bool refresh = updateTracks(&next, packet.model.frame.eyeTime[3]);
+        UINT count = refresh ? copyTracks(state, next) : 0;
         BedFrame data = {};
         memcpy(data.swimmers, packet.shadows, sizeof(data.swimmers));
-        memcpy(data.patches, patches, sizeof(data.patches));
-        data.printTime[0] = float(tick) / AquaContactHz;
+        memcpy(data.patches, next.patches, sizeof(data.patches));
+        data.printTime[0] = float(next.printTick) / AquaContactHz;
         memcpy(data.plumes, packet.plumes, sizeof(AquaPlume) * packet.plumeCount);
         memcpy(map(bedFrame.p), &data, sizeof(data));
         bedFrame->Unmap(0, nullptr);
         cmd->SetGraphicsRootConstantBufferView(gpu::draw::Bed, bedFrame->GetGPUVirtualAddress());
-        if (tick != printTick) {
+        if (refresh) {
             recordStep(StepTracks);
             clearedTarget(tracks.p, PassFootprints, printWidth, printHeight);
             if (count) {
@@ -108,9 +107,7 @@ struct Bed : Ripples {
         cmd->DrawIndexedInstanced(UINT(ranges.end - ranges.translucentStart), 1,
                                   UINT(ranges.translucentStart), 0, 0);
         transition(membranes.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
-        pendingTick = tick;
     }
-    int pendingTick = -1;
     void drawSediment(UINT count) {
         if (!count)
             return;

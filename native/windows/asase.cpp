@@ -4,6 +4,7 @@
 #include "window.h"
 #include "packets.h"
 #include "water.h"
+#include "../shore_history.h"
 #include "daylight.h"
 #include "ripples.h"
 #include "bed.h"
@@ -14,9 +15,7 @@ extern "C" bool shore_walking(const void *);
 // The street uses reversed Z. The sun map keeps near=0.
 struct Shore : Lens {
     Ref<Resource> road;
-    AquaFrame last = {};
-    static constexpr UINT cacheAfter = 8;
-    UINT still = 0;
+    ShoreHistory accepted = emptyShoreHistory(), pending = {};
     bool reuse = !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0);
     AquaShoreRanges ranges;
     bool cull;
@@ -89,7 +88,7 @@ struct Shore : Lens {
         Water::resize(width, height, hwnd);
         resizeMirror();
         resizeLens();
-        still = 0;
+        discardRoad(&accepted);
         road.reset();
         // Bind a null MSAA view until the first stationary frame.
         D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
@@ -100,21 +99,7 @@ struct Shore : Lens {
     }
     // Cache only pavement colour. Every visible pixel still receives
     // the current shadow and illumination on every frame.
-    bool prepareRoad(void *state, const AquaFrame &f) {
-        if (!reuse || f.forward[1] > f.upTan[3] ||
-            memcmp(last.eyeTime, f.eyeTime, 3 * sizeof(float)) ||
-            memcmp(last.forward, f.forward, sizeof(f.forward)) ||
-            memcmp(last.upTan, f.upTan, sizeof(f.upTan)) ||
-            memcmp(last.rightAspect, f.rightAspect, sizeof(f.rightAspect)) ||
-            memcmp(last.light, f.light, 3 * sizeof(float))) {
-            last = f;
-            still = 0;
-            return false;
-        }
-        if (still >= cacheAfter)
-            return true;
-        if (++still < cacheAfter)
-            return false;
+    void bakeRoad(void *state, const AquaFrame &f) {
         if (!road.p) {
             image(road, w, h, scene, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
             dev->CreateRenderTargetView(road.p, nullptr, slot(rtv.p, colorSlot(TargetRoad)));
@@ -126,7 +111,6 @@ struct Shore : Lens {
         useDraw(PassBakeRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
         transition(road.p, D3D12_RESOURCE_STATE_RENDER_TARGET, sample);
-        return true;
     }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
@@ -140,14 +124,15 @@ struct Shore : Lens {
         lightFrame.lightRight[2] = roundf(lightFrame.lightRight[2] / pitch) * pitch;
         startTiming();
         cmd->SetDescriptorHeaps(1, &srv.p);
-        updateSky(lightFrame);
+        pending = accepted;
+        updateSky(lightFrame, pending);
         const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
         lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
         begin(packet.model);
         setOptics(state);
         updateWind(packet);
         cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, srv->GetGPUDescriptorHandleForHeapStart());
-        illuminateBed(state, packet, ranges);
+        illuminateBed(state, packet, ranges, pending);
         recordStep(StepShadow);
         viewport(shadowSize, shadowSize);
         beginTarget(PassSun);
@@ -170,9 +155,13 @@ struct Shore : Lens {
         draw(state, lightFrame, AquaViewMirror, ranges.foliageStart, ranges.pavementStart);
         finishMirror();
         viewport(w, h);
-        const bool ready = still >= cacheAfter;
-        const bool useRoad = prepareRoad(state, f);
-        roadReused = ready && useRoad;
+        auto action = planRoad(&pending, &f, (detailMask & 4) != 0, reuse);
+        if (action == RoadBake) {
+            bakeRoad(state, f);
+            roadBaked(&pending);
+        }
+        const bool useRoad = action != RoadLive;
+        roadReused = action == RoadReuse;
         if (roadReused)
             flow.imported |= ImgRoad;
         recordStep(StepStreet);
@@ -195,14 +184,15 @@ struct Shore : Lens {
         useDraw(PassWings);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
         resolveSamples();
-        photograph(state, dt, dst, lightFrame.focus[2] > 0.f);
+        photograph(state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f);
         transition(shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         endTiming();
         return true;
     }
     void accept(void *state) {
-        acceptEye();
-        printTick = pendingTick;
+        // submit() has retired all commands for this frame.
+        accepted = pending;
+        readPair = 2 - readPair;
         shore_accept_view(state);
     }
 };

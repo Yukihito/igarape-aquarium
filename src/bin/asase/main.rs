@@ -185,7 +185,6 @@ struct State {
     adaptation_off: bool,
     focus_drift_off: bool,
     dof_off: bool,
-    view: Option<View>,
     surface: Option<SurfaceMotion>,
     ring: [f32; 4],
 }
@@ -290,27 +289,21 @@ impl State {
         })
     }
 
-    fn accept_view(&mut self) {
-        if let Some(view) = self.view {
-            self.observation.accept(view);
-        }
-    }
-
     fn focus_distance(&self) -> f32 {
-        self.view.map_or(0., |v| v.focus)
+        self.observation.candidate.map_or(0., |v| v.focus)
     }
 
     #[cfg(test)]
     fn advance(&mut self, dt: f32, aspect: f32) -> Frame {
         self.tick(dt, aspect);
-        self.accept_view();
+        self.observation.accept();
         self.frame().unwrap()
     }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shore_accept_view(state: *mut State) {
-    unsafe { &mut *state }.accept_view();
+    unsafe { &mut *state }.observation.accept();
 }
 
 #[cfg(windows)]
