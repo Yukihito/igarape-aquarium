@@ -86,6 +86,10 @@ def save(record):
 def build():
     entries = sorted((read(p.stem) for p in DB.glob("*.json")), key=lambda e: e["date"], reverse=True)
     for entry in entries:
+        if entry.get("report"):
+            report = safe(Path.cwd(), entry.pop("report"))
+            if report.suffix == ".html" and report.is_file():
+                entry["reportUrl"] = "../" + quote(str(report.relative_to(Path.cwd())))
         for i, item in enumerate(entry["files"], 1):
             path = restored(entry, i, item)
             if path.is_file():
@@ -181,6 +185,11 @@ def describe(args, count):
 
 def add(args):
     entry = describe(args, len(args.paths))
+    if args.report:
+        report = safe(Path.cwd(), args.report)
+        if report.suffix != ".html" or not report.is_file():
+            raise ValueError("比較レポートの HTML が見つかりません")
+        entry["report"] = args.report
     paths = [safe(Path.cwd(), n) for n in args.paths + args.attach]
     entry["start"] = args.start
     for src in paths:
@@ -384,6 +393,7 @@ def main():
         else:
             p.add_argument("paths", nargs="+")
             p.add_argument("--attach", nargs="+", default=[])
+            p.add_argument("--report", help="プロジェクト内の比較用 HTML へのリンク")
             p.add_argument("--start", type=float, default=0)
     args = parser.parse_args()
     for folder in (HOME, DB, MEDIA):

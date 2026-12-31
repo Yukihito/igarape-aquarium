@@ -1,0 +1,94 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水面に映る電線 ｜ 浅瀬・GPU 01</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark}body{background:#0b1517;color:#f1f4ef;font:14px/1.75 -apple-system,"Hiragino Sans",sans-serif;margin:0 auto;padding:3vw 4vw;max-width:1650px}
+header,.row,nav,.choices{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header,.row{justify-content:space-between}header{margin-bottom:26px}
+h1,h2,p,figure{margin:0}h1,h2{font:500 clamp(24px,2.5vw,42px)/1.5 "Hiragino Mincho ProN",serif;letter-spacing:.04em}
+h2{font-size:24px;margin:30px 0 9px}p{color:#afc2bf;margin:10px 0}
+small,.code{font:12px/2 ui-monospace,Menlo,monospace;color:#a3dfcf;letter-spacing:.08em}
+button,a{font:inherit;color:inherit;cursor:pointer;border:1px solid #3b5051;border-radius:30px;padding:6px 14px;background:#162324;text-decoration:none}
+button[aria-pressed=true],button:hover,a:hover{background:#b1e4d6;color:#102729;border-color:#b1e4d6}
+.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:3%;align-items:center}
+#frame{width:100%;position:relative;cursor:crosshair;touch-action:none}
+img,canvas,video{display:block;width:100%;border-radius:7px}
+#box{position:absolute;border:2px solid #b6ffe6;box-shadow:0 0 0 1px #0008;pointer-events:none}
+#crops{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+figcaption{margin:10px 0 7px;display:flex;gap:12px;align-items:center;font-variant-numeric:tabular-nums}
+canvas{image-rendering:pixelated}aside{padding:10px 0}
+nav{margin:12px 0;gap:7px}button{font-size:13px}
+section{margin-top:22px;border-top:1px solid #344344;padding-top:12px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+td,th{padding:12px 9px;text-align:right;border-bottom:1px solid #344344;white-space:nowrap}
+td:first-child,th:first-child{text-align:left}th{color:#a6bebb;font-size:12px;font-weight:400}
+.scroll{overflow-x:auto}.film{position:relative}video{max-height:84vh;background:#081011}
+.film span{position:absolute;left:2%;color:#d8ebe7;letter-spacing:.06em;background:#081011c9;border-radius:4px;padding:3px 10px}
+.film span:nth-child(2){top:3%}.film span:nth-child(3){top:36%}.film span:nth-child(4){top:69%}
+.bar{display:flex;height:8px;border-radius:6px;overflow:hidden;background:#1a292c}.bar b{background:#97dbca}.bar i{background:#507272}
+@media(max-width:850px){.grid,#crops{grid-template-columns:1fr;gap:0}body{padding:5%}button{padding:6px 10px}header{gap:6px}.film span{font-size:10px}}
+</style>
+<header><div><small>浅瀬　 /　 GPU EXPERIMENT　 01</small><h1>水面に映る電線</h1></div>
+<div class="code">3840 × 2160　/　RTX 4070 Ti SUPER</div></header>
+<main>
+<div class="grid"><div id="frame"><img id="base" src="rlong-1080/0020.png" width="3840" height="2160" style="height:auto" alt="電線と木々を映す水たまり"><div id="box"></div></div>
+<aside>
+<small>01　/　時間を選ぶ</small><nav id="ticks"></nav>
+<small>02　/　観察する場所</small><nav id="spots"></nav>
+<p>全景の中をクリック、またはドラッグすると、下の3枚が同じ場所へ移動します。</p>
+<div class="row"><label for="zoom">切り出し幅　<output></output> px</label><input id="zoom" type="range" min="128" max="1024" step="32" value="512"></div>
+<p id="value"></p></aside></div>
+<div id="crops"></div>
+<section class="grid"><div class="film"><video muted playsinline loop controls preload="metadata" src="wind.mp4"></video>
+<span>50%　現行</span><span>75%</span><span>100%　等倍</span></div>
+<div><small>MOTION　/　同じ13秒を3条件で</small><h2>線がほどけ、戻るまで</h2>
+<p>上から現行、75%、等倍。電線の周辺 512 × 224 px を各フレームから切り出し、同時に再生します。各数値は出力に対する反射画像の縦・横それぞれの解像度の割合です。</p>
+<nav id="speeds"></nav><p>4.30〜4.57 秒は入力シーンによる一時停止です。細部の判断には上の無圧縮切り出しもお使いください。</p>
+<p id="diff"></p></div></section>
+<section><small>GPU TIMINGS　/　単位 ms</small><h2>反射とフレーム全体のコスト</h2>
+<div class="scroll"><table><thead><tr><th>反射解像度</th><th>反射 中央値</th><th>反射 P95</th><th>全体 中央値</th><th>全体 P95</th><th>反射用メモリ</th><th style="width:23%">反射 ＋ その他</th></tr></thead><tbody></tbody></table></div>
+<p>画面外の Direct3D 12 計測。各条件 456 フレーム × 3 回。全体は GPU の実行時間で、画像の保存や画面表示の待ち時間は含みません。反射用メモリは色・深度・縮小画像を含む3リソースの要求量です。</p>
+<nav><a href="summary.csv">試行別 CSV</a><a href="samples.csv">フレーム別 CSV</a><a href="difference.csv">電線部分の画素差 CSV</a></nav></section></main>
+<script>
+const rows=__SUMMARY__,dif=__DIFFERENCE__, $=s=>document.querySelector(s);
+const spots=[['電線',2752,592],['木の葉',1925,642],['細い配線',3060,916],['水際',1520,862]];
+const times=[[20,'風の前'],[144,'2.40 秒'],[251,'4.18 秒'],[260,'一時停止'],[335,'波の中'],[479,'余波'],[540,'9 秒'],[600,'10 秒'],[660,'収まり'],[720,'12 秒'],[779,'最後']];
+let x=2752,y=592,token=0,imgs=[];
+function buttons(parent,labels,fn){
+ const box=$(parent);
+ labels.forEach((text,i)=>{const b=document.createElement('button');b.textContent=text;
+ b.onclick=()=>{for(const e of box.children)e.setAttribute('aria-pressed',e===b);fn(i)};
+ box.append(b)});box.firstChild.click()
+}
+function paint(){
+ const w=+$('#zoom').value,h=w*7/16;
+ const a=Math.max(0,Math.min(3840-w,Math.round(x-w/2))),b=Math.max(0,Math.min(2160-h,Math.round(y-h/2)));
+ Object.assign($('#box').style,{left:a/38.4+'%',top:b/21.6+'%',width:w/38.4+'%',height:h/21.6+'%'});
+ $('output').value=w;
+ imgs.forEach((im,i)=>{const c=$('#c'+i);c.width=w;c.height=h;c.getContext('2d').drawImage(im,a,b,w,h,0,0,w,h)})
+}
+async function load(i){
+ const t=times[i][0], tag=++token;
+ const images=rows.map((r,k)=>{const img=new Image();img.src='rlong-'+r.height+'/'+String(t).padStart(4,'0')+'.png';$('#a'+k).href=img.src;return img});
+ try{await Promise.all(images.map(im=>new Promise((ok,fail)=>{im.onload=ok;im.onerror=fail})))}catch{if(tag===token)$('#value').textContent='画像を読み込めませんでした';return}
+ if(tag!==token)return;
+ imgs=images;$('#base').src=imgs[0].src;paint();
+ $('#value').textContent='全景は現行版　／　フレーム '+t;
+ const d=dif.find(d=>d.tick===t&&d.left===1080&&d.right===2160);
+ $('#diff').textContent='選択時刻の電線部分（固定範囲）で、現行と等倍の RGB 平均絶対差は '+d.rgb_mae.toFixed(2)+' / 255。いずれかの色が8階調以上変わる画素は '+d.pct_delta8.toFixed(1)+'%。';
+}
+rows.forEach((r,i)=>{
+ const name=(r.height*16/9)+' × '+r.height;
+ $('#crops').insertAdjacentHTML('beforeend','<figure><figcaption><small>'+['50%','75%','100%'][i]+'</small>'+name+'<a style="margin-left:auto;font-size:12px" target="_blank" id="a'+i+'">原寸 ↗</a></figcaption><canvas id="c'+i+'"></canvas></figure>');
+ const width=100/Math.max(...rows.map(r=>r.gpu_ms_p50));
+ $('tbody').insertAdjacentHTML('beforeend','<tr><td>'+name+'</td>'+[r.mirror_p50,r.mirror_p95,r.gpu_ms_p50,r.gpu_ms_p95].map(t=>'<td>'+Number(t).toFixed(3)+'</td>').join('')+'<td>'+(r.allocation_bytes/1048576).toFixed(1)+' MiB</td><td><div class="bar"><b style="width:'+r.mirror_p50*width+'%"></b><i style="width:'+(r.gpu_ms_p50-r.mirror_p50)*width+'%"></i></div></td></tr>');
+});
+buttons('#ticks',times.map(t=>t[1]),load);
+buttons('#spots',spots.map(s=>s[0]),i=>{x=spots[i][1];y=spots[i][2];paint()});
+buttons('#speeds',['等速','1/2 速','1/4 速'],i=>$('video').playbackRate=1/(2**i));
+$('#zoom').oninput=paint;
+const frame=$('#frame');
+function pick(e){const r=frame.getBoundingClientRect();x=(e.clientX-r.left)*3840/r.width;y=(e.clientY-r.top)*2160/r.height;
+ for(const b of $('#spots').children)b.setAttribute('aria-pressed',false);paint()}
+frame.onpointerdown=e=>{e.preventDefault();frame.setPointerCapture(e.pointerId);pick(e)};
+frame.onpointermove=e=>{if(frame.hasPointerCapture(e.pointerId))pick(e)};
+</script></html>

@@ -90,6 +90,7 @@ details section{padding:11px 0;border-bottom:1px solid var(--line)}details a{col
 <div class="bar row"><div class="meta"></div><div class="row"><button class="circle" data-icon="left" aria-label="前の記録"></button><button class="circle" data-icon="right" aria-label="次の記録"></button><button class="circle close" data-icon="close" aria-label="閉じる"></button></div></div>
 <div id="screen"></div><div class="details"><div class="row"><h2 id="heading"></h2><button id="mode"></button></div>
 <p id="note"></p><p id="decision"></p><p id="metric"></p>
+<p><a id="report" style="color:var(--light)" hidden target="_blank" rel="noopener">実験の比較レポートを開く ↗</a></p>
 <details><summary>収録条件と原本</summary><div id="info"></div></details></div></dialog>
 <dialog id="store" aria-labelledby="storetitle"><div class="row"><h2 id="storetitle">記録と保存先</h2><button class="circle close" data-icon="close" aria-label="閉じる"></button></div>
 <p>このページと見本は Mac にあるため、外部ドライブやネットワークがなくても閲覧できます。動画は最大7秒のプレビューです。</p>
@@ -151,6 +152,8 @@ function show(r){
  $('#note').textContent=r.note;$('#decision').textContent=r.decision;
  $('#metric').innerHTML=r.metric?'<strong>'+esc(r.metric)+'</strong>':'';
  $('details').open=false;mode.hidden=!pair;
+ $('#report').hidden=!r.reportUrl;
+ if(r.reportUrl)$('#report').href=r.reportUrl;
  const image=i=>'<img alt="'+esc(r.labels[i])+'" src="'+esc(r.files[i].image)+'">';
  if(pair){
   screen.innerHTML='<div id="pair">'+image(0)+image(1)+'<span>'+esc(r.labels[0])+'</span><span>'+esc(r.labels[1])+'</span><i></i><input aria-label="比較の境界" type="range" min="0" max="100" value="50"></div>';
