@@ -9,15 +9,6 @@ struct Bed : Ripples {
     static_assert(AquaCrawlers % AquaTrackColumns == 0);
     static constexpr auto filmFormat = DXGI_FORMAT_R16G16_FLOAT, printFormat = DXGI_FORMAT_R16_FLOAT;
 
-    // b3 mirrors bed.hlsl. Only active plumes are read from the packet.
-    struct BedFrame {
-        AquaSwimmerShadow swimmers[AquaSwimWakes];
-        AquaFloat4 patches[AquaCrawlers];
-        AquaFloat4 printTime;
-        AquaPlume plumes[AquaSiltCapacity];
-    };
-    static_assert(sizeof(BedFrame) == 16 * (AquaSwimWakes * (1 + AquaBellyStations)
-                                           + AquaCrawlers + 1 + 4 * AquaSiltCapacity));
     Ref<Resource> membranes, tracks, irradiance, bedFrame, marks;
     Ref<PSO> film, prints, sediment;
     int printTick = -1;

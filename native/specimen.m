@@ -28,7 +28,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
 
 @implementation SpecimenView
 - (id<MTLRenderPipelineState>)pipeline:(id<MTLLibrary>)library vertex:(NSString *)vs
-                              fragment:(NSString *)fs blend:(BOOL)blend {
+                              fragment:(NSString *)fs blend:(BOOL)blend audit:(BOOL)audit {
     MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
     p.vertexFunction=[library newFunctionWithName:vs];
     p.depthAttachmentPixelFormat=depth;
@@ -43,8 +43,11 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
         c.sourceAlphaBlendFactor=MTLBlendFactorOne;
         c.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
     }
+    if(!p.vertexFunction || (fs && !p.fragmentFunction)){NSLog(@"Missing Metal function %@ / %@",vs,fs);return nil;}
     NSError *error=nil;
+    double start=audit?CACurrentMediaTime():0;
     id<MTLRenderPipelineState> result=[self.device newRenderPipelineStateWithDescriptor:p error:&error];
+    if(audit)printf("render,%s,%s,%.4f\n",vs.UTF8String,fs.UTF8String?:"depth",(CACurrentMediaTime()-start)*1000.);
     if(!result)NSLog(@"%@",error);
     return result;
 }
@@ -58,6 +61,18 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     }else if(format==depth)d.usage|=MTLTextureUsageShaderRead;
     else d.storageMode=MTLStorageModeShared;
     return [self.device newTextureWithDescriptor:d];
+}
+- (BOOL)buildPipelines:(const char *)shader audit:(BOOL)audit {
+    NSError *error=nil;
+    double start=audit?CACurrentMediaTime():0;
+    id<MTLLibrary> library=[self.device newLibraryWithSource:@(shader) options:nil error:&error];
+    if(!library){NSLog(@"%@",error);return NO;}
+    if(audit)printf("library,specimen,%.4f\n",(CACurrentMediaTime()-start)*1000.);
+    backdrop=[self pipeline:library vertex:@"fullScreen" fragment:@"specimenBackdrop" blend:NO audit:audit];
+    cast=[self pipeline:library vertex:@"specimenShadow" fragment:nil blend:NO audit:audit];
+    solid=[self pipeline:library vertex:@"specimenVertex" fragment:@"specimenFragment" blend:NO audit:audit];
+    film=[self pipeline:library vertex:@"specimenVertex" fragment:@"specimenFragment" blend:YES audit:audit];
+    return backdrop && cast && solid && film;
 }
 - (BOOL)prepare:(void *)context shader:(const char *)shader vertices:(const AquaVertex *)v
           bytes:(size_t)len indices:(const uint32_t *)ix opaque:(size_t)split count:(size_t)count
@@ -74,12 +89,7 @@ static const MTLPixelFormat depth=MTLPixelFormatDepth32Float;
     pigment=[loader newTextureWithData:[NSData dataWithBytes:png->data length:png->len]
         options:@{MTKTextureLoaderOptionSRGB:@NO,MTKTextureLoaderOptionGenerateMipmaps:@YES} error:&error];
     if(!pigment){NSLog(@"%@",error);return NO;}
-    id<MTLLibrary> library=[self.device newLibraryWithSource:@(shader) options:nil error:&error];
-    if(!library){NSLog(@"%@",error);return NO;}
-    backdrop=[self pipeline:library vertex:@"fullScreen" fragment:@"specimenBackdrop" blend:NO];
-    cast=[self pipeline:library vertex:@"specimenShadow" fragment:nil blend:NO];
-    solid=[self pipeline:library vertex:@"specimenVertex" fragment:@"specimenFragment" blend:NO];
-    film=[self pipeline:library vertex:@"specimenVertex" fragment:@"specimenFragment" blend:YES];
+    if(![self buildPipelines:shader audit:NO])return NO;
     shadow=[self attachment:depth width:2048 height:2048 samples:1];
     MTLDepthStencilDescriptor *d=[MTLDepthStencilDescriptor new];
     d.depthCompareFunction=MTLCompareFunctionLessEqual;
@@ -471,5 +481,16 @@ bool specimen_landmarks(const char *source, const AquaModelDraw *model, const Aq
         }
         memcpy(out, buffer.contents, bytes);
         return true;
+    }
+}
+
+int specimen_check_shaders(const char *source) {
+    @autoreleasepool {
+        id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+        if(!device)return 1;
+        SpecimenView *view=[[SpecimenView alloc] initWithFrame:NSZeroRect device:device];
+        if(![view buildPipelines:source audit:YES])return 1;
+        puts("OK,specimen");
+        return 0;
     }
 }

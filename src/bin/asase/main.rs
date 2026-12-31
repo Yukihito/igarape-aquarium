@@ -6,6 +6,8 @@ mod capture;
 mod charts;
 mod input;
 mod observation;
+#[cfg(windows)]
+mod packet_check;
 #[cfg(not(windows))]
 mod report;
 #[cfg(not(windows))]
@@ -583,6 +585,23 @@ fn run() -> Result<(), String> {
     }
 }
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["--check-shaders"]) {
+        unsafe extern "C" {
+            fn shore_check_shaders(source: *const c_char) -> i32;
+        }
+        let source = format!("#define BANK_LIGHT 1\n#define PROBE_LIGHT 1\n{SHADER}");
+        #[cfg(windows)]
+        if !packet_check::verify(&source) {
+            return ExitCode::FAILURE;
+        }
+        let source = CString::new(source).unwrap();
+        // SAFETY: the native check borrows the terminated source only during this call.
+        return if unsafe { shore_check_shaders(source.as_ptr()) } == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     #[cfg(not(windows))]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--report")) {
         return report::run();

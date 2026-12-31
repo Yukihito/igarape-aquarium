@@ -360,11 +360,7 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
 }
 // Cover the 8.8 x 22 m central pavement at 4 mm spacing. The road
 // extensions beyond this map use the same analytic cracks as before.
-- (BOOL)bakeCracks:(id<MTLLibrary>)lib {
-    NSError *error=nil;
-    id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
-        [lib newFunctionWithName:@"bakeCracks"] error:&error];
-    if(!bake){NSLog(@"%@",error);return NO;}
+- (BOOL)bakeCracks:(id<MTLComputePipelineState>)bake {
     MTLTextureDescriptor *map=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
         width:2200 height:5504 mipmapped:NO];
     map.storageMode=MTLStorageModePrivate;
@@ -381,6 +377,71 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     [cmd commit];
     [cmd waitUntilCompleted];
     if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return NO;}
+    return YES;
+}
+- (BOOL)buildPipelines:(NSString *)source relief:(id<MTLComputePipelineState> *)relief
+                cracks:(id<MTLComputePipelineState> *)cracks audit:(BOOL)audit {
+    _aa=[_device supportsTextureSampleCount:2]?2:4;
+    _mirrorAA=[_device supportsTextureSampleCount:4]?4:_aa;
+    NSError *error=nil;
+    double start=audit?CACurrentMediaTime():0;
+    id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
+    if(!lib){NSLog(@"%@",error);return NO;}
+    if(audit)printf("library,asase,%.4f\n",(CACurrentMediaTime()-start)*1000.);
+    id<MTLComputePipelineState> (^kernel)(NSString *)=^id<MTLComputePipelineState>(NSString *name) {
+        id<MTLFunction> fn=[lib newFunctionWithName:name];
+        if(!fn){NSLog(@"Missing Metal function %@",name);return nil;}
+        NSError *failure=nil;
+        double t=audit?CACurrentMediaTime():0;
+        id<MTLComputePipelineState> result=[self.device newComputePipelineStateWithFunction:fn error:&failure];
+        if(audit)printf("compute,%s,%.4f\n",name.UTF8String,(CACurrentMediaTime()-t)*1000.);
+        if(!result)NSLog(@"%@: %@",name,failure);
+        return result;
+    };
+    if(!(*relief=kernel(@"bakeRelief")))return NO;
+    if(!(*cracks=kernel(@"bakeCracks")))return NO;
+    if(!(_prepareWind=kernel(@"prepareWind")))return NO;
+    if(!(_makeWaves=kernel(@"waveField")))return NO;
+    if(!(_bendPlants=kernel(@"plantWind")))return NO;
+    if(!(_makeNoise=kernel(@"makeCloudNoise")))return NO;
+    if(!(_makeDome=kernel(@"makeDome")))return NO;
+    if(!(_extractSun=kernel(@"extractSun")))return NO;
+    if(!(_adapt=kernel(@"adaptEye")))return NO;
+    const NSUInteger samples[]={
+        [SingleSample]=1, [SceneSamples]=_aa, [MirrorSamples]=_mirrorAA
+    };
+    for(int k=0;k<Stages;k++){
+        const ShorePipeline spec=pipelines[k];
+        if(!spec.vertex){NSLog(@"Missing shore pipeline %d",k);return NO;}
+        MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
+        p.vertexFunction=[lib newFunctionWithName:@(spec.vertex)];
+        if(spec.fragment)p.fragmentFunction=[lib newFunctionWithName:@(spec.fragment)];
+        if(!p.vertexFunction || (spec.fragment && !p.fragmentFunction)){
+            NSLog(@"Missing Metal function %s",p.vertexFunction?spec.fragment:spec.vertex);
+            return NO;
+        }
+        if(spec.depth!=NoDepth)p.depthAttachmentPixelFormat=depth;
+        p.rasterSampleCount=samples[spec.samples];
+        MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
+        a.pixelFormat=spec.color;
+        if(spec.blend==AddColor){
+            // Both optical depths and signed changes in sand height add in any order.
+            a.blendingEnabled=YES;
+            a.sourceRGBBlendFactor=MTLBlendFactorOne;
+            a.destinationRGBBlendFactor=MTLBlendFactorOne;
+        }
+        if(spec.blend==OverRGB){
+            a.blendingEnabled=YES;
+            a.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
+            a.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+            // Preserve the underlying height channel for water coverage.
+            a.writeMask=MTLColorWriteMaskRed|MTLColorWriteMaskGreen|MTLColorWriteMaskBlue;
+        }
+        start=audit?CACurrentMediaTime():0;
+        _pipes[k]=[_device newRenderPipelineStateWithDescriptor:p error:&error];
+        if(audit)printf("render,%s,%s,%.4f\n",spec.vertex,spec.fragment?:"depth",(CACurrentMediaTime()-start)*1000.);
+        if(!_pipes[k]){NSLog(@"%s / %s: %@",spec.vertex,spec.fragment?:"depth",error);return NO;}
+    }
     return YES;
 }
 - (BOOL)prepare:(NSString *)source vertices:(const AquaVertex *)v count:(size_t)n
@@ -420,11 +481,8 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _prints=[self texture:pipelines[Footprints].color w:AquaTrackTile*AquaTrackColumns
                         h:AquaTrackTile*(AquaCrawlers/AquaTrackColumns) samples:1];
     if(!_membranes || !_prints)return NO;
-    _aa=[_device supportsTextureSampleCount:2]?2:4;
-    _mirrorAA=[_device supportsTextureSampleCount:4]?4:_aa;
-    NSError *error=nil;
-    id<MTLLibrary> lib=[_device newLibraryWithSource:source options:nil error:&error];
-    if(!lib){NSLog(@"%@",error);return NO;}
+    id<MTLComputePipelineState> bake=nil, cracks=nil;
+    if(![self buildPipelines:source relief:&bake cracks:&cracks audit:NO])return NO;
     _zinc=[self surfaceImage:images->zinc];
     _plates=[self surfaceImage:images->plates];
     _sprigs=[self surfaceImage:images->sprigs];
@@ -432,43 +490,26 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     _cuticle=[self surfaceImage:images->cuticle];
     _fallen=[self surfaceImage:images->fallen];
     if(![self uploadProbes:images->probes] || ![self uploadRelief:images->relief])return NO;
-    id<MTLComputePipelineState> bake=[_device newComputePipelineStateWithFunction:
-        [lib newFunctionWithName:@"bakeRelief"] error:&error];
-    if(!bake){NSLog(@"%@",error);return NO;}
     if(!_zinc || !_plates || !_sprigs || !_danchi || !_cuticle || !_fallen ||
        ![self bakeSurface:images->concrete index:Concrete pipeline:bake] ||
        ![self bakeSurface:images->asphalt index:Asphalt pipeline:bake] ||
        ![self bakeSurface:images->silt index:Silt pipeline:bake] ||
        ![self bakeSurface:images->bark index:Bark pipeline:bake] ||
        ![self bakeSurface:images->humus index:Humus pipeline:bake] ||
-       ![self bakeCracks:lib])return NO;
+       ![self bakeCracks:cracks])return NO;
     _windPackets=[_device newBufferWithLength:sizeof(AquaWindPacket)*AquaGustSlots*AquaPacketsPerGust
                                       options:MTLResourceStorageModePrivate];
     if(!_windPackets)return NO;
-    _prepareWind=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"prepareWind"] error:&error];
-    if(!_prepareWind){NSLog(@"%@",error);return NO;}
-    _makeWaves=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"waveField"] error:&error];
-    if(!_makeWaves){NSLog(@"%@",error);return NO;}
     MTLTextureDescriptor *field=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:hdr width:WaveSize height:WaveSize mipmapped:NO];
     field.storageMode=MTLStorageModePrivate;
     field.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
     _slope=[_device newTextureWithDescriptor:field];
     _curvature=[_device newTextureWithDescriptor:field];
     if(!_slope || !_curvature)return NO;
-    _bendPlants=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"plantWind"] error:&error];
-    if(!_bendPlants){NSLog(@"%@",error);return NO;}
     field.width=128;
     field.height=192;
     _wind=[_device newTextureWithDescriptor:field];
     if(!_wind)return NO;
-    _makeNoise=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeCloudNoise"] error:&error];
-    if(!_makeNoise){NSLog(@"%@",error);return NO;}
-    _makeDome=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"makeDome"] error:&error];
-    if(!_makeDome){NSLog(@"%@",error);return NO;}
-    _extractSun=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"extractSun"] error:&error];
-    if(!_extractSun){NSLog(@"%@",error);return NO;}
-    _adapt=[_device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"adaptEye"] error:&error];
-    if(!_adapt){NSLog(@"%@",error);return NO;}
     const float initial[]={-1.f,1.f,0.f,1.f};
     _exposure=[_device newBufferWithBytes:initial length:sizeof(initial) options:MTLResourceStorageModeShared];
     const float startFocus=0.f;
@@ -494,39 +535,6 @@ static const ShoreCache emptyCache={.skyEpoch=-1,.printTick=-1};
     for(int i=0;i<3;i++){
         _dome[i]=[_device newTextureWithDescriptor:map];
         if(!_dome[i])return NO;
-    }
-    const NSUInteger samples[]={
-        [SingleSample]=1, [SceneSamples]=_aa, [MirrorSamples]=_mirrorAA
-    };
-    for(int k=0;k<Stages;k++){
-        const ShorePipeline spec=pipelines[k];
-        if(!spec.vertex){NSLog(@"Missing shore pipeline %d",k);return NO;}
-        MTLRenderPipelineDescriptor *p=[MTLRenderPipelineDescriptor new];
-        p.vertexFunction=[lib newFunctionWithName:@(spec.vertex)];
-        if(spec.fragment)p.fragmentFunction=[lib newFunctionWithName:@(spec.fragment)];
-        if(!p.vertexFunction || (spec.fragment && !p.fragmentFunction)){
-            NSLog(@"Missing Metal function %s",p.vertexFunction?spec.fragment:spec.vertex);
-            return NO;
-        }
-        if(spec.depth!=NoDepth)p.depthAttachmentPixelFormat=depth;
-        p.rasterSampleCount=samples[spec.samples];
-        MTLRenderPipelineColorAttachmentDescriptor *a=p.colorAttachments[0];
-        a.pixelFormat=spec.color;
-        if(spec.blend==AddColor){
-            // Both optical depths and signed changes in sand height add in any order.
-            a.blendingEnabled=YES;
-            a.sourceRGBBlendFactor=MTLBlendFactorOne;
-            a.destinationRGBBlendFactor=MTLBlendFactorOne;
-        }
-        if(spec.blend==OverRGB){
-            a.blendingEnabled=YES;
-            a.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
-            a.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
-            // Preserve the underlying height channel for water coverage.
-            a.writeMask=MTLColorWriteMaskRed|MTLColorWriteMaskGreen|MTLColorWriteMaskBlue;
-        }
-        _pipes[k]=[_device newRenderPipelineStateWithDescriptor:p error:&error];
-        if(!_pipes[k]){NSLog(@"%s / %s: %@",spec.vertex,spec.fragment?:"depth",error);return NO;}
     }
     MTLDepthStencilDescriptor *d=[MTLDepthStencilDescriptor new];
     // The camera and its reflection use reversed Z. The orthographic
@@ -1188,6 +1196,17 @@ int shore_run(void *state,const char *shader,const AquaVertex *v,size_t n,const 
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSApp.delegate=shore;
         [NSApp run];
+        return 0;
+    }
+}
+
+int shore_check_shaders(const char *source) {
+    @autoreleasepool {
+        Shore *shore=[Shore new];
+        shore.device=MTLCreateSystemDefaultDevice();
+        id<MTLComputePipelineState> relief=nil, cracks=nil;
+        if(!shore.device || ![shore buildPipelines:@(source) relief:&relief cracks:&cracks audit:YES])return 1;
+        puts("OK,asase");
         return 0;
     }
 }

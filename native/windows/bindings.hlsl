@@ -1,17 +1,3 @@
-// Mirrors the checked AquaModelDraw packet in native/scene.h, in float4 rows.
-struct AquaFrame { float4 eyeTime,rightAspect,upTan,forward,light,lightRight,lightUp,focus; };
-struct AquaPose { float4 center,attitude,breathing,pelvic,gaze; };
-struct AquaFeet { float4 tips[AquaCrawlers][AquaTips]; };
-struct AquaPlates {
-    float4 frames[AquaCrawlers][AquaPlateCount];
-    float4 probes[AquaCrawlers][AquaProbes][AquaProbeNodes];
-};
-cbuffer Model : register(b0) {
-    AquaFrame f;
-    AquaPose poses[AquaShorePoses];
-    AquaFeet feet;
-    AquaPlates plates;
-};
 struct AquaVertex {
     float3 position : POSITION;
     float3 normal : NORMAL;

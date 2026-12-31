@@ -1,12 +1,3 @@
-struct AquaSwimmerShadow { float4 center, belly[AquaBellyStations]; };
-struct AquaPlume { float4 origin, axis, floor, load; };
-struct AquaImprint { float4 site, cut; };
-cbuffer Bed : register(b3) {
-    AquaSwimmerShadow swimmers[AquaSwimWakes];
-    float4 patches[AquaCrawlers];
-    float4 printTime;
-    AquaPlume plumes[AquaSiltCapacity];
-};
 Texture2D membraneMap : register(t37);
 Texture2D printMap : register(t38);
 Texture3D cloudField : register(t39);

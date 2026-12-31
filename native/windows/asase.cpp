@@ -2,6 +2,7 @@
 #include <math.h>
 #include "shore_actions.h"
 #include "window.h"
+#include "packets.h"
 #include "water.h"
 #include "daylight.h"
 #include "ripples.h"
@@ -322,4 +323,29 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         return endurance(r, state, seconds);
     Window<ShoreControls> window({state, shore_walking(state), &r.detailMask});
     return window.run(r, host.test, trace);
+}
+
+#include "check_layout.h"
+extern "C" int shore_check_shaders(const char *source) {
+    auditShaders = true;
+    Host host("");
+    Shore r({});
+    r.start(Lens::heapSize);
+    r.layers = true;
+    r.pipelines(source);
+    puts("OK,asase");
+    return 0;
+}
+
+extern "C" int shore_check_packets(const char *source, const char *swapped, const char *longer) {
+    Host host("");
+    Renderer r(1);
+    r.start();
+    if (verifyPackets(r, source, true) != PacketResult::OK)
+        return 1;
+    if (verifyPackets(r, swapped, false) != PacketResult::Value ||
+        verifyPackets(r, longer, false) != PacketResult::Layout)
+        fail("negative packet checks", E_FAIL);
+    puts("rejected,swapped-fields,extra-pose");
+    return 0;
 }

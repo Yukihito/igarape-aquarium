@@ -566,6 +566,18 @@ fn run() -> Option<i32> {
     Some(result)
 }
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["--check-shaders"]) {
+        unsafe extern "C" {
+            fn specimen_check_shaders(source: *const c_char) -> i32;
+        }
+        let source = CString::new(SHADER).unwrap();
+        // SAFETY: the native check borrows the terminated source only during this call.
+        return if unsafe { specimen_check_shaders(source.as_ptr()) } == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     #[cfg(not(windows))]
     if let Some(mode @ ("--landmarks" | "--check-landmarks")) = std::env::args().nth(1).as_deref() {
         return landmarks::run(mode == "--check-landmarks");

@@ -51,14 +51,19 @@ template <class T> struct Ref {
     }
 };
 
+static double now();
+static bool auditShaders = false;
 static void compile(const char *shader, const char *name, const char *target, Ref<ID3DBlob> &blob) {
     Ref<ID3DBlob> errors;
+    double start = auditShaders ? now() : 0;
     HRESULT hr = D3DCompile(shader, strlen(shader), "embedded.hlsl", nullptr, nullptr, name, target,
                             D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.put(), errors.put());
     if (FAILED(hr) && errors.p)
         fprintf(stderr, "%s\n", (const char *)errors->GetBufferPointer());
     if (FAILED(hr))
         fail(name, hr);
+    if (auditShaders)
+        printf("compile,%s,%s,%.4f,%zu\n", name, target, (now() - start) * 1000., blob->GetBufferSize());
 }
 #include "images.h"
 #include "renderer.h"

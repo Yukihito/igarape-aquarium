@@ -3,15 +3,20 @@ import re
 import sys
 from pathlib import Path
 
+# Isolated Python omits the script directory. Add only our helpers after the stdlib.
+sys.path.append(str(Path(__file__).resolve().parent))
+from packets import declarations
+
 out = Path(sys.argv[1])
 assets = Path("assets")
 native = Path("native")
 headers = (native / "gpu.h").read_text() + (native / "scene.h").read_text()
-bindings = (native / "windows/bindings.hlsl").read_text()
+model, packets = declarations(headers + (native / "windows/packets.h").read_text())
+bindings = model + (native / "windows/bindings.hlsl").read_text()
 water = (native / "windows/ripples.hlsl").read_text()
 bottom = (native / "windows/bed.hlsl").read_text()
 street = (assets / "asase.metal").read_text()
-for name in sorted(set(re.findall(r"\bAqua\w+", bindings + water + bottom + street))):
+for name in sorted(set(re.findall(r"\bAqua\w+", bindings + packets + water + bottom + street))):
     value = re.search(rf"\b{name}\s*=\s*(\d+)", headers)
     if value:
         bindings = f"#define {name} {value[1]}\n" + bindings
@@ -84,11 +89,9 @@ shared, sep, _ = src.partition("float4 specimenBackdrop(")
 if not sep or "Surface deform(" not in shared or "float3 radiodontColor(" not in shared:
     raise ValueError("Review the shared animal shader boundary")
 ids = (out / "shore-materials.metal").read_text().replace("constant float ", "static const float ")
-(out / "street-base.hlsl").write_text(bindings + "\n" + ids + "\n" + shared)
+(out / "street-base.hlsl").write_text(bindings + packets + "\n" + ids + "\n" + shared)
 
 # Make the GPU interfaces explicit and keep shared arithmetic at its source.
-# Isolated Python omits the script directory. Add only our helpers after the stdlib.
-sys.path.append(str(Path(__file__).resolve().parent))
 from environment import environment
 from ripples import ripples
 from bed import bed

@@ -101,3 +101,13 @@ int specimen_run(void *state, const char *shader, const AquaVertex *v, size_t le
     Window<SpecimenControls> window({state, specimen_playing(state)});
     return window.run(r, host.test);
 }
+
+extern "C" int specimen_check_shaders(const char *source) {
+    auditShaders = true;
+    Host host("");
+    Specimen r;
+    r.start();
+    r.pipelines(source);
+    puts("OK,specimen");
+    return 0;
+}

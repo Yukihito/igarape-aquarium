@@ -1,17 +1,3 @@
-// The contact cbuffer contains only the two fields between model and shadows.
-struct AquaWaves {
-    float4 trains[AquaWaveCount], ring, splashes[AquaSplashes];
-};
-struct AquaWake {
-    float4 body, axis, arcs[AquaWakeArcs], rays[AquaWakeArcs];
-};
-struct AquaWindPacket {
-    float2 direction;
-    float k, phase;
-    float2 rotation;
-    float angle, change;
-};
-cbuffer Contacts : register(b2) { AquaWaves steps; AquaWake wakes[AquaSwimWakes]; };
 Texture2D mirror : register(t25);
 Texture2D branches : register(t26);
 Texture2D slopes : register(t27);

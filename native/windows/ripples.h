@@ -64,7 +64,7 @@ struct Ripples : Daylight {
         dev->CreateShaderResourceView(coast.p, nullptr, slot(srv.p, shoreSlot));
         static_assert(sizeof(AquaWindPacket) == 32 && AquaPacketsPerGust == 10);
         static_assert(AquaSplashes <= 32 && AquaSplashes <= AquaWaveCount);
-        buffer(contacts, (sizeof(AquaWaves) + sizeof(AquaWake) * AquaSwimWakes + 255) & ~255u,
+        buffer(contacts, (sizeof(ContactFrame) + 255) & ~255u,
                D3D12_HEAP_TYPE_UPLOAD);
         constexpr auto flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         D3D12_RESOURCE_DESC b = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, sizeof(AquaWindPacket) * packetCount,
@@ -92,8 +92,8 @@ struct Ripples : Daylight {
     }
     void updateWind(const AquaShoreDraw &draw) {
         BYTE *out = map(contacts.p);
-        memcpy(out, &draw.waves, sizeof(draw.waves));
-        memcpy(out + sizeof(draw.waves), draw.wakes, sizeof(draw.wakes));
+        memcpy(out + offsetof(ContactFrame, steps), &draw.waves, sizeof(draw.waves));
+        memcpy(out + offsetof(ContactFrame, wakes), draw.wakes, sizeof(draw.wakes));
         contacts->Unmap(0, nullptr);
         cmd->SetGraphicsRootConstantBufferView(2, contacts->GetGPUVirtualAddress());
         cmd->SetComputeRootSignature(windRoot.p);
