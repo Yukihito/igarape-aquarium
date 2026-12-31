@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 . tools/gpu/windows-job.sh
 case "${1:-}" in
     mac|windows|collect) ;;
-    *) echo "usage: $0 mac|windows|collect NAME [full|matched|film]" >&2; exit 2 ;;
+    *) echo "usage: $0 mac|windows|collect NAME [full|matched|film] [--gallery SCENE MARK [MARK] --title TITLE --note NOTE]" >&2; exit 2 ;;
 esac
 case "${2:-}" in
     ''|*[!A-Za-z0-9_-]*) echo 'Use a new alphanumeric experiment name' >&2; exit 2 ;;
@@ -15,6 +15,12 @@ job=Asase7-$2
 out=target/windows-link/$job
 mkdir -p "$out"
 mode=${3:-full}
+if [ "$#" -gt 3 ]; then
+    if [ "$1" != windows ] || [ "$mode" = film ] || [ "$4" != --gallery ] || [ "$#" -lt 10 ]; then
+        echo 'Use windows NAME matched|full --gallery SCENE MARK [MARK] --title TITLE --note NOTE' >&2
+        exit 2
+    fi
+fi
 case "$mode" in
     full|matched|film) ;;
     *) echo "use full, matched or film" >&2; exit 2 ;;
@@ -125,8 +131,10 @@ echo "$job_path" > "$windows/job"
     echo "put $windows/run.cmd"
     for s in $scenes; do echo "put $(tape "$s")"; done
 } | /usr/bin/sftp -F "$cfg" -b - "$pc"
-run_windows() {
-    /usr/bin/ssh -T -F "$cfg" "$pc" "cd /d $job_cmd && run.cmd"
-    collect
-}
-run_windows
+/usr/bin/ssh -T -F "$cfg" "$pc" "cd /d $job_cmd && run.cmd"
+if [ "${4:-}" = --gallery ]; then
+    name=$2
+    shift 4
+    exec tools/gallery.sh windows "$name" "$name" "$@"
+fi
+collect

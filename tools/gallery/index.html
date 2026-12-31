@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Igarapé ｜ 観察の記録</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1416;--ink:#f2f2e9;--soft:#a7b6b5;--light:#a3e0d2;--line:#2a393a;--serif:Georgia,"Hiragino Mincho ProN","Yu Mincho",serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.75 -apple-system,"Hiragino Sans",sans-serif}
+button,input,select{font:inherit;color:inherit;background:none;border:0}button,select{cursor:pointer}button{padding:0}
+button:hover,a:hover{color:var(--light)}:focus-visible{outline:2px solid var(--light);outline-offset:3px}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none}
+[hidden]{display:none!important}.wrap{width:min(90%,1440px);margin:auto}
+header,.row,.filters,.tools,.brand,nav,.pager,.meta,.action,.card small,.line{display:flex;align-items:center}
+header,.row,.filters,.line{justify-content:space-between}header{height:84px}
+.brand{gap:13px}.brand svg{width:41px;height:42px;color:var(--light);stroke-width:1.35}
+.brand b{font:normal 30px var(--serif);letter-spacing:-1px}.brand span{border-left:1px solid #415052;margin-left:6px;padding-left:18px;letter-spacing:.18em;font-size:13px}
+.tools{gap:26px}.tools button,.tools label{display:flex;gap:9px;align-items:center;font-size:13px}
+.tools label{border:1px solid #334143;padding:8px 13px;border-radius:28px;color:var(--soft)}input[type=search]{outline:none;width:153px;color:var(--ink)}
+.tools label:focus-within{border-color:var(--light)}.tools button{color:#d8e1df}
+#hero{position:relative;isolation:isolate;border-radius:15px;overflow:hidden;min-height:clamp(340px,31vw,460px);background:#071416;display:flex;align-items:center;padding:4.5%;box-shadow:0 0 0 1px #ffffff0b}
+#cover,#hero:before{position:absolute;inset:0;z-index:-2;width:100%;height:100%;object-fit:cover}
+#cover{left:26%;width:74%;object-position:center 48%}
+#hero:before{content:"";z-index:-1;background:linear-gradient(90deg,#071416 26%,#071416c2 36%,#07141600 65%),linear-gradient(0deg,#06131491,transparent 32%)}
+.lead{max-width:47%}.tiny,.meta,.date{font:500 11px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.14em;color:var(--light)}
+.tiny{display:flex;align-items:center;gap:12px}.tiny:before{content:"";height:1px;background:var(--light);width:33px}
+h1,h2,h3,p{margin:0}h1{font:500 clamp(31px,3.05vw,51px)/1.4 var(--serif);letter-spacing:.04em;margin:17px 0 12px}
+.lead p{max-width:31em;color:#d2dbd9;line-height:2;letter-spacing:.04em;text-shadow:0 1px 8px #05191c}
+.action{margin-top:26px;border-radius:30px;padding:11px 19px;gap:19px;background:#e1f1e9;color:#0b2425;font-size:13px;font-weight:600}
+.action:hover{background:var(--light);color:#071d22}
+.pager{position:absolute;right:3%;bottom:7%;gap:9px}.pager button,.circle{width:39px;height:39px;border:1px solid #ffffff5c;background:#0a181b60;border-radius:50%;display:grid;place-items:center}
+.pager span{font:12px Menlo,monospace;margin-right:10px;text-shadow:0 1px 3px #000}
+.filters{margin:36px 0 23px;border-bottom:1px solid var(--line);gap:15px;flex-wrap:wrap}
+nav{gap:29px}nav button{font-weight:500;display:flex;align-items:center;gap:8px;color:var(--soft);padding-bottom:14px;border-bottom:2px solid transparent}
+nav button[aria-pressed=true]{border-color:var(--light);color:var(--light)}
+nav small{font:11px Menlo,monospace;opacity:.8}.sort{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+select{color:#cfdbda;font-size:13px}.sort select+select{border-left:1px solid var(--line);padding-left:16px}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:35px 23px}
+.card{display:block;text-align:left;min-width:0;align-self:start}
+.photo{position:relative;overflow:hidden;aspect-ratio:1.72;border-radius:10px;background:#172327}
+.photo img{width:100%;height:100%;display:block;object-fit:cover;transition:transform .5s}
+.card:hover img{transform:scale(1.04)}
+.card small{gap:6px;position:absolute;bottom:12px;left:13px;font:500 11px -apple-system,sans-serif;background:#091516bf;border-radius:5px;color:white;padding:5px 9px}
+.card small svg{width:15px;height:15px}.meta{gap:12px;margin:14px 0 4px;font-size:11px;letter-spacing:.09em}
+.date{color:#93a5a6;font-weight:400;letter-spacing:.045em}.meta .date{border-left:1px solid #415052;padding-left:12px}
+h3{font-weight:500;font-size:18px;letter-spacing:.035em}.card p{color:var(--soft);font-size:13px;margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+footer{color:#91a2a2;border-top:1px solid var(--line);margin:50px 0 0;padding:22px 0 48px;font-size:12px}
+#empty{text-align:center;padding:60px 0}#empty button{color:var(--light);text-decoration:underline;margin-left:15px}
+dialog{background:#101c1e;color:inherit;max-width:min(1130px,96vw);width:100%;padding:0;border:1px solid #354646;border-radius:16px;max-height:94dvh;overscroll-behavior:contain}
+dialog::backdrop{background:#020809d9;backdrop-filter:blur(9px)}body:has(dialog[open]){overflow:hidden}
+#store{max-width:min(580px,95vw);padding:25px 30px 36px}
+#store p{margin:14px 0;color:var(--soft)}
+.bar{position:sticky;top:0;background:#101c1ef7;z-index:4;padding:14px 24px;gap:12px}
+.bar .meta{margin:0}.bar .row{gap:9px}.bar .circle{width:34px;height:34px}
+#screen{background:#050c0e;display:flex;justify-content:center;align-items:center;min-height:160px}
+#screen img,#screen video{max-height:56vh;max-width:100%;display:block;object-fit:contain}
+#screen video{width:100%}
+#pair{position:relative;isolation:isolate;--cut:50%}
+#pair img+img{position:absolute;inset:0;width:100%;height:100%;clip-path:inset(0 0 0 var(--cut))}
+#pair span{position:absolute;top:12px;left:12px;background:#061317c9;font-size:12px;padding:4px 10px;border-radius:5px}
+#pair span+span{left:auto;right:12px}#pair input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:none}
+#pair:focus-within{outline:2px solid var(--light)}
+#pair i{position:absolute;left:var(--cut);top:0;bottom:0;width:2px;background:white;pointer-events:none}
+#pair i:before{content:'‹  ›';display:grid;place-items:center;position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);width:36px;height:36px;border-radius:50%;background:#fff;color:#0a1a1b;font:700 20px Arial}
+#pair.side{display:flex;width:100%;align-items:center}#pair.side img{width:50%;position:static;clip-path:none;height:auto}
+.side i,.side input{display:none}
+.details{padding:22px 5% 32px}.details h2,#store h2{font:500 25px/1.5 var(--serif)}
+.details p{color:#bdd0cf;margin-top:8px}.details strong{color:var(--light);font-weight:500}
+#mode{padding:5px 14px;border:1px solid #496062;border-radius:24px;font-size:13px;flex:none}
+details{margin-top:18px;border-top:1px solid var(--line);padding:15px 0;font-size:13px;overflow-wrap:anywhere}
+summary{cursor:pointer;color:var(--light)}
+code,pre{display:block;background:#091315;padding:10px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#cee6dd;font:12px/1.6 Menlo,monospace}
+.line{gap:10px}.line code{flex:auto}.line button{flex:none;color:var(--light)}
+details section{padding:11px 0;border-bottom:1px solid var(--line)}details a{color:var(--light)}
+@media(max-width:950px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wrap{width:93%}nav{gap:16px}.lead{max-width:57%}.lead p{font-size:13px}.brand span{display:none}}
+@media(max-width:690px){.wrap{width:91%}header{height:68px}.brand{gap:4px}.brand b{font-size:23px}.brand svg{width:32px}.tools{gap:12px}.tools button span{display:none}.tools label{padding:6px 9px}input[type=search]{width:104px}#hero{min-height:440px;align-items:end;padding:20px}#cover{left:0;width:100%;height:66%}#hero:before{background:linear-gradient(0deg,#071416 35%,transparent 82%)}.lead{max-width:100%}.lead p{min-height:3.5em}.pager{bottom:22px;right:18px}.pager span{display:none}h1{font-size:26px;margin:10px 0}.filters{margin:24px 0 15px;gap:8px}nav{width:100%;justify-content:space-between;gap:6px}nav button{font-size:13px;gap:3px;padding-bottom:7px}.sort{margin-bottom:9px}#grid{grid-template-columns:1fr;gap:24px}.bar{padding:12px}.bar .meta{gap:6px}.details h2{font-size:21px}.details .row{flex-wrap:wrap;gap:10px}#pair span{font-size:10px;top:4px}.details p{font-size:13px}.photo{border-radius:7px}}
+@media(prefers-reduced-motion:reduce){.photo img{transition:none}}
+</style></head>
+<body><div class="wrap">
+<header><div class="brand"><svg viewBox="0 0 42 42" aria-hidden="true"><path d="M3 21Q21 1 39 21Q21 41 3 21ZM9 21Q21 8 33 21Q21 34 9 21Z"/><circle cx="21" cy="21" r="4.3"/><path d="M4 13Q21 -2 38 13M4 29Q21 44 38 29"/></svg><b>Igarapé</b><span>観察の記録</span></div>
+<div class="tools"><label><i data-icon="search"></i><input type="search" placeholder="記録を検索" aria-label="記録を検索"></label>
+<button id="storage" aria-label="保存先"><i data-icon="disk"></i><span>保存先</span></button></div></header>
+<section id="hero" hidden><img id="cover" alt=""><div class="lead"><div class="tiny"></div><h1></h1><p></p><button class="action"></button></div>
+<div class="pager"><span></span><button data-icon="left" aria-label="前の特集"></button><button data-icon="right" aria-label="次の特集"></button></div></section>
+<section class="filters"><nav aria-label="分類"></nav><div class="sort">
+<select id="kind" aria-label="形式"><option value="">すべての形式</option><option>比較</option><option>映像</option><option>静止画</option></select>
+<select id="sort" aria-label="並び順"><option>新しい順</option><option>古い順</option><option>タイトル順</option></select></div></section>
+<main id="grid"></main><p id="empty" hidden>該当する記録はありません<button>絞り込みを解除</button></p>
+<footer class="row"><span>Igarapé　/　観察の記録</span><span id="total"></span></footer></div>
+<dialog id="viewer" aria-labelledby="heading">
+<div class="bar row"><div class="meta"></div><div class="row"><button class="circle" data-icon="left" aria-label="前の記録"></button><button class="circle" data-icon="right" aria-label="次の記録"></button><button class="circle close" data-icon="close" aria-label="閉じる"></button></div></div>
+<div id="screen"></div><div class="details"><div class="row"><h2 id="heading"></h2><button id="mode"></button></div>
+<p id="note"></p><p id="decision"></p><p id="metric"></p>
+<details><summary>収録条件と原本</summary><div id="info"></div></details></div></dialog>
+<dialog id="store" aria-labelledby="storetitle"><div class="row"><h2 id="storetitle">記録と保存先</h2><button class="circle close" data-icon="close" aria-label="閉じる"></button></div>
+<p>このページと見本は Mac にあるため、外部ドライブやネットワークがなくても閲覧できます。動画は最大7秒のプレビューです。</p>
+<div id="places"></div>
+<p>件数は索引作成時の記録です。同じ原本を複数の場所に保存することがあります。接続状態は確認しません。</p>
+<p>各記録の「収録条件と原本」で取り出し用のコマンドを確認できます。プロジェクトのルートで実行してください。</p></dialog>
+<script>
+const records=__INDEX__;
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+const paths={search:'M17 17l5 5 M19 10.5a8.5 8.5 0 1 1-17 0a8.5 8.5 0 1 1 17 0',disk:'M3 14l3-10h12l3 10v6H3z M3 14h18 M16 17h2',left:'M14 5l-7 7 7 7',right:'M10 5l7 7-7 7',close:'M5 5l14 14M5 19L19 5',arrow:'M3 12h18m-7-7 7 7-7 7',比較:'M3 5h6v14H3zM15 5h6v14h-6zM12 2v20',映像:'M5 4l15 8-15 8z',静止画:'M3 4h18v16H3zM3 16l5-5 5 5 3-4 5 5M16 8h1'};
+function icon(k){return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'}
+all('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));
+function esc(s){const e=document.createElement('div');e.textContent=s;return e.innerHTML.replaceAll('"','&quot;')}
+const kind=r=>r.labels.length===2?'比較':r.files[0].clip?'映像':'静止画', cover=r=>r.files[r.labels.length-1].image;
+const meta=r=>esc(r.group)+'<span class="date">'+r.date.slice(0,10).replaceAll('-','.')+'</span>';
+const find=id=>records.find(r=>r.id===id);
+const featured=['angel-light','first-shallows','cycles','lightweight','shrimp-meal'].map(find).filter(Boolean);
+if(!featured.length)featured.push(...records.slice(0,4));
+let page=0,group='すべて',list=[],index=0;
+const q=$('input[type=search]'),type=$('#kind'),order=$('#sort'),viewer=$('#viewer'),store=$('#store');
+function feature(n){
+ if(!featured.length)return;
+ page=(n+featured.length)%featured.length;
+ const r=featured[page];
+ $('#cover').src=cover(r);$('.lead h1').textContent=r.title;$('.lead p').textContent=r.note;
+ $('.tiny').textContent='PICK UP　 /　'+r.group;
+ $('.action').innerHTML=kind(r)+'を見る'+icon('arrow');
+ $('.action').onclick=()=>show(r);
+ $('.pager span').textContent=String(page+1).padStart(2,'0')+' / '+String(featured.length).padStart(2,'0');
+}
+function arrows(root,fn){['left','right'].forEach((k,i)=>$(root+' [data-icon='+k+']').onclick=()=>fn(i?1:-1))}
+arrows('.pager',d=>feature(page+d));feature(0);
+function grid(){
+ const words=q.value.toLowerCase().trim().split(/\s+/);
+ const filtered=records.filter(r=>(!type.value||kind(r)===type.value)&&words.every(w=>[r.id,r.group,r.title,r.note,r.decision,r.settings,r.revision,r.metric].join(' ').toLowerCase().includes(w)));
+ $('#hero').hidden=!featured.length||group!=='すべて'||!!type.value||!!q.value;
+ $('nav').replaceChildren();
+ for(const name of ['すべて','水槽','浅瀬','標本室','GPU']){
+   const button=document.createElement('button');button.innerHTML=name+'<small>'+filtered.filter(r=>name==='すべて'||name===r.group).length+'</small>';
+   button.setAttribute('aria-pressed',name===group);button.onclick=()=>{group=name;grid()};$('nav').append(button);
+ }
+ list=filtered.filter(r=>group==='すべて'||group===r.group);
+ if(order.selectedIndex===1)list.reverse();
+ if(order.selectedIndex===2)list.sort((a,b)=>a.title.localeCompare(b.title,'ja'));
+ $('#total').textContent=list.length+' / '+records.length+' 件';$('#empty').hidden=!!list.length;
+ $('#grid').replaceChildren();
+ for(const r of list){
+  const btn=document.createElement('button');btn.className='card';
+  btn.innerHTML='<div class="photo"><img loading="lazy" alt="" src="'+esc(cover(r))+'"><small>'+icon(kind(r))+kind(r)+'</small></div><div class="meta">'+meta(r)+'</div><h3>'+esc(r.title)+'</h3><p>'+esc(r.note)+'</p>';
+  btn.onclick=()=>show(r);$('#grid').append(btn);
+ }
+}
+q.oninput=type.onchange=order.onchange=grid;
+$('#empty button').onclick=()=>{q.value=type.value='';group='すべて';grid()};grid();
+function show(r){
+ index=list.indexOf(r);
+ const screen=$('#screen'),a=r.files[0],mode=$('#mode'),pair=kind(r)==='比較';
+ $('.bar .meta').innerHTML=meta(r);$('#heading').textContent=r.title;
+ $('#note').textContent=r.note;$('#decision').textContent=r.decision;
+ $('#metric').innerHTML=r.metric?'<strong>'+esc(r.metric)+'</strong>':'';
+ $('details').open=false;mode.hidden=!pair;
+ const image=i=>'<img alt="'+esc(r.labels[i])+'" src="'+esc(r.files[i].image)+'">';
+ if(pair){
+  screen.innerHTML='<div id="pair">'+image(0)+image(1)+'<span>'+esc(r.labels[0])+'</span><span>'+esc(r.labels[1])+'</span><i></i><input aria-label="比較の境界" type="range" min="0" max="100" value="50"></div>';
+  const box=$('#pair'),slider=$('#pair input');
+  slider.oninput=()=>box.style.setProperty('--cut',slider.value+'%');
+  function slide(e){
+   const rect=box.getBoundingClientRect();
+   slider.value=100*(e.clientX-rect.left)/rect.width;
+   slider.oninput();
+  }
+  slider.onpointerdown=e=>{e.preventDefault();slider.setPointerCapture(e.pointerId);slide(e)};
+  slider.onpointermove=e=>{if(slider.hasPointerCapture(e.pointerId))slide(e)};
+  mode.textContent='並べて見る';mode.onclick=()=>mode.textContent=box.classList.toggle('side')?'重ねて見る':'並べて見る';
+ }else screen.innerHTML=a.clip?'<video controls playsinline muted loop autoplay poster="'+esc(a.image)+'" src="'+esc(a.clip)+'"></video>':image(0);
+ $('#info').innerHTML='<p>'+esc([r.id,r.settings,r.revision&&'関連コミット '+r.revision].filter(Boolean).join('　/　'))+'</p>'+(r.command?'<code>'+esc(r.command.replace(/  （([a-z]+)）$/, '  # $1'))+'</code>':'')+
+ r.files.map((f,i)=>'<section>'+esc(r.labels[i]||'資料')+'　'+esc(f.name)+'　'+(f.size/1e6).toFixed(2)+' MB<pre>'+esc([f.local&&'Mac  '+f.local,f.das&&'DAS  Igarape/'+f.das,f.windows&&'Windows  D:/Igarape/'+f.windows,f.backup&&'保全用  D:/Igarape/'+f.backup,'SHA-256  '+f.sha256].filter(Boolean).join('\n'))+'</pre>'+(f.restored?'<a href="'+esc(f.restored)+'" target="_blank" rel="noopener">復元した原本を開く ↗</a>':'')+'</section>').join('')+
+ '<p>原本を Gallery/originals に取り出す</p><div class="line"><code>tools/gallery.sh restore '+esc(r.id)+'</code><button>コピー</button></div>';
+ $('#info button').onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText($('.line code').textContent);b.textContent='コピー済み'}catch{const sel=getSelection();sel.selectAllChildren($('.line code'));b.textContent='⌘ C でコピー'}};
+ if(!viewer.open)viewer.showModal();viewer.scrollTop=0;
+ history.replaceState(null,'','#'+r.id);
+}
+function move(d){show(list[(index+d+list.length)%list.length])}
+arrows('.bar',move);
+viewer.onkeydown=e=>{if(e.target.matches('input,video'))return;if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}};
+viewer.onclose=()=>{if(viewer.open)return;$('#screen').replaceChildren();history.replaceState(null,'',location.href.split('#')[0])};
+all('dialog').forEach(d=>{d.querySelector('.close').onclick=()=>d.close();d.onclick=e=>{
+ const rect=d.getBoundingClientRect();
+ if(e.target===d&&(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom))d.close()
+}});
+$('#storage').onclick=()=>store.showModal();
+$('#places').innerHTML=[['Mac の原本','local'],['外付け DAS','das'],['Windows HDD','windows']].map(([title,key])=>'<div class="row">'+title+'<span>'+records.filter(r=>r.files.every(f=>f[key])).length+' 件</span></div>').join('');
+const start=find(location.hash.slice(1));if(start)show(start);
+</script></body></html>

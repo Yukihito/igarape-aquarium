@@ -96,6 +96,7 @@ case "$command_name" in
             windows)
                 python3 -I -S -B tests/project.py
                 python3 -I -S -B tests/gpu_tools.py
+                python3 -I -S -B tests/gallery.py
                 build_windows asase,specimen
                 tests/shore_modules.sh windows ;;
         esac ;;
