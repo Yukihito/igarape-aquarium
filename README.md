@@ -8,6 +8,8 @@
 
 [今後の計画 「浅瀬」のコード整理と、Mac・Windows の GPU を活かした描画実験](docs/gpu-roadmap.md)
 
+[Windows 移植後のコード整理と進捗（3フェーズ・15項目）](docs/post-port.md)
+
 [移植前のコードレビュー](docs/pre-port-review.md) ・ [整理前後の映像・挙動・描画時間と、12件の振り返り](docs/pre-port-retrospective.md)
 
 生物の造形や動きだけを検査する場合は、[共有 Rust コードの検査](#共有-rust-コードの検査)に進めます。テクスチャの取得は不要です。

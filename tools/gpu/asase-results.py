@@ -199,6 +199,18 @@ def stages(root):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--scenes"]:
+        print(*SCENES)
+        sys.exit()
+    if sys.argv[1:] == ["--film-tape"]:
+        tape = Path("scenes/shore-input/discovery.scene").read_text()
+        commands = [line.partition("#")[0].strip() for line in tape.splitlines()]
+        header, *actions = filter(None, commands)
+        print(header)
+        actions = [a for a in actions if a.split()[1:] != ["mark"]]
+        actions.extend(f"{i} mark" for i in range(0, sum(map(int, header.split()[3:])), 2))
+        print(*sorted(actions, key=lambda a: int(a.split()[0])), sep="\n")
+        sys.exit()
     directory = Path(sys.argv[1])
     for test in sys.argv[2:] or ("endurance", "stages", "matched"):
         {"endurance": endurance, "matched": matched, "stages": stages}[test](directory)

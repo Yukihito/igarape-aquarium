@@ -118,3 +118,27 @@ python3 -I -S -B tools/gpu/asase-results.py target/windows-link/Asase7-morning01
 | --- | --- |
 | 連続試験 | `6c54d739dab84d1960e95e3e89c4ca8b028728c29d246768aca48c1a9133def6` |
 | 配布版 | `96a95ff3e59005986d4803587e997296fd9910867c29319554f6b0bbeed75406` |
+
+## 変更前後の4通りを比較する
+
+`matched` は上記の10場面を各3回、`full`（省略時）はさらに Windows で長時間試験と工程計測を実施する。新しい測定名につき各機種で1回ずつ、同じソースから実行する。Mac と Windows の収録を終えてからコードを変更し、別名で繰り返す。
+
+```sh
+tools/gpu/measure-asase.sh mac before matched
+tools/gpu/measure-asase.sh windows before matched
+# 変更後
+tools/gpu/measure-asase.sh mac after matched
+tools/gpu/measure-asase.sh windows after matched
+base=target/windows-link
+python3 -I -S -B tools/gpu/asase-report.py "$base/Asase7-before" "$base/Asase7-after" target/comparison
+open target/comparison/index.html
+```
+
+出力先は未使用のディレクトリを指定する。収録の入力、時系列、選択・接触と姿勢を照合し、同一機種の前後差と各時点の機種間差を表示する。全場面の初回 PNG を4組で比較し、CPU・GPU は各回の中央値と P95 のそれぞれについて3回の中央値を表示する。上の集計と集約単位が異なる。各収録の Git リビジョン、作業状態、差分と実行ファイルの SHA-256 は測定先の `mac-matched` と `windows-matched` に残る。長時間試験の表も含めるには先に上記の `asase-results.py` で集計する。
+
+動画を付けるには変更後のコードで以下も実行し、レポート作成時に `--film` を付ける。通常計測とは別に、発見から追跡、歩行に戻るまでを2フレームごとに記録する。390枚ずつの PNG とログを検査してから既存の FFmpeg で左右比較と Windows 単独の MP4 を作る。双方で数 GB の空きを追加で確保する。
+
+```sh
+tools/gpu/measure-asase.sh mac after film
+tools/gpu/measure-asase.sh windows after film
+```

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>浅瀬 ｜ 描画の比較</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:4vw;max-width:1300px;background:#101f25;color:#ebf4f2;font:15px/1.6 system-ui;font-variant-numeric:tabular-nums}
+small,p,summary{color:#b1c6cb}h1{font:normal 2rem serif;margin:4px 0}h2{margin:2em 0 .5em;font-size:1.25rem}
+a,small,summary{color:#8adcca}select,input,button{font:inherit;accent-color:#76d7bb}
+select,button{background:#243942;color:inherit;border:1px solid #456167;padding:.33em .75em;border-radius:5px}
+nav{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:1em 0}input{flex:1;min-width:100px}
+canvas,video{display:block;width:100%;background:#091012}section{overflow-x:auto}
+table{border-collapse:collapse;text-align:right;width:100%;white-space:nowrap}
+th,td{padding:7px 10px;border-bottom:1px solid #32474c}th:first-child,td:first-child{text-align:left}th{color:#8adcca}
+tr.active{background:#233d43}summary,button{cursor:pointer}details{margin-top:1em}
+</style>
+<small>浅瀬　／　描画の検証</small>
+<h1 id="title"></h1>
+<div id="devices"></div>
+<nav>
+<select id="shot" aria-label="場面とフレーム"></select>
+<select id="pair" aria-label="比較する組">
+<option value="mac">Mac　A → B</option><option value="win">Windows　A → B</option>
+<option value="before">A　Mac → Windows</option><option value="after">B　Mac → Windows</option>
+</select>
+<label><input type="checkbox" id="diff"> 差分 × 12</label>
+<span id="mae"></span></nav>
+<canvas id="photo" width="2304" height="1296"></canvas>
+<nav><span id="left"></span><input id="pos" type="range" min="0" max="100" aria-label="左右の境界"><span id="right"></span></nav>
+<section id="avg"></section>
+<h2>処理時間　<select id="metric" aria-label="計測対象"><option value="gpu_ms">GPU</option><option value="cpu_ms">CPU</option></select></h2>
+<p>各回の中央値と P95 を求め、3回の代表値（中央値）を表示。単位は ms。差は B − A の中央値の差。起動直後の予熱区間を除き、画面表示の待ち時間を含みません。</p>
+<section id="times"></section>
+<h2>挙動と計測の記録</h2><p id="motion"></p>
+<a href="times.csv">全計測値</a>　<a href="images.csv">画像差</a>　<a href="motion.csv">挙動の差</a>
+<div id="extra"></div>
+@FILM@
+<script>
+const d=@DATA@;
+const $=id=>document.getElementById(id), labels=['A　Mac','A　Windows','B　Mac','B　Windows'];
+const pairs={mac:[0,2],win:[1,3],before:[0,1],after:[2,3]};
+const names={entry:'入口',walk:'歩行と追跡',escape:'逃避',tracks:'足跡',discovery:'一匹を発見',wind:'風',hunt:'捕食',shafts:'木漏れ日',flats:'団地',exposure:'明暗順応'};
+const scenes=[...new Set(d.images.map(r=>r.scene))];
+$('title').textContent='A　'+d.names[0]+'　／　B　'+d.names[1];
+d.devices.forEach((v,i)=>{if(i<2 || v!==d.devices[i-2]) {
+  const p=document.createElement('div'); p.textContent=(v===d.devices[i^2]?'A・B':labels[i])+'　'+v;$('devices').append(p);
+}});
+function table(target,header,rows,highlight=''){
+  const t=document.createElement('table');
+  [header,...rows].forEach((cells,i)=>{
+    const tr=t.insertRow();if(cells[0]===highlight)tr.className='active';
+    for(const v of cells){const c=document.createElement(i?'td':'th');c.textContent=v;tr.append(c)}
+  });target.replaceChildren(t)
+}
+const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const median=a=>a.sort((x,y)=>x-y)[1];
+const f=v=>v.toFixed(3);
+const image=()=>d.images[$('shot').selectedIndex];
+d.images.forEach((r,i)=>$('shot').add(new Option(names[r.scene]+'　'+r.file.slice(0,-4),i)));
+function stats(){
+  const key=$('metric').value;
+  const rows=scenes.map(s=>{
+    const times=labels.map((_,i)=>{
+      const a=d.samples.filter(r=>r.scene===s&&r.slot===i);
+      return ['_p50','_p95'].map(q=>median(a.map(r=>r[key+q])))
+    });
+    const row=[names[s]];
+    for(const i of [0,1])row.push(...[i,i+2].map(j=>times[j].map(f).join(' / ')),f(times[i+2][0]-times[i][0]));
+    return row
+  });
+  table($('times'),['場面','Mac A','Mac B','差','Windows A','Windows B','差'],rows,names[image().scene])
+}
+const canvas=$('photo'), ctx=canvas.getContext('2d'), w=canvas.width,h=canvas.height;
+let loaded, serial=0;
+function draw(){
+  if(!loaded)return;
+  const [a,b]=loaded;
+  ctx.drawImage(a,0,0);
+  canvas.style.filter=$('diff').checked?'brightness(12)':'none';
+  if($('diff').checked){
+    ctx.globalCompositeOperation='difference';ctx.drawImage(b,0,0);
+    ctx.globalCompositeOperation='source-over'
+  }else{
+    const x=Math.round(w*$('pos').value/100);
+    if(x<w)ctx.drawImage(b,x,0,w-x,h,x,0,w-x,h);
+    if(x>0&&x<w){ctx.fillStyle='#fff';ctx.fillRect(x,0,2,h)}
+  }
+}
+async function load(){
+  const request=++serial, shot=image(), key=$('pair').value, [a,b]=pairs[key];
+  loaded=null;ctx.clearRect(0,0,w,h);stats();
+  $('left').textContent=labels[a];$('right').textContent=labels[b];
+  $('mae').textContent='平均絶対差　'+shot[key].toFixed(6)+' / 255';
+  try {
+    const imgs=await Promise.all([a,b].map(async i=>{
+      const pic=new Image(); pic.src=shot.scene+'-'+i+'-'+shot.file; await pic.decode();return pic
+    }));
+    if(serial===request){loaded=imgs;draw()}
+  }catch(e){if(serial===request)$('mae').textContent='画像を読み込めません'}
+}
+$('shot').onchange=$('pair').onchange=load;$('pos').oninput=draw;
+$('diff').onchange=()=>{$('pos').disabled=$('diff').checked;draw()};$('metric').onchange=stats;
+table($('avg'),['RGB 平均絶対差 / 255','Mac A → B','Windows A → B','A 機種間','B 機種間'],
+  [['全'+d.images.length+'枚',...Object.keys(pairs).map(k=>mean(d.images.map(r=>r[k])).toFixed(6))]]);
+$('motion').textContent='各組 '+d.motion.filter(r=>r.pair==='mac').reduce((v,r)=>v+r.ticks,0).toLocaleString()+
+  ' フレームを照合。選択、着水、逃避、足跡数の記録が一致。カメラと生物の位置・姿勢などの検査成分の差は 0.00001 以内。';
+d.extra.forEach((data,i)=>{
+  for(const [k,v] of Object.entries(data)){
+    const link=document.createElement('a');link.href=i+'-'+k+'.csv';link.textContent='　'+'AB'[i]+' '+k+' CSV';$('extra').append(link);
+    if(!Array.isArray(v))continue;
+    const keys=k==='laps'?['lap','scene','work_ms_p50','work_ms_p95','work_ms_p99','gpu_ms_p50','peak_bytes']:Object.keys(v[0]);
+    const panel=document.createElement('details'),label=document.createElement('summary'),area=document.createElement('section');
+    label.textContent='AB'[i]+(k==='laps'?'　30分耐久試験':'　工程別 GPU 時間（ms）');
+    table(area,keys,v.map(r=>keys.map(key=>r[key])));panel.append(label,area);$('extra').append(panel)
+  }
+});
+load();
+</script></html>
