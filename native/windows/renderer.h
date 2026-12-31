@@ -51,10 +51,10 @@ struct Renderer {
     UINT sunSize = shadowSize;
     UINT timeCount = 2, queryCount = 2;
     // Optional subinterval of Prepare. Keep the shared frame groups unchanged.
-    bool profileMembranes = false;
+    bool profileMembranes = false, profileCull = false;
     void start(UINT descriptors = gpu::view::specimenCount, UINT checkpoints = 0) {
         timeCount = 2 + checkpoints;
-        queryCount = timeCount + UINT(profileMembranes);
+        queryCount = timeCount + UINT(profileMembranes) + 2 * UINT(profileCull);
         CHECK(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())));
         Ref<IDXGIAdapter1> adapter;
         SIZE_T best = 0;
@@ -525,6 +525,8 @@ struct Renderer {
         }
         if (profileMembranes)
             printf("membrane,%.6f\n", 1000. * (ptr[TimePrepare + 1] - ptr[timeCount]) / hz);
+        if (profileCull)
+            printf("indirect,%.6f\n", 1000. * (ptr[queryCount-1] - ptr[queryCount-2]) / hz);
         clockData->Unmap(0, nullptr);
         return ms;
     }

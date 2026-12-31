@@ -76,7 +76,7 @@ impl Location {
                 let p = poses.body(i);
                 // Include fully extended frontal appendages, fan, antennae
                 // and walking legs even on a heavily pitched animal.
-                let r = p.size * if i < SWIMMERS { 0.40 } else { 0.20 };
+                let r = p.size * body_radius(i);
                 Some(Bounds {
                     center: p.center,
                     half: V(r, r, r),
@@ -205,6 +205,47 @@ impl Visibility {
     }
 }
 
+// Two float4s per block. The tag is -1 for unconditional blocks, 0 for
+// static boxes and a one-based index into the live Model palette otherwise.
+#[cfg(any(windows, test))]
+impl Location {
+    fn record(&self) -> [f32; 8] {
+        match *self {
+            Self::Always => [0., 0., 0., -1., 0., 0., 0., 0.],
+            Self::Body(i) => [0., 0., 0., (i + 1) as f32, 0., 0., 0., body_radius(i)],
+            Self::Static(Bounds { center: c, half: h }) => [c.0, c.1, c.2, 0., h.0, h.1, h.2, 0.],
+        }
+    }
+}
+
+fn body_radius(i: usize) -> f32 {
+    if i < SWIMMERS { 0.40 } else { 0.20 }
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+extern "C" fn shore_block_size() -> u32 {
+    BLOCK as u32
+}
+
+// SAFETY: the native host provides an exclusive, disjoint array of count
+// two-float4 records. Copy it once at upload; no Rust reference escapes.
+#[cfg(any(windows, test))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_blocks(state: *const State, out: *mut [f32; 8], count: usize) -> bool {
+    if state.is_null() || !state.is_aligned() || out.is_null() || !out.is_aligned() {
+        return false;
+    }
+    let blocks = &unsafe { &*state }.visibility.blocks;
+    if blocks.len() != count {
+        return false;
+    }
+    for (i, item) in blocks.iter().enumerate() {
+        unsafe { out.add(i).write(item.record()) };
+    }
+    true
+}
+
 // Consume the half-open index ranges before the next callback on state.
 // SAFETY: frame is readable and disjoint from state and out (native/scene.h).
 #[unsafe(no_mangle)]
@@ -245,6 +286,28 @@ unsafe extern "C" fn shore_visible(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_upload_keeps_bounds_pose_and_unconditional_tags() {
+        let mut s = State::default();
+        s.visibility.blocks = vec![
+            Location::Static(Bounds {
+                center: V(1., 2., 3.),
+                half: V(4., 5., 6.),
+            }),
+            Location::Body(0),
+            Location::Body(SWIMMERS),
+            Location::Always,
+        ];
+        let mut rows = [[7.; 8]; 4];
+        assert!(!unsafe { shore_blocks(&s, rows.as_mut_ptr(), 3) });
+        assert_eq!(rows, [[7.; 8]; 4]);
+        assert!(unsafe { shore_blocks(&s, rows.as_mut_ptr(), 4) });
+        assert_eq!(rows[0], [1., 2., 3., 0., 4., 5., 6., 0.]);
+        assert_eq!((rows[1][3], rows[1][7]), (1., 0.40));
+        assert_eq!((rows[2][3], rows[2][7]), ((SWIMMERS + 1) as f32, 0.20));
+        assert_eq!(rows[3][3], -1.);
+    }
 
     #[test]
     fn visible_transfer_rejects_invalid_ranges_before_touching_scratch() {

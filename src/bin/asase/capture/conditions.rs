@@ -22,6 +22,9 @@ fn switches() -> &'static [&'static str] {
             "LIVE_ROAD",
             "WATER_LAYERS",
             "GPU_STAGES",
+            "GPU_CULL",
+            "CHECK_CULL",
+            "WORLD_ONLY",
             "MIRROR_1080",
             "MIRROR_1620",
             "MIRROR_2160",
@@ -177,6 +180,12 @@ option!(capture_live_road, "LIVE_ROAD");
 option!(capture_water_layers, "WATER_LAYERS");
 #[cfg(windows)]
 option!(capture_gpu_stages, "GPU_STAGES");
+#[cfg(windows)]
+option!(capture_gpu_cull, "GPU_CULL");
+#[cfg(windows)]
+option!(capture_check_cull, "CHECK_CULL");
+#[cfg(windows)]
+option!(capture_world_only, "WORLD_ONLY");
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
@@ -312,6 +321,16 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             flags.push(flag);
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
+    }
+    if (selected.contains(&"GPU_CULL") && selected.contains(&"DRAW_ALL"))
+        || (selected.contains(&"CHECK_CULL") && !selected.contains(&"GPU_CULL"))
+    {
+        return Err("indirect selection requires GPU_CULL and conflicts with DRAW_ALL".into());
+    }
+    if selected.contains(&"WORLD_ONLY")
+        && (selected.contains(&"GPU_CULL") || selected.contains(&"DRAW_ALL"))
+    {
+        return Err("WORLD_ONLY requires the CPU selector".into());
     }
     let mirrors = MIRRORS
         .iter()

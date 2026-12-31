@@ -25,6 +25,7 @@ pub(super) const SHADER: &str = concat!(
     scenery!(),
     include_str!(concat!(env!("OUT_DIR"), "/scenery.hlsl")),
     include_str!("../../../native/windows/asase.hlsl"),
+    include_str!("../../../native/windows/visibility.hlsl"),
 );
 #[cfg(not(windows))]
 pub(super) const SHADER: &str = concat!(

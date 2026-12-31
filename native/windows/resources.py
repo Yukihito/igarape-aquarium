@@ -74,6 +74,9 @@ WIND = (
     ("mirrorSource", "t31", "Texture2D", "Mirror or bloom mip"),
 )
 DIRECT = (
+    ("cullBoxes", "t46", "StructuredBuffer<float4>", "Static bounds or pose ID"),
+    ("cullJobs", "t47", "StructuredBuffer<uint4>", "Per-view mesh intervals"),
+    ("cullArgs", "u0", "RWStructuredBuffer<uint>", "DrawIndexed counts and arguments"),
     ("marks", "t41", "StructuredBuffer<AquaImprint>", "Track instances"),
     ("eye", "t45", "StructuredBuffer<float4>", "Accepted exposure"),
     ("historyBuffer", "u0", "RWStructuredBuffer<float4>", "Exposure update"),
@@ -134,6 +137,7 @@ ROOTS = {
     "bake": ("tileInput", "tileOutput", "cloud", "bounds", "noise", "sky", "Bake"),
     "wind": ("Model", "packet", "waves", "grid", "mip", "curve"),
     "meter": ("Model", "exposure", "historyBuffer", "Meter"),
+    "cull": ("Model", "cullBoxes", "cullJobs", "cullArgs"),
     "probe": ("Model", "Contacts", "Bed", "readback"),
 }
 CONSTANTS = {"Bake": 6, "Optics": 4, "Meter": 4}

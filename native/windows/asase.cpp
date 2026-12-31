@@ -6,6 +6,10 @@
 #include "../shore_history.h"
 #include "shore_formats.h"
 #include "grid.h"
+#include "visibility.h"
+extern "C" bool capture_world_only(const void *);
+extern "C" bool capture_gpu_cull(const void *);
+extern "C" bool capture_check_cull(const void *);
 #include "daylight.h"
 #include "mirror.h"
 #include "water.h"
@@ -36,6 +40,7 @@ namespace shore {
 struct Shore {
     // Construct the device first and release it after the last resource.
     Renderer renderer;
+    IndirectSelection selection;
     Grid grid;
     Daylight daylight;
     Ripples wind;
@@ -54,7 +59,7 @@ struct Shore {
     ShoreHistory accepted = emptyShoreHistory(), pending = {};
     bool reuse = !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0);
     AquaShoreRanges ranges;
-    bool cull;
+    bool cull, worldOnly = false;
     Shore(const AquaShoreRanges &spans, UINT count = 2)
         : renderer(count), ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
     void upload(const AquaShoreImages &images, AquaRawMap bank, const BYTE *line, size_t width, size_t height) {
@@ -88,6 +93,8 @@ struct Shore {
                      renderer.samples, internalHeight, source);
             source = variant;
         }
+        if (selection.enabled || auditShaders)
+            selection.programs(renderer, source);
         renderer.signature(true);
         grid.pipelines(renderer, source);
         wind.pipelines(renderer, source, grid);
@@ -124,10 +131,16 @@ struct Shore {
         free(variant);
     }
     void draw(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
+        if (selection.enabled) {
+            selection.draw(renderer, view, start, stop);
+            return;
+        }
         if (!cull) {
             renderer.cmd->DrawIndexedInstanced(UINT(stop - start), 1, UINT(start), 0, 0);
             return;
         }
+        // Negative control for observations: show what a shared camera list loses.
+        if (worldOnly) view = AquaViewWorld;
         AquaVisible visible;
         if (!shore_visible(state, &f, view, start, stop, &visible, sizeof(visible)) ||
             visible.spanCount > (stop - start) / 3 || (visible.spanCount && !visible.spans))
@@ -267,6 +280,7 @@ struct Shore {
         const float coverage = fminf(1.f, fmaxf(0.f, (-f.forward[1] - .18f) / .11f));
         lightFrame.focus[3] = coverage * coverage * (3.f - 2.f * coverage);
         renderer.begin(packet.model);
+        if (selection.enabled) selection.prepare(renderer, lightFrame);
         detailMask = shoreDetails(state);
         lens.setOptics(renderer, state, detailMask);
         wind.update(renderer, packet, grid);
@@ -280,6 +294,7 @@ struct Shore {
         lens.photograph(renderer, targets.lens, state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f, inputs, grid);
         renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         renderer.endTiming();
+        if (selection.audit) selection.copy(renderer);
         return true;
     }
     bool checkTargets(SizeTrial trial, unsigned i, unsigned frame) const {
@@ -291,6 +306,7 @@ struct Shore {
     void accept(void *state) {
         // submitAndWait() has retired all commands for this frame.
         renderer.requireIdle();
+        if (selection.audit) selection.verify(renderer, state);
         accepted = pending;
         lens.accept();
         shore_accept_view(state);
@@ -329,11 +345,15 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.trialHeight = capture_mirror_height(rec);
         app.internalHeight = capture_internal_height(rec);
         app.cull = !capture_draw_all(rec);
+        app.selection.enabled = capture_gpu_cull(rec);
+        app.selection.audit = capture_check_cull(rec);
+        app.worldOnly = capture_world_only(rec);
         app.reuse = !capture_live_road(rec);
         app.water.layers = capture_water_layers(rec);
     }
     bool profile = rec ? capture_gpu_stages(rec)
                        : seconds && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
+    app.renderer.profileCull = profile && app.selection.enabled;
     app.renderer.profileMembranes = profile && app.trialHeight;
     app.renderer.start(gpu::view::count, profile ? TimeCount - 1 : 0);
     if (profile) {
@@ -356,6 +376,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         putchar('\n');
     }
     app.renderer.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
+    if (app.selection.enabled) app.selection.upload(app.renderer, state, *ranges);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
            app.cull ? "on" : "off");
     if (host.lifetimes)
