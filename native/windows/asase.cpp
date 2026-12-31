@@ -16,6 +16,8 @@ extern "C" bool capture_draw_all(const void *);
 extern "C" bool capture_live_road(const void *);
 extern "C" bool capture_water_layers(const void *);
 extern "C" bool capture_gpu_stages(const void *);
+extern "C" uint32_t capture_mirror_height(const void *);
+extern "C" bool capture_mirror_clip(const void *);
 extern "C" bool shore_walking(const void *);
 // Translate effective settings, including unavailable resources, at the HLSL boundary.
 static UINT shoreDetails(const void *state) {
@@ -38,6 +40,7 @@ struct Shore {
     Lens lens;
     UINT detailMask = 0;
     bool roadReused = false;
+    UINT trialHeight = 0;
     struct ShoreTargets {
         WaterTargets water;
         Mirror reflection;
@@ -125,7 +128,7 @@ struct Shore {
         discardRoad(&accepted);
         renderer.resize(width, height, hwnd, scene);
         water.resize(renderer, targets.water);
-        targets.reflection.resize(renderer, grid);
+        targets.reflection.resize(renderer, grid, trialHeight);
         lens.resize(renderer, targets.lens);
         // Bind a null MSAA view until the first stationary frame.
         D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
@@ -282,6 +285,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     Host host(seconds || trace ? "" : path);
     Shore app(*ranges);
     if (rec) {
+        app.trialHeight = capture_mirror_height(rec);
         app.cull = !capture_draw_all(rec);
         app.reuse = !capture_live_road(rec);
         app.water.layers = capture_water_layers(rec);
@@ -302,6 +306,10 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
            app.cull ? "on" : "off");
     if (host.lifetimes)
         return checkLifetimes(app, state);
+    if (path && app.trialHeight) {
+        ReplayCrop wires{2496, 480, 512, 224};
+        return replay(app, state, rec, path, 3840, 2160, capture_mirror_clip(rec) ? &wires : nullptr);
+    }
     if (path)
         return replay(app, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
     if (seconds)

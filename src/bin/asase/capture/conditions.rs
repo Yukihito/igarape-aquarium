@@ -22,6 +22,10 @@ fn switches() -> &'static [&'static str] {
             "LIVE_ROAD",
             "WATER_LAYERS",
             "GPU_STAGES",
+            "MIRROR_1080",
+            "MIRROR_1620",
+            "MIRROR_2160",
+            "MIRROR_CLIP",
         ]
     } else {
         &["PASS_TRACE"]
@@ -158,6 +162,27 @@ option!(capture_water_layers, "WATER_LAYERS");
 #[cfg(windows)]
 option!(capture_gpu_stages, "GPU_STAGES");
 
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_mirror_height(rec: *const Recorder) -> u32 {
+    // Observe and replay both use the recorded whitelist, never window settings.
+    let switches = &unsafe { &*rec }.conditions.switches;
+    for (flag, height) in MIRRORS {
+        if switches.contains(&flag) {
+            return height;
+        }
+    }
+    0
+}
+#[cfg(windows)]
+option!(capture_mirror_clip, "MIRROR_CLIP");
+
+const MIRRORS: [(&str, u32); 3] = [
+    ("MIRROR_1080", 1080),
+    ("MIRROR_1620", 1620),
+    ("MIRROR_2160", 2160),
+];
+
 pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recorder>), String> {
     if args.len() < 3
         || !matches!(
@@ -198,6 +223,13 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             flags.push(flag);
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
+    }
+    let mirrors = MIRRORS
+        .iter()
+        .filter(|(name, _)| selected.contains(name))
+        .count();
+    if mirrors > 1 || (mirrors == 0 && selected.contains(&"MIRROR_CLIP")) {
+        return Err("select exactly one mirror resolution for the 4K experiment".into());
     }
     allowed(&flags)?;
     // Keep the same ordering as the application's startup parser.

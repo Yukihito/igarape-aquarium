@@ -7,9 +7,9 @@ struct Mirror {
     Ref<Resource> mirror, reflected, reflectedZ;
     UINT mw = 0, mh = 0, levels = 0;
 
-    void resize(Renderer &r, const Grid &grid) {
-        mw = (r.w + 1) / 2;
-        mh = (r.h + 1) / 2;
+    void resize(Renderer &r, const Grid &grid, UINT trialHeight) {
+        mw = trialHeight ? trialHeight * 16 / 9 : (r.w + 1) / 2;
+        mh = trialHeight ? trialHeight : (r.h + 1) / 2;
         levels = 1;
         while (levels < gpu::view::mirrorLevels && ((mw | mh) >> levels))
             ++levels;
@@ -22,6 +22,15 @@ struct Mirror {
         r.image(mirror, mw, mh, scene, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, sample, levels);
         r.dev->CreateShaderResourceView(mirror.p, nullptr, r.slot(r.srv.p, gpu::view::mirror));
         grid.mipViews(r, mirror.p, levels, gpu::view::mirrorMips);
+        if (trialHeight) {
+            UINT64 bytes = 0;
+            Resource *images[] = {reflected.p, reflectedZ.p, mirror.p};
+            for (auto *resource : images) {
+                auto desc = resource->GetDesc();
+                bytes += r.dev->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+            }
+            printf("mirror,%u,%u,%u,%u,%llu\n", mw, mh, r.mirrorSamples, levels, bytes);
+        }
     }
     void finish(Renderer &r, const Grid &grid) {
         constexpr auto target = D3D12_RESOURCE_STATE_RENDER_TARGET;

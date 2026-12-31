@@ -154,7 +154,26 @@ template <class Scene> int checkLifetimes(Scene &app, void *state) {
     return 0;
 }
 
-template <class Scene> int replay(Scene &app, void *state, void *rec, const char *path, UINT w, UINT h) {
+// Optional lossless BGRA stream for studying motion. Never enable in timing runs.
+struct ReplayCrop {
+    UINT x, y, width, height;
+    FILE *out = nullptr;
+    ~ReplayCrop() { if (out) fclose(out); }
+    bool append(Renderer &r) {
+        if (!out || !r.targets.copyFence || r.targets.copyFence != r.serial)
+            return false;
+        auto &buffer = r.targets.staging;
+        auto pixels = r.map(buffer.p, true);
+        bool ok = true;
+        for (UINT i = 0; ok && i < height; ++i)
+            ok = fwrite(pixels + (y + i) * r.stride() + x * 4, 4, width, out) == width;
+        buffer->Unmap(0, nullptr);
+        return ok;
+    }
+};
+
+template <class Scene> int replay(Scene &app, void *state, void *rec, const char *path, UINT w, UINT h,
+                                ReplayCrop *crop = nullptr) {
     Renderer &r = app.renderer;
     if (rec) r.traceFlow = capture_pass_trace(rec);
     app.resize(w, h);
@@ -169,22 +188,32 @@ template <class Scene> int replay(Scene &app, void *state, void *rec, const char
         fprintf(out, "%ux%u / MSAA %u / mirror %u / %s / Direct3D 12\n",
                 r.w, r.h, r.samples, r.mirrorSamples, r.name);
         fclose(out);
+        if (crop) {
+            if (crop->width > w || crop->height > h || crop->x > w - crop->width || crop->y > h - crop->height)
+                return 1;
+            wcscpy(wcsrchr(file, L'/'), L"/wire.bgra");
+            crop->out = _wfopen(file, L"wb");
+            if (!crop->out)
+                return 1;
+        }
     }
     float aspect = float(r.w) / r.h;
     for (uint32_t i = 0;; i++) {
         const char *png = rec ? capture_input(rec, state, i, aspect) : path;
         if (!png)
-            return 0;
+            return crop && fflush(crop->out) != 0 ? 1 : 0;
         AquaFrame frame;
         double t = now();
         if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.targets.result.p, frame))
             return 1;
         double cpu = (now() - t) * 1000.;
-        if (*png)
+        if (*png || crop)
             r.copy();
         r.submitAndWait();
         app.accept(state);
         double gpu = r.gpuMS();
+        if (crop && !crop->append(r))
+            return 1;
         if (*png) {
             r.save(png);
             app.diagnostics(png);
