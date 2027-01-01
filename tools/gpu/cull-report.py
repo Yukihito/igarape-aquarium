@@ -50,13 +50,15 @@ def table(path):
         return list(csv.DictReader(f))
 
 
-def read_run(root, scene, trial, mode):
+def read_run(root, scene, trial, mode, *, flags=None):
     tag = f"{scene}-{trial}-{mode}"
     folder = root/tag
     size = "3840x2160 / MSAA 2 / mirror 4"
     device = (folder/"device.txt").read_text().strip()
     require(device.startswith(size+" / NVIDIA GeForce RTX 4070 Ti SUPER / Direct3D 12"), device)
-    opts = FLAGS[mode]+" MIRROR_1080"
+    opts = (FLAGS[mode] if flags is None else flags)+" MIRROR_1080"
+    audit = "CHECK_CULL" in opts.split()
+    gpu = "GPU_CULL" in opts.split()
     if trial == "sample" and scene == "water":
         opts += " MIRROR_CLIP"
     opts += " MSAA_2"
@@ -75,8 +77,7 @@ def read_run(root, scene, trial, mode):
     extra, checked, allocation = log("indirect"),log("checked"),log("selection")
     count = 780 if scene == "walk" else 180
     require(len(frames)==len(passes)==count, tag)
-    require(len(checked)==(12*count if mode=="audit" else 0),tag)
-    gpu = mode in ("gpu","audit")
+    require(len(checked)==(12*count if audit else 0),tag)
     require(len(extra)==(count if gpu else 0) and len(allocation)==int(gpu),tag)
     timings, checks = [], []
     for t, frame in enumerate(frames):
@@ -87,7 +88,7 @@ def read_run(root, scene, trial, mode):
                 abs(sum(groups.values())-gpu_ms)<.00001, (tag,t))
         indirect = float(extra[t][0]) if gpu else 0
         require(0<=indirect<=groups["prepare"],tag)
-        if mode=="audit":
+        if audit:
             for i,line in enumerate(checked[12*t:12*t+12]):
                 tick,slot,total,draws,tris,off = map(int,line)
                 require((tick,slot)==(t,i) and 0<=off<=tris<=total and 0<=draws<=tris, (tag,line))

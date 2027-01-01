@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>256人の待ち合わせ ｜ 浅瀬・GPU 06</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--green:#8ee3c4;--sand:#f6cc8d;--dim:#adc6c4;--line:#304849}
+body{margin:auto;max-width:1330px;padding:32px 4vw 72px;background:#0a1619;color:#eef6f3;font:15px/1.8 -apple-system,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+h1,h2{font:500 clamp(30px,3.4vw,48px)/1.48 "Hiragino Mincho ProN",serif;letter-spacing:.04em;margin:0}h2{font-size:25px}
+p{margin:8px 0 14px;color:#c1d2d0}small,.tag{font:12px/2 ui-monospace,Menlo,monospace;color:var(--green);letter-spacing:.06em}
+header,nav,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header,.row{justify-content:space-between}
+section{border-top:1px solid var(--line);margin-top:32px;padding-top:24px}
+button,a{font:inherit;font-size:13px;background:#13272a;color:#dceceb;padding:5px 14px;border:1px solid #395054;border-radius:30px;cursor:pointer;text-decoration:none}
+button:hover,a:hover,button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#0c2022}
+.split{display:grid;grid-template-columns:1.39fr 1fr;gap:3vw;align-items:center}
+figure{margin:0}img{width:100%;border-radius:8px;display:block;aspect-ratio:16/9}figcaption{color:var(--dim);font-size:13px;margin-top:8px}
+#shots{margin-top:10px;gap:5px}#shots button{flex:auto;padding:4px 8px}
+#bars{margin:22px 0 18px}.bar{display:grid;grid-template-columns:129px 1fr 90px;align-items:center;font-size:14px;gap:10px;margin:13px 0}
+.stack{display:flex;height:16px;overflow:hidden;border-radius:3px}.stack span{display:block;height:100%}.bar i{display:block;background:var(--c);height:12px;border-radius:3px}.bar b{text-align:right;color:var(--c)}
+#gain{font-size:21px;color:var(--green)}.muted{font-size:13px;color:var(--dim)}
+#steps{display:grid;gap:6px;margin:12px 0}.strip{display:grid;grid-template-columns:repeat(32,1fr) 30px;gap:3px;align-items:center}
+.strip span{height:21px;border-radius:2px;background:#263a3e}.strip .seen{background:#506b69}.strip .edge{background:#e7f3ef}
+.strip .past{background:var(--green)}.strip .local{background:var(--sand)}.strip .here{outline:2px solid white;outline-offset:2px}
+.strip em{font:12px Menlo,monospace;color:var(--dim);text-align:right}
+input{width:100%;cursor:pointer;accent-color:var(--green)}.equation{font:27px/1.6 Menlo,monospace;margin:10px 0}
+.sync{display:grid;grid-template-columns:92px repeat(20,1fr) 24px;align-items:center;gap:4px;font-size:13px;margin-top:4px}
+.sync i{height:12px;background:var(--dim)}.sync:last-child i{background:var(--green)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:14px}
+td,th{padding:8px 10px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}th{font-size:13px;font-weight:400;color:var(--dim)}
+@media(max-width:890px){.split{grid-template-columns:1fr}.strip{gap:2px}.bar{grid-template-columns:119px 1fr 78px;gap:4px}.row{margin-bottom:8px}body{padding-top:16px}}
+</style>
+<header><small>浅瀬　 /　GPU EXPERIMENTS　　 06　　WAVE OPERATIONS</small><small>RTX 4070 Ti SUPER　 /　3840 × 2160　 /　2× MSAA</small></header>
+<h1>256人の待ち合わせ</h1>
+<p>水面に映る電線も、影を落とす葉も、描く順序まで同じ。選別の途中で、全員の足並みをそろえる回数を減らしたら、どれだけ速くなるだろう。</p>
+<div class="split">
+<figure><img id="photo" alt="浅瀬の歩行からアノマロカリスの接写まで"><nav id="shots" aria-label="記録フレーム"></nav><figcaption id="caption"></figcaption></figure>
+<aside>
+<div class="tag">01　/　描画命令をつくる時間</div>
+<h2 id="gain"></h2>
+<p class="muted">各方式 2,268 フレーム。単位はマイクロ秒。</p>
+<nav id="modes"><button>通常の分布</button><button>通常の平均</button><button>64回連続 ÷ 64</button></nav>
+<div id="bars"></div>
+<p id="detail" class="muted"></p>
+<div class="muted">DXC が出力した全員の待ち合わせ箇所</div><div id="sync"></div>
+</aside></div>
+<section>
+<div class="tag">02　/　仕組みを試す</div>
+<h2>自分より前に、境目はいくつある？</h2>
+<p>見える部分が連続していれば、まとめて描ける。そこで「見える」と「見えない」が切り替わる位置だけを、元の順で配列に書く。各スレッドが自分の書き込み先を知るには、手前にある境目の個数を数えればいい。</p>
+<div class="split"><figure>
+<div id="steps"></div>
+<input id="cursor" aria-label="注目する境目" type="range" min="0">
+<figcaption>つまみを動かすと、白枠の境目が移動します。1行が32スレッド、右端が各行の境目の数。仕組みを説明するための例で、1スレッドに1区画を割り当てています。</figcaption>
+</figure><aside>
+<div class="tag" id="loc"></div>
+<div class="equation" id="sum"></div>
+<p id="explain"></p>
+<p class="muted">Wave 内では全員がそれぞれの手前の個数を求め、ほかの Wave には合計だけを渡す。8組のどこが先に終わっても、書き込み先は重ならない。実装では1スレッドが最大16区画を受け持つ。</p>
+</aside></div></section>
+<section><div class="tag">03　/　実測値</div>
+<div class="row"><h2>1フレームの中で見る</h2><nav id="trials"><button>全試行</button><button>1巡目</button><button>2巡目</button><button>3巡目</button></nav></div>
+<p class="muted">上のグラフは選別だけの時間。表では通常の描画に含まれる選別と、フレーム全体の GPU 時間を並べた。右端の列だけは、別試行で64回連続実行した値を使っている。</p>
+<div class="scroll"><table><thead><tr><th>方式</th><th>選別 平均</th><th>選別 中央値</th><th>選別 P95</th><th>GPU 中央値</th><th>GPU P95</th><th>連続時の1回 中央値</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="verdict"></p>
+<p>平均で見ると、通常の1回では3巡とも Wave 版が最速。一方、同じ命令バッファに64回続けて書き込むと、3巡とも従来の FXC 版が最速になった。連続時には書き込みの間の同期が加わり、前後の状態変更の負担も変わる。どちらが順位を変えたかは、この計測だけでは分からない。</p>
+<p class="muted" id="checks"></p>
+<nav><a href="summary.csv">試行ごとの集計</a><a href="samples.csv">全フレームの時間</a><a href="selection.csv">12区間の選別結果</a><a href="shared.txt">共有メモリ版 DXIL</a><a href="wave.txt">Wave 版 DXIL</a></nav>
+</section>
+<script>
+const data=__DATA__, el=id=>document.getElementById(id)
+const names=['FXC ／ 共有','DXC ／ 共有','DXC ／ Wave'], colors=['#a1b6c0','#f6cc8d','#8ee3c4']
+function select(id,fn,index=0){
+ const buttons=[...el(id).children]
+ buttons.forEach((b,i)=>b.onclick=()=>{buttons.forEach((c,j)=>c.setAttribute('aria-pressed',i===j));fn(i)})
+ buttons[index].click()
+}
+el('shots').innerHTML=data.shots.map(s=>'<button>'+s.t+'</button>').join('')
+select('shots',i=>{
+ let s=data.shots[i]
+ el('photo').src='walk-sample-wave/'+String(s.t).padStart(4,'0')+'.png'
+ el('caption').textContent='フレーム '+s.t+'　／　3視点の合計　'+s.triangles.toLocaleString('ja-JP')+' 三角形　・　'+s.draws+' 命令　／　3方式の画像が一致'
+},4)
+const get=(n,trial='all')=>data.summary.filter(r=>r.repeats==n&&r.trial==trial)
+select('modes',i=>{
+ if(!i){
+  el('gain').textContent='中央値は3方式とも 9.216 µs'
+  el('bars').innerHTML=get(1).map((r,j)=>{
+   const b=100*r.below/r.frames,a=100*r.above/r.frames
+   return '<div class="bar"><span>'+names[j]+'</span><div class="stack">'+[b,100-a-b,a].map((v,k)=>'<span style="width:'+v+'%;background:'+['#8ee3c4','#496468','#f6cc8d'][k]+'" title="'+v.toFixed(1)+'%"></span>').join('')+'</div><b style="color:var(--sand)">'+a.toFixed(1)+' %</b></div>'
+  }).join('')
+  el('detail').innerHTML='<span style="color:var(--green)">■ より速い</span>　<span style="color:#87a4a4">■ 9.216 µs</span>　<span style="color:var(--sand)">■ より遅い</span><br>右の数字は 9.216 µs を超えた割合。中央値が同じでも、遅い側に出る頻度には差がある。'
+  return
+ }
+ const a=get(i===2?64:1).map(r=>i===2?+r.us_p50:+r.us_mean), gain=100*(1-a[2]/a[1])
+ el('gain').textContent='Wave で '+Math.abs(gain).toFixed(1)+'% '+(gain>=0?'短縮':'増加')+'　／　DXC 同士'
+ el('bars').innerHTML=a.map((v,j)=>'<div class="bar" style="--c:'+colors[j]+'"><span>'+names[j]+'</span><i style="width:'+v/Math.max(...a)*100+'%"></i><b>'+v.toFixed(3)+' µs</b></div>').join('')
+ el('detail').textContent=i===2?'連続時の1回の中央値。64回の間に63回の書き込み待ちを挟み、前後の状態変更は1組だけ。ここでは FXC 共有版が最速。':'FXC と DXC の共有版は同じ計算手順。下の2本で Wave の効果を比べる。3巡ともこの順序になった。'
+})
+el('sync').innerHTML=[20,4].map((n,i)=>'<div class="sync"><span>'+(i?'Wave':'共有メモリ')+'</span>'+'<i></i>'.repeat(n)+'<b style="grid-column:22">'+n+'</b></div>').join('')
+const seen=Array.from({length:256},(_,i)=>Math.sin(i*.26)+.62*Math.sin(i*.79)+.22*Math.cos(i*2.1)>0)
+const edges=seen.flatMap((v,i)=>v!==!!seen[i-1]?[i]:[])
+const cursor=el('cursor')
+cursor.max=edges.length-1;cursor.value=Math.floor(edges.length*.72)
+cursor.oninput=()=>{
+ const k=+cursor.value, idx=edges[k], line=idx>>5, prior=edges.filter(i=>i<line*32).length
+ let html=''
+ for(let w=0;w<8;w++){
+  html+='<div class="strip">'
+  for(let j=0;j<32;j++){
+   const i=w*32+j, c=edges.includes(i)?(i<idx?(w<line?'past':'local'):'edge'):(seen[i]?'seen':'')
+   html+='<span class="'+c+(idx===i?' here':'')+'"></span>'
+  }
+  html+='<em>'+edges.filter(i=>(i>>5)===w).length+'</em></div>'
+ }
+ el('steps').innerHTML=html
+ el('loc').textContent='上から '+(line+1)+' 組目　／　左から '+(idx%32+1)+' 番目'
+ el('sum').innerHTML='<span style="color:var(--green)">'+prior+'</span> + <span style="color:var(--sand)">'+(k-prior)+'</span> = '+k
+ el('explain').innerHTML='先に並ぶ組の合計が<span style="color:var(--green)"> '+prior+' 個</span>、自分の組の左側に<span style="color:var(--sand)"> '+(k-prior)+' 個</span>。この境目は配列の '+k+' 番に入る（0始まり）。'
+}
+cursor.oninput()
+select('trials',i=>{
+ const a=get(1,i||'all'),b=get(64,i||'all')
+ el('rows').innerHTML=a.map((r,j)=>'<tr><td style="color:'+colors[j]+'">'+names[j]+'</td>'+[r.us_mean,r.us_p50,r.us_p95,r.gpu_ms_p50,r.gpu_ms_p95,b[j].us_p50].map((v,l)=>'<td>'+(+v).toFixed(3)+(l===3||l===4?' ms':' µs')+'</td>').join('')+'</tr>').join('')
+})
+const a=get(1)
+el('verdict').textContent='DXC 共有版で選別が占める割合は、中央値同士の比で約 '+(+a[1].us_p50/a[1].gpu_ms_p50/10).toFixed(2)+'%。選別だけを速くしても、フレーム全体に効く余地は小さい。通常版は従来の CPU 選別を維持した。'
+el('checks').textContent='歩行・しゃがみ・接写・復帰を同じ入力で再生。照合専用の各780フレームで、12区間の計 '+data.commands.toLocaleString('ja-JP')+' 件の命令が Rust と順序まで一致。計測は先頭24フレームを除き各巡756フレーム。順番を入れ替えて3巡ずつ、画面外で計測。'
+</script></html>
