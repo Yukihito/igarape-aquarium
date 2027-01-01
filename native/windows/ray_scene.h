@@ -7,7 +7,7 @@ extern "C" bool capture_ray_refit(const void *);
 
 extern "C" const uint8_t *shore_bed_shader(bool vertex, UINT bankVersion, size_t *);
 extern "C" UINT capture_bank_version(const void *);
-extern "C" const uint8_t *shore_mirror_shader(size_t *);
+extern "C" const uint8_t *shore_mirror_shader(UINT bankVersion, size_t *);
 extern "C" bool capture_shore_dxr(const void *);
 extern "C" bool capture_water_dxr(const void *);
 extern "C" bool capture_refraction(const void *);
@@ -75,7 +75,7 @@ struct RayScene {
         D3D12_SHADER_BYTECODE vertex, pixel;
         if (r.shoreDXR) {
             vertex.pShaderBytecode = shore_bed_shader(true, r.bankVersion, &vertex.BytecodeLength);
-            pixel.pShaderBytecode = shore_mirror_shader(&pixel.BytecodeLength);
+            pixel.pShaderBytecode = shore_mirror_shader(r.bankVersion, &pixel.BytecodeLength);
         } else {
             size_t size = strlen(source) + 32;
             auto variant = static_cast<char *>(malloc(size));

@@ -14,7 +14,7 @@ float4 bankClip(float3 position, AquaVertex a) {
 // Both presets shade the dry part at its true height. A narrow, uneven
 // saturated rim marks the contact with the surface even when the reflection
 // is the same concrete. Filter it away as the footprint grows.
-float3 dampCurb(float3 color, Surface v) {
+float3 dampCurb(float3 color, Surface v, float rise) {
     float3 p = v.world;
     float3 n = normalize(v.normal);
     float side = 1. - abs(n.y);
@@ -32,9 +32,10 @@ float3 dampCurb(float3 color, Surface v) {
     color *= 1.+side*detail*(1.65*aggregate+.095*grit);
     // Damp concrete darkens gradually from above. The lower, submerged
     // edge picks up a little light from the surface, especially at a slant.
-    float lip = 1.-smoothstep(0.,.0016+pixel,abs(p.y+.001));
+    float level = p.y-rise;
+    float lip = 1.-smoothstep(0.,.0016+pixel,abs(level+.001));
     float skim = 1.-saturate(normalize(f.eyeTime.xyz-p).y);
-    color *= 1.-side*(.215*wet+.055*(1.-smoothstep(0.,.003+pixel,abs(p.y))));
+    color *= 1.-side*(.215*wet+.055*(1.-smoothstep(0.,.003+pixel,abs(level))));
     color += side*lip*saturate(.0016/pixel)*(.014+.043*skim)*float3(.84,.94,1.);
     return color;
 }

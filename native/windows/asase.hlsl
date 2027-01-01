@@ -10,7 +10,22 @@ Surface streetView(AquaVertex a) {
 
 float4 streetSurface(Surface v) : SV_Target {
     float4 c = streetColor(v,false);
-    if ((detailMask & 16u) && v.kind == ShoreCurb) c.rgb = dampCurb(c.rgb,v);
+    if ((detailMask & 16u) && v.kind == ShoreCurb) {
+        float rise = 0.;
+        // Keep the mesh, concrete texture and damp stain fixed. Only the
+        // signed depth at the wet/dry boundary follows the passing crest.
+        [branch] if ((detailMask & 32u) && abs(v.world.y) < .018) {
+            float3 view = normalize(v.world-f.eyeTime.xyz);
+            if (view.y < -.04) {
+                float2 p = f.eyeTime.xz - view.xz*(f.eyeTime.y/view.y);
+                rise = bankElevation(p,view,contactSurface(p,f,shoreMap),
+                                     windSample(p,f,slopes,shoreMap,waveTable,false));
+                rise *= 1.-smoothstep(.009,.018,abs(v.world.y));
+            }
+        }
+        c.a -= rise;
+        c.rgb = dampCurb(c.rgb,v,rise);
+    }
     return c;
 }
 

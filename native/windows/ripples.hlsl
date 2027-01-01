@@ -23,7 +23,7 @@ void waveField(uint2 id:SV_DispatchThreadID){
     if(!waveVisible(p,f))return;
 #endif
     WindSurface w=windWaves(p,f.eyeTime.w,shoreMap,waveTable,spacing);
-    gridOut[id]=float4(w.slope,w.energy);
+    gridOut[id]=float4(w.slope,w.elevation,w.energy.y);
 #if CAUSTIC_MODE == 6 || CAUSTIC_MODE == 1
     curvatureOut[id]=float4(w.curvature,causticGain(p,f.eyeTime.w,w.energy));
 #else
@@ -57,4 +57,12 @@ float focusedLight(float3 p,float pixel){
 #else
     return refractedLight(p,f,pixel,curvature);
 #endif
+}
+
+// First-order intersection: sample at the mean plane, then advance
+// along the eye ray. Fade near grazing angles where this is ill-conditioned.
+float bankElevation(float2 p,float3 view,float4 wake,float4 wind){
+    if(!(detailMask & 32u))return 0.;
+    float edge=1.-smoothstep(.04,.15,waterline(shoreMap,p).x);
+    return edge*smoothstep(.04,.16,-view.y)*clamp(wake.w+wind.z,-.003,.003);
 }

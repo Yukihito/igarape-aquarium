@@ -17,10 +17,13 @@ float4 refractWater(Screen screen) : SV_Target {
     float3 view = ray(screen.uv,f);
     if (scene.a >= 0. || view.y >= -.001) return scene;
     float2 p = f.eyeTime.xz - view.xz * (f.eyeTime.y / view.y);
-    float2 slope = contactWaves(p,f,shoreMap).xy + windSample(p,f,slopes,shoreMap,waveTable,false).xy;
+    float4 wake = contactSurface(p,f,shoreMap);
+    float4 wind = windSample(p,f,slopes,shoreMap,waveTable,false);
+    float2 slope = wake.xy + wind.xy;
+    float rise = bankElevation(p,view,wake,wind);
     float3 normal = normalize(float3(slope.x,1.,slope.y));
     RayDesc beam;
-    beam.Origin = float3(p.x,0.,p.y);
+    beam.Origin = float3(p.x,0.,p.y) + view*(rise/view.y);
     beam.Direction = refract(view,normal,.75);
     beam.TMin = .00001;
     beam.TMax = 4.;
@@ -72,12 +75,12 @@ float4 refractWater(Screen screen) : SV_Target {
             rgb = foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,shadow);
         else {
             rgb = streetColor(v,false).rgb;
-            if (k == ShoreCurb) rgb = dampCurb(rgb,v);
+            if (k == ShoreCurb) rgb = dampCurb(rgb,v,rise);
         }
     }
     if (back.t < t) rgb = compositeFilm(back,beam.Origin,beam.Direction,rgb);
     if (middle.t < t) rgb = compositeFilm(middle,beam.Origin,beam.Direction,rgb);
     if (front.t < t) rgb = compositeFilm(front,beam.Origin,beam.Direction,rgb);
     // Keep the subpixel raster boundary at a receding waterline.
-    return lerp(scene,float4(rgb,hit.y),smoothstep(0.,.0025,-scene.a));
+    return lerp(scene,float4(rgb,hit.y-rise),smoothstep(0.,.0025,-scene.a));
 }

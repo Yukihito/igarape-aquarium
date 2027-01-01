@@ -102,6 +102,7 @@ fn switches() -> &'static [&'static str] {
             "CLIP_FEELER",
             "CLIP_FIN",
             "CLIP_BANK",
+            "CLIP_KERB",
         ]
     } else if cfg!(windows) {
         &[
@@ -435,7 +436,9 @@ const LEGACY_BED_PS: &[u8] = include_bytes!(concat!(
 // The raster projection and the refraction program must be replayed as a pair.
 #[cfg(any(windows, test))]
 fn bank_version(switches: &[&str]) -> u32 {
-    if switches.contains(&"BANK_CONTACT") {
+    if switches.contains(&"BANK_WAVES") {
+        4
+    } else if switches.contains(&"BANK_CONTACT") {
         3
     } else if switches.contains(&"WATERLINE") {
         2
@@ -449,6 +452,10 @@ fn bed_pixel_shader(version: u32) -> &'static [u8] {
     match version {
         1 => LEGACY_BED_PS,
         2 => WATERLINE_BED_PS,
+        3 => include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/shore/dxr/underwater-v3.dxil"
+        )),
         _ => BED_PS,
     }
 }
@@ -479,7 +486,7 @@ unsafe extern "C" fn capture_bank_version(rec: *const Recorder) -> u32 {
     // A null recorder is the interactive renderer, always on the current version.
     match unsafe { rec.as_ref() } {
         Some(rec) => bank_version(&rec.conditions.switches),
-        None => 3,
+        None => 4,
     }
 }
 #[cfg(windows)]
@@ -492,10 +499,23 @@ const SHORE_PS: &[u8] = include_bytes!(concat!(
 ));
 
 #[cfg(windows)]
+fn mirror_pixel_shader(version: u32) -> &'static [u8] {
+    if version < 4 {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/shore/dxr/waterside-v1.dxil"
+        ))
+    } else {
+        SHORE_PS
+    }
+}
+
+#[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shore_mirror_shader(size: *mut usize) -> *const u8 {
-    unsafe { *size = SHORE_PS.len() };
-    SHORE_PS.as_ptr()
+unsafe extern "C" fn shore_mirror_shader(version: u32, size: *mut usize) -> *const u8 {
+    let bytes = mirror_pixel_shader(version);
+    unsafe { *size = bytes.len() };
+    bytes.as_ptr()
 }
 
 #[cfg(windows)]
@@ -632,7 +652,7 @@ unsafe extern "C" fn capture_tissue_mode(rec: *const Recorder) -> u32 {
 }
 
 const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
-const CROPS: [&str; 11] = [
+const CROPS: [&str; 12] = [
     "CLIP_LEAF",
     "CLIP_FEELER",
     "CLIP_FIN",
@@ -644,6 +664,7 @@ const CROPS: [&str; 11] = [
     "CLIP_LITTER",
     "CLIP_PLUME",
     "CLIP_BANK",
+    "CLIP_KERB",
 ];
 const LIGHT: [(&str, bool, u32); 4] = [
     ("SUN_2", false, 2),
@@ -700,6 +721,7 @@ unsafe extern "C" fn capture_detail_clip(rec: *const Recorder, x: *mut u32, y: *
         (1304, 586),
         (768, 1248),
         (2260, 898),
+        (1278, 1490),
     ]) {
         if switches.contains(&name) {
             unsafe {
@@ -786,6 +808,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     let mut selected = Vec::new();
     let old = tail[0] == "--replay";
     let mut bank_contact = true;
+    let mut bank_waves = enabled("BANK_WAVES");
     let saved;
     if old {
         if !args.is_empty() {
@@ -800,6 +823,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             .split_ascii_whitespace()
             .collect::<Vec<_>>();
         bank_contact = names.contains(&"BANK_CONTACT");
+        bank_waves = names.contains(&"BANK_WAVES");
         selected.extend(switches().iter().copied().filter(|k| names.contains(k)));
     } else {
         let mut it = args.iter();
@@ -1024,6 +1048,9 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     // A format marker, not an environment switch or experiment override.
     if cfg!(windows) && Subject::APP == "asase" && bank_contact {
         selected.push("BANK_CONTACT");
+        if bank_waves {
+            selected.push("BANK_WAVES");
+        }
     }
     let mut rec = Recorder::open(&input, dir)?;
     let c = &mut rec.conditions;
@@ -1099,7 +1126,10 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         );
         rec.asset("water_vertex_dxil", BED_VS);
         if rec.conditions.switches.contains(&"SHORE_DXR") {
-            rec.asset("waterside_dxil", SHORE_PS);
+            rec.asset(
+                "waterside_dxil",
+                mirror_pixel_shader(bank_version(&rec.conditions.switches)),
+            );
         }
     }
     #[cfg(windows)]
@@ -1118,6 +1148,7 @@ mod tests {
         assert_eq!(bank_version(&["WATER_DXR", "WATERLINE"]), 2);
         assert_eq!(bank_version(&["QUALITY_NORMAL", "BANK_CONTACT"]), 3);
         assert_eq!(bank_version(&["WATERLINE", "BANK_CONTACT"]), 3);
+        assert_eq!(bank_version(&["BANK_CONTACT", "BANK_WAVES"]), 4);
     }
 
     #[test]

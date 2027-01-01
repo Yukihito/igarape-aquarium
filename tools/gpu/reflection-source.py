@@ -33,7 +33,7 @@ if stage == "waterside":
     if scenery.count(start) != 1 or scenery.count(lookup) != 1:
         raise ValueError("Review shore reflection composition")
     scenery = "#define RAY_BED 2\n" + scenery.replace(start,entry+"\n"+start)
-    scenery = scenery.replace(lookup,lookup+"\n        detail=reflectBank(detail,p,reflected);")
+    scenery = scenery.replace(lookup,lookup+"\n        detail=reflectBank(detail,p,reflected,dir,bankElevation(p,dir,wake,wind));")
     entry = ""
 if stage=="penumbra":
     hook="float amount=shade(v.world,n,false,shadow,f);"
@@ -91,7 +91,9 @@ if sys.argv[4:] == ["--check-release"]:
         for name, expected in (
             ("underwater-v1.dxil", "386608553412bf6b079626f70810286252c849f5f394d06d226758037f91a791"),
             ("underwater-v2.dxil", "053e7e3a459cde7a5e18db6444809876feda61a8a58d4a3985da00951488a99d"),
+            ("underwater-v3.dxil", "2418ce6bc59cb0bee8597a40b612bd02dcd9cb9488e5645a5f9178873d0c3942"),
+            ("waterside-v1.dxil", "3977cc6403780566dc7b20b58859130320dd79a0cb178545eb84cf84cfb93dd6"),
         ):
             if hashlib.sha256((package / name).read_bytes()).hexdigest() != expected:
-                raise ValueError(f"Incorrect archived refraction shader: {name}")
+                raise ValueError(f"Incorrect archived water shader: {name}")
     print(f"DXR {stage} source and embedded shaders OK")

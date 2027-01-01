@@ -56,8 +56,8 @@ float4 shoreMirror(float4 planar, float3 origin, float3 direction) {
     return lerp(planar,revealed,weight);
 }
 
-float4 reflectBank(float4 planar, float2 p, float3 outgoing) {
-    float3 origin = float3(p.x,0.,p.y);
+float4 reflectBank(float4 planar, float2 p, float3 outgoing, float3 view, float rise) {
+    float3 origin = float3(p.x,0.,p.y) + view*(rise/view.y);
     float3 dx = ddx(origin), dy = ddy(origin);
     float3 rx = ddx(outgoing), ry = ddy(outgoing);
     float amount = (1.-smoothstep(.22,.48,waterline(shoreMap,p).x))

@@ -8,6 +8,7 @@ def ripples():
     sparkle = sparkle.replace(".sample_compare(test,", ".SampleCmpLevelZero(pcf,")
     optics = region(water, "    if(scene.a<0. && dir.y<-.001)", "    }else{\n        float2 uv=skylineRefraction")
     optics = optics.replace("steps,wakes,line", "shoreMap").replace("slope,line,packets,", "slopes,shoreMap,waveTable,")
+    optics = optics.replace("float3 wake=contactWaves(", "float4 wake=contactSurface(")
     optics = optics.replace("in.uv", "v.uv").replace("f,a,b,", "f,dawn,nextSky,")
     optics = optics.replace("sunMap);", "shadow);")
     optics = optics.replace("world.sample(samp,bent)", "sceneColor.SampleLevel(waterSampler,bent,0)")

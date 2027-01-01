@@ -6,22 +6,25 @@ uint firstContact(uint bits){return ctz(bits);}
 uint firstContact(uint bits){return firstbitlow(bits);}
 #endif
 
-float3 ring(float2 p,float age){
+// xy = negative height gradient, z = light modulation, w = elevation
+// in metres. Integrate the carrier at its local wave number, treating
+// the packet envelope as slowly varying, just like wind curvature.
+float4 ring(float2 p,float age){
     float d=length(p);
     float x=d-age*.44;
     float envelope=smoothstep(0.,.12,age)*(1.-smoothstep(.42,1.7,age));
     float phase=136.*x;
-    return .069*envelope*exp(-144.*x*x)*float3(p/max(.001,d)*sin(phase),.78*cos(phase));
+    return .069*envelope*exp(-144.*x*x)*float4(p/max(.001,d)*sin(phase),.78*cos(phase),cos(phase)/136.);
 }
 // xy is surface slope. Its changing curvature also concentrates or
 // disperses sunlight on the road, visible when looking straight down.
 // Keep the outer support in walk::waves in sync with these cutoffs.
 AQUA_CONST float footLimit=11., heelK=84., bowK=57.;
-float3 footWave(float2 r,float d,float radius,float peak,float k) {
+float4 footWave(float2 r,float d,float radius,float peak,float k) {
     float x=(d-radius)*k;
-    if(abs(x)>footLimit)return float3(0.,0.,0.);
+    if(abs(x)>footLimit)return float4(0.,0.,0.,0.);
     float a=peak*exp(-.042*x*x)*smoothstep(0.,.075,d);
-    return a*float3(r/max(d,.001)*sin(x),cos(x));
+    return a*float4(r/max(d,.001)*sin(x),cos(x),cos(x)/k);
 }
 // Only trace an active arc. Skip open water in distance-sized strides
 // so a circular ripple cannot reappear on the far side of an island.
@@ -38,7 +41,7 @@ float transmission(AQUA_IMAGE shoreline,float2 p,float2 source,float clearance){
     }
     return throughput;
 }
-float3 stepWave(float2 p,float4 contact,float4 bow){
+float4 stepWave(float2 p,float4 contact,float4 bow){
     float2 r=p-contact.xy, b=p-bow.xy;
     float d=length(r);
     // Only the water carried ahead by the toe forms a fast crest.
@@ -56,9 +59,9 @@ float wakePath(float2 p,float2 source,Bank bank,AQUA_IMAGE shoreline,bool echo){
 }
 // The head raises a low pressure ridge. Each group of lobes sends
 // a separate short arc outwards from where it rose, not where it is now.
-float3 swimWave(float2 p,WAKE_REF w,Bank bank,AQUA_IMAGE shoreline,bool echo){
+float4 swimWave(float2 p,WAKE_REF w,Bank bank,AQUA_IMAGE shoreline,bool echo){
     float2 samplePoint=echo?p-2.*bank.distance*bank.normal:p;
-    float3 wave=0.;
+    float4 wave=0.;
     if(w.body.z>0.){
         float2 forward=w.axis.xy;
         float2 side=float2(-forward.y,forward.x);
@@ -68,7 +71,8 @@ float3 swimWave(float2 p,WAKE_REF w,Bank bank,AQUA_IMAGE shoreline,bool echo){
         float a=w.body.z*exp(-485.*x*x-73.*y*y);
         if(a>.00001)a*=wakePath(p,w.body.xy,bank,shoreline,echo);
         float2 n=normalize(forward+8.4*y*side);
-        wave+=a*float3(n*sin(58.*x),1.08*cos(58.*x));
+        wave+=a*float4(n*sin(58.*x),1.08*cos(58.*x),
+                       cos(58.*x)*w.axis.z/(58.*length(forward+8.4*y*side)));
     }
     for(uint i=0;i<uint(w.axis.w);i++){
         float4 arc=w.arcs[i], ray=w.rays[i];
@@ -85,7 +89,8 @@ float3 swimWave(float2 p,WAKE_REF w,Bank bank,AQUA_IMAGE shoreline,bool echo){
         float packet=exp(-.031*kx*kx)*(1.-smoothstep(.13,.18,abs(offset)));
         if(a*packet>.00001){
             float path=wakePath(p,arc.xy,bank,shoreline,echo);
-            wave+=a*packet*path*float3(n*sin(phase),1.42*cos(phase));
+            float k=ray.z*max(.5,1.-2.*(.012+.013*ray.w)*kx);
+            wave+=a*packet*path*float4(n*sin(phase),1.42*cos(phase),cos(phase)/k);
         }
     }
     if(echo)wave.xy=reflect(wave.xy,bank.normal);
@@ -100,15 +105,15 @@ bool nearStep(float2 p,float4 contact,float4 bow){
 }
 #ifdef __METAL_VERSION__
 static_assert(AquaSplashes<=32 && AquaSplashes<=AquaWaveCount,"One bit and bow per footfall");
-float3 contactWaves(float2 p,AQUA_FRAME f,constant AquaWaves& steps,
+float4 contactSurface(float2 p,AQUA_FRAME f,constant AquaWaves& steps,
                     constant AquaWake *wakes,AQUA_IMAGE shoreline){
 #else
-float3 contactWaves(float2 p,AQUA_FRAME f,AQUA_IMAGE shoreline){
+float4 contactSurface(float2 p,AQUA_FRAME f,AQUA_IMAGE shoreline){
 #endif
     float age=f.eyeTime.w-f.lightUp.z;
     bool tapped=f.lightUp.w>0. && age>=0. && age<1.7;
-    float3 touch=0.;
-    float3 wake=0.;
+    float4 touch=0.;
+    float4 wake=0.;
     // The three hollows are disjoint. Reject open water and deep swims
     // before looking up the shoreline or evaluating individual strokes.
     int animal=-1;
@@ -131,7 +136,7 @@ float3 contactWaves(float2 p,AQUA_FRAME f,AQUA_IMAGE shoreline){
         }
         float side=bank.distance+dot(source-p,n);
         if(bank.gain>0. && side>0.){
-            float3 echo=ring(image-source,age);
+            float4 echo=ring(image-source,age);
             echo.xy=reflect(echo.xy,n);
             touch+=echo*bank.gain*smoothstep(0.,.035,side);
         }
@@ -156,12 +161,12 @@ float3 contactWaves(float2 p,AQUA_FRAME f,AQUA_IMAGE shoreline){
             uint i=firstContact(bits);
             float4 contact=steps.splashes[i], bow=steps.trains[i];
             if(directMask&(1u<<i)){
-                float3 direct=stepWave(q,contact,bow);
+                float4 direct=stepWave(q,contact,bow);
                 if(any(direct!=0.))wake+=direct*transmission(shoreline,p,contact.xy,bank.distance);
             }
             if(echoMask&(1u<<i)){
                 float side=bank.distance+dot(contact.xy-p,n);
-                float3 echo=stepWave(mirrorQ,contact,bow);
+                float4 echo=stepWave(mirrorQ,contact,bow);
                 echo.xy=reflect(echo.xy,n);
                 wake+=echo*bank.gain*smoothstep(0.,.035,side);
             }
@@ -176,3 +181,14 @@ float3 contactWaves(float2 p,AQUA_FRAME f,AQUA_IMAGE shoreline){
     return touch+wake;
 }
 #undef WAKE_REF
+
+#ifdef __METAL_VERSION__
+float3 contactWaves(float2 p,AQUA_FRAME f,constant AquaWaves& steps,
+                    constant AquaWake *wakes,AQUA_IMAGE shoreline){
+    return contactSurface(p,f,steps,wakes,shoreline).xyz;
+}
+#else
+float3 contactWaves(float2 p,AQUA_FRAME f,AQUA_IMAGE shoreline){
+    return contactSurface(p,f,shoreline).xyz;
+}
+#endif

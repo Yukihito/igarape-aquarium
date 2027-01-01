@@ -494,6 +494,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.rays.giFlags = capture_indirect(rec,&app.rays.giSamples);
     }
     app.renderer.bankVersion = capture_bank_version(rec);
+    app.renderer.movingBank = rec && app.renderer.bankVersion >= 4;
     app.renderer.bedMap = app.rays.refracting;
     const bool requestWater = rec ? capture_water_dxr(rec) :
         !path && !GetEnvironmentVariableW(L"IGARAPE_NO_DXR", nullptr, 0);

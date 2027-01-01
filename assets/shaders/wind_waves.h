@@ -18,6 +18,7 @@ float4 pixelTap(Texture2D field,float2 p){
 struct WindSurface {
     float2 energy;   // swell, ripple
     float2 slope;
+    float elevation; // metres
     float3 curvature; // xx, xz, zz for the light on the bed
 };
 
@@ -32,6 +33,7 @@ void wavePacket(AQUA_INOUT(WindSurface) water,Bank bank,float2 q,float elapsed,f
     float a=amplitude*smoothstep(-.46,.37,local)*1.48;
     float crest=k*dot(q,dir)-1.12*sqrt(k)*elapsed+phase;
     water.slope+=dir*(a*sin(crest));
+    water.elevation+=(a/k)*cos(crest);
     // Differentiate the same crests for the caustics, treating the
     // much slower modulation of the amplitude as locally constant.
     // Bilinear reconstruction attenuates a sinusoid by about
@@ -49,6 +51,7 @@ void wavePacket(AQUA_INOUT(WindSurface) water,Bank bank,float2 q,float elapsed,f
         float echo=crest+2.*k*bank.distance*incidence;
         float b=a*bank.gain*smoothstep(0.,.35,incidence)*exp(-.055*k*bank.distance);
         water.slope+=back*(b*sin(echo));
+        water.elevation+=(b/k)*cos(echo);
         water.curvature+=float3(back.x*back.x,back.x*back.y,back.y*back.y)*(b*curvatureK*cos(echo));
     }
 }
@@ -87,7 +90,7 @@ WindSurface windWaves(float2 p,float t,AQUA_IMAGE shoreline,
                       WAVE_TABLE table,float spacing){
     float clock=windClock(p,t);
     float slot=floor(clock/gustInterval);
-    WindSurface water={float2(0.,0.),float2(0.,0.),float3(0.,0.,0.)};
+    WindSurface water={float2(0.,0.),float2(0.,0.),0.,float3(0.,0.,0.)};
     for(int i=0;i<2;i++){
         float id=slot-float(i);
         Gust g=quietGust();
@@ -198,6 +201,10 @@ float4 windSample(float2 p,AQUA_FRAME f,AQUA_HALF_IMAGE field,AQUA_IMAGE shoreli
     if(blend>=1.)return cached;
     WindSurface w=windWaves(p,f.eyeTime.w,shoreline,packets,0.);
     float4 exact=bed?float4(w.curvature,causticGain(p,f.eyeTime.w,w.energy)):float4(w.slope,w.energy);
+#ifndef __METAL_VERSION__
+    // The Windows surface cache reuses the spare swell channel.
+    if(!bed)exact.z=w.elevation;
+#endif
     return mix(exact,cached,blend);
 }
 float caustic(float3 p,AQUA_FRAME f,float pixel,AQUA_HALF_IMAGE field,AQUA_IMAGE shoreline,

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>波が縁石に届くとき ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{width:94%;max-width:1080px;margin:4vh auto;color:#eff3ee;background:#10191e;font:16px/1.65 system-ui}
+h1{font:500 clamp(25px,4vw,40px)/1.4 serif;margin:.2em 0}
+small,kbd,output{color:#ecd19d;font-variant-numeric:tabular-nums}
+kbd{padding:.08em .4em;border:1px solid #766d5e;border-radius:4px}
+a{color:#8ac9cb}
+p{color:#b7c8c9;margin:.5em 0 1em}
+nav,footer,span{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+nav,footer{justify-content:space-between;gap:10px;margin:14px 0}
+button,select{font:inherit;cursor:pointer;border-radius:5px;background:#1b2a30;color:inherit;border:1px solid #48606a;padding:.32em .75em}
+button[aria-pressed=true]{background:#ecd19d;color:#142125}
+figure{position:relative;overflow:hidden;background:#23333b;margin:0;aspect-ratio:16/9}
+img{width:600%;position:absolute;left:0;top:0}
+input{accent-color:#ecd19d;flex:1;min-width:120px}
+</style>
+<small>浅瀬　／　水際の実験　　RTX 4070 Ti SUPER　 ·　4K 原寸から切り出し</small>
+<h1>波が縁石に届くとき</h1>
+<p>しゃがんで水面を一度叩いた、直後の 0.9 秒。左から約 3 分の 1 の縦の継ぎ目と、その右に続く細い境目をご覧ください。</p>
+<nav aria-label="見比べる">
+<span><button id="off">高さ固定</button><button id="on">上下動あり</button><button id="diff">差分 ×16</button></span>
+<span><button id="normal">通常画質</button><button id="high">高画質</button></span>
+</nav>
+<figure id="stage" aria-label="縁石の水面と反射の比較"></figure>
+<footer>
+<button id="play">再生</button>
+<select id="speed" aria-label="再生速度"><option value="6">1/10 速</option><option value="10" selected>1/6 速</option><option value="30">1/2 速</option><option value="60">等速</option></select>
+<input type="range" min="180" max="233" value="204" id="tick" aria-label="フレーム">
+<output id="frame"></output>
+</footer>
+<p id="guide"></p>
+<p><kbd>V</kbd> 上下動　 <kbd>Q</kbd> 画質　 <kbd>←</kbd> <kbd>→</kbd> コマ送り　 <kbd>D</kbd> 差分を表示・解除</p>
+<p>波の傾きをもとに高さを求め、壁に当たって返る波も足しています。縁石の濡れ跡は固定したまま、水との境目が上下します。高画質では反射と屈折の出発点も動きます。</p>
+<p>差分は同じ時刻・画質の画像で RGB ごとの差の絶対値を 16 倍したものです。波の高さは強調していません。<a id="movie">左右に並べた動画を開く ↗</a></p>
+<script>
+const el=id=>document.getElementById(id);
+const root='../../target/kerb-lift/';
+const images={};
+let high=true, moving=true, diff=false, playing=false, last=0;
+for(const name of ['flat','lift','base','wave','high','normal']){
+  const image=new Image();
+  image.alt='坂道側の縁石と水面';
+  image.hidden=true;
+  image.onerror=()=>{el('stage').textContent='画像を読み込めません。ギャラリーの kerb-lift を復元してください。'};
+  image.src=root+name+'.png';
+  images[name]=image;
+  el('stage').append(image);
+}
+function show(){
+  const tick=+el('tick').value, i=tick-180, quality=high?'high':'normal';
+  const selected=diff?quality:high?(moving?'lift':'flat'):(moving?'wave':'base');
+  const current=images[selected];
+  current.style.transform='translate('+(-100*(i%6)/6)+'%,'+(-100*Math.floor(i/6)/9)+'%)';
+  for(const image of Object.values(images))image.hidden=image!==current;
+  for(const [id,on] of Object.entries({on:moving&&!diff,off:!moving&&!diff,diff,normal:!high,high}))
+    el(id).setAttribute('aria-pressed',String(on));
+  el('play').textContent=playing?'停止':'再生';
+  el('frame').textContent='F'+tick+'　+'+(i/60).toFixed(3)+' s';
+  el('movie').href=root+quality+'-compare.mp4';
+  el('guide').textContent=diff?'白いほど差が大きい場所です。縁石に沿って変化した場所が移っていきます。':
+    high?'F204 で止めて V を押すと、継ぎ目の右側で境目と映り込みがわずかに動きます。':
+    'F201 では、波の明るい帯がコンクリートに触れるところが特に見やすくなります。';
+}
+function animate(now){
+  if(!playing)return;
+  const dt=1000/+el('speed').value;
+  if(!last)last=now;
+  const count=Math.floor((now-last)/dt);
+  if(count>0){
+    last+=count*dt;
+    el('tick').value=180+(+el('tick').value-180+count)%54;
+    show();
+  }
+  requestAnimationFrame(animate);
+}
+el('play').onclick=()=>{playing=!playing;last=0;show();if(playing)requestAnimationFrame(animate)};
+el('tick').oninput=()=>{playing=false;show()};
+el('speed').onchange=()=>{last=0};
+el('off').onclick=()=>{moving=diff=false;show()};
+el('on').onclick=()=>{moving=true;diff=false;show()};
+el('diff').onclick=()=>{diff=!diff;show()};
+el('high').onclick=()=>{high=true;show()};
+el('normal').onclick=()=>{high=false;show()};
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.target.tagName==='SELECT')return;
+  if(e.code==='KeyQ')high=!high;
+  else if(e.code==='KeyV'){moving=!moving;diff=false}
+  else if(e.code==='KeyD')diff=!diff;
+  else if(['ArrowLeft','ArrowRight'].includes(e.code)){
+    playing=false;
+    el('tick').value=+el('tick').value+(e.code==='ArrowLeft'?-1:1);
+  }else return;
+  e.preventDefault();
+  show();
+});
+show();
+</script>
+</html>

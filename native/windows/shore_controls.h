@@ -6,7 +6,7 @@ struct ShoreControls {
     bool walking;
     shore::Quality &quality;
     const shore::Mirror &reflection;
-    const Renderer &renderer;
+    Renderer &renderer;
     const Ref<Resource> &road;
     DWORD pad = XUSER_MAX_COUNT;
     ULONGLONG nextScan = 0;
@@ -23,16 +23,20 @@ struct ShoreControls {
         if (quality == shore::Quality::High)
             label = renderer.mirrorSamples == 4 ? L"高画質（4× MSAA・反射 75%・影 4096）"
                                                 : L"高画質（2× MSAA・反射 75%・影 4096）";
-        swprintf(text, 640, L"浅瀬    /    %ls%ls    Q  切り替え    |    %ls    ·    DirectX 12    |    "
+        swprintf(text, 640, L"浅瀬    /    %ls%ls    Q  切り替え    V  水際の上下 %ls    |    %ls    ·    DirectX 12    |    "
                  L"F  歩行・鑑賞     WASD  移動     クリック  見回す・水面を叩く     C  しゃがむ     "
                  L"1  アノマロカリス     2  三葉虫     Esc  戻る", label,
                  quality == shore::Quality::High && renderer.waterDXR ?
-                     (renderer.shoreDXR ? L"・DXR 屈折＋水際反射" : L"・DXR 屈折") : L"", adapter);
+                     (renderer.shoreDXR ? L"・DXR 屈折＋水際反射" : L"・DXR 屈折") : L"",
+                 renderer.movingBank ? L"ON" : L"OFF", adapter);
     }
     void toggleQuality(HWND hwnd) {
         // Only queue the change here. The render loop also handles concurrent WM_SIZE.
         using shore::Quality;
         quality = quality == Quality::Normal ? Quality::High : Quality::Normal;
+        refreshTitle(hwnd);
+    }
+    void refreshTitle(HWND hwnd) {
         dirty = true;
         wchar_t title[640], adapter[512];
         MultiByteToWideChar(CP_UTF8, 0, renderer.name, -1, adapter, 512);
@@ -211,6 +215,10 @@ struct ShoreControls {
             if (direction(wp, msg == WM_KEYDOWN, repeat) || msg == WM_KEYUP || repeat)
                 return 0;
             switch (wp) {
+            case 'V':
+                renderer.movingBank = !renderer.movingBank;
+                refreshTitle(hwnd);
+                break;
             case 'Q':
                 toggleQuality(hwnd);
                 break;
@@ -466,6 +474,8 @@ struct ShoreControls {
         }
         case 16:
         case 17: {
+            SendMessageW(hwnd, WM_KEYDOWN, 'V', 0);
+            if (renderer.movingBank != (i == 16)) return false;
             const char keys[] = "GBEPOILM";
             for (auto k : keys)
                 if (k) SendMessageW(hwnd, WM_KEYDOWN, k, 0);
