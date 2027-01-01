@@ -16,7 +16,7 @@ git rev-parse HEAD > "$out/revision.txt"
 git diff HEAD --binary | shasum -a 256 >> "$out/revision.txt"
 shasum -a 256 "$out/asase.exe" >> "$out/revision.txt"
 cp scenes/shore-input/discovery.scene "$out/walk.scene"
-awk '$2!="mark"; $1==1 && $2=="keys" {print "20 mark"}' "$out/walk-time.scene"
+awk '$2!="mark"; $1==1 && $2=="keys" {print "20 mark"}' "$out/walk.scene" > "$out/walk-time.scene"
 printf 'asase 15 1 24 156\n20 mark\n38 mark\n59 mark\n62 mark\n84 mark\n90 mark\n165 mark\n' > "$out/resize.scene"
 {
     echo '@echo off'
