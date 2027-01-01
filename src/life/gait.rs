@@ -39,6 +39,7 @@ struct Stroke {
     settle: f32,
     pitch: f32,
     phase: f32,
+    phase_rate: f32,
     span: f32,
     effort: f32,
 }
@@ -102,8 +103,11 @@ fn stroke(index: usize, t: f32) -> Stroke {
     let tempo = 0.99 + 0.057 * i;
     let rhythm = tempo * base + 0.46 * drift.sin() + 2.1 * i;
     let route = base + 0.29 * rhythm.sin();
-    let pace =
-        (1. - 0.95 * quiet(0.)) * (1. + 0.29 * rhythm.cos() * (tempo + 0.46 * 0.42 * drift.cos()));
+    let base_rate = 1. - 0.95 * quiet(0.);
+    let rhythm_rate = (tempo + 0.46 * 0.42 * drift.cos()) * base_rate;
+    let pace = base_rate + 0.29 * rhythm.cos() * rhythm_rate;
+    let phase_rate =
+        2.55 + (3.62 + 0.31 * i) * base_rate + 0.88 * (rhythm + 0.75).cos() * rhythm_rate;
     let glide = ease(((rhythm - 1.65).cos() - 0.30) / 0.54);
     let drive = (0.78 + 0.19 * (rhythm + 0.85).cos()) * (1. - 0.95 * glide);
 
@@ -125,6 +129,7 @@ fn stroke(index: usize, t: f32) -> Stroke {
         settle,
         pitch,
         phase,
+        phase_rate,
         span,
         effort,
     }
@@ -205,17 +210,10 @@ pub(super) fn effort(p: &Swimmer, u: f32, side: f32) -> f32 {
     power + (1.10 - power) * 0.91 * outer - 0.97 * power * fold
 }
 
-pub(super) fn swimmer(index: usize, t: f32) -> Swimmer {
-    let pool = HOLLOWS[index];
-    let i = index as f32;
-    let s = stroke(index, t);
-    let mut center = swim(pool, s.route, i);
-    let low = -pool.depth + 0.065 + 0.002 * (2.28 * t + i).sin();
-    center.1 += (low - center.1) * s.settle;
-
-    let v = velocity(index, s.route);
-    let steering = Steering::sample(index, t, &s);
-    let forward = V(v.0, v.1 * (1. - s.settle) + s.pitch * v.len(), v.2).unit();
+// Nominal patrol commands. The wake and the impulse filter read these
+// without recursively sampling a swimmer or advancing a second clock.
+fn motor(index: usize, t: f32, s: &Stroke) -> Swimmer {
+    let steering = Steering::sample(index, t, s);
     let power = std::array::from_fn(|j| {
         let drive = if j == 0 {
             s.effort
@@ -224,21 +222,155 @@ pub(super) fn swimmer(index: usize, t: f32) -> Swimmer {
         };
         drive.max(0.65 * steering.now.abs())
     });
-    // The spine uses route time for
-    // curvature while the bow wave follows the actual forward speed.
+    Swimmer {
+        steering,
+        power,
+        span: s.span,
+        phase: s.phase,
+        ..Swimmer::default()
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Load {
+    push: f32,
+    turn: f32,
+}
+
+// Use the two travelling waves from deform(), including their different
+// phase gradients in a bend. Approximate swept area with three strips.
+// Signed, saturating response: synchronous blades move water but hardly
+// advance; reversing the wave reverses the contribution to propulsion.
+fn load(p: &Swimmer) -> Load {
+    let flank = |side: f32| {
+        let lag = p.span + p.steering.offset(0., side) - p.steering.offset(1., side);
+        let wave = (lag / 3.9).tanh();
+        let area = 0.26 * effort(p, 0.20, side).powi(2)
+            + 0.50 * effort(p, 0.41, side).powi(2)
+            + 0.24 * effort(p, 0.64, side).powi(2);
+        wave * area
+    };
+    let minus = flank(-1.);
+    let plus = flank(1.);
+    Load {
+        push: 0.5 * (minus + plus),
+        turn: minus - plus,
+    }
+}
+
+// Sightings, wakes and the camera repeatedly ask for the same commands.
+// This is memoization of a pure function only:
+// no playback history, no allocation, no dependence on frame ordering.
+const STEP: f32 = 0.375;
+#[derive(Clone, Copy, Default)]
+struct Command {
+    lead: f32,
+    yaw: f32,
+    drive: f32,
+}
+
+fn command(index: usize, tick: i32) -> Command {
+    // Cover the memory window for crawler sightings, including lookback.
+    const SLOTS: usize = 64;
+    type Entry = std::cell::Cell<Option<(i32, Command)>>;
+    thread_local! {
+        static SAMPLES: [[Entry; SLOTS]; HOLLOWS.len()] =
+            const { [const { [const { Entry::new(None) }; SLOTS] }; HOLLOWS.len()] };
+    }
+    SAMPLES.with(|samples| {
+        let slot = &samples[index][tick as usize % SLOTS];
+        if let Some((key, value)) = slot.get()
+            && key == tick
+        {
+            return value;
+        }
+        let at = STEP * tick as f32;
+        let s = stroke(index, at);
+        let f = load(&motor(index, at, &s));
+        let active = (1. - s.settle).powi(2);
+        // Spend the outside stroke steering rather than gaining speed.
+        let value = Command {
+            lead: active * (0.15 * (f.push - 0.48) - 0.115 * f.turn * f.turn),
+            yaw: active * 0.095 * f.turn,
+            drive: active * f.push,
+        };
+        slot.set(Some((tick, value)));
+        value
+    })
+}
+
+#[derive(Default)]
+struct Response {
+    advance: f32,
+    rate: f32,
+    yaw: f32,
+}
+
+// A finite impulse response along the patrol path. Each command gives
+// a little lead or lag, then yields back to the navigation clock. The
+// cubic spline and its derivative use exactly the same samples, even
+// during a seek. It lags the motor by three quarters of a second, independent of fps.
+fn response(index: usize, t: f32, front: &Stroke) -> Response {
+    let tick = (t / STEP).floor();
+    let x = t / STEP - tick;
+    let y = 1. - x;
+    let weights = [
+        x * x * x,
+        4. - 6. * y * y + 3. * y * y * y,
+        4. - 6. * x * x + 3. * x * x * x,
+        y * y * y,
+    ];
+    let slopes = [
+        3. * x * x,
+        12. * y - 9. * y * y,
+        9. * x * x - 12. * x,
+        -3. * y * y,
+    ];
+    let mut out = Response::default();
+    let mut drive = 0.;
+    let mut change = 0.;
+    for k in 0..4 {
+        let sample = command(index, tick as i32 - k as i32);
+        let w = weights[k] / 6.;
+        let dw = slopes[k] / (6. * STEP);
+        out.advance += w * sample.lead;
+        out.rate += dw * sample.lead;
+        out.yaw += w * sample.yaw;
+        drive += w * sample.drive;
+        change += dw * sample.drive;
+    }
+    // First harmonic of the last four beats in the three reference runs:
+    // speed crests 0.106..0.111 cycles past the leading phase zero.
+    // Integrate the ripple in route units so wake speed follows position.
+    let (sin, cos) = (front.phase - 0.69).sin_cos();
+    out.advance += 0.024 * drive * sin;
+    out.rate += 0.024 * (change * sin + drive * front.phase_rate * cos);
+    out
+}
+
+pub(super) fn swimmer(index: usize, t: f32) -> Swimmer {
+    let pool = HOLLOWS[index];
+    let i = index as f32;
+    let s = stroke(index, t);
+    let response = response(index, t, &s);
+    let route = s.route + response.advance;
+    let mut center = swim(pool, route, i);
+    let low = -pool.depth + 0.065 + 0.002 * (2.28 * t + i).sin();
+    center.1 += (low - center.1) * s.settle;
+
+    let v = velocity(index, route);
+    let forward = (V(v.0, v.1 * (1. - s.settle) + s.pitch * v.len(), v.2)
+        + v.cross(V::UP) * response.yaw)
+        .unit();
     Swimmer {
         center,
         size: 1. - i * 0.095,
         forward,
-        route: s.route,
-        phase: s.phase,
-        speed: v.len() * s.pace,
+        route,
+        speed: v.len() * (s.pace + response.rate),
         pitch: s.pitch,
-        trim: 0.,
-        power,
-        span: s.span,
-        steering,
         settle: s.settle,
+        ..motor(index, t, &s)
     }
 }
 
@@ -246,6 +378,57 @@ pub(super) fn swimmer(index: usize, t: f32) -> Swimmer {
 mod tests {
     use super::*;
     use crate::street::height;
+
+    #[test]
+    fn travelling_waves_and_differential_strokes_match_the_tank() {
+        let mut p = Swimmer {
+            power: [1.; 4],
+            ..Default::default()
+        };
+        assert_eq!(load(&p).push, 0.);
+        p.span = 7.65;
+        let full = load(&p);
+        assert!(full.push > 0.9 && full.turn == 0.);
+        p.span = -7.65;
+        assert_eq!(load(&p).push, -full.push);
+        p.span = 7.65;
+        p.steering = Steering {
+            now: 0.65,
+            ahead: 0.65,
+        };
+        let inside = load(&p);
+        assert!(inside.turn > 0. && inside.push < full.push);
+        p.steering = Steering {
+            now: -0.65,
+            ahead: -0.65,
+        };
+        assert_eq!(load(&p).turn, -inside.turn);
+        assert_eq!(load(&p).push, inside.push);
+    }
+
+    #[test]
+    fn patrol_timing_is_monotone_and_speed_tracks_the_filtered_position() {
+        for id in 0..HOLLOWS.len() {
+            let mut last = swimmer(id, 0.);
+            let future = swimmer(id, 85.);
+            for tick in 1..=3600 {
+                let t = tick as f32 / 30.;
+                let p = swimmer(id, t);
+                assert!(p.route > last.route && p.speed > 0.);
+                let dt = 1. / 128.;
+                let a = swimmer(id, t - dt);
+                let b = swimmer(id, t + dt);
+                let speed = velocity(id, p.route).len() * (b.route - a.route) / (2. * dt);
+                assert!(
+                    (speed - p.speed).abs() < 0.002,
+                    "{id} {t}: {speed} vs {}",
+                    p.speed
+                );
+                last = p;
+            }
+            assert_eq!(future, swimmer(id, 85.));
+        }
+    }
 
     #[test]
     fn final_stroke_travels_aft_while_the_body_coasts() {

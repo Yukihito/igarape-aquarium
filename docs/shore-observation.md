@@ -222,7 +222,7 @@ cargo run --release --offline --locked --bin specimen -- --check-landmarks
 cargo run --release --offline --locked --bin specimen -- --landmarks > target/specimen-landmarks.csv
 ```
 
-最初のコマンドは[保存した基準値](../scenes/specimen-landmarks.csv)と照合し、違いがあれば部位や成分を表示して失敗する。次のコマンドは現在の値を CSV に書き出す。基準値は [#106](https://github.com/Yukihito/igarape-aquarium/issues/106) で姿勢の格納方法を変える前に Apple M2 で測定した。造形や泳ぎを意図的に変更した場合は、標本室と6シーンで見た目を確認し、差の理由を確かめてから基準値を更新する。
+最初のコマンドは[保存した基準値](../scenes/specimen-landmarks.csv)と照合し、違いがあれば部位や成分を表示して失敗する。次のコマンドは現在の値を CSV に書き出す。基準値は [#106](https://github.com/Yukihito/igarape-aquarium/issues/106) で導入し、[GPU 実験20](gpu-20-return.md) の泳ぎと関節の変化を確認して Apple M2 で更新した。造形や泳ぎを意図的に変更した場合は、標本室と6シーンで見た目を確認し、差の理由を確かめてから基準値を更新する。
 
 | アノマロカリスの個体 0 | 時刻 | 時刻を選んだ理由 |
 | --- | ---: | --- |

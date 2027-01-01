@@ -113,6 +113,18 @@ impl Launch {
         self.weight * (0.057 * lead(self.age) + 0.033 * lead(self.age - 0.64))
     }
 
+    // Pressure arrives along the bank as the two downstrokes in rim()
+    // pass the broad lobes. Return travel and its derivative together.
+    fn push(self) -> (f32, f32) {
+        let press = |start: f32, duration: f32, distance: f32| {
+            let u = ((self.age - start) / duration).clamp(0., 1.);
+            (distance * ease(u), distance * 6. * u * (1. - u) / duration)
+        };
+        let (a, da) = press(0.53, 0.66, 0.018);
+        let (b, db) = press(1.15, 0.78, 0.014);
+        (a + b, da + db)
+    }
+
     fn rise(self) -> f32 {
         // Integrate the two pushes with a short lag after the forward
         // blades start pressing. The second impulse overlaps the glide.
@@ -158,13 +170,20 @@ pub(super) fn apply(id: usize, t: f32, calm: f32, drive: f32, p: &mut Swimmer, l
     // Advance into the glide as the belly clears. Let the route catch
     // up over the next few centimetres rather than snapping back to it.
     let travel = (center - anchor).dot(forward).max(0.);
-    let lead = 0.016 * p.size * launch.rise() * calm;
-    center = center
-        + forward * (lead * (1. - ease(travel / 0.065)) * ease((pause.half + 1.25 - age) / 1.1));
+    let (lead, rate) = launch.push();
+    let scale = p.size * calm;
+    let u = (travel / 0.108).min(1.);
+    let remaining = 1. - ease(u);
+    let fade = ((pause.half + 1.25 - age) / 1.1).clamp(0., 1.);
+    let carry = remaining * ease(fade);
+    center = center + forward * (lead * scale * carry);
     let axis = p.forward.lerp(forward, down).unit();
     p.center = center;
     p.forward = axis;
-    p.speed *= 1. - down;
+    let glide = p.speed * (1. - down);
+    let decay =
+        6. * u * (1. - u) * glide / 0.108 * ease(fade) + remaining * 6. * fade * (1. - fade) / 1.1;
+    p.speed = (glide + scale * (rate * carry - lead * decay)).max(0.);
     p.trim *= 1. - down;
     look.grounded = down;
     look.interest *= 1. - down;
@@ -184,6 +203,19 @@ mod tests {
     use super::*;
     use crate::life::alarm::origin;
     use crate::life::{Alarms, Spine, attention::sample, margins};
+
+    #[test]
+    fn each_launch_press_adds_travel_after_the_rim_lifts() {
+        let push = |age| Launch { age, weight: 1. }.push();
+        assert_eq!(push(0.50), (0., 0.));
+        assert!(push(0.86).1 > 0.03 && push(1.16).1 < 0.01);
+        assert!(push(1.54).1 > 0.02 && push(2.).1 == 0.);
+        for tick in 1..=200 {
+            let t = tick as f32 * 0.01;
+            let speed = (push(t + 0.001).0 - push(t - 0.001).0) / 0.002;
+            assert!((speed - push(t).1).abs() < 0.0002);
+        }
+    }
 
     #[test]
     fn a_tired_swimmer_stops_on_sand_then_starts_the_front_stroke_before_lifting() {

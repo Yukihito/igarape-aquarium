@@ -88,7 +88,12 @@ impl Spine {
         // its wake. Limit delay at low speed so a tight turn cannot fold
         // the animal in half. This also works on a seek or paused frame.
         let route = root.route;
-        let delay = root.size / velocity(index, route).len().hypot(0.135);
+        // The body can lead the path when only the outside bank is
+        // driving. Shorten the lookback on those turns to spread the bend.
+        let delay = root.size
+            / velocity(index, route)
+                .len()
+                .hypot(0.135 + 0.028 * root.steering.now.powi(2));
         let settle = root.settle;
 
         let launch_pitch = look.launch.pitch();
