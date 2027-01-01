@@ -87,3 +87,23 @@ cp target/windows-link/Waterside-bank10d/waterside.dxil assets/shore/dxr/
 cp target/windows-link/Waterside-bank10d/compiler.txt assets/shore/dxr/waterside.txt
 tests/shore_modules.sh windows
 ```
+
+## 水際の整理後の記録と回帰検査
+
+上下動と表面張力がともに有効で、水際を DXR で反射する新規記録には `BANK_SURFACE` が付く。これらの条件で印のない記録は `waterside-v3.dxil` を使う。屈折のバイナリは共通。過去の記録のため、版番号のあるファイルは更新しない。
+
+[水際の整理レポート](waterline-review.md) に検査範囲をまとめた。下記は同一の Windows 実験機を使う。初回は変更前に実行し、2回目は変更をビルドしてから実行する。ジョブ名は毎回未使用の名前にする。原画を全て Mac に取得するのは `--images` 指定時のみ。通常は原画を Windows に残し、ハッシュとログを取得する。
+
+```sh
+./project build windows asase
+python3 -I -S -B tools/gpu/bank-regression.py run Bank-before01 --images
+# 変更後
+./project build windows asase
+python3 -I -S -B tools/gpu/bank-regression.py run Bank-after01 --base target/Bank-before01
+# 原画の追加取得、または転送の再開
+python3 -I -S -B tools/gpu/bank-regression.py fetch Bank-after01 --images --base target/Bank-before01
+# 保存済みの記録をオフラインで再照合
+python3 -I -S -B tools/gpu/bank-regression.py review Bank-after01 --base target/Bank-before01
+```
+
+原画が手元にそろうと各フォルダに `index.html` を作る。画像差が出た場合もページを生成してから失敗を返す。異なる画質同士は同一の入力・挙動を要求し、絵は目視で比較する。変更前後の同じ画質同士は PNG の完全一致を要求する。描画条件は今回の反射プログラムの既知の変更だけを区別して表示する。GPU 時間は `gpu.csv` に保存する。負荷変動があるので自動合否には含めない。
