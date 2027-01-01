@@ -337,7 +337,7 @@ float3 transmittedLight(float thickness,float incidence,float forward,AQUA_INOUT
 
 // Shared by the street and the specimen viewer, before atmospheric effects.
 float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,AQUA_IMAGE pigmentMap,
-        bool submerged,AQUA_INOUT(float) alpha,AQUA_INOUT(float) shadeAmount){
+        AQUA_FRAME f,AQUA_DEPTH shadow,bool submerged,AQUA_INOUT(float) alpha,AQUA_INOUT(float) shadeAmount){
     float3 c=v.tint;
     float3 sight=submerged ? normalize(float3(view.x,sqrt(.7778+view.y*view.y),view.z)) : view;
     float forward=saturate(-dot(sight,light));
@@ -360,8 +360,8 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,AQUA_IMAGE pig
         float flank=smoothstep(.63,1.,abs(v.uv.y));
         float crease=1.-smoothstep(.02,.13,abs(v.uv.x-round(v.uv.x)));
         float chord=mix(29.,13.,flank)*(.18+.82*facing)*(1.-.41*crease);
-#if TISSUE_MODE >= 2
-        c+=tissueLight(v,chord,incidence,facing,forward,false,shadeAmount);
+#if TISSUE_MODE != TISSUE_BASE && TISSUE_MODE != TISSUE_FIN_ONLY
+        c+=tissueLight(v,chord,incidence,facing,forward,false,f,shadow,shadeAmount);
 #else
         c+=transmittedLight(chord,incidence,forward,shadeAmount);
 #endif
@@ -403,8 +403,8 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,AQUA_IMAGE pig
     }
     if(freeBlade(v.kind) || v.kind==ShoreLobeRoot || v.kind==ShoreTailRoot){
         float path=lobePath(v.uv.y,incidence);
-#if TISSUE_MODE == 1 || TISSUE_MODE >= 3
-        c+=tissueLight(v,path,incidence,facing,forward,true,shadeAmount);
+#if TISSUE_MODE != TISSUE_BASE && TISSUE_MODE != TISSUE_SKIN_ONLY
+        c+=tissueLight(v,path,incidence,facing,forward,true,f,shadow,shadeAmount);
 #else
         c+=transmittedLight(path,incidence,forward,shadeAmount);
 #endif

@@ -46,9 +46,9 @@ if stage=="indirect":
         scenery=scenery.replace(hook,body)
     entry=""
 shader="\n".join([
-    "#define BANK_LIGHT 1\n#define PROBE_LIGHT 1",
+    "#define TISSUE_TAPS 4\n#define BANK_LIGHT 1\n#define PROBE_LIGHT 1",
     parts(headers,"model.hlsl"),parts(win,"bindings.hlsl"),parts(assets/"shaders","shared.h"),
-    parts(headers,"animal-materials.h"),parts(assets/"shaders","noise.h animal_pose.h animal_material.h"),
+    parts(headers,"animal-materials.h"),parts(assets/"shaders","noise.h animal_pose.h tissue.h animal_material.h"),
     parts(headers,"street-buffers.hlsl shore-materials.h"),parts(win,"street.hlsl"),
     parts(assets,"shore_projection.h"),
     parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h"),

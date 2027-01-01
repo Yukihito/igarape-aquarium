@@ -21,13 +21,13 @@ include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 
 #[cfg(windows)]
 const SHADER: &str = concat!(
-    shader::animals!(),
+    shader::animals!(12),
     include_str!("../../../assets/shaders/specimen.h"),
     include_str!("../../../native/windows/specimen.hlsl"),
 );
 #[cfg(not(windows))]
 const SHADER: &str = concat!(
-    shader::animals!(),
+    shader::animals!(12),
     include_str!("../../../assets/shaders/specimen.h"),
     include_str!("../../../assets/specimen.metal"),
 );

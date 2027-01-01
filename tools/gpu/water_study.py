@@ -75,7 +75,10 @@ class WaterStudy:
                     require(device.startswith(f"3840x2160 / {layout} / NVIDIA GeForce RTX 4070 Ti SUPER / Direct3D 12"),device)
                     same("device",device)
                     conf = (folder/"render.txt").read_text()
-                    flag = " "+self.prefix+"_"+mode if mode!="BASE" else ""
+                    # The original experiment used the old material by default.
+                    # Since adoption, request it explicitly for the control.
+                    explicit = self.prefix == "TISSUE" and " TISSUE_BASE" in conf
+                    flag = " "+self.prefix+"_"+mode if mode!="BASE" or explicit else ""
                     flags = f"diagnostics=GPU_STAGES{flag} MIRROR_1080 MSAA_2 CLIP_{self.crops[scene][0]}\n"
                     if mounted:
                         flags = f"diagnostics=MOUNT_4K{flag}\n"

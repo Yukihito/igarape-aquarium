@@ -139,7 +139,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
              v.kind==ShoreCuticle || v.kind==ShoreLobeRoot || v.kind==ShoreTailRoot ||
              v.kind==ShoreDorsalPlate || v.kind==ShoreSidePlate || v.kind==ShoreMouth){
         if(v.kind==ShoreCuticle && micro.get_width()>1)n=skinRelief(v,n,micro);
-        c=radiodontColor(v,n,view,light,pigmentMap,true,alpha,shadeAmount);
+        c=radiodontColor(v,n,view,light,pigmentMap,f,shadow,true,alpha,shadeAmount);
     }else if(v.kind==ShorePikaia){
         c=pikaiaColor(v,n,view,light,alpha);
     }

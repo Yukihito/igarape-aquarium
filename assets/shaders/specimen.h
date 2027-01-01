@@ -65,6 +65,10 @@ Surface specimenPose(AquaVertex a){
 float3 specimenLightPosition(float3 p,AQUA_FRAME f){
     return float3(dot(p,f.lightRight.xyz)/.245,dot(p,f.lightUp.xyz)/.245,.5-dot(p,f.light.xyz)*1.8);
 }
+float4 tissueSun(float3 world,AQUA_FRAME f){
+    float3 q=specimenLightPosition(world,f);
+    return float4(q.xy*float2(.5,-.5)+.5,q.z,1.8);
+}
 #undef mountCrawler
 Surface projectSpecimen(Surface v,AQUA_FRAME f){
     float3 d=v.world-f.eyeTime.xyz;
@@ -101,7 +105,7 @@ float4 shadeSpecimen(Surface v,AQUA_FRAME f,Texture2D pigment,Texture2D<float> s
     }else if(trilobitePart(v)){
         c=trilobiteColor(v,n,view,light,pigment);
     }else if(v.kind==ShorePikaia)c=pikaiaColor(v,n,view,light,alpha);
-    else c=radiodontColor(v,n,view,light,pigment,false,alpha,shadeAmount);
+    else c=radiodontColor(v,n,view,light,pigment,f,shadow,false,alpha,shadeAmount);
     float rim=pow(1.-saturate(dot(n,view)),3.)*saturate(.42+.58*dot(n,f.rightAspect.xyz));
     c=c*(1.08-.32*shadeAmount)+float3(.075,.105,.134)*rim;
     return float4(c,alpha);

@@ -28,6 +28,10 @@ float3 shadowPosition(float3 p,SHORE_FRAME f) {
     float2 xz=p.xz-p.y*f.light.xz/f.light.y;
     return float3((xz-f.lightRight.xz)/f.lightRight.w,0.94-p.y*.091);
 }
+float4 tissueSun(float3 world,SHORE_FRAME f){
+    float3 q=shadowPosition(world,f);
+    return float4(q.xy*float2(.5,-.5)+.5,q.z,.091*f.light.y);
+}
 
 float4 submergedClip(float3 p,SHORE_FRAME f){
     // Apparent depth of the submerged geometry at a flat air-water interface.

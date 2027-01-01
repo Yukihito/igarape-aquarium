@@ -39,6 +39,7 @@ fn switches() -> &'static [&'static str] {
             "TISSUE_POINT",
             "TISSUE_4",
             "TISSUE_12",
+            "TISSUE_BASE",
             "FOG_LOSS",
             "FOG_OPEN",
             "FOG_SUN",
@@ -103,6 +104,7 @@ fn switches() -> &'static [&'static str] {
             "TISSUE_POINT",
             "TISSUE_4",
             "TISSUE_12",
+            "TISSUE_BASE",
         ]
     } else {
         &["PASS_TRACE"]
@@ -523,6 +525,7 @@ unsafe extern "C" fn capture_tissue_mode(rec: *const Recorder) -> u32 {
         "TISSUE_POINT",
         "TISSUE_4",
         "TISSUE_12",
+        "TISSUE_BASE",
     ]
     .iter()
     .position(|k| keys.contains(k))

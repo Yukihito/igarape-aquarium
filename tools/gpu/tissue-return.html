@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ヒレと外皮を通る光 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10181d;color:#edf2ee;font:15px/1.7 system-ui;margin:3vh auto;width:min(94%,1240px)}
+small{color:#d4b587;letter-spacing:.14em} h1{font:500 clamp(24px,3vw,34px) serif;margin:.2em 0}
+nav,footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+button,select{font:inherit;color:inherit;background:#233138;border:1px solid #41545c;border-radius:6px;padding:5px 12px;cursor:pointer}
+button[aria-pressed=true]{background:#e8d6af;color:#161e20}
+select{margin-left:auto} p{color:#cbd9d9} input{flex:1;min-width:90px;accent-color:#e8d6af}
+figure{margin:0;overflow:hidden;position:relative;aspect-ratio:16/9;touch-action:pan-y;cursor:ew-resize;background:#070d10}
+figure div,i{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+img{display:block;width:100%;height:100%;object-fit:cover;transform-origin:var(--center);transform:scale(var(--scale))}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+i{left:var(--split);width:1px;background:#fff9}
+figure:has(+ footer input:focus-visible){outline:1px solid #e8d6af}
+@media(max-width:720px){button,select{font-size:13px;padding:5px 8px}select{margin:0}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　01</small>
+<h1>ヒレと外皮を通る光</h1>
+<nav aria-label="場面">
+<button data-scene="rim">標本室・逆光</button><button data-scene="front">通常光</button>
+<button data-scene="leaf">浅瀬・落ち葉</button><button data-scene="lift">砂底</button>
+<select aria-label="機種"><option value="win">Windows　4K</option><option value="mac">Mac　M2</option></select>
+<button id="zoom">全景を見る</button>
+</nav>
+<p id="guide" aria-live="polite"></p>
+<figure>
+<div><img alt="採用後"></div><div id="old"><img alt="採用前"></div><i></i>
+</figure>
+<footer>
+<button id="before">左・採用前</button>
+<input aria-label="境界を左右に動かす" type="range" value="50" step=".1">
+<button id="after">右・採用後</button>
+</footer>
+<p>画像を左右にドラッグして見比べられます。下のボタンで片方だけを表示できます。各場面とも再生開始から1.5秒後の同じ姿勢です。</p>
+<script>
+const scenes={
+ rim:['50% 62%',3.2,'ヒレの付け根に琥珀色の光が広がります。すぐ上の節を縁取っていた白い線は、逆に弱くなります。'],
+ front:['50% 62%',3.2,'逆光と同じ姿勢です。節の縁に陰が差すところと、少し明るくなるところを見比べてください。'],
+ leaf:['43% 44%',2,'落ち葉のそばを泳ぐ個体です。背中の地色にわずかな温かみが加わります。'],
+ lift:['50% 58%',2.4,'水面の反射の下で、砂の上に浮かぶヒレの付け根と先端の明るさを見比べてください。']
+};
+const $=q=>document.querySelector(q), view=$('figure'), slider=$('input'), platform=$('select');
+let scene='rim', closeUp=true;
+function split(value){
+ slider.value=value;
+ view.style.setProperty('--split',slider.value+'%');
+ $('i').hidden=slider.value==='0'||slider.value==='100';
+}
+function show(){
+ const [center,scale,guide]=scenes[scene];
+ document.querySelectorAll('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===scene));
+ $('#guide').textContent=guide;
+ $('#zoom').textContent=closeUp?'全景を見る':'拡大する';
+ view.style.aspectRatio=platform.value==='mac' && ['rim','front'].includes(scene)?'16/10':'16/9';
+ view.style.setProperty('--center',center);
+ view.style.setProperty('--scale',closeUp?scale:1);
+ for(const [i,version] of ['new','old'].entries()){
+   view.querySelectorAll('img')[i].src='../../target/return-tissue01/'+platform.value+'-'+version+'-'+scene+'/0090.png';
+ }
+}
+document.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>{scene=b.dataset.scene;show()});
+$('#zoom').onclick=()=>{closeUp=!closeUp;show()};
+platform.onchange=show;
+slider.oninput=()=>split(slider.value);
+$('#before').onclick=()=>split(100);
+$('#after').onclick=()=>split(0);
+function move(e){const r=view.getBoundingClientRect();split(100*(e.clientX-r.left)/r.width)}
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);move(e)};
+view.onpointermove=e=>{if(view.hasPointerCapture(e.pointerId))move(e)};
+split(50);show();
+</script>
+</html>

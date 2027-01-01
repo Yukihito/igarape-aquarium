@@ -18,7 +18,7 @@ macro_rules! scenery {
 }
 #[cfg(windows)]
 pub(super) const SHADER: &str = concat!(
-    shader::animals!(),
+    shader::animals!(4),
     include_str!(concat!(env!("OUT_DIR"), "/street-buffers.hlsl")),
     include_str!(concat!(env!("OUT_DIR"), "/shore-materials.h")),
     include_str!("../../../native/windows/street.hlsl"),
@@ -29,7 +29,7 @@ pub(super) const SHADER: &str = concat!(
 );
 #[cfg(not(windows))]
 pub(super) const SHADER: &str = concat!(
-    shader::animals!(),
+    shader::animals!(4),
     include_str!(concat!(env!("OUT_DIR"), "/shore-materials.h")),
     scenery!(),
     include_str!("../../../assets/asase_sky.metal"),
