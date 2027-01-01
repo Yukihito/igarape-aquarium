@@ -312,7 +312,11 @@ fn build_windows(out: &std::path::Path) {
     println!("cargo:rerun-if-env-changed=IGARAPE_DXR_DXIL");
     println!("cargo:rerun-if-env-changed=IGARAPE_REFLECTION_DXIL");
     println!("cargo:rerun-if-env-changed=IGARAPE_REFRACTION_DXIL");
+    println!("cargo:rerun-if-env-changed=IGARAPE_PENUMBRA_DXIL");
     for (name, variable) in [
+        ("receiver.dxil", "IGARAPE_PENUMBRA_DXIL"),
+        ("penumbra.dxil", "IGARAPE_PENUMBRA_DXIL"),
+        ("live.dxil", "IGARAPE_PENUMBRA_DXIL"),
         ("refraction.dxil", "IGARAPE_REFRACTION_DXIL"),
         ("reflection.dxil", "IGARAPE_REFLECTION_DXIL"),
         ("fullscreen.dxil", "IGARAPE_REFLECTION_DXIL"),

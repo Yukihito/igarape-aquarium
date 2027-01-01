@@ -34,6 +34,10 @@ fn switches() -> &'static [&'static str] {
             "REFRACT_FLAT",
             "REFRACT_1",
             "REFRACT_4",
+            "PEN_MAP",
+            "PEN_1",
+            "PEN_4",
+            "PEN_16",
             "ASYNC_BASE",
             "ASYNC_SERIAL",
             "ASYNC_WAVES",
@@ -61,6 +65,7 @@ fn switches() -> &'static [&'static str] {
             "CLIP_RISE",
             "CLIP_BODY",
             "CLIP_BLADE",
+            "CLIP_LEGS",
             "CLIP_GLINT",
             "CLIP_LEAF",
             "CLIP_FEELER",
@@ -243,6 +248,43 @@ const PRIMARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/primary.dxil"))
 option!(capture_ray_refit, "DXR_REFIT");
 
 #[cfg(windows)]
+const PENUMBRA: [(&str, u32); 4] = [("PEN_MAP", 0), ("PEN_1", 1), ("PEN_4", 4), ("PEN_16", 16)];
+
+#[cfg(windows)]
+const ROAD_PROGRAMS: [(&str, &[u8]); 3] = [
+    (
+        "receiver_dxil",
+        include_bytes!(concat!(env!("OUT_DIR"), "/receiver.dxil")),
+    ),
+    (
+        "penumbra_dxil",
+        include_bytes!(concat!(env!("OUT_DIR"), "/penumbra.dxil")),
+    ),
+    (
+        "live_dxil",
+        include_bytes!(concat!(env!("OUT_DIR"), "/live.dxil")),
+    ),
+];
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_sun_rays(rec: *const Recorder) -> i32 {
+    let keys = &unsafe { &*rec }.conditions.switches;
+    PENUMBRA
+        .iter()
+        .find(|(k, _)| keys.contains(k))
+        .map_or(-1, |s| s.1 as i32)
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_road_shader(i: u32, size: *mut usize) -> *const u8 {
+    let bytes = ROAD_PROGRAMS.get(i as usize).map_or(&[][..], |s| s.1);
+    unsafe { *size = bytes.len() };
+    bytes.as_ptr()
+}
+
+#[cfg(windows)]
 const REFRACTION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/refraction.dxil"));
 
 #[cfg(windows)]
@@ -352,7 +394,7 @@ option!(capture_mirror_clip, "MIRROR_CLIP");
 option!(capture_rise_clip, "CLIP_RISE");
 
 const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
-const CROPS: [&str; 7] = [
+const CROPS: [&str; 8] = [
     "CLIP_LEAF",
     "CLIP_FEELER",
     "CLIP_FIN",
@@ -360,6 +402,7 @@ const CROPS: [&str; 7] = [
     "CLIP_CANOPY",
     "CLIP_BODY",
     "CLIP_BLADE",
+    "CLIP_LEGS",
 ];
 const LIGHT: [(&str, bool, u32); 4] = [
     ("SUN_2", false, 2),
@@ -412,6 +455,7 @@ unsafe extern "C" fn capture_detail_clip(rec: *const Recorder, x: *mut u32, y: *
         (1392, 216),
         (1064, 1816),
         (1576, 1560),
+        (2056, 1056),
     ]) {
         if switches.contains(&name) {
             unsafe {
@@ -470,6 +514,20 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             flags.push(flag);
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
+    }
+    #[cfg(windows)]
+    if selected.iter().any(|k| k.starts_with("PEN_")) {
+        let clip = ["CLIP_BODY", "CLIP_LEGS", "CLIP_CANOPY"]
+            .iter()
+            .any(|k| selected.contains(k));
+        if ROAD_PROGRAMS.iter().any(|s| s.1.is_empty())
+            || !["GPU_STAGES", "MSAA_2", "MIRROR_1080"]
+                .iter()
+                .all(|k| selected.contains(k))
+            || selected.len() != 4 + usize::from(clip)
+        {
+            return Err("Sun rays need the penumbra build, GPU_STAGES, MSAA_2, MIRROR_1080 and one PEN mode".into());
+        }
     }
     #[cfg(windows)]
     if selected.iter().any(|key| key.starts_with("REFRACT_")) {
@@ -664,6 +722,17 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     {
         rec.asset("refraction_dxil", REFRACTION);
         rec.asset("fullscreen_dxil", FULLSCREEN);
+    }
+    #[cfg(windows)]
+    if rec
+        .conditions
+        .switches
+        .iter()
+        .any(|k| k.starts_with("PEN_"))
+    {
+        for (name, bytes) in ROAD_PROGRAMS {
+            rec.asset(name, bytes);
+        }
     }
     #[cfg(windows)]
     if !cull_shader(&rec.conditions.switches).is_empty() {

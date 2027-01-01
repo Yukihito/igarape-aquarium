@@ -264,8 +264,10 @@ struct Shore {
         renderer.useDraw(PassWorld);
         draw(state, f, AquaViewWorld, 0, ranges.foliageStart);
         renderer.recordStep(useRoad ? StepCached : StepLive);
+        if (rays.roadShadows()) rays.trace(renderer, wind.plants.p);
         renderer.useDraw(useRoad ? PassLitRoad : PassLiveRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
+        if (rays.roadShadows()) rays.finishRoad(renderer);
         renderer.recordStep(StepDetail);
         renderer.useDraw(PassWorld);
         draw(state, f, AquaViewWorld, ranges.detailsStart, ranges.animalsStart);
@@ -280,7 +282,7 @@ struct Shore {
     void diagnostics(const char *png) {
         water.diagnostics(renderer, png);
         if (rays.refracting && rays.samples==1) rays.saveShift(renderer,png);
-        if (rays.active() && !rays.samples) rays.save(renderer, png);
+        if (rays.diagnostic()) rays.save(renderer, png);
     }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
@@ -333,7 +335,7 @@ struct Shore {
         renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         if (waves.separate()) waves.fields(renderer, wind, sample, read);
         renderer.endTiming();
-        if (rays.active() && !rays.samples) rays.trace(renderer, daylight.maps[gpu::view::leavesMap].p);
+        if (rays.diagnostic()) rays.trace(renderer, daylight.maps[gpu::view::leavesMap].p);
         if (selection.audit) selection.copy(renderer);
         return true;
     }
@@ -410,9 +412,10 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.rays.samples = capture_water_samples(rec);
         app.rays.refracting = capture_refraction(rec);
         app.rays.flat = capture_flat_surface(rec);
+        app.rays.sunRays = capture_sun_rays(rec);
     }
     app.renderer.bedMap = app.rays.refracting;
-    app.renderer.reflected = app.rays.samples != 0;
+    app.renderer.reflected = app.rays.samples != 0 || app.rays.roadShadows();
     app.renderer.start(gpu::view::count + UINT(app.renderer.reflected), profile ? TimeCount - 1 : 0);
     if (profile) {
         printf("passes");
