@@ -13,7 +13,9 @@ struct IndirectSelection {
     static constexpr UINT jobs = 12;
     Range ranges[jobs] = {};
     UINT stride = 0, bytes = 0, tick = 0;
-    bool enabled = false, audit = false;
+    bool enabled = false, audit = false, batch = false;
+    const uint8_t *dxil = nullptr;
+    size_t dxilSize = 0;
     Ref<ID3D12RootSignature> root;
     Ref<PSO> pipeline;
     Ref<ID3D12CommandSignature> signature;
@@ -27,7 +29,22 @@ struct IndirectSelection {
         Ref<ID3DBlob> code;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, code.put(), nullptr));
         CHECK(r.dev->CreateRootSignature(0, code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(root.put())));
-        r.computePipeline(source, root.p, pipeline, "chooseDraws");
+        if (dxilSize) {
+            D3D12_FEATURE_DATA_SHADER_MODEL model = {D3D_SHADER_MODEL_6_0};
+            D3D12_FEATURE_DATA_D3D12_OPTIONS1 caps = {};
+            CHECK(r.dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model)));
+            CHECK(r.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &caps, sizeof(caps)));
+            printf("wave,%u,%u,%u,%u\n", UINT(model.HighestShaderModel), UINT(caps.WaveOps),
+                   caps.WaveLaneCountMin, caps.WaveLaneCountMax);
+            if (model.HighestShaderModel < D3D_SHADER_MODEL_6_0 || !caps.WaveOps)
+                fail("SM6 wave experiment unsupported", E_FAIL);
+            D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+            pso.pRootSignature = root.p;
+            pso.CS = {dxil, dxilSize};
+            CHECK(r.dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(pipeline.put())));
+        } else {
+            r.computePipeline(source, root.p, pipeline, "chooseDraws");
+        }
         D3D12_INDIRECT_ARGUMENT_DESC draw = {};
         draw.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
         D3D12_COMMAND_SIGNATURE_DESC commands = {sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), 1, &draw};
@@ -97,6 +114,17 @@ struct IndirectSelection {
         r.cmd->SetComputeRootUnorderedAccessView(gpu::cull::cullArgs, args->GetGPUVirtualAddress());
         r.cmd->SetPipelineState(pipeline.p);
         r.cmd->Dispatch(jobs, 1, 1);
+        if (batch) {
+            // Amplify a short interval for the timer. Serialize overwrites of
+            // the same indirect arguments. Only the final set is consumed.
+            D3D12_RESOURCE_BARRIER barrier = {};
+            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            barrier.UAV.pResource = args.p;
+            for (UINT i = 1; i < 64; ++i) {
+                r.cmd->ResourceBarrier(1, &barrier);
+                r.cmd->Dispatch(jobs, 1, 1);
+            }
+        }
         r.transition(args.p, write, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
         if (r.profileCull) r.cmd->EndQuery(r.timers.p, D3D12_QUERY_TYPE_TIMESTAMP, r.queryCount-1);
     }

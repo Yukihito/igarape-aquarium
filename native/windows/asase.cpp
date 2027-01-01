@@ -10,6 +10,8 @@
 extern "C" bool capture_cull_clock(const void *);
 extern "C" bool capture_world_only(const void *);
 extern "C" bool capture_gpu_cull(const void *);
+extern "C" bool capture_cull_batch(const void *);
+extern "C" const uint8_t *capture_cull_shader(const void *, size_t *);
 extern "C" bool capture_check_cull(const void *);
 #include "daylight.h"
 #include "mirror.h"
@@ -361,6 +363,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.cull = !capture_draw_all(rec);
         app.selection.enabled = capture_gpu_cull(rec);
         app.selection.audit = capture_check_cull(rec);
+        app.selection.batch = capture_cull_batch(rec);
+        app.selection.dxil = capture_cull_shader(rec, &app.selection.dxilSize);
         app.worldOnly = capture_world_only(rec);
         app.clockSelection = capture_cull_clock(rec);
         app.reuse = !capture_live_road(rec);

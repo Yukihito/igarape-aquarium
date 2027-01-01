@@ -1,6 +1,6 @@
 # 「浅瀬」GPU 実験の計画と進捗
 
-**現在地　5 / 20 完了。次はフェーズ2の項目6「Wave 演算」。**
+**現在地　5 / 20 完了。フェーズ2の項目6「Wave 演算」を検証中。**
 
 [保存計画](experiment-storage.md)の段階7を終え、[水面の反射解像度](gpu-01-mirror.md)、[主画面の MSAA](gpu-02-msaa.md)、[スーパーサンプリング](gpu-03-supersampling.md)、[影と透過光](gpu-04-shadows.md)、[GPU による描画対象の選別](gpu-05-selection.md)の比較結果をギャラリーと DAS に保存した。通常版の設定は維持している。
 

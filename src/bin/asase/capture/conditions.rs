@@ -24,6 +24,9 @@ fn switches() -> &'static [&'static str] {
             "GPU_STAGES",
             "GPU_CULL",
             "CHECK_CULL",
+            "DXC_SHARED",
+            "DXC_WAVE",
+            "CULL_BATCH",
             "WORLD_ONLY",
             "CULL_CLOCK",
             "MIRROR_1080",
@@ -186,6 +189,29 @@ option!(capture_gpu_cull, "GPU_CULL");
 #[cfg(windows)]
 option!(capture_check_cull, "CHECK_CULL");
 #[cfg(windows)]
+option!(capture_cull_batch, "CULL_BATCH");
+
+#[cfg(windows)]
+fn cull_shader(selected: &[&str]) -> &'static [u8] {
+    if selected.contains(&"DXC_SHARED") {
+        include_bytes!(concat!(env!("OUT_DIR"), "/shared.dxil"))
+    } else if selected.contains(&"DXC_WAVE") {
+        include_bytes!(concat!(env!("OUT_DIR"), "/wave.dxil"))
+    } else {
+        &[]
+    }
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_cull_shader(rec: *const Recorder, size: *mut usize) -> *const u8 {
+    // Native caller owns both pointers. The embedded bytecode has static lifetime.
+    let bytes = cull_shader(&unsafe { &*rec }.conditions.switches);
+    unsafe { *size = bytes.len() };
+    bytes.as_ptr()
+}
+
+#[cfg(windows)]
 option!(capture_world_only, "WORLD_ONLY");
 #[cfg(windows)]
 option!(capture_cull_clock, "CULL_CLOCK");
@@ -326,9 +352,21 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
     }
     if (selected.contains(&"GPU_CULL") && selected.contains(&"DRAW_ALL"))
-        || (selected.contains(&"CHECK_CULL") && !selected.contains(&"GPU_CULL"))
+        || (["CHECK_CULL", "DXC_SHARED", "DXC_WAVE", "CULL_BATCH"]
+            .iter()
+            .any(|key| selected.contains(key))
+            && !selected.contains(&"GPU_CULL"))
     {
         return Err("indirect selection requires GPU_CULL and conflicts with DRAW_ALL".into());
+    }
+    #[cfg(windows)]
+    if selected.contains(&"DXC_SHARED") || selected.contains(&"DXC_WAVE") {
+        if selected.contains(&"DXC_SHARED") && selected.contains(&"DXC_WAVE") {
+            return Err("choose only one DXC selection shader".into());
+        }
+        if cull_shader(&selected).is_empty() {
+            return Err("DXC observation requires the Windows experiment build".into());
+        }
     }
     if selected.contains(&"WORLD_ONLY")
         && (selected.contains(&"GPU_CULL") || selected.contains(&"DRAW_ALL"))
@@ -418,6 +456,10 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     c.switches = selected;
     if old {
         c.replay = Some(source.to_owned());
+    }
+    #[cfg(windows)]
+    if !cull_shader(&rec.conditions.switches).is_empty() {
+        rec.asset("selection_dxil", cull_shader(&rec.conditions.switches));
     }
     Ok((options, Some(rec)))
 }

@@ -306,6 +306,19 @@ fn build_windows(out: &std::path::Path) {
     ] {
         println!("cargo:rerun-if-changed={path}");
     }
+    // The optional Windows experiment supplies precompiled shader blobs.
+    // Normal builds neither look for DXC nor reuse a previous experiment.
+    println!("cargo:rerun-if-env-changed=IGARAPE_CULL_DXIL");
+    for name in ["shared.dxil", "wave.dxil"] {
+        let bytes = env::var_os("IGARAPE_CULL_DXIL")
+            .map(|dir| {
+                let path = PathBuf::from(dir).join(name);
+                println!("cargo:rerun-if-changed={}", path.display());
+                std::fs::read(path).unwrap()
+            })
+            .unwrap_or_default();
+        std::fs::write(out.join(name), bytes).unwrap();
+    }
     println!("cargo:rerun-if-env-changed=ZIG");
     assert!(
         Command::new("python3")

@@ -42,8 +42,25 @@ bool keepBlock(uint blockId, uint viewId) {
 groupshared uint offsets[256];
 groupshared uint cuts[4097];
 
+#ifdef IGARAPE_WAVE
+groupshared uint nextWave;
+groupshared uint waveSums[64]; // at least 4 lanes per wave, 256 threads
+#endif
+
 [numthreads(256,1,1)]
-void chooseDraws(uint lane:SV_GroupIndex, uint3 gid:SV_GroupID) {
+void chooseDraws(uint tid:SV_GroupIndex, uint3 gid:SV_GroupID) {
+#ifdef IGARAPE_WAVE
+    // Assign contiguous *work* to each wave before reading any block. Even
+    // if the scheduler changes their order, logical lanes always scan 0..255.
+    if(tid==0)nextWave=0;
+    GroupMemoryBarrierWithGroupSync();
+    uint rank=0;
+    if(WaveIsFirstLane())InterlockedAdd(nextWave,1,rank);
+    rank=WaveReadLaneFirst(rank);
+    uint lane=rank*WaveGetLaneCount()+WaveGetLaneIndex();
+#else
+    uint lane=tid;
+#endif
     uint4 job=cullJobs[gid.x+1]; // view, start, stop, word offset
     uint stride=cullJobs[0].x;
     uint first=job.y/stride, count=(job.z+stride-1)/stride-first;
@@ -57,6 +74,18 @@ void chooseDraws(uint lane:SV_GroupIndex, uint3 gid:SV_GroupID) {
     uint previous=lane==0?0:offsets[(lane+255)&255]>>(batch-1);
     uint changes=(bits^((bits<<1)|previous))&((1u<<batch)-1);
     uint total=countbits(changes);
+#ifdef IGARAPE_WAVE
+    // Padded lanes contribute zero. Keep both intrinsics outside divergence.
+    uint at=WavePrefixSum(total);
+    uint sum=WaveActiveSum(total);
+    if(WaveIsFirstLane())waveSums[rank]=sum;
+    GroupMemoryBarrierWithGroupSync();
+    for(uint w=0;w<rank;++w)at+=waveSums[w];
+    if(lane==255) {
+        offsets[255]=at+total;
+        cuts[at+total]=job.z;
+    }
+#else
     GroupMemoryBarrierWithGroupSync();
     offsets[lane]=total;
     // Inclusive scan. No assumptions about hardware subgroup width.
@@ -68,15 +97,17 @@ void chooseDraws(uint lane:SV_GroupIndex, uint3 gid:SV_GroupID) {
     }
     GroupMemoryBarrierWithGroupSync();
     uint at=offsets[lane]-total;
+#endif
     while(changes!=0) {
         uint idx=first+base+firstbitlow(changes);
         cuts[at++]=clamp(idx*stride,job.y,job.z);
         changes&=changes-1;
     }
-    uint edges=offsets[255];
-    if(lane==0)cuts[edges]=job.z; // close the last run if still visible
+#ifndef IGARAPE_WAVE
+    if(lane==0)cuts[offsets[255]]=job.z; // close the last run if still visible
+#endif
     GroupMemoryBarrierWithGroupSync();
-    uint draws=(edges+1)/2;
+    uint draws=(offsets[255]+1)/2;
     if(lane==0)cullArgs[job.w]=draws;
     for(uint j=lane;j<draws;j+=256) {
         uint start=cuts[2*j], end=cuts[2*j+1];
