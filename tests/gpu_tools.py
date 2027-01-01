@@ -17,6 +17,29 @@ layout = shaders["layout"]
 resources = shaders["r"]
 
 
+class BankRegression(unittest.TestCase):
+    def test_reviewed_mirror_change_does_not_mask_other_settings(self):
+        bank = runpy.run_path(str(ROOT / "tools/gpu/bank-regression.py"))
+        upgrade = bank["mirror_upgrade"]
+        old = "diagnostics=SHORE_DXR BANK_MENISCUS\nwaterside_dxil=4104b6f033bd81dd\n"
+        new = "diagnostics=SHORE_DXR BANK_MENISCUS BANK_SURFACE\nwaterside_dxil=e667e1bc7267bd37\n"
+        self.assertTrue(upgrade(old, new))
+        self.assertFalse(upgrade(old, new.replace("SHORE_DXR ", "")))
+        self.assertFalse(upgrade(old, new.replace("e667", "abcd")))
+        self.assertFalse(upgrade(old, new.replace(" BANK_SURFACE", "")))
+
+    def test_bank_gallery_points_at_recorded_frames(self):
+        import re
+        bank = runpy.run_path(str(ROOT / "tools/gpu/bank-regression.py"))
+        page = (ROOT / "tools/gpu/bank-regression.html").read_text()
+        shots = re.findall(r"\['([a-z]+)',(\d+),", page)
+        self.assertEqual(set(bank["SCENES"]), {name for name, tick in shots})
+        self.assertEqual(set(bank["PRESETS"]), set(re.findall(r'<button value="([a-z]+)"', page)))
+        for name, tick in shots:
+            path = ROOT / bank["scene"](name)
+            self.assertIn(tick + " mark", path.read_text().splitlines())
+
+
 class VirtualFlume(unittest.TestCase):
     def test_swim_controls_survive_refinement(self):
         m = runpy.run_path(str(ROOT / "tools/gpu/flume/swim.py"))

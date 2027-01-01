@@ -1,0 +1,15 @@
+# Crouch beside the broken kerb. Look along the joints, then tap the water.
+asase 16 10 24 210
+0 look 1900 -95
+26 keys 8
+77 keys 0
+83 look 0 220
+103 crouch
+135 look 1210 -370
+149 look -210 185
+158 mark
+163 look 355 -95
+171 mark
+178 mark
+180 tap -0.14 -0.54
+216 mark

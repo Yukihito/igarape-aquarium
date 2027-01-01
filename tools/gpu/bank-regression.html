@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>浅瀬　水際の観察</title>
+<style>
+*{box-sizing:border-box}body{margin:32px auto;padding:0 3%;max-width:1460px;background:#111b1d;color:#e6ece7;font:15px/1.65 system-ui}
+header,nav,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,footer{justify-content:space-between}
+button,select,a{font:inherit;padding:6px 11px;border-radius:7px;background:#223233;color:inherit;border:1px solid #48615b;cursor:pointer}
+button[aria-pressed=true]{background:#b9e2ce;color:#0c2722}h1{font-size:26px;margin:4px 0}small,footer{color:#a4bebb}
+nav{margin:12px 0}#frame{overflow:hidden;background:#080f11;position:relative;aspect-ratio:2;border-radius:8px}
+img{position:absolute;display:block;height:auto}p{min-height:1.65em}a{text-decoration:none}
+</style>
+<small>浅瀬　 /　Windows　 /　4K 原画</small>
+<header><h1>水際の観察</h1><select id="shot" aria-label="観察位置"></select></header>
+<nav id="modes">
+<button value="normal">1　通常</button><button value="high">2　高画質</button>
+<button value="fallback">3　高画質・DXR なし</button><button value="refract">4　高画質・屈折のみ DXR</button>
+</nav>
+<div id="frame"></div>
+<p id="note"></p>
+<footer><label><input type="checkbox" id="full">全景を見る</label><span id="status" aria-live="polite"></span>
+<span>← → で場面を移動　1〜4 で画質を比較</span><a id="original" target="_blank">原画を開く ↗</a></footer>
+<script>
+const shots = [
+  ['bank',145,'小石と土',2010,940,1050,525,'小石の中央に土の色が抜けて、輪のように見える場所がないか。'],
+  ['bank',173,'茎と水面',2080,450,1320,660,'草の根元に注目。水上と水中で形がつながっているか。'],
+  ['hill',158,'縁石の側面',2280,1000,1460,730,'斜めに続く縁石で、コンクリートの粒が縦に伸びていないか。'],
+  ['hill',171,'坂道側の継ぎ目',820,1340,1380,690,'継ぎ目に注目して画質を交互に切り替えたとき、水位が動いて見えないか。'],
+  ['hill',178,'波の前',1112,1240,1280,640,'次の場面と同じ視点。濡れた帯と水面に接する細い線の位置を確認。'],
+  ['hill',216,'波紋の通過',1112,1240,1280,640,'細い線の上下動と、縁石が映った像の揺れに違和感がないか。'],
+  ['litter',20,'水底の落ち葉',2110,720,1040,520,'水中の葉が舗装の陰に隠れてしまわないか。']
+]
+const el=id=>document.getElementById(id)
+const select=el('shot'), frame=el('frame'), modes=[...document.querySelectorAll('button')]
+shots.forEach((row,i)=>select.add(new Option((i+1)+' / '+shots.length+'　'+row[2],i)))
+let mode='high', index=-1
+function show(){
+ const [scene,tick,title,x,y,w,h,note]=shots[select.selectedIndex]
+ const [l,t,width,height]=el('full').checked?[0,0,3840,2160]:[x,y,w,h]
+ if(index!==select.selectedIndex){
+   frame.replaceChildren()
+   index=select.selectedIndex
+   for(const b of modes){
+     const image=new Image()
+     image.alt=title+'　'+b.textContent
+     image.src=scene+'-'+b.value+'/'+String(tick).padStart(4,'0')+'.png'
+     frame.append(image)
+   }
+ }
+ frame.style.aspectRatio=width+'/'+height
+ modes.forEach((button,i)=>{
+   const active=mode===button.value, image=frame.children[i]
+   button.setAttribute('aria-pressed',active)
+   image.style.cssText='width:'+384000/width+'%;left:'+(-100*l/width)+'%;top:'+(-100*t/height)+'%;visibility:'+(active?'visible':'hidden')
+   if(active)el('original').href=image.src
+ })
+ el('status').textContent=scene+'　F'+tick+'　'+width+' × '+height
+ el('note').textContent=note
+}
+modes.forEach(b=>b.onclick=()=>{mode=b.value;show()})
+document.onchange=show
+document.onkeydown=e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey)return
+ if(/^[1-4]$/.test(e.key))mode=modes[Number(e.key)-1].value
+ else if(e.target!==select && ['ArrowLeft','ArrowRight'].includes(e.key)){
+   select.selectedIndex=(index+(e.key==='ArrowLeft'?-1:1)+shots.length)%shots.length
+ } else return
+ e.preventDefault()
+ show()
+}
+show()
+</script></html>
