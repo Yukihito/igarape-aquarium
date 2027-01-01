@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>20　浅瀬に帰る　｜　GPU 実験</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5ef;color:#153436;font:15px/1.85 -apple-system,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1480px;margin:auto;padding:28px 4vw 64px}
+.row,nav,header,.controls{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.row,header{justify-content:space-between}
+header,footer,small{color:#206866;font:600 13px/1.7 ui-monospace,monospace;letter-spacing:.06em}
+header{border-top:2px solid;padding:12px 0}
+h1,h2,h3{font-family:"Hiragino Mincho ProN",serif;margin:0;letter-spacing:.04em}
+h1{font-size:clamp(30px,4vw,52px);line-height:1.5}
+h2{font-size:24px;margin-top:24px}
+h3{font-size:18px}
+p{margin:4px 0 12px}
+button,select{font:inherit;color:inherit;background:#fffefa;border:1px solid #bbc9c1;border-radius:7px;cursor:pointer;padding:4px 14px}
+button.active,button:hover,#play{color:white;background:#155d5b;border-color:#155d5b}
+nav{margin:10px 0}
+#hint{min-height:1.8em}
+figure{border-radius:10px;overflow:hidden;background:#09252f;color:#fff;margin:0}
+.labels{display:flex;font-weight:600;font-size:14px}
+.labels div{width:50%;padding:7px 1.5%}
+.labels strong{float:right}
+.labels div:first-child{color:#ffd394;border-right:1px solid #76918b}
+.labels div+div{color:#66eedb}
+video,canvas{display:block;width:100%;cursor:pointer}
+video{aspect-ratio:32/9}
+.controls{margin:12px 0}
+output{min-width:82px}
+input{flex:1;min-width:90px;accent-color:#187b72;cursor:pointer}
+.graph{background:#fffefa;border:1px solid #d3dad0;border-radius:9px;padding:12px}
+.graph span{font-weight:600}
+.old{color:#af621e}.new,a{color:#08786c}
+.note{font-size:13px;color:#526563}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:14px 0}
+.cards section,footer{border-top:1px solid #b9c8bd;padding-top:12px}
+footer{margin-top:28px}
+@media(max-width:800px){.cards{grid-template-columns:1fr;gap:10px}.labels{font-size:11px}.labels strong{display:block;float:none}main{padding:14px 3vw}button,select{padding:4px 8px}}
+</style>
+<main>
+<header><span>浅瀬　 /　 GPU EXPERIMENTS　　20 — 20</span><span>APPLE M2　 ·　 METAL</span></header>
+<div class="row"><h1>浅瀬に帰る</h1><nav><button id="launch">砂底からのひとかき</button><button id="turn">旋回と加速</button></nav></div>
+<p id="hint"></p>
+<figure>
+<div class="labels"><div>従来の泳ぎ<strong id="a"></strong></div><div>ヒレの反作用を反映<strong id="b"></strong></div></div>
+<video muted autoplay loop playsinline preload="auto" aria-label="泳ぎの同時比較"></video>
+</figure>
+<div class="controls">
+<button id="play">一時停止</button><button id="back">先頭</button>
+<input type="range" min="0" max="1000" value="0" id="seek" aria-label="再生位置">
+<output id="time"></output>
+<select id="rate" aria-label="再生速度"><option value=".25">¼ 倍</option><option value=".5">½ 倍</option><option selected value="1">等速</option></select>
+<button id="focus"></button>
+</div>
+<div class="graph">
+<div class="row"><div><span class="old">━ 従来</span>　　 <span class="new">━ 更新版</span></div>
+<select id="metric" aria-label="比較項目"><option>水平移動の速さ　cm/s</option><option>旋回の角速度　°/s</option><option>開始時からの高さ　cm</option></select></div>
+<canvas width="1500" height="220" aria-label="変更前後の時系列"></canvas>
+</div>
+<p class="note">グラフをクリックしてその瞬間へ。時刻は「浅瀬」のシーン内の秒数です。カメラが追う個体の中心と向きを毎秒60回記録し、表示フレームの前後から変化を測りました。動画は左右を合わせて毎秒30コマです。</p>
+<h2>仮想水槽から持ち帰ったもの</h2>
+<div class="cards"><section><h3>01　波と加速の間</h3><p>頭から尾へ波を送る泳ぎでは、前のヒレが中央を上向きに通過してから約0.11周期後に速度の山が来ました。漕ぐ力が弱くなると、この小さな緩急も薄れます。</p></section>
+<section><h3>02　曲がるためのひとかき</h3><p>片側のヒレを休めると、外側の力で体が内を向きます。左右が揃い始めてもすぐには向きが戻らず、少し遅れてもう一度速度に乗ります。</p></section>
+<section><h3>03　砂を離れる二拍</h3><p>前のヒレが持ち上がる間は砂底に留まります。押し下げが胴の太いところへ伝わってから前へ。水平速度に現れる二つの山を見てください。</p></section></div>
+<p>水たまりを巡る道筋と、足音や獲物に反応する行動は残しています。三次元の水槽で確かめた傾向を、左右のヒレの振幅と波の進み方から計算する軽い運動モデルに移しました。振幅の重みや砂底からの発進距離は、今回の水景に合わせた演出です。</p>
+<p class="note" id="timing"></p>
+<footer><a href="launch.mp4">泳ぎ出しの動画</a>　 /　 <a href="turn.mp4">旋回の動画</a>　 /　 <a href="../windows-link/Swim-pool01/index.html">19　仮想水槽</a>　 /　 <a href="../../docs/gpu-20-return.md">実験ノート</a></footer>
+</main>
+<script>
+"use strict";
+const {clips,bench}=__DATA__;
+const $=id=>document.getElementById(id),video=document.querySelector("video");
+const canvas=document.querySelector("canvas"),ctx=canvas.getContext("2d");
+let key,frame=-1;
+function show(k){
+  key=k;frame=-1;
+  const launch=k==="launch";
+  for(const n of Object.keys(clips))$(n).classList.toggle("active",k===n);
+  $("hint").textContent=launch?"ヒレが水を押し、砂底から浮き上がる瞬間。頭の先と、底に残る小石の間隔に注目してください。":"浅瀬で大きく回り込むところで、内側のヒレと、頭が向きを変えるタイミングを見比べてください。";
+  $("focus").textContent=launch?"一押し目へ":"旋回の頂点へ";
+  $("metric").selectedIndex=launch?0:1;
+  video.poster=k+".png";video.src=k+".mp4";
+  video.defaultPlaybackRate=video.playbackRate=+$("rate").value;
+  video.play().catch(()=>{$("play").textContent="再生"});
+  draw(0)
+}
+function draw(i){
+  frame=i;
+  const d=clips[key],n=d.tracks[0].length,m=$("metric").selectedIndex;
+  const unit=[" cm/s"," °/s"," cm"][m];
+  const series=d.tracks.map(track=>track.map(a=>a[m]));
+  $("a").textContent=series[0][i].toFixed(2)+unit;
+  $("b").textContent=series[1][i].toFixed(2)+unit;
+  $("time").textContent=(d.start+i/30).toFixed(2)+" 秒";
+  $("seek").value=1000*i/(n-1);
+  let lo=Math.min(0,...series.flat()),hi=Math.max(...series.flat())*1.06;
+  const X=j=>82+j*1380/(n-1),Y=v=>178-(v-lo)/(hi-lo)*148,c=ctx;
+  function line(x,y,u,v,col){c.strokeStyle=col;c.lineWidth=1.7;c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke()}
+  c.clearRect(0,0,1500,220);c.font="20px monospace";c.fillStyle="#54706a";
+  for(let j=0;j<=4;j++){
+    const v=lo+(hi-lo)*j/4;
+    line(82,Y(v),1462,Y(v),"#d6e1db");c.fillText(v.toFixed(1),4,Y(v)+7)
+  }
+  for(let j=0;j<n;j+=30)c.fillText((d.start+j/30).toFixed(2),X(j)-26,210);
+  line(X(i),15,X(i),184,"#345657");
+  series.forEach((s,j)=>{
+    c.beginPath();c.strokeStyle=c.fillStyle=j?"#008577":"#c07730";c.lineWidth=3.8;
+    s.forEach((v,a)=>c.lineTo(X(a),Y(v)));c.stroke();
+    c.beginPath();c.arc(X(i),Y(s[i]),6.5,0,2*Math.PI);c.fill()
+  })
+}
+function seek(f){
+  video.pause();
+  const i=Math.round(Math.max(0,Math.min(1,f))*(clips[key].tracks[0].length-1));
+  video.currentTime=i/30;draw(i)
+}
+function animate(){
+  const i=Math.min(clips[key].tracks[0].length-1,Math.floor(video.currentTime*30+.0001));
+  if(i!==frame)draw(i);
+  requestAnimationFrame(animate)
+}
+$("time").style.fontVariantNumeric="tabular-nums";
+$("turn").onclick=()=>show("turn");$("launch").onclick=()=>show("launch");
+$("play").onclick=video.onclick=()=>video.paused?video.play():video.pause();
+video.onplay=()=>$("play").textContent="一時停止";video.onpause=()=>$("play").textContent="再生";
+$("metric").onchange=()=>draw(frame);
+$("back").onclick=()=>{video.currentTime=0;video.play()};
+$("rate").onchange=()=>video.playbackRate=+$("rate").value;
+$("focus").onclick=()=>seek((key==="launch"?34:125)/(clips[key].tracks[0].length-1));
+$("seek").oninput=e=>seek(+e.target.value/1000);
+canvas.onclick=e=>seek((e.offsetX/canvas.clientWidth*1500-82)/1380);
+$("timing").textContent="Apple M2、2304 × 1296、2倍MSAA。動画収録とは別に同じ旋回を各3回計測しました。各版1,260フレームのGPU時間の中央値は、従来 "+bench.before[1].toFixed(2)+" ms、更新版 "+bench.after[1].toFixed(2)+" ms でした。";
+show("launch");requestAnimationFrame(animate)
+</script>
+</html>
