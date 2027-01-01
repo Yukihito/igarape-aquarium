@@ -85,7 +85,7 @@ struct Shore {
         wind.shoreline(renderer, line, width, height, waves.separate());
         bed.upload(renderer, images.probes);
     }
-    void pipelines(const char *source) {
+    void pipelines(const char *source, bool switchable) {
         renderer.mirrorSamples = 4;
         const DXGI_FORMAT formats[] = {scene, depth};
         for (auto format : formats) {
@@ -145,7 +145,18 @@ struct Shore {
             {PassHighlights,     "fullScreen",       "extractSun"},
             {PassWaterLens,      "fullScreen",       "water"},
         };
-        renderer.makeDraws(source, programs, water.layers);
+        // Interactive presets share the same device, descriptors and single-sample
+        // passes. Fixed-count experiments still compile just their requested variant.
+        char *four = nullptr;
+        if (switchable && renderer.mirrorSamples == 4) {
+            const size_t size = strlen(source) + 64;
+            four = (char *)malloc(size);
+            if (!four) fail("quality source", E_OUTOFMEMORY);
+            snprintf(four, size, "#define SCENE_SAMPLES 4\n%s", source);
+            renderer.computePipeline(four, water.resolveRoot.p, water.resolve4, "resolveStreet");
+        }
+        renderer.makeDraws(source, programs, water.layers, four);
+        free(four);
         free(variant);
     }
     void draw(void *state, const AquaFrame &f, AquaView view, size_t start, size_t stop) {
@@ -184,7 +195,20 @@ struct Shore {
         targets.reflection.resize(renderer, grid, size, observe4K);
     }
     void resize(UINT width, UINT height, HWND hwnd = nullptr) {
+        const UINT count = water.resolve4.p ? (quality == Quality::High ? 4u : 2u) : renderer.samples;
+        const bool changed = count != renderer.samples;
+        if (changed) {
+            renderer.requireIdle();
+            renderer.samples = count;
+        }
         if (width == renderer.outputW && height == renderer.outputH) {
+            if (changed) {
+                targets.road.reset();
+                discardRoad(&accepted);
+                clearRoadView();
+                renderer.sceneTargets(scene);
+                water.bindSamples(renderer);
+            }
             resizeMirror();
             return;
         }
@@ -212,6 +236,9 @@ struct Shore {
             }
             printf("raster,%u,%u,%u,%u,%llu\n", renderer.w, renderer.h, renderer.outputW, renderer.outputH, bytes);
         }
+        clearRoadView();
+    }
+    void clearRoadView() {
         // Bind a null MSAA view until the first stationary frame.
         D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
         sd.Format = scene;
@@ -405,7 +432,9 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     }
     bool trace = GetEnvironmentVariableW(L"IGARAPE_FRAME_LOG", nullptr, 0) > 0;
     Host host(seconds || trace ? "" : path);
-    Shore app(*ranges, rec ? capture_scene_samples(rec) : 2);
+    const UINT requested = rec ? capture_scene_samples(rec) : 2;
+    const bool high4 = rec && capture_quality_high(rec) && requested == 4;
+    Shore app(*ranges, high4 ? 2 : requested);
     if (rec) {
         app.renderer.sunSize *= capture_light_scale(rec, false);
         app.bed.filmHeight *= capture_light_scale(rec, true);
@@ -446,7 +475,9 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
             printf(",%s", label);
         putchar('\n');
     }
-    app.pipelines(shader);
+    app.pipelines(shader, !path || high4);
+    if (high4 && !app.water.resolve4.p)
+        fail("unsupported high quality MSAA", DXGI_ERROR_UNSUPPORTED);
     if (rec) app.waves.start(app.renderer, capture_queue_mode(rec));
     app.upload(*images, {bank, bankSize}, line, width, height);
     if (app.observe4K) {
@@ -484,7 +515,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     if (seconds)
         return endurance(app, state, seconds);
     Window<ShoreControls> window({state, shore_walking(state), app.quality, app.targets.reflection,
-                                   app.renderer.name});
+                                   app.renderer, app.targets.road});
     return window.run(app, host.test, trace);
 }
 
@@ -495,7 +526,7 @@ extern "C" int shore_check_shaders(const char *source) {
     Shore app({});
     app.renderer.start(gpu::view::count);
     app.water.layers = true;
-    app.pipelines(source);
+    app.pipelines(source, true);
     app.renderer.checkDraws(false);
     puts("OK,asase");
     return 0;

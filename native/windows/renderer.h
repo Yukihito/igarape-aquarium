@@ -28,7 +28,7 @@ struct Renderer {
     Ref<ID3D12DescriptorHeap> rtv, dsv, srv;
     Ref<ID3D12RootSignature> root;
     bool reflected = false, bedMap = false;
-    const UINT samples;
+    UINT samples;
     UINT mirrorSamples = 0;
     explicit Renderer(UINT count) : samples(count) {}
     Ref<Resource> vertex, index, model, pigment, shadow, clockData;
@@ -285,11 +285,12 @@ struct Renderer {
         dev->CreateShaderResourceView(shadow.p, &sd, slot(srv.p, gpu::view::shadow));
     }
     static_assert(UINT(gpu::draw::Model) == UINT(gpu::specimen::Model));
-    Ref<PSO> graphics[PassCount];
+    Ref<PSO> graphics[PassCount], scene4[PassCount];
     DrawTarget activeTarget = TargetCount;
     template <size_t N>
-    void makeDraws(const char *source, const DrawProgram (&programs)[N], bool diagnostics = false) {
-        CompiledStage vertices[PassCount], pixels[PassCount];
+    void makeDraws(const char *source, const DrawProgram (&programs)[N], bool diagnostics = false,
+                   const char *four = nullptr) {
+        CompiledStage vertices[PassCount], pixels[PassCount], pixels4[PassCount];
         for (auto program : programs) {
             if (program.diagnostic && !diagnostics)
                 continue;
@@ -301,6 +302,14 @@ struct Renderer {
             d.VS = shaderCode(vertices, source, program.vertex, "vs_5_0");
             d.PS = shaderCode(pixels, source, program.pixel, "ps_5_0");
             CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(graphics[id].put())));
+            if (four && attachments[drawRules[id].target].samples == SceneSamples) {
+                // Only coverage and cached road lookup depend on SCENE_SAMPLES.
+                // Reuse all other compiled code, but give each pass a 4x PSO.
+                d.SampleDesc.Count = 4;
+                if (id == PassLeafWorld || id == PassLitRoad)
+                    d.PS = shaderCode(pixels4, four, program.pixel, "ps_5_0");
+                CHECK(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(scene4[id].put())));
+            }
         }
     }
     // The offline audit enables the diagnostic views as well.
@@ -338,7 +347,7 @@ struct Renderer {
     void useDraw(DrawPass pass) {
         if (drawRules[pass].target != activeTarget || !graphics[pass].p)
             fail("draw target mismatch", E_INVALIDARG);
-        cmd->SetPipelineState(graphics[pass].p);
+        cmd->SetPipelineState(samples == 4 && scene4[pass].p ? scene4[pass].p : graphics[pass].p);
     }
     void computePipeline(const char *source, ID3D12RootSignature *layout, Ref<PSO> &result, const char *entry) {
         Ref<ID3DBlob> cs;
@@ -410,6 +419,20 @@ struct Renderer {
         if (submitted != serial || frameFence > serial || targets.copyFence > serial)
             fail("unfinished frame", E_UNEXPECTED);
     }
+    // A sample-count change does not resize the swap chain or the resolved frame.
+    void sceneTargets(DXGI_FORMAT sceneFormat) {
+        requireIdle();
+        const bool post = sceneFormat != screen;
+        image(targets.color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+              D3D12_RESOURCE_STATE_RENDER_TARGET);
+        dev->CreateRenderTargetView(targets.color.p, nullptr, slot(rtv.p, colorSlot(post ? TargetStreet : TargetSpecimen)));
+        image(targets.z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+              D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
+        dd.Format = depth;
+        dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
+        dev->CreateDepthStencilView(targets.z.p, &dd, slot(dsv.p, gpu::dsv::world));
+    }
     void resize(UINT width, UINT height, HWND window = nullptr, DXGI_FORMAT sceneFormat = screen,
                 UINT internalHeight = 0) {
         if (internalHeight && (window || sceneFormat == screen || width != 3840 || height != 2160 ||
@@ -426,15 +449,7 @@ struct Renderer {
         outputW = width;
         outputH = height;
         bool post = sceneFormat != screen;
-        image(targets.color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-              D3D12_RESOURCE_STATE_RENDER_TARGET);
-        dev->CreateRenderTargetView(targets.color.p, nullptr, slot(rtv.p, colorSlot(post ? TargetStreet : TargetSpecimen)));
-        image(targets.z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-              D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
-        dd.Format = depth;
-        dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
-        dev->CreateDepthStencilView(targets.z.p, &dd, slot(dsv.p, gpu::dsv::world));
+        sceneTargets(sceneFormat);
         if (!window) {
             targets.resultState = post ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_RESOLVE_DEST;
             image(targets.result, outputW, outputH, screen, 1, post ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET

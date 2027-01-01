@@ -9,7 +9,7 @@ struct WaterTargets {
 };
 struct Water {
     Ref<ID3D12RootSignature> resolveRoot;
-    Ref<PSO> resolve;
+    Ref<PSO> resolve, resolve4;
     bool layers = GetEnvironmentVariableW(L"IGARAPE_WATER_LAYERS", nullptr, 0) > 0;
     void pipelines(Renderer &r, const char *source) {
         D3D12_ROOT_PARAMETER params[gpu::resolve::count] = {};
@@ -21,7 +21,7 @@ struct Water {
                                        IID_PPV_ARGS(resolveRoot.put())));
         r.computePipeline(source, resolveRoot.p, resolve, "resolveStreet");
     }
-    void resize(Renderer &r, WaterTargets &images) {
+    void bindSamples(Renderer &r) {
         D3D12_SHADER_RESOURCE_VIEW_DESC read = {};
         read.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
         read.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -29,6 +29,9 @@ struct Water {
         r.dev->CreateShaderResourceView(r.targets.color.p, &read, r.slot(r.srv.p, gpu::view::colorSamples));
         read.Format = DXGI_FORMAT_R32_FLOAT;
         r.dev->CreateShaderResourceView(r.targets.z.p, &read, r.slot(r.srv.p, gpu::view::zSamples));
+    }
+    void resize(Renderer &r, WaterTargets &images) {
+        bindSamples(r);
         auto target = [&](Ref<Resource> &obj, DXGI_FORMAT format, UINT input, UINT output) {
             r.image(obj, r.w, r.h, format, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -47,7 +50,7 @@ struct Water {
         r.transition(images.worldZ.p, sample, write);
         r.cmd->SetComputeRootSignature(resolveRoot.p);
         r.bind(gpu::resolve::samples, gpu::base::samples);
-        r.cmd->SetPipelineState(resolve.p);
+        r.cmd->SetPipelineState(r.samples == 4 && resolve4.p ? resolve4.p : resolve.p);
         r.cmd->Dispatch((r.w + 7) / 8, (r.h + 7) / 8, 1);
         r.transition(images.worldColor.p, write, sample);
         r.transition(images.worldZ.p, write, sample);

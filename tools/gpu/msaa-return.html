@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>空に透ける葉柄 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{margin:4vh auto 8vh;width:min(94%,1360px);color:#eef3ef;background:#10191e;font:15px/1.65 system-ui}
+h1,h2{font:500 clamp(24px,3vw,34px) serif;margin:.25em 0}
+h2{font-size:23px;margin-top:1.4em}
+small{color:#c8b18a;letter-spacing:.12em}
+p{color:#c3d0cf;margin:.65em 0 1.1em}
+nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+button,select{background:#233238;color:inherit;border:1px solid #48606a;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button[aria-pressed=true]{background:#e5d3af;color:#121a1e}
+input{min-width:100px;flex:1;accent-color:#e5d3af}
+output{font-variant-numeric:tabular-nums}
+aside{display:grid;grid-template-columns:1fr 1fr;background:#233238;text-align:center;padding:.38em}
+video,img{display:block;width:100%}
+video{aspect-ratio:32/9}
+#detail{width:min(100%,1024px);overflow:hidden;aspect-ratio:16/9}
+#detail img{image-rendering:pixelated}
+#detail.two img,#detail.four img{width:200%}
+#detail.four img{transform:translateX(-50%)}
+a{color:#b5d6e5}
+@media(max-width:670px){button,select{font-size:13px;padding:5px 8px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　06　　Windows</small>
+<h1>空に透ける葉柄</h1>
+<p>反射画像の縦横は両側とも75%に固定しました。左が前回の高画質、右が今回の高画質です。アプリの通常画質では反射が50%になります。</p>
+<nav aria-label="場面">
+<button data-scene="leaf" aria-pressed="true">木の葉</button>
+<button data-scene="feeler" aria-pressed="false">三葉虫の触角</button>
+<button data-scene="fin" aria-pressed="false">アノマロカリスのヒレ</button>
+</nav>
+<p id="guide" aria-live="polite"></p>
+<aside><span>2倍 MSAA</span><span>4倍 MSAA</span></aside>
+<video autoplay loop muted playsinline src="../../target/return-msaa06/leaf.mp4" aria-label="主画面の輪郭の比較"></video>
+<nav>
+<button id="play">再生</button>
+<button id="stop">1.50 秒で止める</button>
+<input type="range" min="0" max="179" value="0" aria-label="動画のコマ">
+<output>0.00 秒</output>
+<select aria-label="再生速度"><option value="1">等速</option><option value=".5">½ 倍速</option><option value=".25">¼ 倍速</option></select>
+</nav>
+<small>4K 切り出し　／　各 3 秒　／　60 fps</small>
+<h2>同じ位置で重ねて見る</h2>
+<p>1.50 秒の原画です。Q キーで2倍と4倍を切り替えられます。差分では、明るい部分ほど輪郭の描かれ方が大きく変わっています。</p>
+<nav aria-label="静止画">
+<button data-mode="two" aria-pressed="false">2倍</button>
+<button data-mode="four" aria-pressed="true">4倍</button>
+<button data-mode="diff" aria-pressed="false">差分を8倍に強調</button>
+</nav>
+<div id="detail" class="four"><img alt="主画面の比較" src="../../target/return-msaa06/leaf.png"></div>
+<p>4Kの全景を開く　<a id="before">2倍</a>　<a id="after">4倍</a></p>
+<script>
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+const video=$('video'), pos=$('input'), base='../../target/return-msaa06/';
+let scene='leaf',mode='four';
+const guides={
+ leaf:'左寄りの空を斜めに横切る細い葉柄に注目。揺れている間に、線の太さが急に変わる箇所が減っています。',
+ feeler:'左上から斜めに伸びる触角の両縁を見比べます。水底との明暗差が小さく、違いはごくわずかです。',
+ fin:'隣り合ったヒレの境界を見比べます。差分に切り替えると、重なる縁や先端に沿って変化が現れます。'
+};
+function still(){
+ $('#guide').textContent=guides[scene];
+ all('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===scene));
+ all('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+ $('#detail').className=mode;
+ const src=base+scene+(mode==='diff'?'-delta':'')+'.png';
+ if($('#detail img').getAttribute('src')!==src)$('#detail img').src=src;
+ $('#before').href=base+scene+'-prev/0090.png';
+ $('#after').href=base+scene+'-high/0090.png';
+}
+function update(){
+ pos.value=Math.round(video.currentTime*60);
+ $('output').value=video.currentTime.toFixed(2)+' 秒';
+ $('#play').textContent=video.paused?'再生':'一時停止';
+}
+function seek(t){video.pause();video.currentTime=t/60;update()}
+all('[data-scene]').forEach(b=>b.onclick=()=>{
+ if(scene===b.dataset.scene)return;
+ const time=video.currentTime, playing=!video.paused;
+ scene=b.dataset.scene;
+ still();
+ video.autoplay=false;
+ video.onloadedmetadata=()=>{
+  video.currentTime=time;
+  video.playbackRate=Number($('select').value);
+  if(playing)video.play().catch(()=>{});
+ };
+ video.src=base+scene+'.mp4';
+});
+all('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;still()});
+document.addEventListener('keydown',e=>{
+ if(e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.key.toLowerCase()!=='q')return;
+ mode=mode==='two'?'four':'two';still();
+});
+video.ontimeupdate=video.onplay=video.onpause=update;
+pos.oninput=()=>seek(Number(pos.value));
+$('#stop').onclick=()=>seek(90);
+$('select').onchange=e=>video.playbackRate=Number(e.target.value);
+$('#play').onclick=()=>video.paused?video.play():video.pause();
+still();
+</script>
+</html>

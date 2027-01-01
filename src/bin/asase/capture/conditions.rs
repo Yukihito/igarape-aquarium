@@ -812,16 +812,28 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .count();
     let presets = usize::from(selected.contains(&"QUALITY_NORMAL"))
         + usize::from(selected.contains(&"QUALITY_HIGH"));
-    if presets > 0
-        && (presets > 1
+    if presets > 0 {
+        let high = selected.contains(&"QUALITY_HIGH");
+        // The first high preset only changed reflection size. Persist the
+        // new sample count explicitly, leaving those older recordings at 2x.
+        if presets > 1
             || selected.iter().any(|&key| {
                 !matches!(
                     key,
                     "QUALITY_NORMAL" | "QUALITY_HIGH" | "GPU_STAGES" | "MIRROR_CLIP"
-                )
-            }))
-    {
-        return Err("choose one quality preset without experiment overrides".into());
+                ) && !CROPS.contains(&key)
+                    && !(old && high && key == "MSAA_4")
+            })
+        {
+            return Err("choose one quality preset without experiment overrides".into());
+        }
+        if high && !old {
+            let at = selected
+                .iter()
+                .position(|key| CROPS.contains(key))
+                .unwrap_or(selected.len());
+            selected.insert(at, "MSAA_4");
+        }
     }
     if mirrors > 1 || (mirrors + presets == 0 && selected.contains(&"MIRROR_CLIP")) {
         return Err("select exactly one mirror resolution for the 4K experiment".into());
@@ -833,9 +845,9 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     let crops = CROPS.iter().filter(|key| selected.contains(key)).count()
         + usize::from(selected.contains(&"CLIP_RISE"));
     if samples > 1
-        || (samples == 1 && mirrors != 1)
+        || (samples == 1 && mirrors + presets != 1)
         || crops > 1
-        || (crops == 1 && (samples != 1 || selected.contains(&"MIRROR_CLIP")))
+        || (crops == 1 && (samples + presets == 0 || selected.contains(&"MIRROR_CLIP")))
     {
         return Err("invalid MSAA observation or clip selection".into());
     }

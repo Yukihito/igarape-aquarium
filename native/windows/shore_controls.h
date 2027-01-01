@@ -6,7 +6,8 @@ struct ShoreControls {
     bool walking;
     shore::Quality &quality;
     const shore::Mirror &reflection;
-    const char *device;
+    const Renderer &renderer;
+    const Ref<Resource> &road;
     DWORD pad = XUSER_MAX_COUNT;
     ULONGLONG nextScan = 0;
     WORD buttons = 0;
@@ -15,10 +16,12 @@ struct ShoreControls {
     UINT width = 0, height = 0, held = 0;
     bool locked = false, resumePointer = false, tapPending = false;
     int lastX = 0, lastY = 0;
-    float initialHeight = 0;
+    float initialHeight = 0, pausedTime = 0;
     float testForward[3] = {};
     void formatTitle(wchar_t (&text)[640], const wchar_t *adapter) const {
-        const wchar_t *label = quality == shore::Quality::High ? L"高画質（反射 75%）" : L"通常（反射 50%）";
+        const wchar_t *label = L"通常（2× MSAA・反射 50%）";
+        if (quality == shore::Quality::High)
+            label = renderer.mirrorSamples == 4 ? L"高画質（4× MSAA・反射 75%）" : L"高画質（2× MSAA・反射 75%）";
         swprintf(text, 640, L"浅瀬    /    %ls    Q  切り替え    |    %ls    ·    DirectX 12    |    "
                  L"F  歩行・鑑賞     WASD  移動     クリック  見回す・水面を叩く     C  しゃがむ     "
                  L"1  アノマロカリス     2  三葉虫     Esc  戻る", label, adapter);
@@ -29,7 +32,7 @@ struct ShoreControls {
         quality = quality == Quality::Normal ? Quality::High : Quality::Normal;
         dirty = true;
         wchar_t title[640], adapter[512];
-        MultiByteToWideChar(CP_UTF8, 0, device, -1, adapter, 512);
+        MultiByteToWideChar(CP_UTF8, 0, renderer.name, -1, adapter, 512);
         formatTitle(title, adapter);
         SetWindowTextW(hwnd, title);
     }
@@ -358,7 +361,13 @@ struct ShoreControls {
         for (auto *image : images)
             if (image->GetDesc().Width != w || image->GetDesc().Height != h)
                 return false;
-        printf("quality,%u,%u,%u,%u\n", width, height, w, h);
+        UINT count = high && renderer.mirrorSamples == 4 ? 4 : 2;
+        if (!wcsstr(title, count == 4 ? L"4× MSAA" : L"2× MSAA") || renderer.samples != count ||
+            renderer.targets.color->GetDesc().SampleDesc.Count != count ||
+            renderer.targets.z->GetDesc().SampleDesc.Count != count ||
+            (road.p && road->GetDesc().SampleDesc.Count != count))
+            return false;
+        printf("quality,%u,%u,%u,%u,%u,%u\n", width, height, w, h, count, UINT(road.p != nullptr));
         return true;
     }
     bool verify(HWND hwnd, UINT i, const AquaFrame &f) {
@@ -503,7 +512,24 @@ struct ShoreControls {
         case 24: {
             if (!checkQuality(hwnd, false))
                 return false;
-            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad / drift / quality OK");
+            SendMessageW(hwnd, WM_KEYDOWN, '3', 0);
+            SendMessageW(hwnd, WM_KEYDOWN, VK_SPACE, 0);
+            break;
+        }
+        case 25:
+            pausedTime = f.eyeTime[3];
+            break;
+        case 36:
+        case 48:
+        case 60: {
+            if (f.eyeTime[3] != pausedTime || !checkQuality(hwnd, i == 48) ||
+                (renderer.mirrorSamples == 4 && !road.p && !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0)))
+                return false;
+            if (i < 60) {
+                SendMessageW(hwnd, WM_KEYDOWN, 'Q', 0);
+                break;
+            }
+            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad / drift / paused MSAA OK");
             DestroyWindow(hwnd);
         }
         }
