@@ -50,7 +50,7 @@ template<class Settings,class Sample=Cell> struct Channel {
             read?D3D12_RESOURCE_STATE_COPY_DEST:D3D12_RESOURCE_STATE_UNORDERED_ACCESS,nullptr,IID_PPV_ARGS(&b.p)));
     }
 
-    void start(int cells) {
+    void start(int cells, unsigned populations=9) {
         Object<IDXGIFactory1> factory;
         OK(CreateDXGIFactory1(IID_PPV_ARGS(&factory.p)));
         for(UINT i=0;;++i){
@@ -95,7 +95,7 @@ template<class Settings,class Sample=Cell> struct Channel {
         desc.pRootSignature=root.p;
         desc.CS={cs->GetBufferPointer(),cs->GetBufferSize()};
         OK(dev->CreateComputePipelineState(&desc,IID_PPV_ARGS(&kernel.p)));
-        for(auto& b:fluid)allocate(b,36ull*cells);
+        for(auto& b:fluid)allocate(b,sizeof(float)*UINT64(populations)*cells);
         bytes=sizeof(Sample)*cells;
         allocate(view,bytes);
         allocate(cpu,bytes+16,true);
