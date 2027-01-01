@@ -1,14 +1,31 @@
-// Project entire bank faces in one space. Bending only their submerged
-// vertices moves the interpolated y=0 contour away from the physical one.
-// DXR already bends the sightline there. The cached road and underwater
-// animals still use their existing apparent-depth passes.
+// Waterline policy. Keep the three decisions together, but independent:
+// a stone following the cached road can still need fresh colour at a ray hit.
+bool bankStone(float k) {
+    return k == ShoreStone || k == ShoreGrit;
+}
+
+bool physicalWithoutDXR(float k) {
+    // A compressed face shifts the dry part of the kerb even in raster mode.
+    return k == ShoreCurb;
+}
+
+// Both the raster pass and the ray lookup must project the whole object in
+// one space. aggregate::mark_waterline sets motion on all vertices of a
+// crossing stone. Fully submerged stones and litter follow the cached road.
 float4 bankClip(float3 position, AquaVertex a) {
     float k = a.material;
-    // Fully submerged litter and stones must stay with the cached road.
-    bool crossingStone = (k == ShoreStone || k == ShoreGrit) && a.motion > 0.;
+    bool crossingStone = bankStone(k) && a.motion > 0.;
     if (k == ShoreCurb || k == ShoreSoil || shoreWind(k) || k == ShoreBark || crossingStone)
         return project(position,f);
     return submergedClip(position,f);
+}
+
+// A similar height at the soil / gravel seam does not identify the same
+// surface. This includes fully submerged stones, regardless of projection.
+bool needsHitColor(float k, float2 uv, float clipW, float rasterHeight, float hitY) {
+    bool bank = k == ShoreSoil || k == ShoreCurb || k == ShoreStone || k == ShoreGrit;
+    return bank || any(uv != saturate(uv)) || clipW <= 0. || rasterHeight >= 0. ||
+           abs(rasterHeight - hitY) > .0025;
 }
 
 // Both presets shade the dry part at its true height. A narrow, uneven
