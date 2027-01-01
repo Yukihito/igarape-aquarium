@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>波が集める朝の光　｜　浅瀬　GPU 実験 14</title>
+<style>
+:root{color-scheme:dark;--ink:#eef4ef;--line:#304349;--sea:#71dccf;--muted:#a4babd;--amber:#ffb06d}
+*{box-sizing:border-box}body{background:#0d171c;color:var(--ink);font:15px/1.8 system-ui,"Hiragino Sans",sans-serif;margin:auto;max-width:1440px;padding:36px 5vw 90px;font-variant-numeric:tabular-nums}
+header,section{padding:32px 0;border-bottom:1px solid var(--line)}header{padding-top:0}h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,4vw,58px);letter-spacing:.09em;line-height:1.6}h2{font-size:25px;margin-bottom:14px}
+p{color:#d5e2e0;max-width:78ch}small{font:12px ui-monospace,monospace;letter-spacing:.16em;color:var(--sea)}
+a{color:var(--sea)}.bar,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bar{justify-content:space-between;margin:10px 0}
+button,select{appearance:auto;font:inherit;color:inherit;background:#17272e;border:1px solid var(--line);padding:5px 11px;border-radius:6px;cursor:pointer}button:hover,button.on{background:var(--sea);color:#102329}
+.muted,figcaption{font-size:13px;color:var(--muted)}figure{margin:0}img,video{width:100%;display:block;border-radius:5px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;cursor:ew-resize;touch-action:none;isolation:isolate;background:#17272e;border-radius:6px}
+#stage img{position:absolute;pointer-events:none;user-select:none;transform-origin:0 0}
+#right{position:absolute;inset:0;overflow:hidden}#cut{position:absolute;width:2px;top:0;bottom:0;background:white;box-shadow:0 0 3px #111;pointer-events:none}
+#cut:before{content:"↔";position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:30px;background:white;color:#142222;font:bold 20px/32px system-ui;text-align:center;width:32px}
+#stage.diff #right{mix-blend-mode:difference}#stage.diff{filter:brightness(var(--boost,12))}#stage.diff #cut{display:none}
+#hint{margin:12px 0;min-height:2em}input{accent-color:var(--sea);width:100%;margin:10px 0}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:32px;align-items:start}
+
+table{width:100%;border-collapse:collapse;white-space:nowrap;margin:10px 0}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--muted);font-size:13px;font-weight:500}td:first-child,th:first-child{text-align:left}td strong{color:var(--sea)}.scroll{overflow:auto}
+#clock{color:var(--amber);font-size:24px}.note{border-left:2px solid var(--amber);padding:10px 16px;background:#19272b;margin:18px 0}
+.track{height:8px;min-width:74px;background:#233a40;border-radius:5px}.track i{height:100%;display:block;background:var(--sea);border-radius:5px}
+details{margin:18px 0;color:var(--muted)}summary{cursor:pointer;color:var(--ink)}.legend{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}body{padding:18px 4vw 55px;font-size:14px}button,select{padding:5px 8px}td,th{padding:6px}section{padding:22px 0}}
+#chart{display:block;width:100%;cursor:crosshair;touch-action:pan-y}
+#terms{margin:18px 0 6px}
+#measure{margin:12px 0;min-height:1.8em}
+.kpi{font-size:21px;color:var(--sea);white-space:nowrap}
+#watch{max-width:920px;margin:auto}
+#summary{padding-top:14px}
+#tone{display:flex;gap:8px;flex-wrap:wrap}
+#tone span{font:14px ui-monospace,monospace}
+#links{padding-top:12px}
+#map{position:relative;background:#13242b;cursor:crosshair;aspect-ratio:16/9}
+#grid{width:100%;height:100%;position:absolute;inset:0;touch-action:pan-y}
+#map img{opacity:.37}
+#read{margin-top:12px;font:14px ui-monospace,monospace}
+</style>
+<header><small>浅瀬　 /　 GPU STUDIES　　 14　 ／　 20</small>
+<div class="bar"><h1>波が集める朝の光</h1><p>水面に一つ、波紋をつくる。<br>背中を通った光の筋は、砂の上のどこへ続くのか。</p></div></header>
+<section><small>01　 /　 CAUSTICS　　 3840 × 2160</small>
+<div class="bar"><nav id="scenes"></nav><nav id="times"></nav></div>
+<nav id="terms"></nav>
+<p id="hint"></p>
+<div class="bar"><label>左　<select id="a"></select></label>
+<nav><button id="zoom">注目箇所を拡大</button><button id="peak">最大差へ</button><button id="diff">差分 ×12</button><button id="swap">左右入替</button></nav>
+<label>右　<select id="b"></select></label></div>
+<div id="stage"><img id="first" alt="左側の描画"><div id="right"><img id="second" alt="右側の描画"></div><div id="cut"></div></div>
+<input type="range" min="0" max="100" value="50" id="split" aria-label="比較位置">
+<div class="bar muted"><a id="leftLink" target="_blank">左の原寸画像 ↗</a><span>ドラッグで比較　／　ダブルクリックでその場所を拡大　／　左右キーで時刻変更</span><a id="rightLink" target="_blank">右の原寸画像 ↗</a></div>
+<div id="measure"></div><div class="bar muted"><span id="region"></span><div id="tone"></div></div>
+<div class="grid" id="summary"><div id="map"><img id="guide" alt="比較位置"><canvas width="960" height="540" id="grid"></canvas></div>
+<div><h2 id="mapTitle">光が集まる場所</h2><p id="scale"></p>
+<p class="muted">平均の変化を80画素四方ごとに重ねました。色が濃いほど変化が大きい場所です。図に触れるとRGBの平均変化が分かります。クリックで上の写真がその位置に寄ります。</p><p id="read"></p></div></div>
+<details><summary>何を変えたか、数値の読み方</summary>
+<p>現行は真上の波の曲がり方で明暗を描きます。実験では、各地点の深さに合わせ、太陽の側へ遡って水面に小さな正方形を取ります。その中から光を屈折させ、同じ高さの面に届いた光の密度を足し合わせます。「風だけ」も13×13です。対照の「平面」は集光用の法線だけを真上に固定。水面に映る景色はどの条件でも揺れます。</p>
+<p>数値は0〜255のRGB各成分の絶対差を平均したものです。「最大差」は全画面を80画素四方に分割し、平均の差が最も大きい区画。RGBの符号付きの値は、その区画で右から左の値を引いた平均です。差分表示は絶対値を強調するため、明るさの向きは判別できません。</p></details>
+</section>
+<section><small>02　 /　 IN MOTION　　 60 FPS</small>
+<div class="bar"><h2>水面と一緒に動く光</h2><nav id="clips"></nav></div>
+<div class="bar"><p>上段　現行 ／ 13×13　　 下段　<span id="lower">接触波の寄与</span> ／ 7×7 と 13×13 の差</p><nav id="speed"></nav></div>
+<div id="watch"><video muted loop playsinline controls id="movie"></video>
+<svg id="chart" viewBox="0 0 900 102" aria-label="下段の比較による明るさの差の推移"></svg>
+<div class="bar"><nav id="jump"></nav><span id="clock"></span></div>
+<div class="bar muted"><span style="color:var(--sea)" id="lineA"></span><span style="color:var(--amber)" id="lineB"></span></div>
+<p class="muted">動画の下段はRGBの絶対差を12倍に強調。グラフは圧縮前の512 × 288画素での明るさの絶対差の平均です。縦軸は場面ごとに自動調整。線に触れるとその時刻で止まります。F20・90・165 は上の静止画も連動します。</p></div></section>
+<section><small>03　 /　 LIGHT PATH　　 模式図</small>
+<div class="bar"><h2>背中と砂底の高低差</h2><output id="offset"></output></div>
+<svg id="rays" style="width:100%;display:block" viewBox="0 0 960 305" aria-label="光が水面で屈折し、浅い面と深い面で異なる位置に集まる模式図"></svg>
+<label>背中から砂底までの高さ　<input id="depth" type="range" min="0" max="18" value="10" step=".5"></label>
+<p>水面に同じ幅で入った光も、水中では束になったり離れたりします。高さを変えて、下の帯の明るさと位置を見比べてください。平らな水面でも、深くなると太陽から離れる方向に光がずれます。</p>
+<p class="muted">図では水面の傾きにタップの波と同じ振幅・波数の正弦波を使い、奥行き方向を省略しました。斜めの線は一部の光線、帯はそれぞれの高さで受けた光の密度です。表示値は平らな水面での水平距離。実際の個体の深さを測った値ではありません。</p>
+</section>
+<section><small>04　 /　 GPU TIME　　 RTX 4070 Ti SUPER</small>
+<div class="bar"><h2>集光にかかる時間</h2><nav id="perf"></nav></div>
+<div style="overflow:auto"><table><thead><tr><th>条件</th><th>全体 ms</th><th>P95</th><th>波などの準備</th><th>路面</th><th>小物・生物など</th><th>全体の中央値</th></tr></thead><tbody id="timings"></tbody></table></div>
+<p class="muted" id="extra"></p><p class="note" id="finding"></p>
+<details><summary>測定条件</summary><p>Windows・Direct3D 12、4K、2× MSAA、反射1920 × 1080。1条件につき1回、準備24コマと、以降の静止画保存フレームから各3コマを除く150コマを集計しました。GPUの描画時間で、実画面への表示待ちや動画の転送時間は含みません。各区間の値は全体の内数です。準備には水面以外の処理も含みます。描画順は場面ごとに変えました。実験では既存の波の曲率用テクスチャを屈折方向の記録に転用しています。</p></details>
+<nav id="links"><a href="summary.csv">集計</a><a href="series.csv">各フレーム</a><a href="control.csv">平面の検査</a><a id="areas">静止画の差</a><a id="motion">動画の差</a></nav>
+</section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id);
+const modes=["BASE","OFF","FLAT","WIND","7","13"];
+const names={BASE:"現行",OFF:"集光なし",FLAT:"平面",WIND:"風だけ",7:"全波 7×7",13:"全波 13×13"};
+const pairs={
+ total:["現行と比べる","BASE","13","波を通った光の位置と明暗の強さを比べます。"],
+ touch:["接触波の寄与","WIND","13","右側だけ、動物やタップによる波も集光に加えます。"],
+ wind:["風が作る光","OFF","WIND","右側だけ、風で起きた波に光を通します。"],
+ old:["現行の集光","OFF","BASE","これまでの近似の効き具合を確認します。"],
+ budget:["標本の密度","7","13","左は49点、右は169点。間隔が広いと光が広がり、細い筋が弱まります。"],
+ control:["平面の検査","OFF","FLAT","波の傾きがゼロなら光は均等に到達します。表示中のフレームの検査結果を下に示します。"]
+};
+const scenes={
+ back:["水面を叩く",[[.5,.55,"波紋を作る前。"],[.556,.650,"タップから約0.33秒。ヒレのすぐ外に広がる光を探してみてください。"],[.46,.63,"波紋が外へ抜ける頃。"]]],
+ lift:["砂底から離れる",[[.47,.61,"砂に寄り添っているところ。"],[.47,.61,"泳ぎ出す前のヒレの縁。"],[.47,.61,"体が浮き始めた頃には風がやみ、光の網目はほとんど消えます。"]]],
+ gust:["三葉虫と風",[[.55,.54,"白線の近くの路面と殻を見比べます。"],[.55,.54,"風が作る光に注目。"],[.55,.54,"風が弱まり、光の筋が目立たなくなります。"]]]
+};
+const keys=Object.keys(scenes),labels=keys.map(k=>scenes[k][0]),ticks=[20,90,165];
+let scene="back",index=0,zoom=true,diff=false,cx,cy,term="total",spot;
+
+function nav(id,labels,callback,selected=0){
+ const box=$(id);box.replaceChildren();
+ labels.forEach((name,i)=>{
+  const b=document.createElement("button");b.textContent=name;b.classList.toggle("on",i===selected);
+  b.onclick=()=>{for(const x of box.children)x.classList.toggle("on",x===b);callback(i)};
+  box.append(b);
+ });
+}
+function magnify(on,x,y){
+ zoom=on;cx=Math.max(.1,Math.min(.9,x));cy=Math.max(.1,Math.min(.9,y));
+ for(const id of ["first","second"])$(id).style.transform=zoom?"translate("+(50-cx*500)+"%,"+(50-cy*500)+"%) scale(5)":"";
+ $("zoom").textContent=zoom?"全体へ戻る":"注目箇所を拡大";$("zoom").classList.toggle("on",zoom);
+}
+function cut(n){
+ $("split").value=n;const v=$("split").value;
+ $("cut").style.left=v+"%";$("right").style.clipPath=diff?"none":"inset(0 0 0 "+v+"%)";
+}
+$("diff").onclick=()=>{diff=!diff;$("stage").classList.toggle("diff",diff);$("diff").classList.toggle("on",diff);
+ $("split").disabled=diff;cut($("split").value)};
+$("zoom").onclick=()=>magnify(!zoom,cx,cy);
+const stage=$("stage");
+function position(e){const r=stage.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);cut(100*position(e)[0])};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))cut(100*position(e)[0])};
+stage.ondblclick=e=>{magnify(!zoom,...position(e));cut(50)};
+$("split").oninput=e=>cut(e.target.value);
+document.addEventListener("keydown",e=>{
+ if(!["ArrowLeft","ArrowRight"].includes(e.key)||/INPUT|SELECT|VIDEO/.test(e.target.tagName))return;
+ const list=$("times").children;list[(index+list.length+(e.key==="ArrowRight"?1:-1))%list.length].click();
+});
+const modesByPair=Object.keys(pairs),fmt=n=>Number(n).toFixed(3);
+const signed=v=>(v>0?"+":"")+fmt(v);
+const site=$("grid"),ctx=site.getContext("2d");
+let tiles=[],picked=0;
+function point(i){
+ picked=i;
+ const u=i%48,v=Math.floor(i/48);
+ $("read").textContent="("+ (80*u+40)+", "+(80*v+40)+")　"+tiles[i].map((x,j)=>"RGB"[j]+" "+signed(x)).join("　");
+ ctx.clearRect(0,0,960,540);
+ for(let j=0;j<tiles.length;j++){
+  ctx.fillStyle=tiles[j].ink;ctx.fillRect((j%48)*20,Math.floor(j/48)*20,20,20);
+ }
+ ctx.strokeStyle="white";ctx.lineWidth=2;ctx.strokeRect(u*20+1,v*20+1,18,18);
+}
+function samplePoint(e){
+ const r=site.getBoundingClientRect();
+ return Math.min(47,Math.max(0,Math.floor((e.clientX-r.left)*48)))+48*Math.min(26,Math.max(0,Math.floor((e.clientY-r.top)*27)));
+}
+site.onpointermove=e=>point(samplePoint(e));
+site.onclick=e=>{point(samplePoint(e));magnify(true,(picked%48+.5)/48,(Math.floor(picked/48)+.5)/27);cut(50)};
+function mapLight(a,b,t){
+ const samples=k=>data.grids[scene].find(r=>r.t===t&&r.m===k).values;
+ const left=samples(a),right=samples(b);
+ const scale=term==="budget"?1:5;
+ tiles=right.map((rgb,i)=>{
+  const dv=rgb.map((c,j)=>(c-left[i][j])/6400);
+  const luma=dv[0]*.2126+dv[1]*.7152+dv[2]*.0722;
+  const v=luma;
+  const color=v<0?"67,159,252":"255,180,75";
+  dv.ink="rgba("+color+","+Math.min(.9,Math.abs(v)/scale)+")";
+  return dv;
+ });
+ $("guide").src=path(a);
+ $("mapTitle").textContent="明るくなった場所、暗くなった場所";
+ $("scale").textContent="橙は右のほうが明るく、青は暗い場所。明るさの変化を ±"+scale+" 階調を目安に強調。";
+ point(spot?Math.floor(spot.x/80)+48*Math.floor(spot.y/80):Math.floor(cx*48)+48*Math.floor(cy*27));
+}
+function path(mode){return scene+"-"+mode+"/"+String(ticks[index]).padStart(4,"0")+".png"}
+function load(){
+ const a=$("a").value,b=$("b").value,t=ticks[index];
+ $("first").src=$("leftLink").href=path(a);
+ $("second").src=$("rightLink").href=path(b);
+ term=modesByPair.find(k=>[a,b].includes(pairs[k][1])&&[a,b].includes(pairs[k][2]));
+ for(const [i,btn] of Array.from($("terms").children).entries())btn.classList.toggle("on",modesByPair[i]===term);
+ const boost=term==="budget"?24:12;
+ $("stage").style.setProperty("--boost",boost);
+ $("diff").textContent="差分 ×"+boost;
+ $("hint").textContent="F"+t+"　"+scenes[scene][1][index][2]+(term?pairs[term][3]:"");
+ spot=data.areas.find(r=>r.scene===scene&&r.term===term&&+r.tick===t);
+ $("peak").disabled=!spot||+spot.peak===0;
+ $("measure").textContent=spot?"RGB平均絶対差　　全景 "+Number(spot.full).toFixed(5)+"　　 動画の範囲 "+Number(spot.crop).toFixed(5)+"　　 最大差の区画 "+Number(spot.peak).toFixed(5):"上の比較項目を選ぶと、差の数値も表示します。";
+ if(term==="control"){
+  const row=data.control.find(r=>r.scene===scene&&+r.tick===t);
+  $("measure").textContent="4KのRGB全24,883,200成分中、差があるのは "+Number(row.channels).toLocaleString("ja")+" 成分。最大 "+row.maximum+" 階調。";
+ }
+ $("region").textContent=spot&&+spot.peak>0?"最大差の区画の中心　("+spot.x+", "+spot.y+")":"";
+ $("tone").textContent=spot&&+spot.peak>0?["r","g","b"].map(k=>k.toUpperCase()+" "+signed((pairs[term][2]===b?1:-1)*spot[k])).join("　"):"";
+ mapLight(a,b,t);
+}
+function show(i){
+ index=i;const [x,y]=scenes[scene][1][i];
+ magnify(zoom,x,y);load();cut(50);
+}
+for(const id of ["a","b"]){for(const k of modes)$(id).add(new Option(names[k],k));$(id).onchange=load}
+$("b").value="13";
+$("swap").onclick=()=>{const a=$("a"),b=$("b");[a.value,b.value]=[b.value,a.value];load()};
+$("peak").onclick=()=>{magnify(true,spot.x/3840,spot.y/2160);cut(50)};
+nav("terms",Object.values(pairs).map(r=>r[0]),i=>{
+ const [,a,b]=pairs[modesByPair[i]];$("a").value=a;$("b").value=b;load();cut(50);
+});
+function choose(s,i){
+ scene=s;
+ nav("scenes",labels,n=>choose(keys[n],index),keys.indexOf(s));
+ nav("times",ticks.map(t=>(t/60).toFixed(2)+" 秒"),show,i);show(i);
+}
+const video=$("movie"),chart=$("chart");let speed=.5,clipScene;
+function clip(n){
+ const s=keys[n];clipScene=s;video.src=s+".mp4";
+ const rows=data.motion[s];
+ $("lower").textContent=s==="back"?"接触波の寄与":"現行と 13×13 の差";
+ const key=s==="back"?"WIND":"BASE";
+ const max=Math.max(.01,...rows.map(r=>Math.max(+r["error_"+key],+r.error_7)));
+ chart.innerHTML='<rect width="900" height="102" fill="#13242b"/>'+[key,"7"].map((k,j)=>{
+  const points=rows.map((r,i)=>(2.5+i*5)+","+(96-89*r["error_"+k]/max)).join(" ");
+  return '<polyline points="'+points+'" fill="none" stroke-width="2.5" stroke="'+(j?"#ffb06d":"#71dccf")+'"/>';
+ }).join("")+'<path d="M0 0V102" stroke="white" stroke-width="2" id="pointer"/>';
+ nav("jump",ticks.map(t=>"F"+t),i=>{seek(ticks[i]);choose(s,i)},-1);
+ if(s==="back"){
+  const peak=document.createElement("button");
+  peak.textContent="接触波の差が最大の F80";peak.onclick=()=>seek(80);$("jump").append(peak);
+ }
+ $("motion").href=s+"-motion.csv";$("areas").href=s+"-areas.csv";
+ video.play().catch(()=>{});
+}
+function seek(i){video.pause();video.currentTime=(i+.2)/60;meter()}
+function meter(){
+ const t=Math.min(179,Math.floor(video.currentTime*60)),r=data.motion[clipScene][t];
+ $("pointer").setAttribute("transform","translate("+(t*5+2.5)+" 0)");
+ $("lineA").textContent=$("lower").textContent+"　"+fmt(clipScene==="back"?r.error_WIND:r.error_BASE);
+ $("lineB").textContent="7×7 と 13×13 の差　"+fmt(r.error_7);
+ $("clock").textContent="F"+t+"　"+video.currentTime.toFixed(2)+" s";
+}
+function scrub(e){const r=chart.getBoundingClientRect();seek(Math.min(179,Math.max(0,Math.floor(180*(e.clientX-r.left)/r.width))))}
+chart.onpointerdown=e=>{chart.setPointerCapture(e.pointerId);scrub(e)};
+chart.onpointermove=e=>{if(chart.hasPointerCapture(e.pointerId))scrub(e)};
+video.ontimeupdate=meter;
+video.onloadedmetadata=()=>{video.playbackRate=speed;meter()};
+nav("speed",["¼ 倍","½ 倍","等速"],i=>video.playbackRate=speed=[.25,.5,1][i],1);
+function perf(n){
+ const rows=data.summary.filter(r=>r.scene===keys[n]);
+ const max=Math.max(...rows.map(r=>+r.total));
+ $("timings").innerHTML=rows.map(r=>'<tr><td>'+names[r.mode]+'</td><td><strong>'+fmt(r.total)+'</strong></td><td>'+fmt(r.total_p95)+'</td><td>'+(+r.prepare?fmt(r.prepare):"—")+'</td><td>'+fmt(r.draw)+'</td><td>'+fmt(r.detail)+'</td><td><div class="track"><i style="width:'+100*r.total/max+'%"></i></div></td></tr>').join("");
+ $("extra").textContent="現行からの増分　7×7 は "+signed(rows[4].total-rows[0].total)+" ms、13×13 は "+signed(rows[5].total-rows[0].total)+" ms。追加の描画用テクスチャはありません。";
+ $("finding").textContent=["タップの約0.33秒後、ヒレの外の砂に強い光が寄りました。7×7でも位置は近く、細い筋の明暗に差が残ります。","泳ぎ出した頃には風が弱まり、集光も消えます。3枚の静止画では、風に接触波を加えた差はゼロでした。","三葉虫のそばの浅い場所では、光の筋が現行より弱くなりました。動画の範囲では 7×7 と 13×13 の平均差がわずか0.006階調です。"][n];
+}
+function beams(){
+ const gap=+$("depth").value,span=Math.hypot(.74,.06)/.65;
+ const angle=Math.atan(span),bend=s=>Math.tan(Math.asin(.75*Math.sin(angle+Math.atan(s)))-Math.atan(s));
+ $("offset").textContent="高さ "+gap.toFixed(1)+" cm　／　横ずれ "+(gap*bend(0)).toFixed(1)+" cm";
+ const y=111+gap*9,upper=new Float32Array(960),lower=new Float32Array(960);
+ let html='<rect width="960" height="305" fill="#12252c"/><rect width="960" height="57" fill="#304349"/>';
+ function deposit(row,x){
+  const k=Math.floor(x),a=x-k;
+  if(k>=0&&k<959){row[k]+=1-a;row[k+1]+=a}
+ }
+ for(let i=-1200;i<3840;i++){
+  const x=i/4,d=bend(.069*Math.sin(x*136/900));
+  deposit(upper,x+54*d);deposit(lower,x+(y-57)*d);
+  if(i%20===0)html+='<path d="M'+(x-span*57)+' 0 L'+x+' 57 L'+(x+(y-57)*d)+' '+y+'" stroke="#ffe3a2" opacity=".37" fill="none"/>';
+ }
+ for(const [row,h,label] of [[upper,111,"背中"],[lower,y,"砂底"]]){
+  html+='<rect y="'+h+'" width="960" height="13" fill="#0c1c24"/>';
+  for(let j=1;j<959;j++)html+='<rect x="'+j+'" y="'+h+'" width="1" height="13" fill="#ffdc86" opacity="'+Math.min(1,(row[j-1]+2*row[j]+row[j+1])/38)+'"/>';
+  if(gap>=3||row===lower)html+='<rect x="12" y="'+(h-9)+'" width="58" height="30" rx="4" fill="#0d171c"/><text x="24" y="'+(h+12)+'" font-size="16" fill="white">'+label+'</text>';
+ }
+ $("rays").innerHTML=html;
+}
+$("depth").oninput=beams;beams();
+choose("back",1);nav("clips",labels,clip,0);clip(0);nav("perf",labels,perf,0);perf(0);
+</script></html>
