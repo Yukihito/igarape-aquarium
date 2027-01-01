@@ -27,6 +27,8 @@ fn switches() -> &'static [&'static str] {
             "FLIGHT_3",
             "FLIGHT_RESIZE",
             "FLIGHT_60",
+            "DXR_REFIT",
+            "DXR_BUILD",
             "ASYNC_BASE",
             "ASYNC_SERIAL",
             "ASYNC_WAVES",
@@ -229,6 +231,25 @@ option!(capture_check_cull, "CHECK_CULL");
 option!(capture_cull_batch, "CULL_BATCH");
 
 #[cfg(windows)]
+const PRIMARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/primary.dxil"));
+
+#[cfg(windows)]
+option!(capture_ray_refit, "DXR_REFIT");
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_ray_shader(rec: *const Recorder, size: *mut usize) -> *const u8 {
+    let selected = &unsafe { &*rec }.conditions.switches;
+    let bytes = if selected.iter().any(|k| k.starts_with("DXR_")) {
+        PRIMARY
+    } else {
+        &[]
+    };
+    unsafe { *size = bytes.len() };
+    bytes.as_ptr()
+}
+
+#[cfg(windows)]
 fn cull_shader(selected: &[&str]) -> &'static [u8] {
     if selected.contains(&"DXC_SHARED") {
         include_bytes!(concat!(env!("OUT_DIR"), "/shared.dxil"))
@@ -388,6 +409,19 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
     }
+    #[cfg(windows)]
+    if selected.iter().any(|key| key.starts_with("DXR_"))
+        && (PRIMARY.is_empty()
+            || selected.len() != 4
+            || !["GPU_STAGES", "MSAA_2", "MIRROR_1080"]
+                .iter()
+                .all(|key| selected.contains(key)))
+    {
+        return Err(
+            "DXR needs the experiment build, GPU_STAGES, MSAA_2, MIRROR_1080 and one DXR mode"
+                .into(),
+        );
+    }
     if selected.iter().any(|key| QUEUES.contains(key))
         && (!selected.contains(&"FLIGHT_1") || selected.len() != 5)
     {
@@ -515,6 +549,15 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     c.switches = selected;
     if old {
         c.replay = Some(source.to_owned());
+    }
+    #[cfg(windows)]
+    if rec
+        .conditions
+        .switches
+        .iter()
+        .any(|k| k.starts_with("DXR_"))
+    {
+        rec.asset("primary_dxil", PRIMARY);
     }
     #[cfg(windows)]
     if !cull_shader(&rec.conditions.switches).is_empty() {

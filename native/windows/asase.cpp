@@ -17,6 +17,7 @@ extern "C" bool capture_check_cull(const void *);
 #include "mirror.h"
 #include "water.h"
 #include "wave_queue.h"
+#include "ray_scene.h"
 extern "C" UINT capture_queue_mode(const void *);
 #include "bed.h"
 #include "lens.h"
@@ -49,6 +50,7 @@ struct Shore {
     Daylight daylight;
     Ripples wind;
     WaveQueue waves;
+    RayScene rays;
     Bed bed;
     Water water;
     Lens lens;
@@ -274,7 +276,10 @@ struct Shore {
         renderer.useDraw(PassWings);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
     }
-    void diagnostics(const char *png) { water.diagnostics(renderer, png); }
+    void diagnostics(const char *png) {
+        water.diagnostics(renderer, png);
+        if (rays.active()) rays.save(renderer, png);
+    }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
         if (!shore_tick(state, dt, float(renderer.w) / renderer.h, &packet, sizeof(packet)) ||
@@ -325,6 +330,7 @@ struct Shore {
         renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         if (waves.separate()) waves.fields(renderer, wind, sample, read);
         renderer.endTiming();
+        if (rays.active()) rays.trace(renderer, daylight.maps[gpu::view::leavesMap].p);
         if (selection.audit) selection.copy(renderer);
         return true;
     }
@@ -337,6 +343,7 @@ struct Shore {
     void accept(void *state) {
         // submitAndWait() has retired all commands for this frame.
         renderer.requireIdle();
+        if (rays.active()) rays.collect(renderer);
         if (clockSelection) printf("record_us,%.3f\n", recordTime * 1e6);
         if (selection.audit) selection.verify(renderer, state);
         advanceHistory(state);
@@ -418,6 +425,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         putchar('\n');
     }
     app.renderer.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
+    if (rec) app.rays.start(app.renderer, rec, shader, v, UINT(n), ix, *ranges);
     if (app.selection.enabled) app.selection.upload(app.renderer, state, *ranges);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
            app.cull ? "on" : "off");
