@@ -360,7 +360,11 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,AQUA_IMAGE pig
         float flank=smoothstep(.63,1.,abs(v.uv.y));
         float crease=1.-smoothstep(.02,.13,abs(v.uv.x-round(v.uv.x)));
         float chord=mix(29.,13.,flank)*(.18+.82*facing)*(1.-.41*crease);
+#if TISSUE_MODE >= 2
+        c+=tissueLight(v,chord,incidence,facing,forward,false,shadeAmount);
+#else
         c+=transmittedLight(chord,incidence,forward,shadeAmount);
+#endif
     }else if(v.kind==ShoreAppendage){
         float thickness=max(0.,v.uv.x)*(.42+.58*facing);
         float thin=exp2(-.45*thickness);
@@ -399,7 +403,11 @@ float3 radiodontColor(Surface v,float3 n,float3 view,float3 light,AQUA_IMAGE pig
     }
     if(freeBlade(v.kind) || v.kind==ShoreLobeRoot || v.kind==ShoreTailRoot){
         float path=lobePath(v.uv.y,incidence);
+#if TISSUE_MODE == 1 || TISSUE_MODE >= 3
+        c+=tissueLight(v,path,incidence,facing,forward,true,shadeAmount);
+#else
         c+=transmittedLight(path,incidence,forward,shadeAmount);
+#endif
     }
     return c;
 }

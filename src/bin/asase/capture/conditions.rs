@@ -34,6 +34,11 @@ fn switches() -> &'static [&'static str] {
             "REFRACT_FLAT",
             "REFRACT_1",
             "REFRACT_4",
+            "TISSUE_FIN",
+            "TISSUE_SKIN",
+            "TISSUE_POINT",
+            "TISSUE_4",
+            "TISSUE_12",
             "FOG_LOSS",
             "FOG_OPEN",
             "FOG_SUN",
@@ -88,6 +93,16 @@ fn switches() -> &'static [&'static str] {
             "CLIP_LEAF",
             "CLIP_FEELER",
             "CLIP_FIN",
+        ]
+    } else if cfg!(windows) {
+        &[
+            "PASS_TRACE",
+            "MOUNT_4K",
+            "TISSUE_FIN",
+            "TISSUE_SKIN",
+            "TISSUE_POINT",
+            "TISSUE_4",
+            "TISSUE_12",
         ]
     } else {
         &["PASS_TRACE"]
@@ -495,6 +510,25 @@ option!(capture_mirror_clip, "MIRROR_CLIP");
 #[cfg(windows)]
 option!(capture_rise_clip, "CLIP_RISE");
 
+#[cfg(windows)]
+option!(capture_mount_4k, "MOUNT_4K");
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_tissue_mode(rec: *const Recorder) -> u32 {
+    let keys = &unsafe { &*rec }.conditions.switches;
+    [
+        "TISSUE_FIN",
+        "TISSUE_SKIN",
+        "TISSUE_POINT",
+        "TISSUE_4",
+        "TISSUE_12",
+    ]
+    .iter()
+    .position(|k| keys.contains(k))
+    .map_or(0, |i| i as u32 + 1)
+}
+
 const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
 const CROPS: [&str; 10] = [
     "CLIP_LEAF",
@@ -620,6 +654,20 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             flags.push(flag);
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
+    }
+    if selected.iter().any(|k| k.starts_with("TISSUE_")) {
+        let mount = Subject::APP == "specimen";
+        let valid = if mount {
+            selected.contains(&"MOUNT_4K") && selected.len() == 2
+        } else {
+            ["GPU_STAGES", "MSAA_2", "MIRROR_1080"]
+                .iter()
+                .all(|k| selected.contains(k))
+                && selected.len() == 4 + usize::from(CROPS.iter().any(|k| selected.contains(k)))
+        };
+        if !valid {
+            return Err("Use a single tissue mode with the 4K observation settings".into());
+        }
     }
     #[cfg(windows)]
     if selected

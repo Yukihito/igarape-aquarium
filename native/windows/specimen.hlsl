@@ -1,3 +1,9 @@
+#if TISSUE_MODE
+float4 tissueSun(float3 world){
+    float3 q=specimenLightPosition(world,f);
+    return float4(q.xy*float2(.5,-.5)+.5,q.z,1.8);
+}
+#endif
 float4 specimenBackdrop(Screen s) : SV_Target {
     return backdropColor(s,f);
 }

@@ -18,6 +18,7 @@ macro_rules! bindings {
         concat!(
             include_str!(concat!(env!("OUT_DIR"), "/model.hlsl")),
             include_str!("../../../native/windows/bindings.hlsl"),
+            include_str!("../../../native/windows/tissue.hlsl"),
         )
     };
 }

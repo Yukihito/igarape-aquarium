@@ -1,3 +1,9 @@
+#if TISSUE_MODE
+float4 tissueSun(float3 world){
+    float3 q=shadowPosition(world,f);
+    return float4(q.xy*float2(.5,-.5)+.5,q.z,.091*f.light.y);
+}
+#endif
 // @FILM
 struct MembraneVertex {
     float4 clip : SV_Position;
