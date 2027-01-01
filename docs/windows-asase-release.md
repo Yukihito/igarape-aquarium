@@ -56,7 +56,7 @@ set "IGARAPE_FRAME_LOG="
 
 DXR 対応機の高画質の新規観察記録には `WATER_DXR`（屈折）、`WATERLINE`（水面をまたぐ形の投影）、`SHORE_DXR`（水際反射）と内蔵シェーダーの識別情報が入る。非対応機で高画質を記録する場合は `IGARAPE_NO_DXR=1` を明示する。再生は記録に従い、従来版の記録では従来方式を使う。DXR 必須の記録を非対応機で再生しようとした場合は停止する。
 
-`WATER_DXR` があり `WATERLINE` のない旧記録は、修正前の投影と `underwater-v1.dxil` を組み合わせて再生する。このファイルは旧記録の再生専用で、下記の更新対象には含めない。
+`WATER_DXR` があり `WATERLINE` のない旧記録は、修正前の投影と `underwater-v1.dxil` を組み合わせて再生する。現行の Windows 版は画質によらず `BANK_CONTACT` を記録し、縁石の水上部分を実寸で描く。`WATERLINE` のみで `BANK_CONTACT` のない屈折は `underwater-v2.dxil` で再生する。両方の旧バイナリは再生専用で、下記の更新対象には含めない。
 
 開発時に限り Microsoft DXC v1.10.2611 を使う。通常のビルドは `assets/shore/dxr` のコンパイル済みプログラムを埋め込む。水中の材質、共有の風やレイアウトを変更した場合も `tests/shore_modules.sh windows` で生成ソースとバイナリの SHA-256 を照合する。更新するときは既存の Windows 実験環境と、保管済みの `target/windows-link/dxc-v1.10.2611/dxc.zip` を使う。配布アーカイブのハッシュは `stage-dxc.sh` が検査する。
 

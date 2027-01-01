@@ -58,14 +58,22 @@ float4 refractWater(Screen screen) : SV_Target {
     float2 uv = .5 + float2(.5,-.5) * clip.xy / max(.00001,clip.w);
     float4 projected = sceneColor.SampleLevel(waterSampler,uv,0);
     float3 rgb = projected.rgb;
-    if (any(uv != saturate(uv)) || clip.w <= 0. || projected.a >= 0. ||
+    // The bank is drawn in physical space, whereas submerged gravel can
+    // be displaced toward the eye. A height match alone may reuse the
+    // colour of a neighbouring surface, leaving a second hollow pebble.
+    float k = mesh[tri.x].material;
+    bool bank = k == ShoreSoil || k == ShoreCurb || k == ShoreStone || k == ShoreGrit;
+    if (bank || any(uv != saturate(uv)) || clip.w <= 0. || projected.a >= 0. ||
         abs(projected.a - hit.y) > .0025) {
         Surface v = bedSurface(tri,q.CommittedTriangleBarycentrics(),hit,animal);
         if (animal) rgb = shell(v).rgb;
         else if (v.kind == ShorePavement) rgb = liveRoad(v).rgb;
         else if (q.CommittedInstanceIndex() == 2)
             rgb = foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,shadow);
-        else rgb = streetColor(v,false).rgb;
+        else {
+            rgb = streetColor(v,false).rgb;
+            if (k == ShoreCurb) rgb = dampCurb(rgb,v);
+        }
     }
     if (back.t < t) rgb = compositeFilm(back,beam.Origin,beam.Direction,rgb);
     if (middle.t < t) rgb = compositeFilm(middle,beam.Origin,beam.Direction,rgb);

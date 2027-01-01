@@ -131,7 +131,7 @@ struct Shore {
             {PassSky,            "fullScreen",       "daylight"},
             {PassMirror,         "reflectedStreet",  "surfaceMirror"},
             {PassLeafMirror,     "reflectedStreet",  "leafMirror"},
-            {PassWorld,          "streetView",       "surface"},
+            {PassWorld,          "streetView",       "streetSurface"},
             {PassLiveRoad,       "street",           "liveRoad"},
             {PassBakeRoad,       "street",           "bakeRoad"},
             {PassLitRoad,        "street",           "litRoad"},
@@ -493,6 +493,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.rays.sunRays = capture_sun_rays(rec);
         app.rays.giFlags = capture_indirect(rec,&app.rays.giSamples);
     }
+    app.renderer.bankVersion = capture_bank_version(rec);
     app.renderer.bedMap = app.rays.refracting;
     const bool requestWater = rec ? capture_water_dxr(rec) :
         !path && !GetEnvironmentVariableW(L"IGARAPE_NO_DXR", nullptr, 0);
@@ -501,7 +502,6 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     if (requestWater) {
         if (shore::RayScene::supported(app.renderer)) {
             app.renderer.waterDXR = app.rays.live = true;
-            app.renderer.waterline = !rec || capture_waterline(rec);
             app.renderer.shoreDXR = rec ? capture_shore_dxr(rec) :
                 !GetEnvironmentVariableW(L"IGARAPE_NO_SHORE_DXR", nullptr, 0);
             app.rayInputs = {shader, v, UINT(n), ix};

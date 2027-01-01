@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>縁石と水面の境目 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{max-width:1140px;width:94%;margin:4vh auto;color:#eff3ee;background:#10191e;font:16px/1.65 system-ui}
+h1{font:500 clamp(25px,4vw,40px)/1.4 serif;margin:.2em 0}
+small,kbd{color:#ecd19d}
+kbd{padding:.08em .4em;border:1px solid #766d5e;border-radius:4px}
+a{color:#8ac9cb}
+p{color:#b7c8c9;margin:.5em 0 1em}
+nav,footer,span{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+nav,footer{justify-content:space-between;gap:10px;margin:14px 0}
+button,select{font:inherit;cursor:pointer;border-radius:5px;background:#1b2a30;color:inherit;border:1px solid #48606a;padding:.32em .75em}
+button[aria-pressed=true]{background:#ecd19d;color:#142125}
+figure{position:relative;overflow:hidden;background:#23333b;margin:0}
+img{position:absolute;max-width:none;visibility:hidden}
+img.active{visibility:visible}
+</style>
+<small>浅瀬　／　水際の修正　・　RTX 4070 Ti SUPER　4K</small>
+<h1>縁石と水面の境目</h1>
+<p><kbd>Q</kbd> で画質、<kbd>A</kbd> で修正前後を切り替えます。各場面ともカメラと時刻は固定です。</p>
+<nav>
+<select id="view" aria-label="観察位置">
+<option>坂道を向く</option><option>壊れた縁石</option><option>小石の穴</option><option>草むらの根元</option><option>坂道と水たまりの全景</option>
+</select>
+<span><button id="before">修正前</button><button id="after">修正後</button></span>
+<span><button id="normal">通常画質</button><button id="high">高画質</button></span>
+</nav>
+<figure id="stage"></figure>
+<footer><strong id="status" aria-live="polite"></strong><a id="raw">4K原画を開く</a></footer>
+<p id="guide"></p>
+<script>
+const el = id => document.getElementById(id);
+const views = [
+ [171,820,1340,1380,690,"中央の縦の継ぎ目で、水面がどこに接しているかを比べてください。修正後も水中の像の曲がり方と映り込みには画質による違いがあります。"],
+ [158,2280,1000,1460,730,"斜めに続く縁石の粒と、濡れたコンクリートから水中の苔へのつながりに注目してください。"],
+ [145,2010,940,1050,525,"修正前の高画質で、小石の上に輪が浮いて見えます。修正後は屈折した先で見つかった小石だけが残ります。"],
+ [194,350,1440,1430,715,"角度を変えて、草の根元の石と土を見比べられます。"],
+ [144,0,0,3840,2160,"縁石の手前から坂道まで、しゃがんだ高さからの全景です。"]
+];
+let fixed = true, high = true;
+function show(){
+ const i = 2*Number(fixed)+Number(high);
+ const images = [...el('stage').children];
+ images.forEach((im,n)=>im.classList.toggle('active',n===i));
+ el('raw').href=images[i].src;
+ for(const [id,on] of Object.entries({before:!fixed,after:fixed,normal:!high,high}))
+   el(id).setAttribute('aria-pressed',String(on));
+ el('status').textContent=(fixed?'修正後':'修正前')+'　／　'+(high?'高画質':'通常画質')+'　 F'+views[el('view').selectedIndex][0];
+}
+function load(){
+ const [tick,x,y,w,h,guide]=views[el('view').selectedIndex];
+ const stage=el('stage');
+ stage.replaceChildren();
+ stage.style.aspectRatio=w+'/'+h;
+ el('guide').textContent=guide;
+ const files = tick===145 ? ['bank-normal-old.png','bank-old.png','bank-normal/0145.png','bank-fix/0145.png']
+   : ['normal','old','base','fix'].map(key=>'hill-'+key+'/0'+tick+'.png');
+ for(const file of files){
+   const image=new Image();
+   image.alt=el('view').selectedOptions[0].textContent;
+   image.style.cssText='width:'+384000/w+'%;left:'+(-100*x/w)+'%;top:'+(-100*y/h)+'%';
+   image.src='../../target/return-kerb2/'+file;
+   stage.append(image);
+ }
+ show();
+}
+el('view').onchange=load;
+el('before').onclick=()=>{fixed=false;show()};
+el('after').onclick=()=>{fixed=true;show()};
+el('normal').onclick=()=>{high=false;show()};
+el('high').onclick=()=>{high=true;show()};
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey||e.repeat||e.isComposing)return;
+ if(e.code==='KeyQ')high=!high;
+ else if(e.code==='KeyA')fixed=!fixed;
+ else return;
+ e.preventDefault();
+ show();
+});
+load();
+</script>
+</html>

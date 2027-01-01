@@ -422,14 +422,35 @@ const BED_PS: &[u8] = include_bytes!(concat!(
     "/assets/shore/dxr/underwater.dxil"
 ));
 #[cfg(windows)]
+const WATERLINE_BED_PS: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/shore/dxr/underwater-v2.dxil"
+));
+#[cfg(windows)]
 const LEGACY_BED_PS: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/assets/shore/dxr/underwater-v1.dxil"
 ));
 
+// The raster projection and the refraction program must be replayed as a pair.
+#[cfg(any(windows, test))]
+fn bank_version(switches: &[&str]) -> u32 {
+    if switches.contains(&"BANK_CONTACT") {
+        3
+    } else if switches.contains(&"WATERLINE") {
+        2
+    } else {
+        1
+    }
+}
+
 #[cfg(windows)]
-fn bed_pixel_shader(waterline: bool) -> &'static [u8] {
-    if waterline { BED_PS } else { LEGACY_BED_PS }
+fn bed_pixel_shader(version: u32) -> &'static [u8] {
+    match version {
+        1 => LEGACY_BED_PS,
+        2 => WATERLINE_BED_PS,
+        _ => BED_PS,
+    }
 }
 
 #[cfg(windows)]
@@ -440,15 +461,11 @@ const BED_VS: &[u8] = include_bytes!(concat!(
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shore_bed_shader(
-    vertex: bool,
-    waterline: bool,
-    size: *mut usize,
-) -> *const u8 {
+unsafe extern "C" fn shore_bed_shader(vertex: bool, version: u32, size: *mut usize) -> *const u8 {
     let bytes = if vertex {
         BED_VS
     } else {
-        bed_pixel_shader(waterline)
+        bed_pixel_shader(version)
     };
     unsafe { *size = bytes.len() };
     bytes.as_ptr()
@@ -457,7 +474,14 @@ unsafe extern "C" fn shore_bed_shader(
 #[cfg(windows)]
 option!(capture_water_dxr, "WATER_DXR");
 #[cfg(windows)]
-option!(capture_waterline, "WATERLINE");
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_bank_version(rec: *const Recorder) -> u32 {
+    // A null recorder is the interactive renderer, always on the current version.
+    match unsafe { rec.as_ref() } {
+        Some(rec) => bank_version(&rec.conditions.switches),
+        None => 3,
+    }
+}
 #[cfg(windows)]
 option!(capture_shore_dxr, "SHORE_DXR");
 
@@ -761,6 +785,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     let mut flags = Vec::new();
     let mut selected = Vec::new();
     let old = tail[0] == "--replay";
+    let mut bank_contact = true;
     let saved;
     if old {
         if !args.is_empty() {
@@ -774,6 +799,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         let names = field(&saved, "diagnostics=")?
             .split_ascii_whitespace()
             .collect::<Vec<_>>();
+        bank_contact = names.contains(&"BANK_CONTACT");
         selected.extend(switches().iter().copied().filter(|k| names.contains(k)));
     } else {
         let mut it = args.iter();
@@ -995,6 +1021,10 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     } else {
         source.to_owned()
     };
+    // A format marker, not an environment switch or experiment override.
+    if cfg!(windows) && Subject::APP == "asase" && bank_contact {
+        selected.push("BANK_CONTACT");
+    }
     let mut rec = Recorder::open(&input, dir)?;
     let c = &mut rec.conditions;
     c.record.push_str(&format!(
@@ -1065,7 +1095,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     if rec.conditions.switches.contains(&"WATER_DXR") {
         rec.asset(
             "underwater_dxil",
-            bed_pixel_shader(rec.conditions.switches.contains(&"WATERLINE")),
+            bed_pixel_shader(bank_version(&rec.conditions.switches)),
         );
         rec.asset("water_vertex_dxil", BED_VS);
         if rec.conditions.switches.contains(&"SHORE_DXR") {
@@ -1082,6 +1112,14 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bank_projection_and_shading_follow_the_recorded_revision() {
+        assert_eq!(bank_version(&["WATER_DXR"]), 1);
+        assert_eq!(bank_version(&["WATER_DXR", "WATERLINE"]), 2);
+        assert_eq!(bank_version(&["QUALITY_NORMAL", "BANK_CONTACT"]), 3);
+        assert_eq!(bank_version(&["WATERLINE", "BANK_CONTACT"]), 3);
+    }
+
     #[test]
     fn high_quality_records_sun_size_without_upgrading_older_captures() {
         let mut current = vec!["GPU_STAGES", "QUALITY_HIGH", "CLIP_BODY"];

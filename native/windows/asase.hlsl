@@ -3,7 +3,15 @@
 Surface streetView(AquaVertex a) {
     Surface v = street(a);
     if (detailMask & 8u) v.clip = bankClip(v.world,a);
+    // Never compress the dry half of a kerb to simulate underwater depth.
+    else if ((detailMask & 16u) && v.kind == ShoreCurb) v.clip = project(v.world,f);
     return v;
+}
+
+float4 streetSurface(Surface v) : SV_Target {
+    float4 c = streetColor(v,false);
+    if ((detailMask & 16u) && v.kind == ShoreCurb) c.rgb = dampCurb(c.rgb,v);
+    return c;
 }
 
 [numthreads(8,8,1)]

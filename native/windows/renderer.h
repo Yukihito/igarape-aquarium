@@ -28,7 +28,8 @@ struct Renderer {
     Ref<ID3D12DescriptorHeap> rtv, dsv, srv;
     Ref<ID3D12RootSignature> root;
     bool reflected = false, bedMap = false;
-    bool waterDXR = false, shoreDXR = false, waterline = false, tracingWater = false;
+    bool waterDXR = false, shoreDXR = false, tracingWater = false;
+    UINT bankVersion = 0;
     Ref<PSO> wetScreen, wetLens;
     UINT samples;
     UINT mirrorSamples = 0;

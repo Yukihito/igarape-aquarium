@@ -86,10 +86,12 @@ if sys.argv[4:] == ["--check-release"]:
         path = (out if name.endswith(".hlsl") else package) / name
         if line.split() != [hashlib.sha256(path.read_bytes()).hexdigest(), name]:
             raise ValueError(f"Review {name} and rebuild the water shader per docs/windows-asase-release.md")
-    # Fixed replays predating WATERLINE use the exact pixel program from
-    # e82726c. Do not regenerate this archived binary with newer sources.
+    # Old replays need their original projection and pixel shader pair.
     if stage == "underwater":
-        archived = hashlib.sha256((package / "underwater-v1.dxil").read_bytes()).hexdigest()
-        if archived != "386608553412bf6b079626f70810286252c849f5f394d06d226758037f91a791":
-            raise ValueError("Incorrect legacy refraction shader")
+        for name, expected in (
+            ("underwater-v1.dxil", "386608553412bf6b079626f70810286252c849f5f394d06d226758037f91a791"),
+            ("underwater-v2.dxil", "053e7e3a459cde7a5e18db6444809876feda61a8a58d4a3985da00951488a99d"),
+        ):
+            if hashlib.sha256((package / name).read_bytes()).hexdigest() != expected:
+                raise ValueError(f"Incorrect archived refraction shader: {name}")
     print(f"DXR {stage} source and embedded shaders OK")
