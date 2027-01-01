@@ -1,0 +1,134 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>光線が最初に触れるもの ｜ 浅瀬・GPU 09</title>
+<style>
+:root{color-scheme:dark;--base:#09151b;--slate:#13262f;--edge:#2a414a;--ink:#e9f1f2;--dim:#a7bec3;--a:#93e4cd;--gold:#ffbf7b}
+*{box-sizing:border-box}body{max-width:1440px;margin:auto;padding:26px 4vw 70px;background:var(--base);color:var(--ink);font:15px/1.7 -apple-system,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+header,.line,.row,nav,.tag,.key{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header,.tag,small{font:12px/1.7 ui-monospace,Menlo,monospace;color:var(--a);letter-spacing:.075em}
+header{border-bottom:1px solid var(--edge);padding-bottom:13px}h1,h2{font:500 clamp(26px,3vw,44px)/1.35 "Hiragino Mincho ProN",serif;letter-spacing:.045em;margin:18px 0 7px}
+h2{font-size:25px;margin:6px 0 10px}p{color:#c4d7da;margin:6px 0 16px}button,a{font:inherit;font-size:13px;border:1px solid #385560;padding:5px 13px;border-radius:6px;background:#10232c;color:#d9e9ed;cursor:pointer;text-decoration:none}
+button[aria-pressed=true],button:hover,a:hover{background:var(--a);border-color:var(--a);color:#07141b}
+#time button{border-radius:30px;padding:4px 14px}#maps button{flex:1;white-space:nowrap}
+.panel{display:grid;grid-template-columns:minmax(0,1fr) 308px;gap:23px;margin-top:15px;align-items:start}
+#view{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:9px;background:#101727;cursor:crosshair;touch-action:pan-y}
+#view img{width:100%;height:100%;display:block;position:absolute;inset:0;pointer-events:none}
+#split{clip-path:inset(0 0 0 var(--cut))}#seam{position:absolute;left:var(--cut);height:100%;border-left:1px solid white;opacity:.83}
+#point{position:absolute;pointer-events:none;transform:translate(-50%,-50%);height:15px;width:15px;border:1px solid white;outline:1px solid #09151b;border-radius:50%;box-shadow:0 0 0 1px #09151b inset}
+#point:after{content:"";display:block;width:3px;height:3px;margin:5px;border-radius:50%;background:white;outline:1px solid #09151b}
+#view span{position:absolute;top:10px;background:#081820db;padding:4px 10px;font-size:12px;border-radius:4px;pointer-events:none}
+#left{left:10px}#right{right:10px}#mix{flex:1;accent-color:var(--a);min-width:80px;cursor:pointer}
+#slider{margin-top:9px}#slider button{padding:2px 11px;font-size:12px}aside{background:var(--slate);border:1px solid var(--edge);padding:16px;border-radius:10px}
+#material{font-size:18px;margin-top:5px}#distance{font:30px/1.5 Menlo,monospace;color:var(--gold)}
+#legend{border-top:1px solid #365059;margin-top:15px;padding-top:14px;font-size:13px}
+#legend i{width:11px;height:11px;border-radius:2px;display:inline-block;margin-right:6px}
+.key{gap:4px 12px}.grad{height:10px;border-radius:4px;margin:8px 0 2px}
+.muted{color:var(--dim);font-size:13px}#advice{font-size:14px;margin-bottom:5px}#maps{margin:14px 0 5px}
+section{border-top:1px solid var(--edge);padding-top:22px;margin-top:24px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;text-align:right;font-size:14px}th,td{border-bottom:1px solid var(--edge);padding:8px 11px}th{font-weight:400;color:var(--dim)}td:first-child,th:first-child{text-align:left}
+.bar{display:grid;align-items:center;grid-template-columns:94px 1fr 86px;gap:10px;font-size:14px;margin:10px 0}.bar div{display:flex;border-radius:3px;overflow:hidden}.bar i{height:17px}.bar b{text-align:right;font-weight:500}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:3vw}.accent{color:var(--a)}.gold{color:var(--gold)}
+#chart{margin:12px 0 6px}#caption{margin:14px 0 0}#maps button{padding:5px 10px}
+@media(max-width:990px){.panel,.cols{grid-template-columns:1fr}aside{padding:12px}.panel{gap:10px}nav{gap:5px}.row{gap:10px}#maps button,button,a{padding:4px 8px}body{padding-top:14px}}
+</style>
+<header><div>浅瀬　 /　 GPU EXPERIMENTS　 09　　PRIMARY RAYS</div><div>RTX 4070 Ti SUPER　 /　 3840 × 2160</div></header>
+<h1>光線が最初に触れるもの</h1>
+<p>水面の映り込みを取り払い、画面の一画素ずつからまっすぐ光線を飛ばす。波の向こうに隠れた生き物は、どこにいるだろう。</p>
+<div class="row"><nav id="scenes" aria-label="構図を選択"></nav><nav id="time" aria-label="時刻を選択"></nav></div>
+<div class="panel"><div>
+<div id="view" style="--cut:43%">
+<img id="normal" alt="通常描画"><img id="split" alt="DXRによる可視化">
+<div id="seam"></div><span id="left">通常描画</span><span id="right"></span><div id="point"></div></div>
+<div id="slider" class="line"><button id="only">全面 DXR</button><input id="mix" type="range" min="0" max="100" value="43" aria-label="左右の境界"><button id="half">半分</button><button id="photo">全面 通常</button></div>
+<nav id="maps" aria-label="表示を選択"></nav>
+<p id="caption"></p></div>
+<aside><div class="tag">RAY PROBE　 /　光線の到達点</div>
+<div id="material"></div><div id="distance"></div>
+<div id="coord" class="muted"></div>
+<p class="muted">画像を指すと、縦横8画素おきの測定点を表示。通常画像の側でも、屈折なしで直進した光線を調べます。</p>
+<div id="legend"></div><p id="advice"></p>
+<nav><a id="source" target="_blank">通常の原寸</a><a id="full" target="_blank">DXR の原寸</a></nav></aside></div>
+<section><div class="tag">01　 /　この構図での計測</div><h2 id="heading"></h2>
+<p>画面外も含む約325万枚の三角形を位置でまとめ、光線の近くにある面を素早く探せるようにした。動く部分は毎回組み直す方法と、グループを保って範囲だけ更新する方法を比べた。</p>
+<p class="accent" id="result"></p><div id="chart"></div><div class="muted">■ 通常描画　<span class="gold">■ 頂点の変形と構造の準備</span>　<span class="accent">■ 光線の追跡と結果の記録</span></div>
+<div class="scroll"><table><thead><tr><th>方式</th><th>初回の固定部分</th><th>変形</th><th>草木</th><th>生物</th><th>全体の配置</th><th>光線</th><th>合計</th><th>合計 P95</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="muted" id="note"></p>
+</section>
+<section class="cols"><div><div class="tag">02　 /　メモリ</div><h2>何を残しておくか</h2>
+<table><thead><tr><th>割り当て（MiB）</th><th>再構築</th><th>更新</th></tr></thead><tbody id="mem"></tbody></table>
+<p class="muted">DXR 用バッファの割り当て。既存の描画資源、ドライバ内部、計測と保存の読み出し用バッファを除く。</p></div>
+<div><div class="tag">03　 /　照合</div><h2>同じ形を捉えているか</h2>
+<p id="diff"></p><p>草木は風に合わせて動かし、葉の画像の透明な部分を通過させた。薄いヒレは最初の面で止めている。水面の屈折や半透明の重なり、砂煙、光による見え方の変化は診断画像に含まない。</p>
+<nav><a href="summary.csv">計測結果</a><a href="shots.csv">画像の照合</a><a href="samples.csv">各フレーム</a></nav>
+</div></section>
+<script>
+const data=__DATA__, el=id=>document.getElementById(id)
+const titles={body:'アノマロカリス',trail:'三葉虫',canopy:'木漏れ日のくぼみ',wind:'水面の電線',street:'通学路'}
+const subjects=Object.keys(titles), maps=['object','range','local','normal'], labels=['物体・部位','距離','距離 ±16 cm','面の法線']
+const mat=['空へ抜けた光線','舗装・くぼみの地面','建物','樹皮','フキ','前部付属肢','眼','三葉虫の背甲','尾扇','三葉虫の脚・触角','落ち葉','石','電柱','金具','電線','碍子','塗装面','変圧器','縁石','小石','土','草葉','木口','若葉','窓','手すり','洗濯物','下草','樹冠の葉','小枝','マンホール','アノマロカリスの外皮','ヒレの基部','ヒレ','尾扇の基部','背板','頭部側板','口器','ピカイア']
+const notes={body:'背中と、薄いヒレの間からのぞく水底を比べてみてください。水中での見かけの位置と実際の位置が少しずれます。',trail:'背甲の節が面の向きとして現れます。距離を ±16 cm にすると、水底に沿う触角と体の厚みも見えてきます。',canopy:'明るい反射の下に何が隠れていたか、境界を左右に動かして探してみてください。',wind:'映り込んでいた電線が消え、光線は水底まで進みます。風で像が散るときも、水底そのものの距離は安定しています。',street:'空を背景にした電線や、遠くの建物の輪郭に注目。波や空気の揺らぎが作用する前の形です。'}
+let scene='body',instant=0,layer=0,probe,shot
+function buttons(id,list,select,chosen){
+ el(id).replaceChildren(...list.map((v,i)=>{const b=document.createElement('button');b.textContent=v;b.setAttribute('aria-pressed',chosen===i);b.onclick=()=>select(i);return b}))
+}
+function cut(v){
+ el('mix').value=v;el('view').style.setProperty('--cut',v+'%')
+ el('left').hidden=v<23;el('right').hidden=v>73;el('seam').hidden=v==0||v==100
+}
+el('mix').oninput=e=>cut(+e.target.value)
+el('only').onclick=()=>cut(0);el('photo').onclick=()=>cut(100);el('half').onclick=()=>cut(50)
+function point(x,y){
+ const i=Math.min(479,Math.max(0,Math.round(x*480))),j=Math.min(269,Math.max(0,Math.round(y*270)))
+ const value=probe.getUint32(4*(j*480+i),true), id=value>>>24
+ el('point').style.left=i/4.8+'%';el('point').style.top=j/2.7+'%'
+ el('material').textContent=mat[id]
+ el('distance').textContent=id?((value&0xffffff)/10000).toFixed(3)+' m':'—'
+ el('coord').textContent='X '+i*8+'　Y '+j*8+'　 /　FRAME '+shot.tick
+}
+el('view').onpointermove=el('view').onpointerdown=e=>{
+ const r=el('view').getBoundingClientRect()
+ point((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)
+ if(e.buttons===1&&e.pointerType==='mouse')cut(Math.round(100*Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))))
+}
+const fixed=n=>(+n).toFixed(3)
+function render(){
+ const set=data.shots.filter(s=>s.scene===scene)
+ shot=set[instant]
+ buttons('scenes',Object.values(titles),i=>{scene=subjects[i];render()},subjects.indexOf(scene))
+ buttons('time',set.map(s=>'FRAME '+s.tick),i=>{instant=i;render()},instant)
+ buttons('maps',labels,i=>{layer=i;if(+el('mix').value===100)cut(0);render()},layer)
+ el('normal').src=el('source').href=shot.stem
+ el('split').src=el('full').href=shot.stem+'.'+maps[layer]+'.png'
+ el('right').textContent='DXR　/　'+labels[layer]
+ probe=new DataView(Uint8Array.from(atob(data.probes[shot.stem]),x=>x.charCodeAt(0)).buffer)
+ point(.5,.5)
+ el('caption').textContent=notes[scene]+(scene==='street'?' この画面では '+(100-shot.coverage).toFixed(1)+'% の光線が空へ抜けました。':'')
+ const center=+shot.centre
+ const key=(color,label)=>'<span><i style="background:#'+color+'"></i>'+label+'</span>'
+ const ramp=(colors,ticks)=>'<div class="grad" style="background:linear-gradient(to right,'+colors+')"></div><div class="row muted">'+ticks.map(x=>'<span>'+x+'</span>').join('')+'</div>'
+ el('legend').innerHTML=[
+ '<div class="key">'+[key('fb7352','アノマロカリス'),key('ffbe52','ヒレ'),key('c788fd','三葉虫'),key('49e9f9','ピカイア'),key('62768d','地面'),key('957f71','石'),key('65c39c','葉'),key('f1deae','建物'),key('ff606f','電線')].join('')+'</div>',
+ ramp('#fff7c4,#f98750,#c34069,#5c4493,#3182ac,#30bdac,#99d698',['0.125','0.5','2','8','32','128','512 m']),
+ ramp('#fff7c4,#e95e5d,#16244d',[fixed(center-.16),fixed(center),fixed(center+.16)+' m']),
+ '<div class="key">'+key('f87976','X 軸')+key('81ee81','Y 軸・上')+key('808dff','Z 軸')+'</div>'
+ ][layer]
+ el('advice').textContent=['当たった三角形の材質で配色。濃紺は空。遠くの微細な形は原寸でご覧ください。','カメラから最初の面までの直線距離。色の目盛りは4倍ずつ広がります。','中央の距離を基準に、前後16 cm だけを拡大。範囲外では端の色で固定します。','三角形の面を視点側に向け、法線の XYZ 成分を RGB に対応させています。上を向いた地面は緑です。'][layer]
+ performanceTable()
+}
+const modes=['通常','毎回再構築','更新']
+function performanceTable(){
+ el('heading').textContent=titles[scene]+'を描く時間'
+ const rows=data.summary.filter(s=>s.scene===scene), max=Math.max(...rows.map(s=>+s.total))
+ el('result').textContent='動く部分と全体の配置にかかった時間は、再構築で '+fixed(rows[1].update)+' ms、更新で '+fixed(rows[2].update)+' ms。'
+ el('rows').innerHTML=rows.map((s,i)=>'<tr><td>'+modes[i]+'</td>'+[s.initial,s.pose,+s.plants + +s.cards,s.animals,s.top,s.trace,s.total,s.total_p95].map((v,j)=>'<td>'+(!i&&j<6?'—':fixed(v))+'</td>').join('')+'</tr>').join('')
+ el('chart').innerHTML=rows.map((s,i)=>'<div class="bar"><span>'+modes[i]+'</span><div>'+[s.raster,s.total-s.raster-s.trace,s.trace].map((v,j)=>'<i style="width:'+100*v/max+'%;background:'+['#6c8b9e','var(--gold)','var(--a)'][j]+'"></i>').join('')+'</div><b>'+fixed(s.total)+' ms</b></div>').join('')
+ el('note').textContent='各方式 '+rows[0].frames+' 枚。単位は ms。初回の固定部分は1回の測定で、合計から除外。その他は P95 を除き中央値。通常描画の直後に可視化を追加。棒は合計の中央値に合わせた概算で、準備区間は残りの時間を含みます。'
+}
+function memory(){
+ const groups={'固定部分':['fixed'],'風で動く草木':['plants','cards'],'動く生物':['animals'],'全体の配置':['top'],'構築用の作業領域':['scratch'],'頂点・索引・配置':['positions','indices','instances'],'4K の到達点':['hits']}
+ groups['合計']=Object.values(groups).flat()
+ el('mem').innerHTML=Object.entries(groups).map(([key,items])=>'<tr><td>'+key+'</td>'+['BUILD','REFIT'].map(m=>'<td>'+(items.reduce((a,k)=>a+data.memory[m].alloc[k],0)/1048576).toFixed(2)+'</td>').join('')+'</tr>').join('')
+ const sum=k=>data.shots.reduce((a,s)=>a+Number(s[k]),0)
+ el('diff').textContent='通常描画は3方式で全'+data.shots.length+'枚が一致。再構築と更新で、色が異なる画素は全構図を合わせて物体 '+sum('object')+'、距離 '+sum('range')+'、距離の拡大 '+sum('local')+'、法線 '+sum('normal')+'。8画素おきの材質・距離の記録では '+sum('samples')+' 点に差がありました。'
+}
+render();memory()
+</script></html>

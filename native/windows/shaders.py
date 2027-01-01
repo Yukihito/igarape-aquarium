@@ -44,9 +44,9 @@ def ray_sources(out, win, registers):
     transform += (win/"pose_rays.hlsl").read_text()
     (out/"pose_rays.inc").write_text('R"(\n'+transform+')"\n')
 
-    primary = layout.hlsl([v for v in r.RAY if v[1].startswith("t")])
+    primary = views(*[(key,key,kind) for key,reg,kind,_ in r.RAY if reg.startswith("t")])
     primary += views(("leavesMap","atlas","Texture2D<float4>"), ("waterSampler","linearEdge","SamplerState"))
-    primary += layout.hlsl([v for v in r.RAY if v[0]=="hits"])
+    primary += views(*[(key,key,kind) for key,_,kind,_ in r.RAY if key=="hits"])
     primary += f"cbuffer CameraSize : register({limits}) {{ uint width, height; }}"
     body = assemble((win/"primary.hlsl").read_text(), {"RAY": primary})
     vertex = (win/"bindings.hlsl").read_text().split("struct Surface")[0]

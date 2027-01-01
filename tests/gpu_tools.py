@@ -192,6 +192,22 @@ class BindingLayout(unittest.TestCase):
         self.assertIn(["SRV", 50, 1, 34], bindings)
         self.assertEqual(bindings[-1], ["SRV", 42, 3, 35])
 
+    def test_ray_bindings_follow_pose_and_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            shaders["generate"](out)
+            self.registers.update(mesh="t110", faces="t111", hits="u6", CameraSize="b12")
+            shaders["ray_sources"](out, ROOT / "native/windows", self.registers)
+            header = layout.cpp(self.registers, self.slots)
+            self.assertIn("constexpr UINT mesh = 110;", header)
+            self.assertIn("reg::CameraSize, 0, 3", header)
+            for file in ("pose_rays.inc", "primary.hlsl"):
+                src = (out/file).read_text()
+                for slot in ("t110", "t111", "u6", "b12"):
+                    self.assertIn(f"register({slot})", src)
+            self.assertNotIn("RaytracingAccelerationStructure", (out/"pose_rays.inc").read_text())
+            self.assertIn("RayQuery<", (out/"primary.hlsl").read_text())
+
     def test_no_manual_shader_registers(self):
         for path in (ROOT / "native/windows").glob("*.hlsl"):
             self.assertNotRegex(path.read_text(), r"\bregister\s*\(", path.name)
