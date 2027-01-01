@@ -22,7 +22,8 @@ shasum -a 256 "$out/asase.exe" >> "$out/revision.txt"
 printf 'asase 0 10 24 156\n' > "$out/canopy.scene"
 printf 'asase 1 22.4 24 156\n0 look -130 118\n0 zoom 0.06\n' > "$out/body.scene"
 printf 'asase 13 16 24 156\n' > "$out/legs.scene"
-for scene in canopy body legs; do
+printf 'asase 2 16 24 156\n0 look -152 37\n0 zoom -0.14\n' > "$out/walk.scene"
+for scene in canopy body legs walk; do
     echo '20 mark' >> "$out/$scene.scene"
     cp "$out/$scene.scene" "$out/$scene-clip.scene"
     printf '90 mark\n165 mark\n' >> "$out/$scene-clip.scene"
@@ -34,12 +35,13 @@ done
     echo 'set IGARAPE_GPU_STAGES=1'
     echo 'set IGARAPE_MSAA_2=1'
     echo 'set IGARAPE_MIRROR_1080=1'
-    for row in 'legs BASE 1 HI 4 MAP 16' 'body HI 4 MAP 16 BASE 1' 'canopy MAP 16 BASE 1 HI 4' \
-               'legs-clip BASE 4 16' 'body-clip BASE 4 16' 'canopy-clip BASE 1 4 16'; do
+    for row in 'legs BASE 1 HI 4 MAP 16' 'body HI 4 MAP 16 BASE 1' 'canopy MAP 16 BASE 1 HI 4' 'walk 4 BASE 16 HI 1 MAP' \
+               'legs-clip BASE 4 16' 'body-clip BASE 4 16' 'canopy-clip BASE 1 4 16' 'walk-clip BASE 4 16'; do
         set -- $row
         scene=$1
         shift
         flag=$(printf '%s' "$scene" | cut -d- -f1 | tr 'a-z' 'A-Z')
+        if [ "$flag" = WALK ]; then flag=LEGS; fi
         case $scene in *-clip) echo "set IGARAPE_CLIP_$flag=1";; esac
         for mode do
             id="$scene-$mode"

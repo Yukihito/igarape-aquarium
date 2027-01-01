@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>影の距離　｜　浅瀬　GPU 実験 12</title>
+<style>
+:root{color-scheme:dark;--ink:#eef4ef;--line:#304349;--sea:#71dccf;--muted:#a4babd;--amber:#ffb06d}
+*{box-sizing:border-box}body{background:#0d171c;color:var(--ink);font:15px/1.8 system-ui,"Hiragino Sans",sans-serif;margin:auto;max-width:1440px;padding:36px 5vw 90px;font-variant-numeric:tabular-nums}
+header,section{padding:32px 0;border-bottom:1px solid var(--line)}header{padding-top:0}h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,4vw,58px);letter-spacing:.09em;line-height:1.6}h2{font-size:25px;margin-bottom:14px}
+p{color:#d5e2e0;max-width:78ch}small{font:12px ui-monospace,monospace;letter-spacing:.16em;color:var(--sea)}
+a{color:var(--sea)}.bar,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bar{justify-content:space-between;margin:10px 0}
+button,select{appearance:auto;font:inherit;color:inherit;background:#17272e;border:1px solid var(--line);padding:5px 11px;border-radius:6px;cursor:pointer}button:hover,button.on{background:var(--sea);color:#102329}
+.muted,figcaption{font-size:13px;color:var(--muted)}figure{margin:0}img,video{width:100%;display:block;border-radius:5px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;cursor:ew-resize;touch-action:none;isolation:isolate;background:#17272e;border-radius:6px}
+#stage img{position:absolute;pointer-events:none;user-select:none;transform-origin:0 0}
+#right{position:absolute;inset:0;overflow:hidden}#cut{position:absolute;width:2px;top:0;bottom:0;background:white;box-shadow:0 0 3px #111;pointer-events:none}
+#cut:before{content:"↔";position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:30px;background:white;color:#142222;font:bold 20px/32px system-ui;text-align:center;width:32px}
+#stage.diff #right{mix-blend-mode:difference}#stage.diff{filter:brightness(4)}#stage.diff #cut{display:none}
+#hint{margin:12px 0;min-height:2em}input{accent-color:var(--sea);width:100%;margin:10px 0}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:32px;align-items:start}
+
+table{width:100%;border-collapse:collapse;white-space:nowrap;margin:10px 0}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--muted);font-size:13px;font-weight:500}td:first-child,th:first-child{text-align:left}td strong{color:var(--sea)}.scroll{overflow:auto}
+#clock{color:var(--amber);font-size:24px}.note{border-left:2px solid var(--amber);padding:10px 16px;background:#19272b;margin:18px 0}
+.track{height:8px;min-width:74px;background:#233a40;border-radius:5px}.track i{height:100%;display:block;background:var(--sea);border-radius:5px}
+details{margin:18px 0;color:var(--muted)}summary{cursor:pointer;color:var(--ink)}.legend{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}body{padding:18px 4vw 55px;font-size:14px}button,select{padding:5px 8px}td,th{padding:6px}section{padding:22px 0}}
+#profile{max-width:920px;margin:20px auto;cursor:crosshair;touch-action:pan-y}
+#slit{position:relative;aspect-ratio:512/192;overflow:hidden}
+#slit img{position:absolute;width:750%;left:-271.875%;top:-137.5%}
+#slit:after{position:absolute;top:37.5%;left:0;width:100%;height:1px;background:#ffffff99;content:""}
+#guide{position:absolute;height:100%;width:1px;background:white;box-shadow:0 0 2px #132828}
+#chart{display:block;width:100%;background:#13242b}
+#cursor{font-size:14px;text-align:center;margin-top:10px}
+</style>
+
+<header><small>浅瀬　 /　 GPU STUDIES　　 12　 ／　 20</small>
+<div class="bar"><h1>影の距離</h1><p>三葉虫の脚から、砂の上を泳ぐアノマロカリス、白線にかかる枝先へ。<br>小さな円い太陽に向けて、光の通り道をたどります。</p></div></header>
+<section><small>01　 /　 THE SOLAR DISC　　 3840 × 2160</small>
+<div class="bar"><nav id="scenes"></nav><nav id="times"></nav></div>
+<p id="hint"></p>
+<div class="bar"><label>左　<select id="a"></select></label>
+<nav><button id="zoom">注目箇所を拡大</button><button id="diff">差分 ×4</button><button id="swap">左右入替</button></nav>
+<label>右　<select id="b"></select></label></div>
+<div id="stage"><img id="first" alt="左側の描画"><div id="right"><img id="second" alt="右側の描画"></div><div id="cut"></div></div>
+<input type="range" min="0" max="100" value="50" id="split" aria-label="比較位置">
+<div class="bar muted"><a id="leftLink" target="_blank">左の原寸画像 ↗</a><span>ドラッグで比較　／　ダブルクリックでその場所を拡大　／　左右キーで時刻変更</span><a id="rightLink" target="_blank">右の原寸画像 ↗</a></div>
+<div class="bar muted" id="measure"></div>
+<details><summary>6つの条件と時刻について</summary>
+<p>現行と4096は、太陽から見た奥行きを画像にして、周囲の点を含めて比較します。DXR 1本は太陽の中心が見えるか、4本と16本は直径0.53°の円盤がどれだけ見えるかで影を決めます。変えたのは舗装と水底で受ける直射光の影。ヒレの透過光や水面の屈折、腹の下の暗がりは共通です。</p>
+<p>対照はDXRと同じコンパイラで現行の影を描き、光線用のデータも毎コマ更新します。F20では全条件を選べます。F90とF165は動画の収録条件のみです。色差は最終画像の各RGB成分の絶対差の平均で、0〜255の値です。</p></details>
+</section>
+<section><small>02　 /　 LIGHT PROFILE　　 F20</small>
+<div class="bar"><h2>白線を一本、横切ってみる</h2><nav id="pick"></nav></div>
+<p>同じ位置で、現行の影と太陽を円盤にした影を比べます。下の写真を切り替えてみてください。葉の隙間を通り抜けた細い光が周囲へ広がり、明るさの山と谷が緩やかになります。</p>
+<div id="profile"><div id="slit"><img id="lineImage" alt="白線の木漏れ日"><i id="guide"></i></div>
+<svg id="chart" viewBox="0 0 920 154" aria-label="同じ512画素の明るさをたどった線"></svg>
+<div id="cursor"></div></div>
+<p class="muted">写真に触れると位置を移せます。横線を中心に上下3画素ずつ含む7行の平均です。縦軸は明るさ100〜200。舗装の明暗も含む最終画像の値です。<a href="line.csv">測定値</a></p>
+</section>
+<section><small>03　 /　 IN MOTION　　 60 FPS</small>
+<div class="bar"><h2>動く影を追う</h2><nav id="clips"></nav></div>
+<div class="bar"><p id="order"></p><nav id="speed"></nav></div>
+<figure style="max-width:1024px;margin:auto"><video muted loop playsinline controls id="movie"></video>
+<figcaption>同じ時刻の512 × 288画素を同期して再生。時刻を選ぶと、上の静止画もその場面に切り替わります。</figcaption></figure>
+<div class="bar"><nav id="jump"></nav><span id="clock"></span></div>
+<div class="grid"><div><table><thead><tr><th>16本との差</th><th>明るさ</th><th>差の変動</th><th>変動 P95</th></tr></thead><tbody id="movement"></tbody></table></div>
+<p class="muted">圧縮前の明るさを0〜255で比較しました。各画素で16本との差を取り、差の大きさと、前のコマからの差の変化量を平均しています。P95はコマごとの変化量の95パーセンタイルです。16本側にも粒状感が残り、輪郭のずれも数値に含まれます。</p></div>
+</section>
+<section><small>04　 /　 GPU TIME　　 RTX 4070 Ti SUPER</small>
+<div class="bar"><h2>光線を増やす費用</h2><nav id="perf"></nav></div>
+<div style="overflow:auto"><table><thead><tr><th>条件</th><th>全体 ms</th><th>P95</th><th>構造更新</th><th>路面描画</th><th>全体の中央値</th></tr></thead><tbody id="timings"></tbody></table></div>
+<p class="muted" id="extra"></p>
+<div class="note" id="finding"></div>
+<details><summary>測定範囲と限界</summary><p>Windows・Direct3D 12、4K、2× MSAA、反射1920 × 1080。各条件を1回ずつ実行し、冒頭24コマを除く156コマのGPU時間を集計しました。構造更新と路面描画は全体の内数です。路面描画は舗装と砂底の描画区間から形状の更新を引いた時間です。ほかの面で使う従来の影も残っています。実画面への表示待ち、動画収録は含みません。</p></details>
+<nav><a href="summary.csv">集計</a><a href="series.csv">各フレーム</a><a href="height.csv">泳ぐ高さ</a><a href="memory.json">メモリ</a><a id="details">静止画の差</a><a id="trace">動画の差</a></nav>
+</section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id);
+const modes=["BASE","HI","MAP","1","4","16"],names={BASE:"現行 2048",HI:"影 4096",MAP:"対照 2048",1:"DXR 1本",4:"DXR 4本",16:"DXR 16本"};
+const scenes={
+ body:["泳ぐ高さ",[
+ [20,.403,.91,"砂底に映る付属肢と、半透明のヒレによる薄い影に注目。"],
+ [90,.300,.925,"左下の砂に、付属肢の棘の影が並んでいます。"],
+ [165,.294,.667,"頭の向きが変わると、砂の上の輪郭も変わります。"]]],
+ walk:["歩く三葉虫",[
+ [20,.492,.598,"脚先の間、白線に映る殻の突起を見てください。左右を入れ替えると影の形がよく分かります。"],
+ [90,.494,.59,"脚が動いたところで影と重なる位置を比べます。"],
+ [165,.48,.575,"進行方向が変わり、影と脚の重なりも変化しています。"]]],
+ legs:["砂底の三葉虫",[
+ [20,.59,.55,"三葉虫に落ちる光は同じです。触角の下、砂底に広がる大きな影に注目。"],
+ [90,.59,.55,"三葉虫はほぼ静止しています。差分で見ると、画面外の枝葉の形が浮かびます。"],
+ [165,.59,.55,"右下の触角の周りで、4本のときの細かな粒と16本を比べてください。"]]],
+ canopy:["白線の木漏れ日",[20,90,165].map(t=>[t,.47,.153,"白線を渡る葉の隙間に注目。1本に切り替えると、光源を点と見なしたときの形も確認できます。"])]
+};
+
+function nav(id,labels,callback,selected=0){
+ const box=$(id);box.replaceChildren();
+ labels.forEach((name,i)=>{
+  const b=document.createElement("button");b.textContent=name;b.classList.toggle("on",i===selected);
+  b.onclick=()=>{for(const x of box.children)x.classList.toggle("on",x===b);callback(i)};
+  box.append(b);
+ });
+}
+function magnify(on,x,y){
+ zoom=on;cx=Math.max(.1,Math.min(.9,x));cy=Math.max(.1,Math.min(.9,y));
+ for(const id of ["first","second"])$(id).style.transform=zoom?"translate("+(50-cx*500)+"%,"+(50-cy*500)+"%) scale(5)":"";
+ $("zoom").textContent=zoom?"全体へ戻る":"注目箇所を拡大";$("zoom").classList.toggle("on",zoom);
+}
+function cut(n){
+ $("split").value=n;const v=$("split").value;
+ $("cut").style.left=v+"%";$("right").style.clipPath=diff?"none":"inset(0 0 0 "+v+"%)";
+}
+$("diff").onclick=()=>{diff=!diff;$("stage").classList.toggle("diff",diff);$("diff").classList.toggle("on",diff);
+ $("split").disabled=diff;cut($("split").value)};
+$("zoom").onclick=()=>magnify(!zoom,cx,cy);
+const stage=$("stage");
+function position(e){const r=stage.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);cut(100*position(e)[0])};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))cut(100*position(e)[0])};
+stage.ondblclick=e=>{magnify(!zoom,...position(e));cut(50)};
+$("split").oninput=e=>cut(e.target.value);
+document.addEventListener("keydown",e=>{
+ if(!["ArrowLeft","ArrowRight"].includes(e.key)||/INPUT|SELECT|VIDEO/.test(e.target.tagName))return;
+ const list=$("times").children;list[(index+list.length+(e.key==="ArrowRight"?1:-1))%list.length].click();
+});
+let scene="body",index=1,zoom=true,diff=false,cx,cy;
+const keys=Object.keys(scenes),labels=Object.values(scenes).map(v=>v[0]);
+function path(mode){
+ const t=scenes[scene][1][index][0];
+ return scene+(t===20?"":"-clip")+"-"+mode+"/"+String(t).padStart(4,"0")+".png";
+}
+function load(){
+ for(const [key,image,link] of [["a","first","leftLink"],["b","second","rightLink"]]){
+  $(image).src=$(link).href=path($(key).value);
+ }
+ const t=scenes[scene][1][index][0];
+ const values=["a","b"].map(id=>{
+  const m=$(id).value;
+  if(m==="BASE")return "現行";
+  const row=data.areas.find(d=>d.scene===scene&&d.mode===m&&+d.tick===t);
+  return names[m]+"　"+(+row.full).toFixed(3)+" ／ "+(+row.crop).toFixed(3);
+ });
+ $("measure").replaceChildren(...[values[0],"現行からの色差　全景 ／ 動画の固定範囲",values[1]].map(s=>{
+  const e=document.createElement("span");e.textContent=s;return e;
+ }));
+}
+$("swap").onclick=()=>{const a=$("a"),b=$("b");[a.value,b.value]=[b.value,a.value];load()};
+function show(i){
+ index=i;const [tick,x,y,hint]=scenes[scene][1][i];
+ const list=["BASE",...data.areas.filter(d=>d.scene===scene&&+d.tick===tick).map(d=>d.mode)];
+ for(const id of ["a","b"]){
+  const box=$(id),v=box.value;box.replaceChildren();
+  for(const k of list)box.add(new Option(names[k],k));
+  box.value=list.includes(v)?v:id==="a"?"BASE":"16";box.onchange=load;
+ }
+ if($("a").value===$("b").value)$("a").value=$("b").value==="BASE"?"4":"BASE";
+ $("hint").textContent="F"+tick+"　"+(scene==="body"?"体の中心が砂から "+(+data.height[tick].above_bed_mm).toFixed(1)+" mm　":"")+hint;
+ magnify(zoom,x,y);load();cut(50);
+}
+const video=$("movie");let speed=.5;
+function choose(s,i){
+ scene=s;
+ nav("scenes",labels,n=>choose(keys[n],index),keys.indexOf(s));
+ nav("times",scenes[s][1].map(([t])=>(t/60).toFixed(2)+" 秒"),show,i);show(i);
+}
+function clip(n){
+ const s=keys[n];video.src=s+".mp4";video.playbackRate=speed;
+ $("order").textContent=s==="canopy"?"上段　現行 ／ 1本　　 下段　4本 ／ 16本":"左から　現行 ／ 4本 ／ 16本";
+ $("movement").innerHTML=data.motion.filter(r=>r.scene===s).map(r=>"<tr><td>"+names[r.mode]+"</td>"+[r.mae,r.change,r.change95].map(v=>"<td>"+(+v).toFixed(4)+"</td>").join("")+"</tr>").join("");
+ nav("jump",scenes[s][1].map(([t])=>"F"+t),i=>{
+  video.pause();video.currentTime=(scenes[s][1][i][0]+.3)/60;choose(s,i);
+ },-1);
+ $("trace").href=s+"-motion.csv";$("details").href=s+"-areas.csv";
+ video.play().catch(()=>{});
+}
+video.ontimeupdate=()=>{$("clock").textContent=video.currentTime.toFixed(2)+" s"};
+video.onloadedmetadata=()=>video.playbackRate=speed;
+nav("speed",["¼ 倍","½ 倍","等速"],i=>video.playbackRate=speed=[.25,.5,1][i],1);
+const fmt=v=>Number(v).toFixed(3);
+function perf(n){
+ const rows=data.summary.filter(r=>r.scene===keys[n]);
+ const max=Math.max(...rows.map(r=>+r.total));
+ $("timings").innerHTML=rows.map(r=>'<tr><td>'+names[r.mode]+'</td><td><strong>'+fmt(r.total)+'</strong></td><td>'+fmt(r.total_p95)+'</td><td>'+(+r.update?fmt(r.update):"—")+'</td><td>'+fmt(r.draw)+'</td><td><div class="track"><i style="width:'+100*r.total/max+'%"></i></div></td></tr>').join("");
+ const mem=Object.values(data.memory).reduce((a,b)=>a+b,0)/1048576;
+ $("extra").textContent="DXRの追加確保は約 "+mem.toFixed(1)+" MiB。対照と比べた路面描画の増分は、1本で "+fmt(rows[3].draw-rows[2].draw)+" ms、16本で "+fmt(rows[5].draw-rows[2].draw)+" ms。";
+ $("finding").textContent=[
+ "付属肢の櫛のような棘は4本でも読み取れます。16本まで増やしても、この範囲での違いはわずかです。",
+ "殻と脚先が白線に近く、太陽を円盤にしても影の縁が残ります。",
+ "砂を覆う大きな木陰では、少数の光線が葉の間を通るかどうかで、粒ごとの明るさが変わります。",
+ "1本は葉の輪郭が硬く、4本では陰影がまだらになります。16本では白線の上に柔らかい明暗が広がります。"][n];
+}
+const lines=["BASE","16"],colors=["#ffb06d","#71dccf"];
+let mark=301;
+function plot(i){
+ const row=data.profile[i];mark=i;
+ $("guide").style.left=(i+.5)*100/512+"%";
+ $("pointer").setAttribute("transform","translate("+((i+.5)*920/512)+" 0)");
+ $("cursor").innerHTML="x = "+row.x+"　"+lines.map((m,j)=>'<span style="color:'+colors[j]+'">'+names[m]+"　"+(+row[m]).toFixed(1)+"</span>").join("　　　 ");
+}
+function profile(n){
+ const m=["BASE","1","4","16"][n];
+ $("lineImage").src="canopy-"+m+"/0020.png";lines[0]=m==="16"?"BASE":m;
+ $("chart").innerHTML='<path d="M0 77H920" stroke="#55717a" stroke-dasharray="3 5"/>'+lines.map((k,j)=>{
+ const points=data.profile.map((r,i)=>((i+.5)*920/512)+","+((200-r[k])*1.54)).join(" ");
+ return '<polyline points="'+points+'" fill="none" stroke-width="1.8" stroke="'+colors[j]+'"/>';
+ }).join("")+'<path d="M0 0V154" stroke="white" id="pointer"/>';
+ plot(mark);
+}
+nav("pick",["現行","1本","4本","16本"],profile,3);profile(3);
+$("profile").onpointermove=$("profile").onpointerdown=e=>{
+ const r=$("profile").getBoundingClientRect();plot(Math.max(0,Math.min(511,Math.floor((e.clientX-r.left)*512/r.width))));
+};
+choose("walk",0);nav("clips",labels,clip,3);clip(3);nav("perf",labels,perf,1);perf(1);
+</script></html>
