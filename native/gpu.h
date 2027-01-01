@@ -52,6 +52,7 @@ typedef struct { AquaFloat4 site, cut; } AquaImprint;
 
 // GPU-only table shared by the wind grid and direct wave evaluation.
 enum { AquaGustSlots = 6, AquaPacketsPerGust = 10 };
+enum { AquaBeamTile = 16 };
 typedef struct {
     AquaFloat2 direction;
     float k, phase;

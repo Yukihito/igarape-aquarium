@@ -1,6 +1,5 @@
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
                         BANK_ARGUMENT
-                        constant AquaWindPacket* packets [[buffer(7)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant uint& reflection [[buffer(4)]],
                         depth2d<float> shadow [[texture(0)]],
@@ -11,8 +10,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         texture2d<float> zinc [[texture(6)]],texture2d<float> plates [[texture(7)]],
                         texture2d<float> asphalt [[texture(8)]],texture2d<float> asphaltDetail [[texture(9)]],
                         texture2d<float> humus [[texture(12)]],texture2d<float> soilDetail [[texture(13)]],
-                        texture2d<half> curvature [[texture(14)]],
-                        texture2d<float> line [[texture(15)]],
+                        texture2d<half> beams [[texture(14)]],
                         texture2d<float> barkColor [[texture(16)]],
                         texture2d<float> barkDetail [[texture(17)]],
                         texture2d<float> pigmentMap [[texture(18)]],
@@ -157,7 +155,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         indirect=swimmerFill(probes,p,n,c,tissue);
     }
 #endif
-    c+=caustic(p,f,pixel,curvature,line,packets);
+    c+=refractedLight(p,f,pixel,beams);
     bool bed=v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit;
     bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==ShorePikaia))

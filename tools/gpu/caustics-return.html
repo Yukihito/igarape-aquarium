@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水面の輪と砂の上の光 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10181d;color:#edf2ee;font:15px/1.7 system-ui;margin:4vh auto;width:min(94%,1380px)}
+small{color:#d4b587;letter-spacing:.14em} h1{font:500 clamp(24px,3vw,34px) serif;margin:.2em 0}
+nav,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:16px 0}
+button,select{font:inherit;color:inherit;background:#233138;border:1px solid #41545c;border-radius:6px;padding:5px 12px;cursor:pointer}
+button[aria-pressed=true]{background:#e8d6af;color:#161e20}
+select{margin-left:auto} p,span{color:#cbd9d9}
+section{display:flex;text-align:center;padding:6px 0;background:#213036}
+section span{flex:1}
+video{width:100%;display:block;background:#0d1215;aspect-ratio:32/9}
+input{flex:1;min-width:80px;accent-color:#e8d6af}
+output{font-variant-numeric:tabular-nums}
+@media(max-width:700px){button,select{font-size:13px;padding:5px 7px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　02</small>
+<h1>水面の輪と砂の上の光</h1>
+<nav aria-label="場面">
+<button data-key="wide">水面を叩く</button><button data-key="back">ヒレを横切る光</button>
+<button data-key="gust">浅い路面</button><button data-key="lift">砂底からの浮上</button>
+<select aria-label="再生速度"><option value="1">等速</option><option value=".5" selected>½ 倍速</option><option value=".25">¼ 倍速</option></select>
+</nav>
+<p id="guide" aria-live="polite"></p>
+<section><span>採用前</span><span>採用後</span></section>
+<video autoplay muted loop playsinline aria-label="同じ時刻の変更前後"></video>
+<footer>
+<button id="play">再生</button><button id="peak">見どころで停止</button>
+<input type="range" min="0" max="89" step="1" value="0" aria-label="表示コマ"><output>0.00 秒</output>
+</footer>
+<small id="device"></small>
+<script>
+const clips = {
+ wide:[104,'1.17秒で水面に触れます。右側で背中を囲む波紋と、その下の砂を走る白い弧を見比べてください。'],
+ back:[80,'ヒレの筋の上を明るい帯が通り、続いて陰が差します。少し戻して見ると、光がヒレと砂で別の位置を走ります。'],
+ gust:[90,'三葉虫の周りの舗装にご注目ください。浅い場所では光が集中する前に底に届き、風が吹いても明暗が穏やかです。'],
+ lift:[20,'初めの砂の光が、風が弱まるにつれて引いていきます。深い場所で泳ぎ始めても、大きな光の輪は現れません。']
+};
+const $=s=>document.querySelector(s), v=$('video'), bar=$('input'), speed=$('select');
+let fps,peak;
+function update(){
+ bar.value=Math.round(v.currentTime*fps);
+ $('output').value=v.currentTime.toFixed(2)+' 秒';
+}
+function seek(t){v.pause();v.currentTime=t;update()}
+function choose(key){
+ fps=key==='wide'?30:60;
+ peak=clips[key][0]/60;
+ bar.max=3*fps-1;
+ $('#guide').textContent=clips[key][1];
+ $('#device').textContent=key==='wide'?'Mac M2　全景 ／ 30 fps':'Windows RTX 4070 Ti SUPER　4K から部分拡大 ／ 60 fps';
+ document.querySelectorAll('[data-key]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.key===key));
+ v.src='../../target/return-caustics02/'+key+'.mp4';
+ v.defaultPlaybackRate=v.playbackRate=Number(speed.value);
+ v.play().catch(()=>{});
+}
+document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>choose(b.dataset.key));
+$('#play').onclick=()=>v.paused?v.play():v.pause();
+v.onplay=()=>$('#play').textContent='一時停止';
+v.onpause=()=>$('#play').textContent='再生';
+v.ontimeupdate=update;
+$('#peak').onclick=()=>seek(peak);
+bar.oninput=()=>seek(Number(bar.value)/fps);
+speed.onchange=()=>v.defaultPlaybackRate=v.playbackRate=Number(speed.value);
+choose('wide');
+</script>
+</html>

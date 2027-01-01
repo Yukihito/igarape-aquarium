@@ -50,6 +50,7 @@ fn switches() -> &'static [&'static str] {
             "CAUST_WIND",
             "CAUST_7",
             "CAUST_13",
+            "CAUST_BASE",
             "GI_CTRL",
             "GI_COLOR",
             "GI_BLOCK",
@@ -343,6 +344,7 @@ unsafe extern "C" fn capture_caustic_mode(rec: *const Recorder) -> u32 {
         "CAUST_WIND",
         "CAUST_7",
         "CAUST_13",
+        "CAUST_BASE",
     ]
     .iter()
     .position(|name| keys.contains(name))

@@ -27,7 +27,7 @@ done
 {
     echo '@echo off'
     echo 'setlocal'
-    for key in LIVE_ROAD DRAW_ALL WATER_LAYERS PASS_TRACE MIRROR_CLIP MIRROR_1620 MIRROR_2160 MSAA_4 MSAA_8 SSAA_6K SSAA_8K SUN_2 SUN_4 FILM_2 FILM_4 GPU_CULL FLIGHT_1 FLIGHT_2 FLIGHT_3 DXR_BUILD DXR_REFIT REFRACT_FLAT REFRACT_1 REFRACT_4 REFLECT_1 REFLECT_4 PEN_MAP PEN_1 PEN_4 PEN_16 CLIP_CANOPY CLIP_BODY CLIP_LEGS CLIP_FIN CLIP_LITTER GI_CTRL GI_COLOR GI_BLOCK GI_GREY GI_4 GI_16 CAUST_OFF CAUST_FLAT CAUST_WIND CAUST_7 CAUST_13; do echo "set IGARAPE_$key="; done
+    for key in LIVE_ROAD DRAW_ALL WATER_LAYERS PASS_TRACE MIRROR_CLIP MIRROR_1620 MIRROR_2160 MSAA_4 MSAA_8 SSAA_6K SSAA_8K SUN_2 SUN_4 FILM_2 FILM_4 GPU_CULL FLIGHT_1 FLIGHT_2 FLIGHT_3 DXR_BUILD DXR_REFIT REFRACT_FLAT REFRACT_1 REFRACT_4 REFLECT_1 REFLECT_4 PEN_MAP PEN_1 PEN_4 PEN_16 CLIP_CANOPY CLIP_BODY CLIP_LEGS CLIP_FIN CLIP_LITTER GI_CTRL GI_COLOR GI_BLOCK GI_GREY GI_4 GI_16 CAUST_OFF CAUST_FLAT CAUST_WIND CAUST_7 CAUST_13 CAUST_BASE; do echo "set IGARAPE_$key="; done
     echo 'set IGARAPE_GPU_STAGES=1'
     echo 'set IGARAPE_MSAA_2=1'
     echo 'set IGARAPE_MIRROR_1080=1'
@@ -43,9 +43,9 @@ done
         for mode do
             id="$scene-$mode"
             echo "echo $id"
-            if [ "$mode" != BASE ]; then echo "set IGARAPE_CAUST_$mode=1"; fi
+            echo "set IGARAPE_CAUST_$mode=1"
             echo "asase.exe --observe $scene.scene $id > $id.csv || exit /b 1"
-            if [ "$mode" != BASE ]; then echo "set IGARAPE_CAUST_$mode="; fi
+            echo "set IGARAPE_CAUST_$mode="
         done
         echo "set IGARAPE_CLIP_$flag="
     done

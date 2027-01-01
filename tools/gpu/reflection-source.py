@@ -51,6 +51,6 @@ shader="\n".join([
     parts(headers,"animal-materials.h"),parts(assets/"shaders","noise.h animal_pose.h tissue.h animal_material.h"),
     parts(headers,"street-buffers.hlsl shore-materials.h"),parts(win,"street.hlsl"),
     parts(assets,"shore_projection.h"),
-    parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h"),
+    parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h caustics.h"),
     scenery,entry])
 (out/(stage+".hlsl")).write_text(shader)

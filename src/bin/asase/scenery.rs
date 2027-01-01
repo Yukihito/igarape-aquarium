@@ -13,6 +13,7 @@ macro_rules! scenery {
             include_str!("../../../assets/shaders/bank.h"),
             include_str!("../../../assets/shaders/wind_waves.h"),
             include_str!("../../../assets/shaders/contact_waves.h"),
+            include_str!("../../../assets/shaders/caustics.h"),
         )
     };
 }

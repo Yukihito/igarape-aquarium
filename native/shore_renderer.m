@@ -382,9 +382,7 @@ typedef struct {
         [e setFragmentBytes:&enabled length:sizeof(enabled) atIndex:8];
     }
     if(_materials.bankLight)[e setFragmentTexture:(_bankOff?_materials.black:_materials.bankLight) atIndex:25];
-    [e setFragmentBuffer:_waves.packets offset:0 atIndex:7];
-    [e setFragmentTexture:_waves.curvature atIndex:14];
-    [e setFragmentTexture:_waves.coast atIndex:15];
+    [e setFragmentTexture:_waves.beams atIndex:14];
     [e setFragmentTexture:_shadow atIndex:0];
     [e setFragmentTexture:_bed.membranes atIndex:21];
     [e setFragmentTexture:_bed.prints atIndex:22];
@@ -605,7 +603,7 @@ typedef struct {
     if(!updateSky(ctx,&_daylight,frame,next))return nil;
     float coverage=fminf(1.f,fmaxf(0.f,(-frame->forward[1]-.18f)/.11f));
     frame->focus[3]=coverage*coverage*(3.f-2.f*coverage);
-    if(!updateWind(ctx,&_waves,frame))return nil;
+    if(!updateWind(ctx,&_waves,&draw))return nil;
 
     RoadAction road=planRoad(next,frame,_microOff,true);
     BOOL cached=road==RoadReuse;

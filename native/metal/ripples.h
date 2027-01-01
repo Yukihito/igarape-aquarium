@@ -3,7 +3,7 @@
 
 typedef struct {
     id<MTLBuffer> packets;
-    id<MTLTexture> coast,plants,slope,curvature;
+    id<MTLTexture> coast,plants,slope,beams;
     id<MTLComputePipelineState> prepare,breeze,waves;
 } ShoreWind;
 
@@ -24,8 +24,8 @@ static BOOL makeWind(ShoreWind *w,id<MTLDevice> device,const uint8_t *line,size_
     field.storageMode=MTLStorageModePrivate;
     field.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
     w->slope=[device newTextureWithDescriptor:field];
-    w->curvature=[device newTextureWithDescriptor:field];
-    if(!w->slope || !w->curvature)return NO;
+    w->beams=[device newTextureWithDescriptor:field];
+    if(!w->slope || !w->beams)return NO;
     field.width=128;
     field.height=192;
     w->plants=[device newTextureWithDescriptor:field];
@@ -33,7 +33,8 @@ static BOOL makeWind(ShoreWind *w,id<MTLDevice> device,const uint8_t *line,size_
     return YES;
 }
 
-static BOOL updateWind(ShoreEncoding ctx,const ShoreWind *w,const AquaFrame *frame) {
+static BOOL updateWind(ShoreEncoding ctx,const ShoreWind *w,const AquaShoreDraw *draw) {
+    const AquaFrame *frame=&draw->model.frame;
     // The canopy still moves when the water is entirely out of view.
     id<MTLComputeCommandEncoder> wind=FRAME_STAGE(*ctx.status,frameAccess[StepPackets].label,[ctx.cmd computeCommandEncoder]);
     if(!wind)return NO;
@@ -52,10 +53,14 @@ static BOOL updateWind(ShoreEncoding ctx,const ShoreWind *w,const AquaFrame *fra
     if(ctx.flow->waves){
         noteStep(ctx.flow,StepWaves);
         [wind setComputePipelineState:w->waves];
+        [wind setBytes:&draw->waves length:sizeof(draw->waves) atIndex:2];
+        [wind setBytes:draw->wakes length:sizeof(draw->wakes) atIndex:3];
         [wind setTexture:w->slope atIndex:0];
-        [wind setTexture:w->curvature atIndex:1];
+        [wind setTexture:w->beams atIndex:1];
         [wind setTexture:w->coast atIndex:2];
-        [wind dispatchThreadgroups:MTLSizeMake(w->slope.width/8,w->slope.height/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+        _Static_assert(WaveSize%AquaBeamTile==0,"Full caustic tiles");
+        [wind dispatchThreadgroups:MTLSizeMake(WaveSize/AquaBeamTile,WaveSize/AquaBeamTile,1)
+            threadsPerThreadgroup:MTLSizeMake(AquaBeamTile,AquaBeamTile,1)];
     }
     [wind endEncoding];
     return YES;
