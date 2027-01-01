@@ -346,3 +346,17 @@ RTX 4070 Ti SUPER、3840×2160。坂道方向にしゃがみ F180 に水面を�
 ```sh
 python3 -I -S -B -c 'import runpy,pathlib; d=pathlib.Path("target/kerb-lift"); runpy.run_path("tools/gpu/observation.py")["restore_files"](d,d,["kerb-lift"])'
 ```
+
+#### 試作　縁石に沿った水面の反り
+
+[前回の上下動との比較と破片の接写](../tools/gpu/kerb-capillary.html)　Windows 版で N を押すと上下動と反りが有効になる。もう一度 N で上下動だけに戻る。V で両方を切れる。どちらも初期状態はオフ。
+
+- 水の毛管長を 2.7 mm とし、壁からの距離に対して指数関数的に減衰する形を使う。[MIT の講義資料](https://web.mit.edu/2.21/www/Lec-notes/Surfacetension/Lecture3.pdf#page=2)にある小さい傾きでの近似を参考にした。壁際の高さは濡れ方により変わるため、鉛直面では 1.25〜1.70 mm の範囲で場所ごとに変えた。これは表現上の設定で、コンクリートの実測値ではない。
+- [水位ゼロと縁石の三角形の交線](../src/street/shoreline/meniscus.rs)から、距離と面の傾きを計算して Windows の水際画像の後半 2 成分に保存する。追加は 1200 × 2200 × 2 バイト。元の 2 成分は共通の波・生物判定用に維持する。距離の符号はコンクリートの内外を表す。格子間隔は 1 cm で、直線上では補間によりミリメートル未満の位置も表せる。小さな欠けや鋭い角は丸まり、波に合わせて断面そのものを再計算する処理は省いている。
+- [水面の高さと法線](../native/windows/ripples.hlsl)を同じ形から求める。斜めから見ると、盛り上がった水面が先に視線と交わるため、壁からの距離も補正する。水際の判定、反射、屈折で共有する。平面反射にそのまま傾きを足すと、遠くの空が縁石に沿って青く伸びた。そこで平面反射の参照座標に限り、曲がった水面から近傍までの光路を 15 mm と仮定してずれを抑えた。DXR では実際の光線の方向を使う。
+
+坂道方向は前回と同じ 54 コマを各画質で比較。差分表示は上下動のみと表面張力ありの RGB の絶対差を 6 倍する。草むら側は bank.scene の F173 と F145。いずれも入力、カメラ、生物と接触の記録を照合した。比較ページの素材は以下で復元できる。
+
+```sh
+python3 -I -S -B -c 'import runpy,pathlib; d=pathlib.Path("target/kerb-capillary"); runpy.run_path("tools/gpu/observation.py")["restore_files"](d,d,["kerb-capillary"])'
+```

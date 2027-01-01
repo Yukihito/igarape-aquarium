@@ -9,6 +9,28 @@ def ripples():
     optics = region(water, "    if(scene.a<0. && dir.y<-.001)", "    }else{\n        float2 uv=skylineRefraction")
     optics = optics.replace("steps,wakes,line", "shoreMap").replace("slope,line,packets,", "slopes,shoreMap,waveTable,")
     optics = optics.replace("float3 wake=contactWaves(", "float4 wake=contactSurface(")
+    gradient = "float2 grad=wind.xy+wake.xy;"
+    if optics.count(gradient) != 1:
+        raise ValueError("Review meniscus normal and ray origin")
+    optics = optics.replace(gradient, """
+        float rise=bankElevation(p,dir,wake,wind);
+        float3 meniscus=curbMeniscus(p,dir,rise);
+        rise+=meniscus.z;
+        float2 grad=wind.xy+wake.xy+meniscus.xy;""")
+    # Project the short path from the surface to nearby concrete into
+    # the flat mirror. Rotating the entire eye ray samples the distant sky
+    # instead, painting a blue stripe. Keep the full normal for Fresnel,
+    # sky radiance, refraction and the local DXR query.
+    mirror_ray = "float3 virtualRay=reflected*float3(1,-1,1);"
+    if optics.count(mirror_ray) != 1:
+        raise ValueError("Review planar mirror projection")
+    optics = optics.replace(mirror_ray, mirror_ray + """
+        if(meniscus.z>0.){
+            float2 waveSlope=wind.xy+wake.xy;
+            float3 waveRay=reflect(dir,normalize(float3(waveSlope.x,1.,waveSlope.y)));
+            float reach=.015;
+            virtualRay=mix(waveRay,reflected,reach/(distance+reach))*float3(1,-1,1);
+        }""")
     optics = optics.replace("in.uv", "v.uv").replace("f,a,b,", "f,dawn,nextSky,")
     optics = optics.replace("sunMap);", "shadow);")
     optics = optics.replace("world.sample(samp,bent)", "sceneColor.SampleLevel(waterSampler,bent,0)")

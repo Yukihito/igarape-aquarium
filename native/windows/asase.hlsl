@@ -20,6 +20,7 @@ float4 streetSurface(Surface v) : SV_Target {
                 float2 p = f.eyeTime.xz - view.xz*(f.eyeTime.y/view.y);
                 rise = bankElevation(p,view,contactSurface(p,f,shoreMap),
                                      windSample(p,f,slopes,shoreMap,waveTable,false));
+                rise += curbMeniscus(p,view,rise).z;
                 rise *= 1.-smoothstep(.009,.018,abs(v.world.y));
             }
         }

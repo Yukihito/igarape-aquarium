@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>縁石を伝う水面の反り ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{width:94%;max-width:1080px;margin:4vh auto;color:#eff3ee;background:#10191e;font:16px/1.65 system-ui}
+h1{font:500 clamp(25px,4vw,40px)/1.4 serif;margin:.2em 0}
+small,kbd,output{color:#ecd19d;font-variant-numeric:tabular-nums}
+kbd{padding:.08em .4em;border:1px solid #766d5e;border-radius:4px}
+a{color:#8ac9cb}
+p{color:#b7c8c9;margin:.5em 0 1em}
+nav,footer,span{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+nav,footer{justify-content:space-between;gap:10px;margin:14px 0}
+button,select{font:inherit;cursor:pointer;border-radius:5px;background:#1b2a30;color:inherit;border:1px solid #48606a;padding:.32em .75em}
+button[aria-pressed=true]{background:#ecd19d;color:#142125}
+figure{position:relative;overflow:hidden;background:#23333b;margin:0;aspect-ratio:16/9}
+img{width:600%;position:absolute;left:0;top:0}
+input{accent-color:#ecd19d;flex:1;min-width:120px}
+#stone img{width:960%;left:-36%;top:-465%}
+#stone.small img{width:480%;left:-196%;top:-275%}
+h2{font:500 25px serif;margin-top:2em}
+</style>
+<small>浅瀬　／　水際の実験　　RTX 4070 Ti SUPER　 ·　4K 原寸から切り出し</small>
+<h1>縁石を伝う水面の反り</h1>
+<p>坂道に向かって水面を一度叩いた、直後の 0.9 秒。縁石の継ぎ目を横切る細い帯を見ながら、N で表面張力の有無を切り替えてみてください。</p>
+<nav aria-label="見比べる">
+<span><button id="off">高さ固定</button><button id="on">上下動のみ</button><button id="curve">上下動＋表面張力</button><button id="diff">差分 ×6</button></span>
+<span><button id="normal">通常画質</button><button id="high">高画質</button></span>
+</nav>
+<figure id="stage" aria-label="縁石の水面と反射の比較"></figure>
+<footer>
+<button id="play">再生</button>
+<select id="speed" aria-label="再生速度"><option value="6">1/10 速</option><option value="10" selected>1/6 速</option><option value="30">1/2 速</option><option value="60">等速</option></select>
+<input type="range" min="180" max="233" value="204" id="tick" aria-label="フレーム">
+<output id="frame"></output>
+</footer>
+<p id="guide"></p>
+<p><kbd>N</kbd> 表面張力　 <kbd>V</kbd> 上下動　 <kbd>Q</kbd> 画質　 <kbd>←</kbd> <kbd>→</kbd> コマ送り　 <kbd>D</kbd> 差分を表示・解除</p>
+<p>前回の上下動に、縁石に触れる水が数ミリの範囲で反り上がる様子を加えました。高画質では、曲面から反射・屈折した光がどこに届くかを追っています。</p>
+<p>差分は同じ時刻・画質の「上下動のみ」と「上下動＋表面張力」で RGB ごとの差の絶対値を 6 倍したものです。波の高さは強調していません。<a id="movie">左右に並べた動画を開く ↗</a></p>
+<h2>欠けて水に浸かった破片</h2>
+<p>草むら側を高画質で撮影。大きな破片の左の角、水の中にある黄土色の小石の上で、青みがかった像の端が曲がります。N で切り替えられます。</p>
+<nav><select id="location" aria-label="破片の選択"><option value="0173">大きな破片の角</option><option value="0145">苔の付いた小さな破片</option></select><span><button id="rockOff">上下動のみ</button><button id="rockOn">上下動＋表面張力</button></span><a id="raw">4K 原画を開く ↗</a></nav>
+<figure id="stone" style="aspect-ratio:2/1">
+<img id="before" src="../../target/kerb-capillary/bank-lift/0173.png" alt="上下動のみの破片">
+<img id="after" src="../../target/kerb-capillary/bank-curve/0173.png" alt="表面張力を加えた破片">
+</figure>
+<p><a href="kerb-lift.html">前回の水面の上下動を見る ↗</a></p>
+<script>
+const el=id=>document.getElementById(id);
+const root='../../target/kerb-capillary/';
+const images={};
+let high=true, moving=true, curved=true, diff=false, playing=false, last=0;
+for(const name of ['flat','lift','base','wave','high','normal','curve','foam']){
+  const image=new Image();
+  image.alt='坂道側の縁石と水面';
+  image.hidden=true;
+  image.onerror=()=>{el('stage').textContent='画像を読み込めません。ギャラリーの kerb-capillary を復元してください。'};
+  image.src=root+name+'.png';
+  images[name]=image;
+  el('stage').append(image);
+}
+function show(){
+  const tick=+el('tick').value, i=tick-180, quality=high?'high':'normal';
+  const selected=diff?quality:curved?(high?'curve':'foam'):high?(moving?'lift':'flat'):(moving?'wave':'base');
+  const current=images[selected];
+  current.style.transform='translate('+(-100*(i%6)/6)+'%,'+(-100*Math.floor(i/6)/9)+'%)';
+  for(const image of Object.values(images))image.hidden=image!==current;
+  for(const [id,on] of Object.entries({curve:curved&&!diff,on:moving&&!curved&&!diff,off:!moving&&!diff,diff,normal:!high,high}))
+    el(id).setAttribute('aria-pressed',String(on));
+  el('play').textContent=playing?'停止':'再生';
+  el('frame').textContent='F'+tick+'　+'+(i/60).toFixed(3)+' s';
+  el('movie').href=root+quality+'-compare.mp4';
+  el('guide').textContent=diff?'白いほど差が大きい場所です。縁石に沿って変化した場所が移っていきます。':
+    high?'継ぎ目の右側、緑がかった縁に注目。変化はわずかです。D で表示位置を確かめてから N で切り替えるのがおすすめです。':
+    '寄せる波の先端が、縁石の近くでどう曲がるかに注目してください。';
+}
+function animate(now){
+  if(!playing)return;
+  const dt=1000/+el('speed').value;
+  if(!last)last=now;
+  const count=Math.floor((now-last)/dt);
+  if(count>0){
+    last+=count*dt;
+    el('tick').value=180+(+el('tick').value-180+count)%54;
+    show();
+  }
+  requestAnimationFrame(animate);
+}
+el('play').onclick=()=>{playing=!playing;last=0;show();if(playing)requestAnimationFrame(animate)};
+el('tick').oninput=()=>{playing=false;show()};
+el('speed').onchange=()=>{last=0};
+el('off').onclick=()=>{moving=curved=diff=false;show()};
+el('on').onclick=()=>{moving=true;curved=diff=false;show()};
+el('curve').onclick=()=>{moving=curved=true;diff=false;show()};
+function rock(on){
+  el('after').hidden=!on;
+  el('before').hidden=on;
+  el('rockOn').setAttribute('aria-pressed',String(on));
+  el('rockOff').setAttribute('aria-pressed',String(!on));
+  el('raw').href=el(on?'after':'before').src;
+}
+el('rockOn').onclick=()=>rock(true);
+el('rockOff').onclick=()=>rock(false);
+rock(true);
+el('location').onchange=()=>{
+  const tick=el('location').value;
+  el('stone').classList.toggle('small',tick==='0145');
+  el('before').src=root+'bank-lift/'+tick+'.png';
+  el('after').src=root+'bank-curve/'+tick+'.png';
+  rock(!el('after').hidden);
+};
+el('diff').onclick=()=>{diff=!diff;show()};
+el('high').onclick=()=>{high=true;show()};
+el('normal').onclick=()=>{high=false;show()};
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;
+  if(e.code==='KeyQ')high=!high;
+  else if(e.code==='KeyV'){moving=!moving;curved=diff=false}
+  else if(e.code==='KeyN'){moving=true;curved=!curved;diff=false;rock(el('after').hidden)}
+  else if(e.code==='KeyD')diff=!diff;
+  else if(e.target.tagName==='SELECT')return;
+  else if(['ArrowLeft','ArrowRight'].includes(e.code)){
+    playing=false;
+    el('tick').value=+el('tick').value+(e.code==='ArrowLeft'?-1:1);
+  }else return;
+  e.preventDefault();
+  show();
+});
+show();
+</script>
+</html>

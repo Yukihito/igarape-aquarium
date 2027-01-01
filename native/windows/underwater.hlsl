@@ -21,6 +21,9 @@ float4 refractWater(Screen screen) : SV_Target {
     float4 wind = windSample(p,f,slopes,shoreMap,waveTable,false);
     float2 slope = wake.xy + wind.xy;
     float rise = bankElevation(p,view,wake,wind);
+    float3 meniscus = curbMeniscus(p,view,rise);
+    rise += meniscus.z;
+    slope += meniscus.xy;
     float3 normal = normalize(float3(slope.x,1.,slope.y));
     RayDesc beam;
     beam.Origin = float3(p.x,0.,p.y) + view*(rise/view.y);

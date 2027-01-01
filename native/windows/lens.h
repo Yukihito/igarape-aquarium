@@ -68,6 +68,7 @@ struct Lens {
         if (r.tracingWater && r.bankVersion >= 2) detailMask |= 8u;
         if (r.bankVersion >= 3) detailMask |= 16u; // Shared dry kerb and wet edge.
         if (r.movingBank) detailMask |= 32u;
+        if (r.meniscus) detailMask |= 64u;
         struct { float drift; UINT depth, adaptation, mask; } optics = {
             shore_focus_mix(state), depth, r.flow.adaptation, detailMask};
         r.cmd->SetGraphicsRoot32BitConstants(gpu::draw::Optics, 4, &optics, 0);

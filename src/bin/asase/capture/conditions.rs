@@ -436,7 +436,9 @@ const LEGACY_BED_PS: &[u8] = include_bytes!(concat!(
 // The raster projection and the refraction program must be replayed as a pair.
 #[cfg(any(windows, test))]
 fn bank_version(switches: &[&str]) -> u32 {
-    if switches.contains(&"BANK_WAVES") {
+    if switches.contains(&"BANK_MENISCUS") {
+        5
+    } else if switches.contains(&"BANK_WAVES") {
         4
     } else if switches.contains(&"BANK_CONTACT") {
         3
@@ -455,6 +457,10 @@ fn bed_pixel_shader(version: u32) -> &'static [u8] {
         3 => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/assets/shore/dxr/underwater-v3.dxil"
+        )),
+        4 => include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/shore/dxr/underwater-v4.dxil"
         )),
         _ => BED_PS,
     }
@@ -486,7 +492,7 @@ unsafe extern "C" fn capture_bank_version(rec: *const Recorder) -> u32 {
     // A null recorder is the interactive renderer, always on the current version.
     match unsafe { rec.as_ref() } {
         Some(rec) => bank_version(&rec.conditions.switches),
-        None => 4,
+        None => 5,
     }
 }
 #[cfg(windows)]
@@ -504,6 +510,11 @@ fn mirror_pixel_shader(version: u32) -> &'static [u8] {
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/assets/shore/dxr/waterside-v1.dxil"
+        ))
+    } else if version == 4 {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/shore/dxr/waterside-v2.dxil"
         ))
     } else {
         SHORE_PS
@@ -808,7 +819,8 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     let mut selected = Vec::new();
     let old = tail[0] == "--replay";
     let mut bank_contact = true;
-    let mut bank_waves = enabled("BANK_WAVES");
+    let mut meniscus = enabled("BANK_MENISCUS");
+    let mut bank_waves = enabled("BANK_WAVES") || meniscus;
     let saved;
     if old {
         if !args.is_empty() {
@@ -824,6 +836,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             .collect::<Vec<_>>();
         bank_contact = names.contains(&"BANK_CONTACT");
         bank_waves = names.contains(&"BANK_WAVES");
+        meniscus = names.contains(&"BANK_MENISCUS");
         selected.extend(switches().iter().copied().filter(|k| names.contains(k)));
     } else {
         let mut it = args.iter();
@@ -1050,6 +1063,9 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         selected.push("BANK_CONTACT");
         if bank_waves {
             selected.push("BANK_WAVES");
+            if meniscus {
+                selected.push("BANK_MENISCUS");
+            }
         }
     }
     let mut rec = Recorder::open(&input, dir)?;
@@ -1149,6 +1165,10 @@ mod tests {
         assert_eq!(bank_version(&["QUALITY_NORMAL", "BANK_CONTACT"]), 3);
         assert_eq!(bank_version(&["WATERLINE", "BANK_CONTACT"]), 3);
         assert_eq!(bank_version(&["BANK_CONTACT", "BANK_WAVES"]), 4);
+        assert_eq!(
+            bank_version(&["BANK_CONTACT", "BANK_WAVES", "BANK_MENISCUS"]),
+            5
+        );
     }
 
     #[test]

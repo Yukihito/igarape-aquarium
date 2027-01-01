@@ -410,7 +410,8 @@ unsafe extern "C" {
         indices: *const u32,
         ranges: *const abi::ShoreRanges,
         images: *const abi::ShoreImages,
-        shore: *const [u8; 2],
+        #[cfg(windows)] shore: *const [u8; 4],
+        #[cfg(not(windows))] shore: *const [u8; 2],
         width: usize,
         height: usize,
         bounce: *const u8,
@@ -566,6 +567,8 @@ fn run() -> Result<(), String> {
         r.check_inputs()?;
     }
     let shader = CString::new(format!("{defines}{SHADER}")).unwrap();
+    #[cfg(windows)]
+    let shoreline = state.water.windows_pixels(&m, end);
     let status = unsafe {
         shore_run(
             (&raw mut state).cast(),
@@ -575,6 +578,9 @@ fn run() -> Result<(), String> {
             m.indices.as_ptr(),
             &scene.ranges,
             &images,
+            #[cfg(windows)]
+            shoreline.as_ptr(),
+            #[cfg(not(windows))]
             state.water.pixels().as_ptr(),
             street::shoreline::WIDTH,
             street::shoreline::HEIGHT,

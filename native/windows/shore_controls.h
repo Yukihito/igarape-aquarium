@@ -23,12 +23,12 @@ struct ShoreControls {
         if (quality == shore::Quality::High)
             label = renderer.mirrorSamples == 4 ? L"高画質（4× MSAA・反射 75%・影 4096）"
                                                 : L"高画質（2× MSAA・反射 75%・影 4096）";
-        swprintf(text, 640, L"浅瀬    /    %ls%ls    Q  切り替え    V  水際の上下 %ls    |    %ls    ·    DirectX 12    |    "
+        swprintf(text, 640, L"浅瀬    /    %ls%ls    Q  切り替え    V  水際の上下 %ls    N  表面張力 %ls    |    %ls    ·    DirectX 12    |    "
                  L"F  歩行・鑑賞     WASD  移動     クリック  見回す・水面を叩く     C  しゃがむ     "
                  L"1  アノマロカリス     2  三葉虫     Esc  戻る", label,
                  quality == shore::Quality::High && renderer.waterDXR ?
                      (renderer.shoreDXR ? L"・DXR 屈折＋水際反射" : L"・DXR 屈折") : L"",
-                 renderer.movingBank ? L"ON" : L"OFF", adapter);
+                 renderer.movingBank ? L"ON" : L"OFF", renderer.meniscus ? L"ON" : L"OFF", adapter);
     }
     void toggleQuality(HWND hwnd) {
         // Only queue the change here. The render loop also handles concurrent WM_SIZE.
@@ -217,6 +217,12 @@ struct ShoreControls {
             switch (wp) {
             case 'V':
                 renderer.movingBank = !renderer.movingBank;
+                renderer.meniscus = false;
+                refreshTitle(hwnd);
+                break;
+            case 'N':
+                renderer.movingBank = true;
+                renderer.meniscus = !renderer.meniscus;
                 refreshTitle(hwnd);
                 break;
             case 'Q':
@@ -476,6 +482,11 @@ struct ShoreControls {
         case 17: {
             SendMessageW(hwnd, WM_KEYDOWN, 'V', 0);
             if (renderer.movingBank != (i == 16)) return false;
+            if (i == 16) {
+                SendMessageW(hwnd, WM_KEYDOWN, 'N', 0);
+                SendMessageW(hwnd, WM_KEYDOWN, 'N', 1u << 30);
+                if (!renderer.meniscus || !renderer.movingBank) return false;
+            } else if (renderer.meniscus) return false;
             const char keys[] = "GBEPOILM";
             for (auto k : keys)
                 if (k) SendMessageW(hwnd, WM_KEYDOWN, k, 0);

@@ -31,6 +31,7 @@ struct Renderer {
     bool waterDXR = false, shoreDXR = false, tracingWater = false;
     UINT bankVersion = 0;
     bool movingBank = false;
+    bool meniscus = false;
     Ref<PSO> wetScreen, wetLens;
     UINT samples;
     UINT mirrorSamples = 0;

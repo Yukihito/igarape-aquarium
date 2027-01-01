@@ -17,7 +17,7 @@ struct Ripples {
     void shoreline(Renderer &r, const BYTE *line, size_t x, size_t y, bool separate) {
         if (!line || !x || !y || x > 16384 || y > 16384)
             fail("shoreline", E_INVALIDARG);
-        r.image(coast, UINT(x), UINT(y), DXGI_FORMAT_R8G8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE,
+        r.image(coast, UINT(x), UINT(y), DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE,
               D3D12_RESOURCE_STATE_COPY_DEST);
         D3D12_TEXTURE_COPY_LOCATION src = {}, dst = {};
         auto shape = coast->GetDesc();
@@ -27,7 +27,7 @@ struct Ripples {
         r.buffer(tmp, bytes, D3D12_HEAP_TYPE_UPLOAD);
         BYTE *base = r.map(tmp.p);
         for (size_t i = 0; i < y; i++)
-            memcpy(base + i * src.PlacedFootprint.Footprint.RowPitch, line + 2 * x * i, 2 * x);
+            memcpy(base + i * src.PlacedFootprint.Footprint.RowPitch, line + 4 * x * i, 4 * x);
         tmp->Unmap(0, nullptr);
         src.pResource = tmp.p;
         src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;

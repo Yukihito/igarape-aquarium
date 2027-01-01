@@ -1,5 +1,8 @@
 //! Static waterline for surface contacts, alarm paths and wave reflection. One centimetre per cell, centred
 //! at the origin, in the same XZ coordinates as the wave shaders.
+#[cfg(any(windows, test))]
+mod meniscus;
+
 use super::{Mesh, V};
 use crate::scene::Material;
 

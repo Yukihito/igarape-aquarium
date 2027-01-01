@@ -33,7 +33,7 @@ if stage == "waterside":
     if scenery.count(start) != 1 or scenery.count(lookup) != 1:
         raise ValueError("Review shore reflection composition")
     scenery = "#define RAY_BED 2\n" + scenery.replace(start,entry+"\n"+start)
-    scenery = scenery.replace(lookup,lookup+"\n        detail=reflectBank(detail,p,reflected,dir,bankElevation(p,dir,wake,wind));")
+    scenery = scenery.replace(lookup,lookup+"\n        detail=reflectBank(detail,p,reflected,dir,rise);")
     entry = ""
 if stage=="penumbra":
     hook="float amount=shade(v.world,n,false,shadow,f);"
@@ -93,6 +93,8 @@ if sys.argv[4:] == ["--check-release"]:
             ("underwater-v2.dxil", "053e7e3a459cde7a5e18db6444809876feda61a8a58d4a3985da00951488a99d"),
             ("underwater-v3.dxil", "2418ce6bc59cb0bee8597a40b612bd02dcd9cb9488e5645a5f9178873d0c3942"),
             ("waterside-v1.dxil", "3977cc6403780566dc7b20b58859130320dd79a0cb178545eb84cf84cfb93dd6"),
+            ("underwater-v4.dxil", "e2d14c0e7a1b1b8431dbc45d9477ed7dc5c668522d2845897f903801bbe12afd"),
+            ("waterside-v2.dxil", "a5e464a160ac67f1ae7a831013461f41e1bacea61eb9ac9c1a170a3bf26cf814"),
         ):
             if hashlib.sha256((package / name).read_bytes()).hexdigest() != expected:
                 raise ValueError(f"Incorrect archived water shader: {name}")
