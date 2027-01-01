@@ -1,0 +1,154 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>波ができるまでに ｜ 浅瀬・GPU 08</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--mint:#94e5c5;--warm:#ffcd85;--dim:#adc8c5;--line:#2c4547}
+body{margin:auto;max-width:1390px;padding:30px 4vw 76px;background:#0a1619;color:#eff7f5;font:15px/1.82 -apple-system,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+h1,h2{font:500 clamp(29px,3.4vw,48px)/1.5 "Hiragino Mincho ProN",serif;letter-spacing:.05em;margin:0}h2{font-size:24px}
+p{margin:8px 0 16px;color:#c2d6d4}small,.tag{font:12px/2 ui-monospace,Menlo,monospace;color:var(--mint);letter-spacing:.07em}
+header,nav,.row{display:flex;flex-wrap:wrap;gap:7px;align-items:center}header,.row{justify-content:space-between}
+section{border-top:1px solid var(--line);margin-top:28px;padding-top:21px}
+button,a{font:inherit;font-size:13px;background:#13272a;color:#dceceb;padding:5px 15px;border:1px solid #395054;border-radius:30px;cursor:pointer;text-decoration:none}
+button:hover,a:hover,button[aria-pressed=true]{background:var(--mint);border-color:var(--mint);color:#0c2022}
+.split{display:grid;grid-template-columns:1.2fr 1fr;gap:2.6vw;align-items:center}
+figure{margin:0}img{width:100%;display:block;border-radius:7px;aspect-ratio:16/9;object-fit:contain;background:#061012}
+figcaption,.muted{color:var(--dim);font-size:13px;margin-top:7px}
+#shots{margin-top:10px;gap:5px}#shots button{flex:auto;padding:4px 7px}
+#bars{margin:16px 0 6px}.bar{display:grid;grid-template-columns:60px 1fr 88px;align-items:center;font-size:14px;gap:10px;margin:7px 0}
+.bar i{display:block;background:var(--c);height:9px;border-radius:2px}.bar b{text-align:right;color:var(--c);font-weight:500}.accent{color:var(--mint)}.gold{color:var(--warm)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:14px}
+td,th{padding:8px 10px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}th{font-size:13px;font-weight:400;color:var(--dim)}
+input{width:100%;accent-color:var(--mint);cursor:pointer;margin:10px 0}
+#chart{width:100%;min-width:750px;display:block}#frame{font:16px Menlo,monospace;color:var(--warm)}
+.legend{font-size:13px;color:var(--dim);margin:6px 0 0}.legend i{display:inline-block;width:16px;height:9px;margin:0 5px}
+@media(max-width:900px){.split{grid-template-columns:1fr}.row{margin-bottom:8px}body{padding-top:14px}}
+aside h2{font-size:21px}.bar{grid-template-columns:100px 1fr 88px;gap:6px}.bar i{border-radius:3px;height:12px}
+#shots{gap:4px}#shots button{padding:3px 6px}#chart{min-width:760px}
+#find{font-size:16px;color:#effaf6;margin:0 0 14px}#clock{margin:14px 0 0}
+#frame{font-size:15px}.accent{color:#94e5c5}.key{font-size:13px;color:#c2d6d4}
+</style>
+<header><small>浅瀬　 /　 GPU EXPERIMENTS　　 08　　ASYNC COMPUTE</small><small>RTX 4070 Ti SUPER　 /　4K　 /　2× MSAA</small></header>
+<h1>波ができるまでに</h1>
+<p>この一枚に映る世界を、どこまで先に描けるだろう。木々の影と水面に映す景色を、波の計算が終わるのを待たずに描き始められるようにした。</p>
+<div class="split">
+<figure><img id="photo" alt="浅瀬の観察映像から選んだ一枚"><nav id="shots" aria-label="場面を選択"></nav><figcaption id="caption"></figcaption></figure>
+<aside><div class="tag">01　/　同じ景色を描く3通りの手順</div>
+<h2>どこまで待たずに進めるか</h2>
+<p class="muted"><strong>従来</strong>　描画も計算も一つのキューで順番に実行。<br>
+<strong class="gold">先に待つ</strong>　風の波列と波の計算を別のキューへ送り、結果を待ってから影と鏡像を描く。<br>
+<strong class="accent">後で待つ</strong>　別のキューに同じ仕事を送り、影と鏡像の描画を待たせない。水底を照らす主画面で初めて結果が必要になる。</p>
+<nav id="metric"><button>GPU 全体</button><button>完了間隔</button><button>入力→完了</button></nav>
+<div id="bars"></div><p class="muted" id="summary"></p></aside></div>
+<section><div class="tag">02　/　実測タイムライン</div>
+<div class="row"><h2>波の計算はどこに収まる？</h2><nav id="scale"><button>前半を拡大</button><button>1枚全体</button></nav></div>
+<p class="legend" id="legend"></p>
+<div class="scroll"><svg id="chart" viewBox="0 0 1160 310" role="img" aria-label="時刻を合わせた描画キューと計算キューのタイムライン"></svg></div>
+<div class="row"><span id="frame"></span><nav><button id="back">← 1枚</button><button id="next">1枚 →</button><button id="example">影と重なる瞬間</button><button id="skip">空を見上げる</button><button id="return">水面に戻る</button></nav></div>
+<input id="tick" type="range" min="24" max="1139" value="331" aria-label="観察するフレーム">
+<p id="detail"></p>
+<p class="muted">各方式の1巡目。点線は結果を使えるまでの依存関係を示し、待ち時間の長さとは異なる。先に動いたキューの先頭の時刻を 0 ms とした。右端は最後の描画までの時間。横棒の重なりは GPU の時刻記録の重なりで、演算器の稼働率は示していない。つまみは時系列だけを移動し、上の画像は撮影した11枚から選択できる。</p>
+</section>
+<section><div class="tag">03　/　条件を分けて比較する</div>
+<div class="row"><h2>同期も含めてどれだけ変わったか</h2><nav id="rounds"><button>全試行</button><button>1巡目</button><button>2巡目</button><button>3巡目</button></nav></div>
+<nav id="scenes"><button>全体</button><button>波の計算あり</button><button>波の計算なし</button><button>歩行</button><button>接写</button><button>歩行に復帰</button><button>空</button><button>水面に戻る</button></nav>
+<p id="note" class="muted"></p>
+<div class="scroll"><table><thead><tr><th>方式</th><th>GPU 全体</th><th>同 P95</th><th>波の計算</th><th>重なり</th><th>CPU 送信</th><th>完了間隔</th><th>入力→完了</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="muted">単位は ms。P95 以外は平均。波の計算は水面の格子を更新する区間。重なりは計算キューと、描画開始から鏡像までの共通時間。従来の黄色は格子更新のみを示し、波列の準備は草木の風と一緒に灰色の区間に含む。ごく短い区間には時計合わせの誤差が含まれる。</p>
+<p id="find"></p>
+<aside style="background:#14282b;padding:16px 20px;border-radius:6px">
+<div class="tag">「後で待つ」で波の計算を終えた時点</div>
+<div id="counts" style="font-size:19px;margin:5px 0"></div>
+<div id="margin" class="muted"></div></aside>
+</section>
+<section><div class="tag">04　/　検証</div>
+<h2>同じ一枚ができているか</h2>
+<p>4K画像11枚、カメラと生物など6種類のログ、空の更新・露出の読み書き先・路面と足跡の再利用を照合した。時間の比較は別の走行で、最初の24枚を外し、3方式の順番を入れ替えて3巡した。フレーム間の並行処理は使わず、1枚ずつ完了を待っている。</p>
+<p class="muted">画面外での測定。入力から完了までの時間には実際の表示待ちは含まれない。両キューの時刻を試行前後に CPU の時計に合わせた。</p>
+<nav><a href="summary.csv">場面ごとの集計</a><a href="samples.csv">全フレームの計測値</a><a href="runs.csv">試行の記録</a></nav>
+</section>
+<script>
+const data=__DATA__, el=id=>document.getElementById(id), slider=el('tick')
+const names=['従来','先に待つ','後で待つ'], modes=['BASE','SERIAL','WAVES'], colors=['#b1c7d1','#ffcd85','#94e5c5']
+const ink=['#526b73','#f7cb86','#98b3f4','#94e5c5','#f39596','#3c515a']
+const labels=['準備','波列・波','影','鏡像','リストの境界','主画面以降']
+el('legend').innerHTML=labels.map((s,i)=>'<i style="background:'+ink[i]+'"></i>'+s).join('　')
+let metric=0,zoom=true,scene='all',round='all'
+function active(id,i){[...el(id).children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j))}
+function bind(id,fn){[...el(id).children].forEach((b,j)=>b.onclick=()=>{active(id,j);fn(j)});active(id,0)}
+const get=(s,t)=>data.summary.filter(r=>r.scene===s&&r.trial===t)
+const ms=n=>(+n).toFixed(3)
+function change(x,y){
+ const d=100*(y/x-1)
+ return Math.abs(d).toFixed(1)+'%'+(d<=0?'短縮':'増加')
+}
+function bars(){
+ const key=['span_mean','interval_mean','input_ready_mean'][metric]
+ const a=get('all','all').map(r=>+r[key])
+ el('bars').innerHTML=a.map((v,i)=>'<div class="bar" style="--c:'+colors[i]+'"><span>'+names[i]+'</span><i style="width:'+100*v/Math.max(...a)+'%"></i><b>'+ms(v)+' ms</b></div>').join('')
+ el('summary').textContent='全区間の平均。'+['最初の GPU 時刻から最後の描画まで。','連続する画の GPU 描画終了時刻の差。','入力の読み取りから GPU 描画完了まで。'][metric]+'「後で待つ」は従来比で '+change(a[0],a[2])+'。'
+}
+function chart(){
+ const t=+slider.value, a=modes.map(m=>data.chart[m][t-24])
+ const xmax=Math.max(...a.map(r=>r[zoom?5:0])), step=zoom ? .2 : 1
+ const max=Math.max(step*3,Math.ceil(xmax/step)*step), x=v=>153+v/max*880
+ const rect=(lo,hi,y,k)=>hi<=lo||lo>=max?'':'<rect x="'+x(lo)+'" width="'+Math.max(.7,x(Math.min(hi,max))-x(lo))+'" y="'+y+'" height="18" fill="'+ink[k]+'"><title>'+labels[k]+'　'+ms(hi-lo)+' ms</title></rect>'
+ const txt=(x,y,s,c='#bdd1d2',align='start')=>'<text x="'+x+'" y="'+y+'" font-size="14" font-family="Menlo,monospace" text-anchor="'+align+'" fill="'+c+'">'+s+'</text>'
+ let body=''
+ for(let i=0;i<=max/step+.001;i+=Math.max(1,Math.ceil(max/step/10))){
+  const u=x(step*i)
+  body+='<path d="M'+u+' 27v264" stroke="#2a4547" stroke-dasharray="2 3"/>'+txt(u,16,(i*step).toFixed(1),undefined,'middle')
+ }
+ body+=txt(1070,16,'ms')
+ a.forEach(([duration,begin,shadow,mirror,end,join,w0,w1,w2,grid],i)=>{
+  const y=45+90*i
+  body+=txt(0,y+25,names[i],colors[i])+txt(100,y+14,'描画')+txt(100,y+43,'計算')
+  body+=txt(1152,y+24,ms(duration)+' ms',colors[i],'end')
+  body+=rect(begin,shadow,y,0)+rect(shadow,mirror,y,2)+rect(mirror,end,y,3)+rect(end,join,y,4)+rect(join,duration,y,5)
+  if(i===0){
+   body+=(grid?rect(w1,w2,y,1):"")+txt(153,y+43,'同じキューで計算','#91aaa8')
+  }else{
+   body+=rect(w0,w2,y+29,1)
+   body+='<path d="M'+x(w2)+' '+(y+38)+'H'+x(i===1?begin:join)+'V'+(y+19)+'" fill="none" stroke="#efbd7f" stroke-dasharray="3 3"/>'
+  }
+ })
+ el('chart').innerHTML=body
+ const chosen=el('shots').querySelector('[aria-pressed=true]')
+ if(chosen) el('caption').textContent='フレーム '+chosen.textContent+'　／　3方式で画像一致　／　'+(+chosen.textContent===t?'下の時系列と同じ瞬間':'下の時系列はフレーム '+t+' を表示中')
+ el('frame').textContent='FRAME　'+t+'　／　'+(a[2][9]?'波の格子を更新':'格子を省略')
+ const r=a[2], common=Math.max(0,Math.min(r[4],r[8])-Math.max(r[1],r[6]))
+ el('detail').textContent='「後で待つ」の計算区間 '+ms(r[8]-r[6])+' ms のうち、描画側と重なったのは '+ms(common)+' ms。'+(r[9]?'':'この視線では水面の格子は更新せず、風が作る波列の準備だけが残る。')
+}
+function table(){
+ const a=get(scene,round)
+ el('rows').innerHTML=a.map((r,i)=>'<tr><td style="color:'+colors[i]+'">'+names[i]+'</td>'+['span_mean','span_p95','wave_ms_mean','intersect_mean','submit_mean','interval_mean','input_ready_mean'].map(k=>'<td>'+(k==='intersect_mean'&&!i?'—':ms(r[k]))+'</td>').join('')+'</tr>').join('')
+ el('note').textContent='方式ごとに '+(+a[0].frames).toLocaleString('ja-JP')+' 枚を比較。'
+ const q=a[2]
+ el('counts').textContent=q.margin_mean?['影を描く前　'+q.before_shadow+' 枚','影の描画中　'+q.during_shadow+' 枚','鏡像の開始以降　'+q.later+' 枚'].join('　　 '):'波の格子更新を全て省略'
+ el('margin').textContent=q.margin_mean?'格子を更新した画だけを集計。波の計算終了から鏡像の描画終了までは平均 '+ms(q.margin_mean)+' ms。':'計算キューには波列を準備するごく短い仕事だけが残り、キューを分ける負担が見えやすくなる。'
+ const u=a.map(r=>+r.interval_mean)
+ el('find').textContent='完了間隔は、「後で待つ」で「先に待つ」から '+change(u[1],u[2])+'。一つのキューで処理する従来版からは '+change(u[0],u[2])+'。'
+ if(round==='all'){
+  const deltas=['1','2','3'].map(j=>{const v=get(scene,j);return v[2].interval_mean-v[0].interval_mean})
+  if(Math.min(...deltas)<0&&Math.max(...deltas)>0) el('find').textContent+=' ただし、従来版との順位は試行によって入れ替わった。'
+ }
+}
+bind('scale',i=>{zoom=!i;chart()})
+bind('metric',i=>{metric=i;bars()})
+bind('rounds',i=>{round=['all','1','2','3'][i];table()})
+bind('scenes',i=>{scene=['all','grid','skip','walk','close','return','sky','water'][i];table()})
+el('shots').innerHTML=data.shots.map(t=>'<button>'+t+'</button>').join('')
+bind('shots',i=>{
+ const t=data.shots[i]
+ el('photo').src='sample-WAVES/'+String(t).padStart(4,'0')+'.png'
+ slider.value=t;chart()
+})
+slider.oninput=chart
+el('back').onclick=()=>{slider.stepDown();chart()}
+el('next').onclick=()=>{slider.stepUp();chart()}
+const example=data.chart.WAVES.map(r=>r[9]?Math.min(r[3],r[8])-Math.max(r[2],r[6]):-1)
+el('example').hidden=Math.max(...example)<=0
+el('example').onclick=()=>{slider.value=24+example.indexOf(Math.max(...example));chart()}
+el('skip').onclick=()=>el('shots').children[8].click()
+el('return').onclick=()=>el('shots').children[9].click()
+el('shots').children[1].click();bars();table()
+</script></html>

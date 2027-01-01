@@ -36,13 +36,26 @@ def table(path):
         return list(csv.DictReader(f))
 
 
-def read_run(root, trial, depth):
-    tag = f"{trial}-{depth}"
+def calibration(sync):
+    # Subtract the origin as integers. Absolute ticks exceed the precision of double.
+    (g0,hz,c0),(g1,h1,c1) = sync
+    g0,g1,hz,c0,c1 = int(g0),int(g1),int(hz),float(c0),float(c1)
+    require(int(h1)==hz and hz>0 and c1>c0 and g1>g0,("invalid GPU calibration",sync))
+    drift = 1000*((g1-g0)/hz-(c1-c0))
+    def clock(t):
+        return 1000*(c0+(int(t)-g0)*(c1-c0)/(g1-g0))
+    return clock,drift
+
+
+def read_run(root, trial, depth, *, queue_mode=None):
+    tag = f"{trial}-{queue_mode or depth}"
     folder = root/tag
     size = "3840x2160 / MSAA 2 / mirror 4"
     require((folder/"device.txt").read_text().startswith(
         size+" / NVIDIA GeForce RTX 4070 Ti SUPER / Direct3D 12"),tag)
     extra = {"resize":" FLIGHT_RESIZE","paced":" FLIGHT_60"}.get(trial,"")
+    if queue_mode:
+        extra = " ASYNC_"+queue_mode
     flags = f"diagnostics=GPU_STAGES FLIGHT_{depth}{extra} MIRROR_1080 MSAA_2\n"
     config = (folder/"render.txt").read_text()
     require(flags in config and "target="+size in config,tag)
@@ -51,7 +64,7 @@ def read_run(root, trial, depth):
         data = list(csv.reader(f))
     def log(key):
         return [r[1:] for r in data if r and r[0]==key]
-    count = 180 if trial=="resize" else 780
+    count = 1140 if queue_mode else (180 if trial=="resize" else 780)
     timings = log("flight")
     header,*passes = log("passes")
     require(len(frames)==len(timings)==len(passes)==count,tag)
@@ -60,13 +73,8 @@ def read_run(root, trial, depth):
     resizes = [list(map(int,r)) for r in log("resized")]
     require([tuple(row[:3]) for row in resizes]==(SIZES if trial=="resize" else []),tag)
     require(all(0<row[3]<=depth for row in resizes),tag)
-    # Subtract the origin as integers. Absolute ticks exceed the precision of double.
-    (g0,hz,c0),(g1,h1,c1) = log("sync")
-    g0,g1,hz,c0,c1 = int(g0),int(g1),int(hz),float(c0),float(c1)
-    require(int(h1)==hz and hz>0 and c1>c0 and g1>g0,tag)
-    drift = 1000*((g1-g0)/hz-(c1-c0))
-    def clock(t):
-        return 1000*(c0+(int(t)-g0)*(c1-c0)/(g1-g0))
+    clock,drift = calibration(log("sync"))
+    hz = int(log("sync")[0][1])
     previous = None
     samples, history = [], []
     for t, (f,row,p) in enumerate(zip(frames,timings,passes,strict=True)):
