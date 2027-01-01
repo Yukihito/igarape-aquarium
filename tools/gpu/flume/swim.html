@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>19　全身の遊泳　｜　浅瀬の実験室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#173738;font:15px/1.8 -apple-system,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1536px;padding:40px 4vw 72px;margin:auto}h1,h2,p{margin:0}h1,h2{font-family:"Hiragino Mincho ProN",serif;letter-spacing:.04em;font-weight:600}
+h1{font-size:clamp(32px,4vw,56px);line-height:1.45}h2{font-size:26px;margin:40px 0 10px}
+small,b,output{font:600 13px/1.6 ui-monospace,monospace;letter-spacing:.04em}
+small,a{color:#177270}header,.bar,.row,nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header,.row{justify-content:space-between}header{border-top:2px solid;padding-top:14px;margin-bottom:12px}
+nav{margin:22px 0 10px;gap:6px}button,select{font:inherit;font-size:14px;cursor:pointer;color:inherit;border:1px solid #afbfba;background:#ffffff82;border-radius:6px;padding:6px 12px}
+button:hover,button.active,#play{color:white;background:#135755;border-color:#135755}
+#play{min-width:78px}#tip{min-height:2em;margin-bottom:10px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article{background:#09252f;color:#f2f6eb;border-radius:10px;overflow:hidden}
+article .row{padding:12px 16px;font-size:14px;gap:4px}
+article select{color:#fff;background:#12353e;border-color:#47616a}
+article:first-child b,.a{color:#4adcc5}article+article b,.b{color:#ffc485}
+canvas{display:block;width:100%;height:auto;cursor:ns-resize}
+.bar{padding:14px 0;border-bottom:1px solid #c6d0c8}input{accent-color:#117b78;cursor:pointer;vertical-align:middle}#seek{flex:1;min-width:100px}
+.note,footer{font-size:13px;color:#506765;margin-top:10px}.plot{background:#fffefa;border-radius:8px;padding:10px}
+#graph{cursor:crosshair}table{width:100%;text-align:right;font-size:14px;border-collapse:collapse;white-space:nowrap}
+th,td{padding:6px 10px;border-bottom:1px solid #d6ded7}th:first-child,td:first-child{text-align:left}
+thead,tr:hover{background:#e4ebe4}td:first-child{cursor:pointer}td:first-child:hover{text-decoration:underline}
+.section{max-width:840px}footer{border-top:1px solid #b5c4bd;padding-top:14px;margin-top:28px}
+body.shot main{display:none}body.shot canvas{width:100vw;height:100vh}
+@media(max-width:820px){.pair{grid-template-columns:1fr}main{padding-top:16px}article .row{padding:6px 12px}body{font-size:14px}}
+</style>
+<main>
+<header><small>浅瀬　 /　 GPU EXPERIMENTS　　19 — 20</small><small>RTX 4070 Ti SUPER　 ·　 D3Q19</small></header>
+<h1>全身の遊泳</h1>
+<p>静かな水に浮かぶ、13対のヒレと尾扇。動かす順番を変えると、体はどちらへ進むだろう。</p>
+<nav id="presets"></nav><p id="tip"></p>
+<div class="pair" id="pair"></div>
+<div class="bar"><button id="play">一時停止</button><button id="reset">最初へ</button><input id="seek" type="range" aria-label="時刻" min="0" max="9" step=".001"><output id="time"></output>
+<select id="speed" aria-label="再生速度"><option value=".25">¼ 倍</option><option value=".5">½ 倍</option><option selected value="1">標準</option><option value="2">2 倍</option></select></div>
+<div class="bar">
+<label>横 <input id="view" type="range" min="0" max="90" value="34"> 上</label>
+<label><input type="checkbox" id="water" checked> 水の流れ</label>
+<label><input type="checkbox" id="ghost" checked> 出発時の輪郭</label>
+<label><input type="checkbox" id="body" checked> 体</label>
+<button id="drop">ヒレ脇に粒を放つ</button><button id="clear">粒を消す</button>
+<select id="mode" aria-label="断面の色"><option value="up">上下の流れ</option><option value="curl">断面の渦度</option></select>
+<label>断面 <select id="slice"><option value="17">右のヒレ</option><option value="6">左のヒレ</option><option value="12">胴の中心付近</option></select></label>
+</div>
+<p class="note">体は左向き。背景の一目盛はヒレの間隔 D。上下にドラッグすると視点が変わります。短い線の明るい端が水の動く先です。下段は体と一緒に動く縦断面で、<span id="legend">橙が上昇、青が下降、白が体の領域。</span>流速は静止した水槽から見た値です。断面をクリックすると、両方の同じ相対位置に粒を放てます。粒は上段に表示し、体の内部や計測範囲の外へ出たら消えます。</p>
+<div class="row"><h2>ひとかきごとの変化</h2>
+<select id="metric"><option value="0">出発方向への変位 / D</option><option value="1">右を正とする旋回角 / °</option><option value="2">前進速度 / U</option><option value="3">前後の力</option><option value="4">右へ回す力のモーメント</option><option value="5">ヒレと尾扇の機械入力</option></select></div>
+<div class="plot"><canvas id="graph" width="1440" height="272"></canvas></div>
+<p class="note">グラフをクリックしてその瞬間へ。破線は5〜6周期目の操作区間です。滑走ではこの間に振幅をゼロへ、尾扇を起こす条件では角度を34°へ変えます。再生速度は観察用です。</p>
+<h2>同じ泳ぎを、三つの刻み方で</h2>
+<p class="section">9周期を終えた時の位置と向きです。標準はヒレの間隔を4分割し、1周期を400回に分けて計算しました。「細かい格子」は6分割・600回、「短い時間刻み」は4分割・600回です。上の動画とグラフは標準の計算を使っています。</p>
+<div style="overflow:auto;margin:16px 0"><table>
+<thead><tr><th>泳ぎ方</th><th colspan="3">前進量 / D</th><th colspan="3">旋回角 / °</th><th>6周期以降 / D</th></tr>
+<tr><th>選んで基準と比較</th><th>標準</th><th>細かい格子</th><th>短い時間刻み</th><th>標準</th><th>細かい格子</th><th>短い時間刻み</th><th>標準</th></tr></thead>
+<tbody id="results"></tbody></table></div>
+<div class="section">
+<p><strong>順番が効く。</strong> 同時に動かすと、上下には勢いよく水を押すのに体は出発点に残ります。順番をつけると前へ進み、順番を逆にすると後ろへ下がります。36.5°と72°は格子によって順位が逆転しました。</p>
+<p style="margin-top:14px"><strong>曲がる主役は左右のヒレ。</strong> 片側を弱めるとその方向に曲がります。尾扇だけを横へ振った効果は小さく、尾扇を起こしても滑走距離はほぼ同じでした。滑走自体が短く、ブレーキの有効性はまだ判断できません。</p>
+<p style="margin-top:14px"><strong>仮想水槽での比較です。</strong> 体は水平方向に自由に進み、回れます。上下動と傾きは固定。重なったヒレは連続面にまとめました。水深や粘性、体の慣性を仮定しており、実際の遊泳速度や最適な泳法は決められません。</p>
+</div>
+<footer>静水から9周期　 /　 52 × 24 × 8 D　 /　 基準速度 U に対して Re = 25　 /　 <a href="summary.csv">計測値 CSV</a>　 /　 <a href="../../../docs/gpu-19-swim.md">実験ノート</a></footer>
+</main>
+<script>
+"use strict";
+const {cases,rows}=__DATA__;
+const el=id=>document.getElementById(id),pi=Math.PI,rad=pi/180;
+const names={wave:"頭から尾へ 36.5°",sync:"全て同時",long:"頭から尾へ 18°",short:"頭から尾へ 72°",back:"尾から頭へ 36.5°",
+right:"右の振幅を40%に",left:"左の振幅を40%に",yaw:"尾扇を右へ28°",rudder:"右の尾扇を起こす",bank:"右を弱め尾扇も起こす",glide:"漕ぐのをやめる",brake:"やめて尾扇を起こす"};
+const presets=[
+["波の有無","sync","wave",0,34,0,"同じ振幅、同じ周期。額の位置を出発時の輪郭と比べてみてください。"],
+["逆再生？","wave","back",0,21,0,"時刻はどちらも進んでいます。ヒレの動く順番だけを逆にしました。"],
+["波の間隔","long","short",2,15,2,"隣同士の遅れを4倍に。体の上に見える波の数も変わります。"],
+["左右の差","left","right",3,78,1,"画面上側が体の右です。ヒレを小さく動かした側へ頭が向きます。"],
+["尾扇だけで曲がる？","wave","yaw",3,68,1,"尾扇を横に振ったまま泳ぎます。曲がった角度は下のグラフで拡大しています。"],
+["旋回の補助","right","bank",4.7,41,1,"片側を弱く漕ぎながら、同じ側の尾扇を途中から起こします。"],
+["滑走","glide","brake",4.6,14,2,"5周期で減速を開始。ヒレが止まってからも、断面には小さな流れが残ります。"]];
+const buffers={},loading=new Set(),shot=location.hash.slice(1);
+let t=0,playing=true,last=0,dirty=true;
+const panels=["A","B"].map(letter=>{
+  const a=document.createElement("article");
+  a.innerHTML='<div class="row"><b>'+letter+'</b><select aria-label="泳ぎ方 '+letter+'">'+Object.entries(names).map(([k,n])=>'<option value="'+k+'">'+n+'</option>').join("")+'</select></div><canvas width="1280" height="900"></canvas><div class="row"></div>';
+  el("pair").append(a);
+  const select=a.querySelector("select"),canvas=a.querySelector("canvas");
+  select.onchange=()=>choose(-1);
+  canvas.onpointerdown=e=>{const box=canvas.getBoundingClientRect(),h=(e.clientY-box.top)*900/box.height;
+    if(h>=644){
+      release(-10+26*(e.clientX-box.left)/box.width,.5*el("slice").value-5.75,3-6*(h-644)/256);
+      return
+    }
+    canvas.setPointerCapture(e.pointerId);let y=e.clientY,v=+el("view").value;
+    canvas.onpointermove=e=>{el("view").value=v+(y-e.clientY)*.4;dirty=true}};
+  canvas.onlostpointercapture=()=>canvas.onpointermove=null;
+  return {select,canvas,stats:a.lastChild,ctx:canvas.getContext("2d")};
+});
+function volume(k,text){
+  const data=atob(text),out=new Int8Array(data.length);
+  for(let i=0;i<data.length;i++)out[i]=data.charCodeAt(i);
+  buffers[k]=out;loading.delete(k);dirty=true;
+  if(k===shot)draw(panels[0]);
+}
+function load(k){
+  if(buffers[k]||loading.has(k))return;
+  loading.add(k);
+  const script=document.createElement("script");
+  script.src=k+".js";script.onload=()=>script.remove();
+  script.onerror=()=>{el("tip").textContent="流速を読み込めません。レポートを再生成してください。"};
+  document.head.append(script);
+}
+function choose(i){
+  if(i>=0){
+    const [,a,b,start,angle,m,tip]=presets[i];
+    panels[0].select.value=a;panels[1].select.value=b;
+    t=start;el("view").value=angle;el("metric").value=m;el("tip").textContent=tip;
+  }else el("tip").textContent="二つの条件を同じ時刻で比較しています。";
+  [...el("presets").children].forEach((b,j)=>b.classList.toggle("active",i===j));
+  panels.forEach(p=>{p.markers=[];load(p.select.value)});dirty=true;
+}
+function mix(a,b,f){return a+(b-a)*f}
+function smooth(t){t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)}
+function bin(t){return Math.min(179,Math.floor(t*20))}
+function pose(k){
+  let i=bin(t),track=cases[k].track;
+  return track[i].map((v,n)=>mix(v,track[i+1][n],20*t-i));
+}
+function fixed(v,n=3){return Math.abs(v)<.5*10**-n?(0).toFixed(n):v.toFixed(n)}
+function line(c,p,q,color,width=1){
+  c.beginPath();c.moveTo(...p);c.lineTo(...q);c.strokeStyle=color;c.lineWidth=width;c.stroke()
+}
+// Project the same tapered surfaces used by shape() in swim.hlsl.
+const reach=[46,63,78,87,91,90,86,79,69,55,41,31,23],
+sweep=[12,16,20,24,26,27,27,26,24,21,17,14,11],
+widths=[26,29,30,31,32,32,31,30,28,24,19,13,10],mm=12/248;
+function interp(values,u){
+  u=Math.min(11.999,Math.max(0,u));let j=Math.floor(u);
+  return mm*mix(values[j],values[j+1],u-j)
+}
+function shape(plan){
+  const [,,lag,bias,tail,coast,brake,side]=plan,env=smooth(t)-(coast?smooth(t-5):0);
+  function wing(s,h,d){
+    const base=.83*interp(widths,s),span=interp(reach,s);
+    const y=mix(base,span-.066*(1-Math.cos(2*pi*Math.max(0,Math.min(12,s)))),h);
+    let x=s;
+    for(let a=0;a<3;a++){
+      const b=.83*interp(widths,x);
+      x=s+Math.min(1,Math.max(0,(y-b)/Math.max(.3,interp(reach,x)-b)))*interp(sweep,x);
+    }
+    const g=(y-base)/Math.max(.25,span-base);
+    const amp=1.28*g*(.36+.64*g)*Math.min(1,span/3.45)*(1-Math.max(0,d*bias));
+    return [x-101*mm,y*d,-.24*(1-g)+amp*env*Math.sin(2*pi*t-lag*rad*s)]
+  }
+  function tube(s,h){
+    const w=interp(widths,s)*Math.sqrt(Math.max(0,1-Math.max(0,-.5*s,1.75*(s-12))**2));
+    return [s-101*mm,w*Math.sin(h),.69*w*Math.cos(h)]
+  }
+  function fan(f,h){
+    const u=h*(3.02-.28*f**4-.14*Math.cos(6*pi*f)),v=Math.min(1,u/3),
+      y=f*(.54+1.95*v),z=v*(.22+.45*f*f),p=brake*rad*smooth(t-5)*(side?smooth((side*y+.15)/.65):1);
+    const x=u*Math.cos(p)-z*Math.sin(p),a=tail*rad;
+    return [7.44+x*Math.cos(a)-y*Math.sin(a),x*Math.sin(a)+y*Math.cos(a),z*Math.cos(p)+u*Math.sin(p)]
+  }
+  return {wing,tube,fan}
+}
+function surface(c,P,fn,m,n,style){
+  let last;
+  for(let i=0;i<=m;i++){
+    const next=[];
+    for(let j=0;j<=n;j++){
+      const pt=fn(i/m,j/n);next.push(P(...pt));
+      if(i*j===0)continue;
+      const a=last[j-1],b=next[j-1],d=next[j],e=last[j];
+      c.beginPath();c.moveTo(...a);c.lineTo(...b);c.lineTo(...d);c.lineTo(...e);c.closePath();
+      const col=style(i,j,pt);
+      c.fillStyle=c.strokeStyle=col;c.lineWidth=1.15;c.fill();c.stroke()
+    }
+    last=next
+  }
+}
+function animal(c,P,k,angle){
+  const {wing,tube,fan}=shape(cases[k].plan);
+  function fins(d){
+    surface(c,P,(u,v)=>wing(13*u-.48,v,d),65,9,(i,j,p)=>{
+      let l=42+1.7*j+11*p[2]+4*Math.cos(2*pi*i/5);
+      return "hsl("+(182-2*j)+" 38% "+l+"%)"
+    });
+    for(let i=0;i<=65;i++){
+      const s=13*i/65-.48;
+      for(let j=0;j<9;j++){
+        if(i%5===0||i%5===2)line(c,P(...wing(s,j/9,d)),P(...wing(s,(j+1)/9,d)),i%5?"#effff954":"#123c48a0",i%5?1:2);
+      }
+      if(i)line(c,P(...wing(s-.2,1,d)),P(...wing(s,1,d)),"#b6fbe8",2.4);
+    }
+  }
+  fins(1);
+  surface(c,P,(u,v)=>fan(1-u*2,v),56,7,(i,j,p)=>
+    "hsl(164 33% "+(50+2*j+7*Math.cos(pi*i/4)+4*p[2])+"%)");
+  for(let i=-3;i<=3;i++)line(c,P(...fan(i/3,.05)),P(...fan(i/3,1)),"#e1ffeb99",2);
+  surface(c,P,(u,v)=>tube(14.57*u-2,angle-pi*v),88,24,(i,j,p)=>{
+    const l=36+30*Math.sin(pi*j/24)+12*p[2]+5*Math.cos(2*pi*(p[0]+101*mm));
+    return "hsl(39 52% "+l+"%)"
+  });
+  for(let i=0;i<=12;i++)for(let j=0;j<24;j++){
+    const s=i+.42,h=angle-j*pi/24;
+    line(c,P(...tube(s,h)),P(...tube(s,h-pi/24)),"#68452c6b",1.4)
+  }
+  fins(-1);
+}
+const stride=52*24*12*4;
+function sample(v,index,f){
+  return mix(v[index],v[index+stride],f)
+}
+function streaks(c,P,data,angle,front){
+  let frame=bin(t),f=t*20-frame;
+  c.lineCap="round";
+  for(let z=0;z<12;z++)for(let y=0;y<24;y++){
+    let h=(z-5.5)*.5,q=(y-11.5)*.5;
+    if((h*Math.sin(angle)>q*Math.cos(angle))!==front)continue;
+    let index=frame*stride+(z*24+y)*208;
+    for(let i=0;i<52;i++,index+=4){
+      const a=sample(data,index,f),b=sample(data,index+1,f),d=sample(data,index+2,f);
+      let mag=Math.sqrt(a*a+b*b+d*d);
+      if(mag<1.1||sample(data,index+3,f)>32)continue;
+      const x=-9.75+i*.5,sc=.024/(1+.024*mag);
+      const from=P(x,q,h),to=P(x+a*sc,q+b*sc,h+d*sc);
+      c.globalAlpha=Math.min(.88,.11+.03*mag)*(front?.82:1);
+      const col=d>1?"#ffad62":d< -1?"#56c6ff":"#91e9de";
+      line(c,from,to,col,1.75);
+      line(c,to,to,d>1?"#ffe2a1":"#c7faff",3.2)
+    }
+  }
+  c.globalAlpha=1;
+}
+const heat=document.createElement("canvas");
+heat.width=52;heat.height=12;
+const hc=heat.getContext("2d"),pixel=hc.createImageData(52,12);
+function section(c,data){
+  const frame=bin(t),f=t*20-frame,y=+el("slice").value;
+  const curl=el("mode").value==="curl";
+  function water(a){return sample(data,a+3,f)<16}
+  // Screen x points downstream, z points up. Sample spacing is D/2.
+  for(let j=0;j<12;j++)for(let i=0;i<52;i++){
+    const a=frame*stride+((11-j)*24+y)*208+i*4;
+    let v=sample(data,a+2,f),mask=sample(data,a+3,f)/127;
+    if(curl){
+      const dz=52*24*4;
+      const valid=i>0&&i<51&&j>0&&j<11&&water(a)&&water(a+4)&&water(a-4)&&water(a+dz)&&water(a-dz);
+      v=valid?sample(data,a+6,f)-sample(data,a-2,f)-sample(data,a+dz,f)+sample(data,a-dz,f):0;
+    }
+    const color=v>0?[255,133,53]:[23,162,255],h=Math.min(1,Math.sqrt(Math.abs(v)/36));
+    for(let k=0;k<3;k++)pixel.data[(j*52+i)*4+k]=mix(mix([9,35,47][k],color[k],h),[233,239,217][k],mask);
+    pixel.data[(j*52+i)*4+3]=255
+  }
+  hc.putImageData(pixel,0,0);
+  c.drawImage(heat,0,644,1280,256);c.lineCap="round";
+  for(let j=0;j<12;j++)for(let i=0;i<52;i++){
+    const a=frame*stride+((11-j)*24+y)*208+i*4;
+    const u=sample(data,a,f),v=sample(data,a+2,f),x=(i+.5)*1280/52,z=644+(j+.5)*256/12;
+    if(sample(data,a+3,f)>64||Math.abs(u)+Math.abs(v)<1)continue;
+    const scale=20/(Math.hypot(u,v)+13),tip=[x+scale*u,z-.87*scale*v];
+    line(c,[x,z],tip,"#e2ffff94",1.6);line(c,tip,tip,"#ffffffcc",3.5)
+  }
+  line(c,[0,644],[1280,644],"#457880",2)
+}
+// Passive markers in the stationary tank. Interpolate the two adjacent
+// volumes in their own frames before blending the velocities in world axes.
+function velocity(key,i,p){
+  const a=cases[key].track[i],co=Math.cos(a[2]),si=Math.sin(a[2]);
+  const dx=p[0]-a[0],dy=p[1]-a[1];
+  let x=19.5+2*(co*dx+si*dy),y=11.5+2*(co*dy-si*dx),z=5.5+2*p[2];
+  if(x<0||y<0||z<0||x>=51||y>=23||z>=11)return null;
+  let start=i*stride+4*(Math.floor(x)+52*(Math.floor(y)+24*Math.floor(z)));
+  x%=1;y%=1;z%=1;
+  const data=buffers[key];
+  let u=0,v=0,w=0,mask=0;
+  for(let h=0;h<8;h++){
+    const j=start+(h&1)*4+((h>>1)&1)*208+(h>>2)*4992;
+    const k=(h&1?x:1-x)*(h&2?y:1-y)*(h&4?z:1-z);
+    u+=k*data[j];v+=k*data[j+1];w+=k*data[j+2];mask+=k*data[j+3];
+  }
+  return mask>63?null:[(co*u-si*v)/32,(co*v+si*u)/32,w/32]
+}
+function trace(key,p,begin){
+  const path=[p];
+  for(let i=begin;i<180;i++){
+    const v=velocity(key,i,p);
+    if(!v)break;
+    const q=p.map((x,j)=>x+v[j]/12);
+    const a=velocity(key,i,q),b=velocity(key,i+1,q);
+    if(!a||!b)break;
+    p=p.map((x,j)=>x+(a[j]+b[j])/12);
+    path.push(p)
+  }
+  return {path,begin}
+}
+function release(x,y,z){
+  if(!panels.every(p=>buffers[p.select.value]))return;
+  const start=Math.floor(t*20);
+  for(let p of panels){
+    const k=p.select.value,[a,b,r]=cases[k].track[start];
+    for(let j=-3;j<=3;j++)for(let h=-2;h<=2;h++){
+      const i=x+j*.27;
+      p.markers.push(trace(k,[a+i*Math.cos(r)-y*Math.sin(r),b+i*Math.sin(r)+y*Math.cos(r),z+.14*h],start));
+    }
+    p.markers=p.markers.slice(-210)
+  }
+  dirty=true
+}
+function particles(c,screen,panel){
+  c.lineCap="round";
+  for(let {path,begin} of panel.markers){
+    const s=t*20-begin,i=Math.floor(s);
+    if(i<0||i>=path.length-1)continue;
+    for(let j=Math.max(1,i-10);j<=i;j++){
+      line(c,screen(...path[j-1]),screen(...path[j]),"rgba(255,214,93,"+(.6-.05*(i-j))+")",2)
+    }
+    const q=screen(...path[i].map((x,j)=>mix(x,path[i+1][j],s-i)));
+    line(c,q,q,"#183d42",9);line(c,q,q,"#ffea8b",6)
+  }
+}
+el("drop").onclick=()=>{
+  for(let d of [-1,1])release(-1,d*4.58,.04);
+};
+el("clear").onclick=()=>{for(let p of panels)p.markers=[];dirty=true};
+function draw(panel){
+  const k=panel.select.value,[x,y,r,u]=pose(k),c=panel.ctx,angle=+el("view").value*rad;
+  const co=Math.cos(r),si=Math.sin(r);
+  function screen(a,b,z){return [640+49*(a-36.55),322-49*((b-12)*Math.sin(angle)+z*Math.cos(angle))]}
+  function P(a,b,z){return screen(x+co*a-si*b,y+si*a+co*b,z)}
+  c.fillStyle="#09252f";c.fillRect(0,0,1280,900);
+  c.save();c.beginPath();c.rect(0,0,1280,644);c.clip();
+  const grd=c.createRadialGradient(570,305,1,600,322,720);
+  grd.addColorStop(0,"#114153");grd.addColorStop(1,"#041923");c.fillStyle=grd;c.fillRect(0,0,1280,644);
+  for(let i=22;i<52;i++)line(c,screen(i,12,0).map((v,n)=>n?0:v),[screen(i,12,0)[0],644],"#9eddd21f",1.4);
+  for(let i=-6;i<=6;i++)line(c,[0,322+49*i],[1280,322+49*i],"#9eddd21f",1.4);
+  if(el("ghost").checked){
+    c.setLineDash([5,3]);
+    for(let i=0;i<100;i++){
+      let a=i*.1457-2;
+      function G(q,d){
+        const w=interp(widths,q)*Math.sqrt(Math.max(0,1-Math.max(0,-.5*q,1.75*(q-12))**2));
+        return [screen(35+q-101*mm,12,0)[0],322+d*49*w*Math.hypot(Math.sin(angle),.69*Math.cos(angle))]
+      }
+      for(let d of [-1,1])line(c,G(a,d),G(a+.1457,d),"#f5eee391",1.4);
+    }
+    c.setLineDash([]);
+    let b=screen(35-101*mm-2,12,0);
+    line(c,[b[0],44],[b[0],600],"#fffac777",1.6)
+  }
+  const data=buffers[k];
+  if(data&&el("water").checked)streaks(c,P,data,angle,false);
+  if(el("body").checked)animal(c,P,k,angle);
+  if(data&&el("water").checked)streaks(c,P,data,angle,true);
+  particles(c,screen,panel);
+  c.restore();
+  if(data)section(c,data);
+  panel.stats.innerHTML="<span>前進　"+fixed(35-x)+" D</span><span>右旋回　"+fixed(-r/rad,2)+"°</span><span>速さ（前後）　"+fixed(u)+" U</span>";
+}
+function graph(){
+  const c=el("graph").getContext("2d"),m=+el("metric").value;
+  const sets=panels.map(p=>cases[p.select.value].track.map(([x,y,r,u,f,l,w])=>[35-x,-r/rad,u,f,-l,w][m]));
+  const low=Math.min(0,...sets.flat()),high=Math.max(.00001,...sets.flat());
+  const X=a=>100+a*144,Y=v=>226-195*(v-low)/(high-low);
+  c.clearRect(0,0,1440,272);c.font="19px monospace";c.fillStyle="#547070";
+  c.fillStyle="#ebece3";c.fillRect(X(5),25,144,208);
+  c.fillStyle="#547070";
+  for(let i=0;i<=4;i++){
+    const v=mix(low,high,i/4);line(c,[100,Y(v)],[1396,Y(v)],"#cddbd5");
+    c.fillText(fixed(v,high-low<1?3:2),6,Y(v)+6)
+  }
+  line(c,[100,Y(0)],[1396,Y(0)],"#76918b",1.6);
+  for(let i=0;i<=9;i++){
+    c.fillText(i,X(i)-5,261);
+    if(i===5||i===6)c.setLineDash([6,6]);
+    line(c,[X(i),25],[X(i),233],(i===5||i===6)?"#799792":"#d6e3dd");c.setLineDash([])
+  }
+  sets.forEach((s,j)=>{
+    const color=j?"#c8742d":"#00847d";
+    c.strokeStyle=c.fillStyle=color;c.lineWidth=3;c.beginPath();
+    s.forEach((v,i)=>c.lineTo(X(i/20),Y(v)));c.stroke();
+    let i=bin(t),v=mix(s[i],s[i+1],t*20-i);
+    c.fillText((j?"B  ":"A  ")+fixed(v),X(0)+j*220,18);
+    c.beginPath();c.arc(X(t),Y(v),6,0,2*pi);c.fill()
+  });
+  line(c,[X(t),24],[X(t),233],"#263c41",1.8)
+}
+function stop(on){playing=on;el("play").textContent=on?"一時停止":"再生";dirty=true}
+el("play").onclick=()=>{if(t>=9)t=0;stop(!playing)};
+el("reset").onclick=()=>{t=0;stop(true)};
+el("seek").oninput=e=>{t=+e.target.value;stop(false)};
+el("graph").onclick=e=>{t=Math.max(0,Math.min(9,(e.offsetX/e.target.clientWidth*1440-100)/144));stop(false)};
+document.oninput=()=>dirty=true;
+el("mode").onchange=()=>{el("legend").textContent=el("mode").value==="curl"
+  ?"橙が反時計回り、青が時計回り、白が体の領域。体のすぐ近くなど渦度を測れない場所は色を省きます。"
+  :"橙が上昇、青が下降、白が体の領域。";dirty=true};
+presets.forEach(([name],i)=>{
+  const button=document.createElement("button");
+  button.textContent=name;button.onclick=()=>{choose(i);stop(true)};el("presets").append(button)
+});
+for(let [k,name] of Object.entries(names)){
+  const tr=document.createElement("tr"),data=[k,k+"_fine",k+"_dt"].map(n=>rows[n]);
+  const values=[...data.map(r=>r.advance),...data.map(r=>r.right_deg),data[0].after6];
+  tr.innerHTML="<td>"+name+"</td>"+values.map(v=>"<td>"+fixed(v,4)+"</td>").join("");
+  tr.onclick=()=>{panels[0].select.value="wave";panels[1].select.value=k;choose(-1);
+    el("pair").scrollIntoView();t=0;stop(true)};
+  el("results").append(tr)
+}
+function frame(now){
+  const ready=panels.every(p=>buffers[p.select.value]);
+  if(playing&&ready){
+    t+=Math.min(.06,(now-last)/1000)*.64*el("speed").value;
+    if(t>9)t=0;
+    dirty=true
+  }
+  last=now;
+  if(dirty){
+    panels.forEach(draw);graph();el("seek").value=t;el("time").textContent=t.toFixed(2)+" / 9 周期";
+    dirty=false
+  }
+  requestAnimationFrame(frame)
+}
+if(Object.hasOwn(cases,shot)){
+  document.body.className="shot";const panel=panels[0];
+  document.body.append(panel.canvas);panel.markers=[];panel.select.value=shot;
+  t=shot==="right"?8.65:4.4;el("view").value=shot==="right"?74:32;
+  load(shot);
+
+}else{choose(0);requestAnimationFrame(frame)}
+</script>
+</html>

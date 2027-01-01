@@ -18,6 +18,28 @@ resources = shaders["r"]
 
 
 class VirtualFlume(unittest.TestCase):
+    def test_swim_controls_survive_refinement(self):
+        m = runpy.run_path(str(ROOT / "tools/gpu/flume/swim.py"))
+        plan = m["PLAN"]
+        self.assertEqual(len(m["MAIN"]), 12)
+        for key in m["MAIN"]:
+            controls = plan[key][2:-1]
+            self.assertEqual(plan[key], [4, 30, *controls, 1])
+            self.assertEqual(plan[key+"_fine"], [6, 30, *controls, 0])
+            self.assertEqual(plan[key+"_dt"], [4, 45, *controls, 0])
+        self.assertEqual(plan["wave"], plan["repeat"])
+        self.assertEqual(plan["step"], plan["wave_dt"])
+
+    def test_swim_force_and_free_motion(self):
+        m = runpy.run_path(str(ROOT / "tools/gpu/flume/swim.py"))
+        a = dict(x=35, y=12, yaw=0, u=-.09, v=.12, w=-.03)
+        b = dict(x=34.985, y=12.02, yaw=-.005, u=-.12, v=.16, w=-.02,
+                 thrust=39, side=0, moment=171)
+        m["validate"]([a, b])
+        for key in ("x", "u", "yaw", "thrust", "moment"):
+            with self.assertRaises(ValueError):
+                m["validate"]([a, dict(b, **{key: b[key]+.001})])
+
     def test_foil_interval_average(self):
         m = runpy.run_path(str(ROOT / "tools/gpu/flume/foil.py"))
         log = [{"ct": 99}] + [{"ct": i % 40} for i in range(640)]
