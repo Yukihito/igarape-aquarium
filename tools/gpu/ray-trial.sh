@@ -17,6 +17,7 @@ git rev-parse HEAD > "$out/revision.txt"
 git diff HEAD --binary | shasum -a 256 >> "$out/revision.txt"
 shasum -a 256 "$out/asase.exe" >> "$out/revision.txt"
 awk '$2!="mark" || $1==20 || $1==251' scenes/shore-input/wind.scene > "$out/wind.scene"
+awk '$1=="asase" {print "asase 5 0 24 336"; next} $1==0 || $1==1 || $1==80 || $1==331' scenes/shore-input/discovery.scene > "$out/street.scene"
 printf 'asase 0 10 24 156\n20 mark\n165 mark\n' > "$out/canopy.scene"
 printf 'asase 1 22.4 24 156\n0 look -130 118\n0 zoom 0.06\n20 mark\n165 mark\n' > "$out/body.scene"
 printf 'asase 13 16 24 156\n20 mark\n165 mark\n' > "$out/trail.scene"
@@ -25,7 +26,7 @@ printf 'asase 13 16 24 156\n20 mark\n165 mark\n' > "$out/trail.scene"
     echo 'setlocal'
     for key in LIVE_ROAD DRAW_ALL WATER_LAYERS PASS_TRACE MIRROR_CLIP MIRROR_1620 MIRROR_2160 MSAA_4 MSAA_8 SSAA_6K SSAA_8K SUN_2 SUN_4 FILM_2 FILM_4 GPU_CULL FLIGHT_1 FLIGHT_2 FLIGHT_3 DXR_BUILD DXR_REFIT; do echo "set IGARAPE_$key="; done
     for key in GPU_STAGES MIRROR_1080 MSAA_2; do echo "set IGARAPE_$key=1"; done
-    for jobset in 'body REFIT BUILD BASE' 'wind BASE REFIT BUILD' 'canopy BUILD BASE REFIT' 'trail REFIT BASE BUILD'; do
+    for jobset in 'body REFIT BUILD BASE' 'wind BASE REFIT BUILD' 'canopy BUILD BASE REFIT' 'trail REFIT BASE BUILD' 'street BUILD REFIT BASE'; do
         set -- $jobset
         scene=$1
         shift

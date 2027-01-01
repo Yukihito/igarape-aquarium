@@ -44,7 +44,7 @@ def sftp(folder, commands):
 
 
 def remote(name):
-    if not re.fullmatch(r"(?:experiments/[A-Za-z0-9_-]+/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.](?:png|jpg|csv|txt|scene|mp4|bgra)|preserved/[0-9a-f]{64}[.][a-z0-9]+)", name):
+    if not re.fullmatch(r"(?:experiments/[A-Za-z0-9_-]+/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.](?:png|jpg|csv|txt|scene|mp4|bgra|png[.](?:probes|(?:object|range|local|normal)[.]png))|preserved/[0-9a-f]{64}[.][a-z0-9]+)", name):
         raise ValueError(f"不正な Windows パス {name}")
     return BASE + name
 

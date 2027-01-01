@@ -15,10 +15,7 @@ from pathlib import Path
 import runpy, sys
 out = Path(sys.argv[1])
 runpy.run_path("native/windows/shaders.py")["generate"](out)
-win = Path("native/windows")
-vertex = (win/"bindings.hlsl").read_text().split("struct Surface")[0]
-(out/"primary.hlsl").write_text((out/"model.hlsl").read_text()+vertex+
-    Path("assets/shore_projection.h").read_text()+(win/"primary.hlsl").read_text())
+
 PY
 cfg=$HOME/.ssh/igarape_config
 /usr/bin/sftp -F "$cfg" -b - igarape-gpu <<END

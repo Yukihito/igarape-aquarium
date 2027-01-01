@@ -9,7 +9,7 @@ def inventory(rows):
     for name, reg, kind, purpose in rows:
         if name in by_name or not purpose or not re.fullmatch(r"[tubs](0|[1-9][0-9]*)", reg):
             raise ValueError(f"Invalid or duplicate view {name}: {reg}")
-        expected = {"cbuffer": "b", "SamplerState": "s", "SamplerComparisonState": "s"}.get(kind)
+        expected = {"RaytracingAccelerationStructure": "t", "cbuffer": "b", "SamplerState": "s", "SamplerComparisonState": "s"}.get(kind)
         if not expected:
             if not re.fullmatch(r"(RW)?(StructuredBuffer|Texture2D(MS|Array)?|Texture3D)(<[^>]+>)?", kind):
                 raise ValueError(f"Unknown view type {kind}")
@@ -56,7 +56,7 @@ def validate(registers, slots, tables, roots):
                 used.add(name)
                 if key in tables and reg[0] not in "tu":
                     raise ValueError(f"Invalid descriptor {name}")
-                if key not in tables and name not in r.names(r.DIRECT + r.BUFFERS):
+                if key not in tables and name not in r.names(r.DIRECT + r.BUFFERS + r.RAY):
                     raise ValueError(f"Invalid direct binding {name}")
             if key not in tables:
                 continue
@@ -135,7 +135,9 @@ def reflection(rows):
     for name, reg, kind, _ in rows:
         category = {"b": "CBUFFER", "s": "SAMPLER", "t": "TEXTURE", "u": "UAV_RWTYPED"}[reg[0]]
         dimension = "UNKNOWN"
-        if "StructuredBuffer" in kind:
+        if kind == "RaytracingAccelerationStructure":
+            category = "RTACCELERATIONSTRUCTURE"
+        elif "StructuredBuffer" in kind:
             category = "UAV_RWSTRUCTURED" if reg[0] == "u" else "STRUCTURED"
         elif "Texture" in kind:
             dimension = kind.removeprefix("RW").partition("<")[0].upper()

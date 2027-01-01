@@ -1,13 +1,6 @@
 // Inline DXR. InstanceID indexes the first triangle in the grouped index buffer.
 // InstanceIndex follows the CPU table: fixed, swaying, cutout, animals.
-StructuredBuffer<AquaVertex> mesh : register(t100);
-StructuredBuffer<uint> faces : register(t101);
-StructuredBuffer<float3> posed : register(t102);
-RaytracingAccelerationStructure world : register(t103);
-Texture2D<float4> atlas : register(t2);
-SamplerState linearEdge : register(s5);
-RWStructuredBuffer<uint2> hits : register(u0);
-cbuffer CameraSize : register(b13) { uint width, height; }
+// @RAY
 
 uint3 corners(uint base, uint tri) {
     uint first = (base + tri) * 3;

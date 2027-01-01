@@ -17,7 +17,6 @@ namespace ray_material {
 // The ordinary street renderer is complete before the first diagnostic marker.
 struct RayScene {
     enum Group : UINT { Fixed, Plants, Cards, Animals, Top, Count };
-    enum Slot : UINT { Model, Size, Mesh, Faces, Posed, World, Output, Wind, Leaves, Slots };
     static constexpr auto acceleration = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
     static constexpr UINT width = 3840, height = 2160, pixels = width*height, marks = 8;
     struct Tree {
@@ -37,28 +36,14 @@ struct RayScene {
     bool refit = false;
     bool active() const { return device.p != nullptr; }
     void programs(Renderer &r, const char *shader, const BYTE *dxil, size_t bytes) {
-        D3D12_ROOT_PARAMETER p[Slots] = {};
-        p[Model].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-        p[Size].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        p[Size].Constants = {13, 0, 3};
-        for (UINT i = Mesh; i <= World; ++i) {
-            p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-            p[i].Descriptor.ShaderRegister = 100 + i - Mesh;
-        }
-        p[Output].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-        D3D12_DESCRIPTOR_RANGE textures[] = {
-            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, gpu::reg::branches},
-            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, gpu::reg::leavesMap}};
-        for (UINT i = Wind; i <= Leaves; ++i) {
-            p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-            p[i].DescriptorTable = {1, &textures[i-Wind]};
-        }
+        D3D12_ROOT_PARAMETER p[gpu::ray::count] = {};
+        gpu::ray::setup(p);
         D3D12_STATIC_SAMPLER_DESC sampler = {};
         sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         sampler.MaxLOD = D3D12_FLOAT32_MAX;
         sampler.ShaderRegister = gpu::reg::waterSampler;
-        D3D12_ROOT_SIGNATURE_DESC desc = {Slots, p, 1, &sampler};
+        D3D12_ROOT_SIGNATURE_DESC desc = {gpu::ray::count, p, 1, &sampler};
         Ref<ID3DBlob> code;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, code.put(), nullptr));
         CHECK(device->CreateRootSignature(0, code->GetBufferPointer(), code->GetBufferSize(),
@@ -68,20 +53,9 @@ struct RayScene {
         pipeline.CS = {dxil, bytes};
         CHECK(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(primary.put())));
         // Compile deformation against the very same source and uniforms as the vertex passes.
-        static const char entry[] = R"(
-StructuredBuffer<AquaVertex> sourceVertices : register(t100);
-StructuredBuffer<uint> movingIds : register(t101);
-RWStructuredBuffer<float3> posedVertices : register(u0);
-cbuffer PoseRange : register(b13) { uint movingCount, animalStart, idStart; }
-[numthreads(64,1,1)]
-void updateRayMesh(uint lane:SV_DispatchThreadID) {
-    if(lane>=movingCount)return;
-    uint i=movingIds[idStart+lane];
-    AquaVertex a=sourceVertices[i];
-    if(lane>=animalStart) posedVertices[i]=deform(a).world;
-    else posedVertices[i]=street(a).world;
-}
-)";
+        static const char entry[] =
+#include "pose_rays.inc"
+        ;
         size_t n = strlen(shader);
         char *source = (char *)malloc(n + sizeof(entry));
         if (!source) fail("ray shader", E_OUTOFMEMORY);
@@ -239,13 +213,13 @@ void updateRayMesh(uint lane:SV_DispatchThreadID) {
         mark(1);
         if (tick) r.transition(positions.p, read, write);
         list->SetComputeRootSignature(root.p);
-        list->SetComputeRootConstantBufferView(Model,r.model->GetGPUVirtualAddress());
-        list->SetComputeRootShaderResourceView(Mesh,r.vertex->GetGPUVirtualAddress());
-        list->SetComputeRootShaderResourceView(Faces,faces->GetGPUVirtualAddress());
-        list->SetComputeRootUnorderedAccessView(Output,positions->GetGPUVirtualAddress());
-        r.bind(Wind,gpu::view::branches);
+        list->SetComputeRootConstantBufferView(gpu::ray::Model,r.model->GetGPUVirtualAddress());
+        list->SetComputeRootShaderResourceView(gpu::ray::mesh,r.vertex->GetGPUVirtualAddress());
+        list->SetComputeRootShaderResourceView(gpu::ray::faces,faces->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(gpu::ray::hits,positions->GetGPUVirtualAddress());
+        r.bind(gpu::ray::windField,gpu::view::branches);
         UINT params[] = {moving,animals,r.end};
-        list->SetComputeRoot32BitConstants(Size,3,params,0);
+        list->SetComputeRoot32BitConstants(gpu::ray::CameraSize,3,params,0);
         list->SetPipelineState(pose.p);
         list->Dispatch((moving+63)/64,1,1);
         r.transition(positions.p,write,read);
@@ -255,12 +229,12 @@ void updateRayMesh(uint lane:SV_DispatchThreadID) {
             mark(i+2);
         }
         r.transition(atlas,sample,read);
-        r.bind(Leaves,gpu::view::leavesMap);
+        r.bind(gpu::ray::leafAtlas,gpu::view::leavesMap);
         UINT size[] = {width,height,0};
-        list->SetComputeRoot32BitConstants(Size,3,size,0);
-        list->SetComputeRootShaderResourceView(Posed,positions->GetGPUVirtualAddress());
-        list->SetComputeRootShaderResourceView(World,tree[Top].result->GetGPUVirtualAddress());
-        list->SetComputeRootUnorderedAccessView(Output,hits->GetGPUVirtualAddress());
+        list->SetComputeRoot32BitConstants(gpu::ray::CameraSize,3,size,0);
+        list->SetComputeRootShaderResourceView(gpu::ray::posed,positions->GetGPUVirtualAddress());
+        list->SetComputeRootShaderResourceView(gpu::ray::world,tree[Top].result->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(gpu::ray::hits,hits->GetGPUVirtualAddress());
         list->SetPipelineState(primary.p);
         list->Dispatch(width/8,height/8,1);
         barrier(hits.p);

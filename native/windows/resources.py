@@ -103,7 +103,16 @@ BUFFERS = (
     ("Optics", "b4", "cbuffer", "Lens options"),
     ("Meter", "b5", "cbuffer", "Exposure history selection"),
 )
-VIEWS = DRAW + RESOLVE + TILE + BAKE + DOME + WIND + DIRECT + SAMPLERS + BUFFERS + (PROBE,)
+# The DXR transform and traversal have separate entry points, sharing one root.
+RAY = (
+    ("mesh", "t100", "StructuredBuffer<AquaVertex>", "Original vertex attributes"),
+    ("faces", "t101", "StructuredBuffer<uint>", "Triangle indices and moving vertex IDs"),
+    ("posed", "t102", "StructuredBuffer<float3>", "Animated positions"),
+    ("world", "t103", "RaytracingAccelerationStructure", "Top-level scene"),
+    ("hits", "u0", "RWStructuredBuffer<uint2>", "Hit records or pose output"),
+    ("CameraSize", "b13", "cbuffer", "Image dimensions or moving vertex interval"),
+)
+VIEWS = RAY + DRAW + RESOLVE + TILE + BAKE + DOME + WIND + DIRECT + SAMPLERS + BUFFERS + (PROBE,)
 
 
 def names(rows):
@@ -127,6 +136,8 @@ TABLES = {
     "mip": ("mirrorSource",),
     "curve": ("curvatureOut",),
     "exposure": ("sceneColor", "sceneZ", "mirror"),
+    "windField": ("branches",),
+    "leafAtlas": ("leavesMap",),
     "readback": ("verifiedRows",),
 }
 # Parameters in call order. Non-table names are direct bindings.
@@ -138,9 +149,10 @@ ROOTS = {
     "wind": ("Model", "packet", "waves", "grid", "mip", "curve"),
     "meter": ("Model", "exposure", "historyBuffer", "Meter"),
     "cull": ("Model", "cullBoxes", "cullJobs", "cullArgs"),
+    "ray": ("Model", "CameraSize", "mesh", "faces", "posed", "world", "hits", "windField", "leafAtlas"),
     "probe": ("Model", "Contacts", "Bed", "readback"),
 }
-CONSTANTS = {"Bake": 6, "Optics": 4, "Meter": 4}
+CONSTANTS = {"CameraSize": 3, "Bake": 6, "Optics": 4, "Meter": 4}
 VISIBILITY = {"marks": "VERTEX", "eye": "PIXEL", "exhibit": "PIXEL"}
 
 # Different dispatches can bind different heap locations to the same table.

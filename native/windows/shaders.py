@@ -30,6 +30,30 @@ def assemble(template, *groups):
     return template
 
 
+def ray_sources(out, win, registers):
+    # One register inventory for both compilers. FXC sees only the pose entry.
+    def views(*rows):
+        return "".join(f"{kind} {alias} : register({registers[key]});\n"
+                       for key, alias, kind in rows)
+
+    limits = registers["CameraSize"]
+    transform = views(("mesh","sourceVertices","StructuredBuffer<AquaVertex>"),
+                      ("faces","movingIds","StructuredBuffer<uint>"),
+                      ("hits","posedVertices","RWStructuredBuffer<float3>"))
+    transform += f"cbuffer PoseRange : register({limits}) {{ uint movingCount, animalStart, idStart; }}\n"
+    transform += (win/"pose_rays.hlsl").read_text()
+    (out/"pose_rays.inc").write_text('R"(\n'+transform+')"\n')
+
+    primary = layout.hlsl([v for v in r.RAY if v[1].startswith("t")])
+    primary += views(("leavesMap","atlas","Texture2D<float4>"), ("waterSampler","linearEdge","SamplerState"))
+    primary += layout.hlsl([v for v in r.RAY if v[0]=="hits"])
+    primary += f"cbuffer CameraSize : register({limits}) {{ uint width, height; }}"
+    body = assemble((win/"primary.hlsl").read_text(), {"RAY": primary})
+    vertex = (win/"bindings.hlsl").read_text().split("struct Surface")[0]
+    (out/"primary.hlsl").write_text((out/"model.hlsl").read_text()+vertex+
+                                    (win.parents[1]/"assets/shore_projection.h").read_text()+body)
+
+
 def generate(out):
     native = Path(__file__).resolve().parents[1]
     headers = (native / "gpu.h").read_text() + (native / "scene.h").read_text()
@@ -62,6 +86,7 @@ def generate(out):
     (out / "model.hlsl").write_text(bindings + "\n")
     (out / "street-buffers.hlsl").write_text(packets + "\n")
     (out / "scenery.hlsl").write_text(scenery)
+    ray_sources(out, native / "windows", registers)
 
 
 if __name__ == "__main__":
