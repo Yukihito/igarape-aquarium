@@ -7,6 +7,7 @@ cd "$(dirname "$0")/../.."
 case "${1:-}" in ''|*[!A-Za-z0-9_-]*) exit 2 ;; esac
 case "${2:-reflection}" in
     reflection) kind=Reflection; stage=reflection; entry=reflectStreet ;;
+    underwater) kind=Underwater; stage=underwater; entry=refractWater ;;
     refraction) kind=Refraction; stage=refraction; entry=refractBed ;;
     indirect) kind=Indirect; stage=indirect; entry=litRoad ;;
     penumbra) kind=Penumbra; stage=penumbra; entry=litRoad ;;
@@ -58,4 +59,4 @@ fi
         for file in creature shell surface; do echo "get $file.dxil"; done
     fi
 } | /usr/bin/sftp -F "$cfg" -b - igarape-gpu
-(cd "$out" && shasum -a 256 "$stage.hlsl" ./*.dxil >> compiler.txt)
+(cd "$out" && shasum -a 256 "$stage.hlsl" *.dxil >> compiler.txt)

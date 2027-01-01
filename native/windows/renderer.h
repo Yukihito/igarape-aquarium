@@ -28,6 +28,8 @@ struct Renderer {
     Ref<ID3D12DescriptorHeap> rtv, dsv, srv;
     Ref<ID3D12RootSignature> root;
     bool reflected = false, bedMap = false;
+    bool waterDXR = false, tracingWater = false;
+    Ref<PSO> wetScreen, wetLens;
     UINT samples;
     UINT mirrorSamples = 0;
     explicit Renderer(UINT count) : samples(count) {}
@@ -356,6 +358,10 @@ struct Renderer {
     void useDraw(DrawPass pass) {
         if (drawRules[pass].target != activeTarget || !graphics[pass].p)
             fail("draw target mismatch", E_INVALIDARG);
+        if (tracingWater && (pass == PassWater || pass == PassWaterLens)) {
+            cmd->SetPipelineState(pass == PassWater ? wetScreen.p : wetLens.p);
+            return;
+        }
         cmd->SetPipelineState(samples == 4 && scene4[pass].p ? scene4[pass].p : graphics[pass].p);
     }
     void computePipeline(const char *source, ID3D12RootSignature *layout, Ref<PSO> &result, const char *entry) {

@@ -28,7 +28,22 @@ def ripples():
     optics = optics[:start]+"""
 #ifdef RAY_BED
         float4 layer=mirrorSource.Load(int3(v.clip.xy,0));
+#if RAY_BED == 2
+        // One ray has no MSAA coverage. Estimate the pixel footprint from
+        // four half-texel taps only in the submerged image, before glare.
+        float2 d=.5/mapSize(mirrorSource);
+        float2 e=float2(d.x,-d.y);
+        float4 a=mirrorSource.SampleLevel(waterSampler,v.uv+d,0);
+        float4 b=mirrorSource.SampleLevel(waterSampler,v.uv-d,0);
+        float4 j=mirrorSource.SampleLevel(waterSampler,v.uv+e,0);
+        float4 k=mirrorSource.SampleLevel(waterSampler,v.uv-e,0);
+        float4 range=max(max(a,b),max(j,k))-min(min(a,b),min(j,k));
+        float edge=max(smoothstep(.0005,.004,range.a),
+                       smoothstep(.009,.045,max(range.r,max(range.g,range.b))));
+        float3 bottom=mix(layer.rgb,.25*(a+b+j+k).rgb,max(focusMix,.90*edge));
+#else
         float3 bottom=focusDetail(mirrorSource,v.uv,layer,focusMix).rgb;
+#endif
         // Use the newly visible surface for absorption. Preserve the
         // raster shoreline mask and the exposure and lens histories.
         float waterHeight=scene.a;

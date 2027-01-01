@@ -5,6 +5,8 @@
 extern "C" const uint8_t *capture_ray_shader(const void *, size_t *);
 extern "C" bool capture_ray_refit(const void *);
 
+extern "C" const uint8_t *shore_bed_shader(bool vertex, size_t *);
+extern "C" bool capture_water_dxr(const void *);
 extern "C" bool capture_refraction(const void *);
 extern "C" bool capture_flat_surface(const void *);
 extern "C" UINT capture_water_samples(const void *);
@@ -22,7 +24,7 @@ namespace ray_material {
 #undef AQUA_CONST
 }
 
-// Observation only. The caller retires each submission before the next pose.
+// Both the interactive renderer and synchronous replay retire each submission before the next pose.
 // Primary diagnostics run after the frame. Water and shadow rays run inside the frame.
 struct RayScene {
     enum Group : UINT { Fixed, Plants, Cards, Animals, Top, Count };
@@ -53,7 +55,37 @@ struct RayScene {
     bool refracting = false, flat = false;
     Ref<Resource> reflection, shift;
     bool refit = false;
+    bool live = false;
     bool active() const { return device.p != nullptr; }
+    static bool supported(Renderer &r) {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 caps = {};
+        D3D12_FEATURE_DATA_SHADER_MODEL sm = {D3D_SHADER_MODEL_6_5};
+        return SUCCEEDED(r.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &caps, sizeof(caps))) &&
+               caps.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
+               SUCCEEDED(r.dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof(sm))) &&
+               sm.HighestShaderModel >= D3D_SHADER_MODEL_6_5;
+    }
+    // Only the final water composite needs a second variant. It runs either
+    // directly on the screen or before the depth-of-field pass.
+    static void composites(Renderer &r, const char *source) {
+        size_t size = strlen(source) + 32;
+        auto variant = static_cast<char *>(malloc(size));
+        if (!variant) fail("water composite", E_OUTOFMEMORY);
+        snprintf(variant, size, "#define RAY_BED 2\n%s", source);
+        Ref<ID3DBlob> vs, ps;
+        compile(variant, "fullScreen", "vs_5_0", vs);
+        compile(variant, "water", "ps_5_0", ps);
+        free(variant);
+        auto make = [&](DrawPass pass, Ref<PSO> &result) {
+            auto d = graphicsDesc(pass, r.samples, r.mirrorSamples);
+            d.pRootSignature = r.root.p;
+            d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+            d.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            CHECK(r.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(result.put())));
+        };
+        make(PassWater, r.wetScreen);
+        make(PassWaterLens, r.wetLens);
+    }
     void programs(Renderer &r, const char *shader, const BYTE *dxil, size_t bytes) {
         D3D12_ROOT_PARAMETER p[gpu::ray::count] = {};
         gpu::ray::setup(p);
@@ -109,8 +141,8 @@ struct RayScene {
             auto d = graphicsDesc(PassWaterLens, r.samples, r.mirrorSamples);
             d.pRootSignature = r.root.p;
             size_t length;
-            auto vs = capture_water_shader(true, refracting, &length);
-            if (refracting) {
+            auto vs = live ? shore_bed_shader(true, &length) : capture_water_shader(true, refracting, &length);
+            if (refracting && !live) {
                 d.NumRenderTargets = 2;
                 d.RTVFormats[1] = screen;
             }
@@ -133,6 +165,7 @@ struct RayScene {
         free(source);
     }
     void account(const char *name, Resource *obj) {
+        if (live) return;
         auto d = obj->GetDesc();
         printf("memory,%s,%llu,%llu\n", name, d.Width, device->GetResourceAllocationInfo(0,1,&d).SizeInBytes);
     }
@@ -159,7 +192,7 @@ struct RayScene {
     void start(Renderer &r, const void *rec, const char *shader, const AquaVertex *v, UINT n,
                const uint32_t *ix, const AquaShoreRanges &ranges) {
         size_t bytes;
-        auto dxil = roadRays() ? capture_road_shader(indirect(),1, &bytes) :
+        auto dxil = live ? shore_bed_shader(false, &bytes) : roadRays() ? capture_road_shader(indirect(),1, &bytes) :
                     samples ? capture_water_shader(false, refracting, &bytes) : capture_ray_shader(rec, &bytes);
         if (!bytes) return;
         refit = roadRays() || samples || capture_ray_refit(rec);
@@ -250,6 +283,9 @@ struct RayScene {
         top.InstanceDescs = instances->GetGPUVirtualAddress();
         allocate(r,Top,"top");
         buffer(r,scratch,workspace,"scratch");
+        // Live refraction follows the window and needs neither a second
+        // diagnostic target nor a timestamp readback on every frame.
+        if (live) return;
         if (samples) {
             r.image(reflection,width,height,scene,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,sample);
             device->CreateRenderTargetView(reflection.p,nullptr,r.slot(r.rtv.p,gpu::rtv::count));
@@ -270,7 +306,19 @@ struct RayScene {
         D3D12_QUERY_HEAP_DESC desc = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, marks};
         CHECK(device->CreateQueryHeap(&desc, IID_PPV_ARGS(clock.put())));
     }
-    void mark(UINT i) { list->EndQuery(clock.p,D3D12_QUERY_TYPE_TIMESTAMP,i); }
+    void resizeWater(Renderer &r) {
+        if (!r.tracingWater) {
+            reflection.reset();
+            return;
+        }
+        if (reflection.p && reflection->GetDesc().Width == r.w && reflection->GetDesc().Height == r.h)
+            return;
+        r.requireIdle();
+        r.image(reflection,r.w,r.h,scene,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,sample);
+        device->CreateRenderTargetView(reflection.p,nullptr,r.slot(r.rtv.p,gpu::rtv::count));
+        device->CreateShaderResourceView(reflection.p,nullptr,r.slot(r.srv.p,gpu::view::count));
+    }
+    void mark(UINT i) { if (!live) list->EndQuery(clock.p,D3D12_QUERY_TYPE_TIMESTAMP,i); }
     void barrier(Resource *obj = nullptr) {
         D3D12_RESOURCE_BARRIER u = {};
         u.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -296,8 +344,8 @@ struct RayScene {
         r.transition(r.vertex.p,read,both);
         r.transition(reflection.p,sample,D3D12_RESOURCE_STATE_RENDER_TARGET);
         auto rt = r.slot(r.rtv.p,gpu::rtv::count);
-        list->OMSetRenderTargets(refracting ? 2 : 1,&rt,TRUE,nullptr);
-        r.viewport(width,height);
+        list->OMSetRenderTargets(shift.p ? 2 : 1,&rt,TRUE,nullptr);
+        r.viewport(r.w,r.h);
         bindWorld(r,samples,UINT(flat));
         list->SetPipelineState(primary.p);
         list->DrawInstanced(3,1,0,0);
@@ -319,7 +367,7 @@ struct RayScene {
         list->SetGraphicsRoot32BitConstants(gpu::reflection::CameraSize,3,params,0);
     }
     void trace(Renderer &r, Resource *field) {
-        if (r.w!=width || r.h!=height) fail("ray frame dimensions", E_INVALIDARG);
+        if (!live && (r.w!=width || r.h!=height)) fail("ray frame dimensions", E_INVALIDARG);
         mark(0);
         r.transition(r.vertex.p, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, read);
         if (!tick) build(Fixed);
@@ -360,6 +408,7 @@ struct RayScene {
         resolveClock();
     }
     void resolveClock() {
+        if (live) return;
         mark(7);
         list->ResolveQueryData(clock.p,D3D12_QUERY_TYPE_TIMESTAMP,0,marks,readings.p,0);
     }
@@ -377,6 +426,7 @@ struct RayScene {
         r.transition(atlas,read,sample);
     }
     void collect(Renderer &r) {
+        if (live) { ++tick; return; }
         auto time = (const UINT64 *)r.map(readings.p,true);
         auto raster = (const UINT64 *)r.map(r.clockData.p,true);
         if (samples || roadRays()) {

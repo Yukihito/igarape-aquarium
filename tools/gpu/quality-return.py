@@ -29,7 +29,8 @@ settings = {
 
 def prepare():
     root.mkdir(parents=True, exist_ok=True)
-    lines = ["@echo off", "setlocal", "set IGARAPE_GPU_STAGES=1"]
+    # Item 8 measures the three raster settings in isolation.
+    lines = ["@echo off", "setlocal", "set IGARAPE_GPU_STAGES=1", "set IGARAPE_NO_DXR=1"]
     for index, (view, (header, events)) in enumerate(views.items()):
         (root / f"{view}.scene").write_text(f"asase {header}\n{events}\n")
         # Reverse the ordering on every other shot.

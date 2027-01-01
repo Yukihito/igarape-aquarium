@@ -65,6 +65,14 @@ struct Shore {
     bool roadReused = false;
     UINT causticMode = 0, scatterMode = 0, tissueMode = 0;
     Quality quality = Quality::Normal;
+    // Borrowed only during shore_run. Defer GPU geometry and acceleration
+    // structures until the first High frame, then refit on each High draw.
+    struct RayInputs {
+        const char *shader;
+        const AquaVertex *vertices;
+        UINT count;
+        const uint32_t *indices;
+    } rayInputs = {};
     bool observe4K = false;
     UINT trialHeight = 0, internalHeight = 0;
     struct ShoreTargets {
@@ -156,6 +164,7 @@ struct Shore {
             renderer.computePipeline(four, water.resolveRoot.p, water.resolve4, "resolveStreet");
         }
         renderer.makeDraws(source, programs, water.layers, four);
+        if (renderer.waterDXR) RayScene::composites(renderer, source);
         free(four);
         free(variant);
     }
@@ -193,6 +202,15 @@ struct Shore {
     void resizeMirror() {
         auto size = mirrorSize(renderer.w, renderer.h, quality, trialHeight);
         targets.reflection.resize(renderer, grid, size, observe4K);
+        if (!renderer.waterDXR) return;
+        renderer.tracingWater = quality == Quality::High;
+        if (renderer.tracingWater && !rays.active()) {
+            rays.samples = 1;
+            rays.refracting = true;
+            rays.start(renderer, nullptr, rayInputs.shader, rayInputs.vertices, rayInputs.count,
+                       rayInputs.indices, ranges);
+        }
+        rays.resizeWater(renderer);
     }
     void resize(UINT width, UINT height, HWND hwnd = nullptr) {
         // 4K recordings already selected their map before upload, including
@@ -323,13 +341,16 @@ struct Shore {
         renderer.useDraw(PassLeafWorld);
         draw(state, f, AquaViewWorld, ranges.foliageStart, ranges.pavementStart);
         bed.drawSediment(renderer, plumeCount);
+        // In High the bent ray sorts membranes over the resolved opaque
+        // surface and motes. Including them here too would leave ghost fins.
+        if (renderer.tracingWater) return;
         renderer.useDraw(PassWings);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
         if (rays.indirect()) rays.finishRoad(renderer);
     }
     void diagnostics(const char *png) {
         water.diagnostics(renderer, png);
-        if (rays.refracting && rays.samples==1) rays.saveShift(renderer,png);
+        if (rays.shift.p && rays.samples==1) rays.saveShift(renderer,png);
         if (rays.diagnostic()) rays.save(renderer, png);
     }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
@@ -377,7 +398,7 @@ struct Shore {
         }
         drawStreet(state, f, UINT(packet.plumeCount));
         water.resolveSamples(renderer, targets.water);
-        if (rays.samples) rays.trace(renderer, wind.plants.p);
+        if (rays.samples && (!rays.live || renderer.tracingWater)) rays.trace(renderer, wind.plants.p);
         MeterInputs inputs = {targets.water.worldColor.p, targets.water.worldZ.p, targets.reflection.mirror.p};
         lens.photograph(renderer, targets.lens, state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f, inputs, grid);
         renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -396,7 +417,7 @@ struct Shore {
     void accept(void *state) {
         // submitAndWait() has retired all commands for this frame.
         renderer.requireIdle();
-        if (rays.active()) rays.collect(renderer);
+        if (rays.active() && (!rays.live || renderer.tracingWater)) rays.collect(renderer);
         if (clockSelection) printf("record_us,%.3f\n", recordTime * 1e6);
         if (selection.audit) selection.verify(renderer, state);
         advanceHistory(state);
@@ -472,8 +493,20 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.rays.giFlags = capture_indirect(rec,&app.rays.giSamples);
     }
     app.renderer.bedMap = app.rays.refracting;
-    app.renderer.reflected = app.rays.samples != 0 || app.rays.roadRays();
+    const bool requestWater = rec ? capture_water_dxr(rec) :
+        !path && !GetEnvironmentVariableW(L"IGARAPE_NO_DXR", nullptr, 0);
+    app.renderer.reflected = requestWater || app.rays.samples != 0 || app.rays.roadRays();
     app.renderer.start(gpu::view::count + UINT(app.renderer.reflected), profile ? TimeCount - 1 : 0);
+    if (requestWater) {
+        if (shore::RayScene::supported(app.renderer)) {
+            app.renderer.waterDXR = app.rays.live = true;
+            app.rayInputs = {shader, v, UINT(n), ix};
+        } else {
+            // Never silently replay a DXR recording with screen-space optics.
+            if (rec) fail("DXR 1.1 required for this recording (IGARAPE_NO_DXR=1 for new captures)", DXGI_ERROR_UNSUPPORTED);
+            app.renderer.reflected = false;
+        }
+    }
     if (profile) {
         printf("passes");
         for (const char *label : frameGroupNames)
@@ -497,7 +530,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         putchar('\n');
     }
     app.renderer.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
-    if (rec) app.rays.start(app.renderer, rec, shader, v, UINT(n), ix, *ranges);
+    if (rec && !app.rays.live) app.rays.start(app.renderer, rec, shader, v, UINT(n), ix, *ranges);
     if (app.selection.enabled) app.selection.upload(app.renderer, state, *ranges);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,
            app.cull ? "on" : "off");

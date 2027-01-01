@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水面と砂のあいだ ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--gold:#ecd19d;--blue:#8ac9cb;--muted:#b7c8c9;--rule:#32454c}
+body{max-width:1250px;width:94%;margin:4vh auto 10vh;color:#eff3ee;background:#10191e;font:16px/1.75 system-ui;font-variant-numeric:tabular-nums}
+h1,h2{font:500 clamp(26px,4vw,42px)/1.4 serif;margin:.25em 0}
+h2{font-size:clamp(21px,3vw,28px);margin-top:1.7em}
+small{color:var(--gold);letter-spacing:.1em}
+p{color:var(--muted);max-width:58em;margin:.5em 0 1em}
+a{color:var(--blue)}
+strong{color:#f4e8d2}
+nav,header,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+button,select{font:inherit;cursor:pointer;border-radius:5px;background:#1b2a30;color:inherit;border:1px solid #48606a;padding:5px 14px}
+button[aria-pressed=true]{background:var(--gold);color:#142125}
+#view{width:100%;aspect-ratio:16/9;overflow:hidden;position:relative;cursor:ew-resize;touch-action:pan-y;background:#23333b;--cut:50%}
+#view img{position:absolute;max-width:none;user-select:none;pointer-events:none}
+#layer{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut))}
+#divider{position:absolute;left:var(--cut);height:100%;width:2px;background:#fff2c9;box-shadow:0 0 4px #17222c}
+#divider:after{content:'‹  ›';position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:38px;line-height:38px;background:#102027d0;text-align:center;color:var(--gold);font-size:22px}
+#balance{width:100%;accent-color:var(--gold);margin:14px 0 0}
+header{justify-content:space-between}header div{display:flex;align-items:center;gap:10px}
+#guide{min-height:2em}#cost{margin-left:auto;color:var(--gold)}
+.wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:15px;text-align:right;white-space:nowrap}
+td,th{border-bottom:1px solid var(--rule);padding:9px 12px}
+th{font-weight:500;color:var(--muted)}
+td:first-child,th:first-child{text-align:left}
+tr.active{background:#203039}
+video{display:block;width:100%;aspect-ratio:32/9;background:#23333b}
+#player{display:grid;grid-template-columns:1fr 1fr;text-align:center;background:#23333b;padding:.32em;color:var(--gold)}
+footer{border-top:1px solid var(--rule);margin-top:32px;padding-top:16px;font-size:14px;gap:18px}
+@media(max-width:740px){body{font-size:14px}button,select{padding:5px 8px}nav{gap:5px}td,th{padding:7px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　09　　Windows・DXR 1.1</small>
+<h1>水面と砂のあいだ</h1>
+<p>水たまりの奥から、3匹目のアノマロカリスが浮上します。最初は頭の位置と電線の重なりを、最後は体の下にある砂や影の位置を見比べてみてください。水面までの距離によって、像のずれ方が変わります。</p>
+<div id="player"><span>従来の高画質</span><span>高画質 ＋ DXR 屈折</span></div>
+<video id="rise" src="../../target/return-refraction09/rise.mp4" autoplay muted loop playsinline controls aria-label="同じ浮上の左右比較"></video>
+<nav id="speed" aria-label="再生速度">
+<button data-rate="1" aria-pressed="true">等速</button>
+<button data-rate=".5" aria-pressed="false">1/2 倍</button>
+<button data-rate=".25" aria-pressed="false">1/4 倍</button>
+<a href="../../target/return-refraction09/rise.mp4">動画を開く ↗</a>
+</nav>
+<h2>同じ瞬間の4K原画</h2>
+<nav id="scenes" aria-label="場面"></nav>
+<nav id="frames" aria-label="時刻"></nav>
+<p id="guide"></p>
+<header><a id="base" target="_blank">左　従来の高画質 ↗</a>
+<label>右　<select id="setting"><option value="wet">DXR 屈折</option><option value="dxr">試作時の屈折（輪郭調整前）</option></select></label>
+<a id="other" target="_blank">右の原画 ↗</a></header>
+<div id="view"><img id="normal" alt="従来の高画質"><div id="layer"><img id="variant" alt="屈折を適用した高画質"></div><div id="divider"></div></div>
+<input type="range" id="balance" min="0" max="100" value="50" aria-label="従来の表示割合">
+<nav aria-label="拡大"><button data-mag="1">全景</button><button data-mag="3">3倍</button><button data-mag="6">6倍</button>
+<span>境界をドラッグして比較。全景で見たい場所をクリックすると拡大します。</span></nav>
+<h2>光線を使うところ、描いた色を使うところ</h2>
+<p>両側とも反射は縦横75%、主画面は4倍 MSAA、太陽の影は4096²です。水上の景色は同じまま、右側では水面の傾きに沿って1画素に1本、光の道筋を水中へたどりました。</p>
+<p>光線が当たった場所を従来の画像でも見通せるときは、砂粒や渦の描き込みを含むその色を使います。体の裏や画面外など、そこから色を拾えないところで材質と光を計算し直します。透明なヒレやピカイアは手前から最大3層を記録し、奥から重ねました。</p>
+<p>水際のごく薄い部分は従来の画像へなじませています。水面の高さは一定で、波は傾きに反映。砂煙の細かな粒子一つずつへの光線追跡や、4層目以降の透明な膜は省いています。</p>
+<h2>4Kの描画にかかった時間</h2>
+<div class="wrap"><table><thead><tr><th>場面</th><th>枚数</th><th>従来</th><th>DXR</th><th>増分</th><th>DXR P95</th></tr></thead>
+<tbody>
+<tr id="row-walk"><td>歩行</td><td>333</td><td>5.877</td><td>7.265</td><td>+1.389</td><td>7.606</td></tr>
+<tr id="row-lip"><td>水際と波紋</td><td>126</td><td>4.342</td><td>6.041</td><td>+1.699</td><td>6.123</td></tr>
+<tr id="row-rise"><td>浮上</td><td>231</td><td>4.101</td><td>6.176</td><td>+2.075</td><td>6.449</td></tr>
+<tr id="row-fin"><td>ヒレ</td><td>150</td><td>4.039</td><td>6.312</td><td>+2.274</td><td>6.361</td></tr>
+<tr id="row-escape"><td>砂煙</td><td>150</td><td>4.985</td><td>7.368</td><td>+2.382</td><td>7.739</td></tr>
+</tbody></table></div>
+<p>RTX 4070 Ti SUPER、単位はミリ秒。各条件1回の GPU 時間の中央値と、95%のフレームが収まる時間です。先頭24枚と静止画の取得から3枚を除外。動画の収録と計測は別々に行いました。画面への表示待ちや初回の準備時間は含みません。</p>
+<footer><a href="../../target/return-refraction09/timing.csv">工程別の計測値</a><a href="quality-return.html">前回の4K検証</a><a href="../../Gallery/index.html">制作ギャラリー</a></footer>
+<script>
+const shots={
+ rise:["浮上",[20,95,145,231],1260,1240,"眼柄と電線の交点が目印です。最後のコマでは頭がほぼ重なっても、背後の砂底にはまだずれが残ります。"],
+ fin:["ヒレ",[20,90,165],1780,1390,"背中から下側へ伸びたヒレの重なりと、透けて見える砂粒を見比べてください。試作時の映像に切り替えると、細い縁を滑らかにした効果も分かります。"],
+ escape:["砂煙",[20,90,165],1140,1360,"2枚目は水面を叩いて0.75秒後。逃げた個体の後ろで砂が舞い上がり、三葉虫がかすんでいます。"],
+ lip:["水際と波紋",[20,76,130],1490,1110,"乾いた舗装が水に沈む境界と、右側から広がる波紋を観察できます。"],
+ walk:["歩行",[225],1860,1360,"歩いて見つける距離から見た水底です。手前のひび割れからくぼみへ視線を動かしてみてください。"]
+};
+const el=id=>document.getElementById(id);
+let key="rise", tick=20, mag=3, center=shots.rise.slice(2,4), drag;
+function buttons(id,items,selected,choose) {
+  const bar=el(id);
+  bar.replaceChildren();
+  for(const [value,title] of items){
+    let b=document.createElement("button");
+    b.textContent=title;
+    b.setAttribute("aria-pressed",value===selected);
+    b.onclick=()=>choose(value);
+    bar.append(b);
+  }
+}
+function display(){
+  const [title,ticks,x,y,guide]=shots[key];
+  buttons("scenes",Object.keys(shots).map(k=>[k,shots[k][0]]),key,k=>{
+    key=k;tick=shots[k][1][k==="rise"||k==="walk"?0:1];center=shots[k].slice(2,4);display();
+  });
+  buttons("frames",ticks.map(t=>[t,(t/60).toFixed(2)+" 秒"]),tick,t=>{
+    tick=t;display();
+    if(key==="rise"){el("rise").pause();el("rise").currentTime=t/60}
+  });
+  const path=m=>"../../target/return-refraction09/"+key+"-"+m+"/"+String(tick).padStart(4,"0")+".png";
+  el("normal").src=el("base").href=path("prev");
+  el("variant").src=el("other").href=path(el("setting").value);
+  el("guide").textContent=guide;
+  for(const k in shots)el("row-"+k).classList.toggle("active",k===key);
+  zoom();
+}
+const speed=document.querySelectorAll("[data-rate]");
+speed.forEach(b=>b.onclick=()=>{
+  el("rise").playbackRate=+b.dataset.rate;el("rise").play();
+  speed.forEach(a=>a.setAttribute("aria-pressed",a===b));
+});
+function zoom() {
+  const offset=(i,size)=>Math.min(0,Math.max(1-mag,.5-center[i]*mag/size))*100+"%";
+  for(const img of [el("normal"),el("variant")])
+    Object.assign(img.style,{width:mag*100+"%",left:offset(0,3840),top:offset(1,2160)});
+  document.querySelectorAll("[data-mag]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.mag===mag));
+}
+document.querySelectorAll("[data-mag]").forEach(b=>b.onclick=()=>{mag=+b.dataset.mag; zoom()});
+el("setting").onchange=display;
+const range=el("balance"), view=el("view");
+range.oninput=()=>view.style.setProperty("--cut",range.value+"%");
+function move(e){
+  const box=view.getBoundingClientRect();
+  range.value=100*(e.clientX-box.left)/box.width;
+  range.oninput();
+}
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag=e.clientX};
+view.onpointermove=e=>{if(drag!=null && Math.abs(e.clientX-drag)>3)move(e)};
+view.onpointerup=e=>{
+  if(drag!=null && Math.abs(e.clientX-drag)<=3 && mag===1){
+    const box=view.getBoundingClientRect();
+    center=[3840*(e.clientX-box.left)/box.width,2160*(e.clientY-box.top)/box.height];
+    mag=3;zoom();
+  } else move(e);
+  drag=null;
+};
+view.onpointercancel=()=>drag=null;
+display();
+</script>
+</html>

@@ -84,6 +84,7 @@ fn switches() -> &'static [&'static str] {
             "SSAA_6K",
             "SSAA_8K",
             "SUN_2",
+            "WATER_DXR",
             "SUN_4",
             "FILM_2",
             "FILM_4",
@@ -410,6 +411,30 @@ unsafe extern "C" fn capture_road_shader(gi: bool, i: u32, size: *mut usize) -> 
     bytes.as_ptr()
 }
 
+// Release shaders are built offline from the shared street materials.
+// They are independent of any optional experiment supplied to build.rs.
+#[cfg(windows)]
+const BED_PS: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/shore/dxr/underwater.dxil"
+));
+#[cfg(windows)]
+const BED_VS: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/shore/dxr/fullscreen.dxil"
+));
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shore_bed_shader(vertex: bool, size: *mut usize) -> *const u8 {
+    let bytes = if vertex { BED_VS } else { BED_PS };
+    unsafe { *size = bytes.len() };
+    bytes.as_ptr()
+}
+
+#[cfg(windows)]
+option!(capture_water_dxr, "WATER_DXR");
+
 #[cfg(windows)]
 const REFRACTION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/refraction.dxil"));
 
@@ -630,16 +655,24 @@ const MIRRORS: [(&str, u32); 3] = [
 
 // The first High recording only scaled reflections. Later captures added
 // MSAA_4, then SUN_2. Replays must retain exactly the settings they saved.
-fn quality_preset(selected: &mut Vec<&'static str>, replay: bool) -> Result<usize, String> {
+fn quality_preset(
+    selected: &mut Vec<&'static str>,
+    replay: bool,
+    dxr: bool,
+) -> Result<usize, String> {
     let high = selected.contains(&"QUALITY_HIGH");
     let normal = selected.contains(&"QUALITY_NORMAL");
+    if selected.contains(&"WATER_DXR") && !(replay && high && selected.contains(&"SUN_2")) {
+        return Err("WATER_DXR requires a recorded high preset with sun shadows".into());
+    }
     if !high && !normal {
         return Ok(0);
     }
     let saved_high = replay && high;
     if (high && normal)
         || selected.iter().any(|&key| match key {
-            "QUALITY_NORMAL" | "QUALITY_HIGH" | "GPU_STAGES" | "MIRROR_CLIP" => false,
+            "QUALITY_NORMAL" | "QUALITY_HIGH" | "GPU_STAGES" | "MIRROR_CLIP" | "CLIP_RISE"
+            | "WATER_DXR" => false,
             "MSAA_4" => !saved_high,
             "SUN_2" => !saved_high || !selected.contains(&"MSAA_4"),
             _ => !CROPS.contains(&key),
@@ -651,9 +684,12 @@ fn quality_preset(selected: &mut Vec<&'static str>, replay: bool) -> Result<usiz
         // Keep the same order as switches(), including when a crop is recorded.
         let at = selected
             .iter()
-            .position(|key| CROPS.contains(key))
+            .position(|key| CROPS.contains(key) || *key == "CLIP_RISE")
             .unwrap_or(selected.len());
         selected.splice(at..at, ["MSAA_4", "SUN_2"]);
+        if dxr {
+            selected.insert(at + 2, "WATER_DXR");
+        }
     }
     Ok(1)
 }
@@ -840,7 +876,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .iter()
         .filter(|(name, _)| selected.contains(name))
         .count();
-    let presets = quality_preset(&mut selected, old)?;
+    let presets = quality_preset(&mut selected, old, !enabled("NO_DXR"))?;
     if mirrors > 1 || (mirrors + presets == 0 && selected.contains(&"MIRROR_CLIP")) {
         return Err("select exactly one mirror resolution for the 4K experiment".into());
     }
@@ -970,6 +1006,11 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         }
     }
     #[cfg(windows)]
+    if rec.conditions.switches.contains(&"WATER_DXR") {
+        rec.asset("underwater_dxil", BED_PS);
+        rec.asset("water_vertex_dxil", BED_VS);
+    }
+    #[cfg(windows)]
     if !cull_shader(&rec.conditions.switches).is_empty() {
         rec.asset("selection_dxil", cull_shader(&rec.conditions.switches));
     }
@@ -982,26 +1023,40 @@ mod tests {
     #[test]
     fn high_quality_records_sun_size_without_upgrading_older_captures() {
         let mut current = vec!["GPU_STAGES", "QUALITY_HIGH", "CLIP_BODY"];
-        assert_eq!(quality_preset(&mut current, false), Ok(1));
+        assert_eq!(quality_preset(&mut current, false, true), Ok(1));
         assert_eq!(
             current,
-            ["GPU_STAGES", "QUALITY_HIGH", "MSAA_4", "SUN_2", "CLIP_BODY"]
+            [
+                "GPU_STAGES",
+                "QUALITY_HIGH",
+                "MSAA_4",
+                "SUN_2",
+                "WATER_DXR",
+                "CLIP_BODY"
+            ]
         );
+        let mut previous = vec!["QUALITY_HIGH"];
+        assert_eq!(quality_preset(&mut previous, false, false), Ok(1));
+        assert_eq!(previous, ["QUALITY_HIGH", "MSAA_4", "SUN_2"]);
+        assert!(quality_preset(&mut vec!["WATER_DXR"], true, true).is_err());
         for saved in [
             current,
+            previous,
             vec!["QUALITY_HIGH"],
             vec!["QUALITY_HIGH", "MSAA_4"],
             vec!["QUALITY_NORMAL"],
         ] {
             let mut replay = saved.clone();
-            assert_eq!(quality_preset(&mut replay, true), Ok(1));
+            assert_eq!(quality_preset(&mut replay, true, true), Ok(1));
             assert_eq!(replay, saved);
         }
         for key in ["SUN_2", "SUN_4", "FILM_2", "MSAA_4", "QUALITY_NORMAL"] {
-            assert!(quality_preset(&mut vec!["QUALITY_HIGH", key], false).is_err());
+            assert!(quality_preset(&mut vec!["QUALITY_HIGH", key], false, true).is_err());
         }
-        assert!(quality_preset(&mut vec!["QUALITY_HIGH", "SUN_2"], true).is_err());
-        assert!(quality_preset(&mut vec!["QUALITY_NORMAL", "MSAA_4", "SUN_2"], true).is_err());
+        assert!(quality_preset(&mut vec!["QUALITY_HIGH", "SUN_2"], true, true).is_err());
+        assert!(
+            quality_preset(&mut vec!["QUALITY_NORMAL", "MSAA_4", "SUN_2"], true, true).is_err()
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@ r,layout=lib["r"],lib["layout"]
 out=Path(sys.argv[1])
 headers=Path(sys.argv[2])
 stage=sys.argv[3] if len(sys.argv)>3 else "reflection"
-assert stage in ("reflection","refraction","penumbra","indirect")
+assert stage in ("reflection","refraction","underwater","penumbra","indirect")
 assets=Path("assets")
 def parts(folder, names):
     return "\n".join((folder/n).read_text() for n in names.split())
@@ -19,7 +19,10 @@ views+=f'cbuffer RayCount : register({regs["CameraSize"]}) {{uint raysPerPixel; 
 if stage=="indirect":
     views=views.replace("flatSurface","indirectFlags")
 scenery=parts(headers,"scenery.hlsl")
-entry=lib["assemble"](parts(win,stage+".hlsl"),{"TRACE_VIEWS":views})
+template=parts(win,stage+".hlsl")
+if stage in ("underwater", "refraction"):
+    template=parts(win,"bed_surface.hlsl")+"\n"+template
+entry=lib["assemble"](template,{"TRACE_VIEWS":views})
 if stage=="penumbra":
     hook="float amount=shade(v.world,n,false,shadow,f);"
     start="float4 lightRoad(float3 c,Surface v)"
@@ -57,3 +60,17 @@ shader="\n".join([
     parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h caustics.h crawler_light.h"),
     scenery,entry])
 (out/(stage+".hlsl")).write_text(shader)
+
+# The Windows module check runs without DXC or network access. A change in
+# shared materials, generated layouts or the embedded programs must be reviewed.
+if sys.argv[4:] == ["--check-release"]:
+    import hashlib
+    if stage != "underwater":
+        raise ValueError("only the underwater stage is distributed")
+    package = assets / "shore/dxr"
+    checks = (package / "compiler.txt").read_text().splitlines()[1:]
+    for line, name in zip(checks, ["underwater.hlsl", "fullscreen.dxil", "underwater.dxil"], strict=True):
+        path = (out if name.endswith(".hlsl") else package) / name
+        if line.split() != [hashlib.sha256(path.read_bytes()).hexdigest(), name]:
+            raise ValueError(f"Review {name} and rebuild the water shader per docs/windows-asase-release.md")
+    print("DXR water source and embedded shaders OK")
