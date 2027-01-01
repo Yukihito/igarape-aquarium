@@ -13,6 +13,16 @@ def ripples():
     optics = optics.replace("world.sample(samp,bent)", "sceneColor.SampleLevel(waterSampler,bent,0)")
     optics = optics.replace("focusDetail(world,", "focusDetail(sceneColor,")
     # Emit complete blocks. Fail at build time if a source boundary drifts.
+    detail = "float4 detail=reflectionDetail(mirror,uv,reflectionMix);"
+    if detail not in optics:
+        raise ValueError("Review reflected street composition")
+    optics = optics.replace(detail, """
+#ifdef RAY_WATER
+        float4 raw=mirrorSource.SampleLevel(waterSampler,v.uv,0);
+        float4 detail=focusDetail(mirrorSource,v.uv,raw,saturate(.55+reflectionMix));
+#else
+        float4 detail=reflectionDetail(mirror,uv,reflectionMix);
+#endif""")
     optics += "    }"
     if "float3 bottom=focusDetail(" not in optics:
         raise ValueError("Review water shader conversion at focusDetail")

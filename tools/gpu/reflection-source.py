@@ -1,0 +1,26 @@
+"""Build the DXR pixel stage with the street's shared wind and materials."""
+from pathlib import Path
+import runpy
+import sys
+
+win=Path("native/windows")
+lib=runpy.run_path(str(win/"shaders.py"))
+r,layout=lib["r"],lib["layout"]
+out=Path(sys.argv[1])
+headers=Path(sys.argv[2])
+assets=Path("assets")
+def parts(folder, names):
+    return "\n".join((folder/n).read_text() for n in names.split())
+regs=layout.inventory(r.VIEWS)
+views=layout.hlsl([v for v in r.RAY if v[0] in ("mesh","faces","world")])
+views+=f'cbuffer RayCount : register({regs["CameraSize"]}) {{uint raysPerPixel;}}'
+shader="\n".join([
+    "#define BANK_LIGHT 1\n#define PROBE_LIGHT 1",
+    parts(headers,"model.hlsl"),parts(win,"bindings.hlsl"),parts(assets/"shaders","shared.h"),
+    parts(headers,"animal-materials.h"),parts(assets/"shaders","noise.h animal_pose.h animal_material.h"),
+    parts(headers,"street-buffers.hlsl shore-materials.h"),parts(win,"street.hlsl"),
+    parts(assets,"shore_projection.h"),
+    parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h"),
+    parts(headers,"scenery.hlsl"),
+    lib["assemble"](parts(win,"reflection.hlsl"),{"TRACE_VIEWS":views})])
+(out/"reflection.hlsl").write_text(shader)

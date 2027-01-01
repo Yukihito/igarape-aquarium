@@ -152,6 +152,7 @@ ROOTS = {
     "ray": ("Model", "CameraSize", "mesh", "faces", "posed", "world", "hits", "windField", "leafAtlas"),
     "probe": ("Model", "Contacts", "Bed", "readback"),
 }
+ROOTS["reflection"] = ROOTS["draw"] + ("mesh", "faces", "world", "CameraSize", "mip")
 CONSTANTS = {"CameraSize": 3, "Bake": 6, "Optics": 4, "Meter": 4}
 VISIBILITY = {"marks": "VERTEX", "eye": "PIXEL", "exhibit": "PIXEL"}
 

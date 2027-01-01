@@ -310,7 +310,10 @@ fn build_windows(out: &std::path::Path) {
     // Normal builds neither look for DXC nor reuse a previous experiment.
     println!("cargo:rerun-if-env-changed=IGARAPE_CULL_DXIL");
     println!("cargo:rerun-if-env-changed=IGARAPE_DXR_DXIL");
+    println!("cargo:rerun-if-env-changed=IGARAPE_REFLECTION_DXIL");
     for (name, variable) in [
+        ("reflection.dxil", "IGARAPE_REFLECTION_DXIL"),
+        ("fullscreen.dxil", "IGARAPE_REFLECTION_DXIL"),
         ("shared.dxil", "IGARAPE_CULL_DXIL"),
         ("wave.dxil", "IGARAPE_CULL_DXIL"),
         ("primary.dxil", "IGARAPE_DXR_DXIL"),

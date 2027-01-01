@@ -1,4 +1,4 @@
-# Shared by the two opt-in Windows experiments. Use a fresh job.
+# Shared by the opt-in Windows experiments. Use a fresh job.
 stage_dxc() {
     python3 -I -S -B - "$1" <<'PY'
 from pathlib import Path

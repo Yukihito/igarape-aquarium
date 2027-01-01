@@ -29,6 +29,8 @@ fn switches() -> &'static [&'static str] {
             "FLIGHT_60",
             "DXR_REFIT",
             "DXR_BUILD",
+            "REFLECT_1",
+            "REFLECT_4",
             "ASYNC_BASE",
             "ASYNC_SERIAL",
             "ASYNC_WAVES",
@@ -237,6 +239,32 @@ const PRIMARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/primary.dxil"))
 option!(capture_ray_refit, "DXR_REFIT");
 
 #[cfg(windows)]
+const REFLECTION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reflection.dxil"));
+#[cfg(windows)]
+const FULLSCREEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fullscreen.dxil"));
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_reflection_samples(rec: *const Recorder) -> u32 {
+    let keys = &unsafe { &*rec }.conditions.switches;
+    if keys.contains(&"REFLECT_1") {
+        1
+    } else if keys.contains(&"REFLECT_4") {
+        4
+    } else {
+        0
+    }
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_reflection_shader(vertex: bool, size: *mut usize) -> *const u8 {
+    let bytes = if vertex { FULLSCREEN } else { REFLECTION };
+    unsafe { *size = bytes.len() };
+    bytes.as_ptr()
+}
+
+#[cfg(windows)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn capture_ray_shader(rec: *const Recorder, size: *mut usize) -> *const u8 {
     let selected = &unsafe { &*rec }.conditions.switches;
@@ -410,6 +438,17 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
     }
     #[cfg(windows)]
+    if selected.iter().any(|key| key.starts_with("REFLECT_")) {
+        let required = ["GPU_STAGES", "MSAA_2", "MIRROR_1080"];
+        if REFLECTION.is_empty()
+            || FULLSCREEN.is_empty()
+            || !required.iter().all(|k| selected.contains(k))
+            || selected.len() != 4 + usize::from(selected.contains(&"MIRROR_CLIP"))
+        {
+            return Err("Reflection needs the experiment build, GPU_STAGES, MSAA_2, MIRROR_1080 and one ray count".into());
+        }
+    }
+    #[cfg(windows)]
     if selected.iter().any(|key| key.starts_with("DXR_"))
         && (PRIMARY.is_empty()
             || selected.len() != 4
@@ -558,6 +597,16 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .any(|k| k.starts_with("DXR_"))
     {
         rec.asset("primary_dxil", PRIMARY);
+    }
+    #[cfg(windows)]
+    if rec
+        .conditions
+        .switches
+        .iter()
+        .any(|k| k.starts_with("REFLECT_"))
+    {
+        rec.asset("reflection_dxil", REFLECTION);
+        rec.asset("fullscreen_dxil", FULLSCREEN);
     }
     #[cfg(windows)]
     if !cull_shader(&rec.conditions.switches).is_empty() {

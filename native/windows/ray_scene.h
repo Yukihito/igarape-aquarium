@@ -5,6 +5,9 @@
 extern "C" const uint8_t *capture_ray_shader(const void *, size_t *);
 extern "C" bool capture_ray_refit(const void *);
 
+extern "C" UINT capture_reflection_samples(const void *);
+extern "C" const uint8_t *capture_reflection_shader(bool, size_t *);
+
 namespace shore {
 namespace ray_material {
 #define AQUA_CONST constexpr
@@ -14,7 +17,7 @@ namespace ray_material {
 }
 
 // Observation only. The caller retires each submission before the next pose.
-// The ordinary street renderer is complete before the first diagnostic marker.
+// Primary diagnostics run after the frame. Reflections run inside the frame.
 struct RayScene {
     enum Group : UINT { Fixed, Plants, Cards, Animals, Top, Count };
     static constexpr auto acceleration = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
@@ -33,6 +36,8 @@ struct RayScene {
     Ref<ID3D12QueryHeap> clock;
     UINT64 workspace = 0;
     UINT tick = 0, moving = 0, animals = 0;
+    UINT samples = 0;
+    Ref<Resource> reflection;
     bool refit = false;
     bool active() const { return device.p != nullptr; }
     void programs(Renderer &r, const char *shader, const BYTE *dxil, size_t bytes) {
@@ -51,7 +56,17 @@ struct RayScene {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline = {};
         pipeline.pRootSignature = root.p;
         pipeline.CS = {dxil, bytes};
-        CHECK(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(primary.put())));
+        if (samples) {
+            auto d = graphicsDesc(PassWaterLens, r.samples, r.mirrorSamples);
+            d.pRootSignature = r.root.p;
+            size_t length;
+            auto vs = capture_reflection_shader(true, &length);
+            d.VS = {vs, length};
+            d.PS = {dxil, bytes};
+            CHECK(device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(primary.put())));
+        } else {
+            CHECK(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(primary.put())));
+        }
         // Compile deformation against the very same source and uniforms as the vertex passes.
         static const char entry[] =
 #include "pose_rays.inc"
@@ -91,9 +106,9 @@ struct RayScene {
     void start(Renderer &r, const void *rec, const char *shader, const AquaVertex *v, UINT n,
                const uint32_t *ix, const AquaShoreRanges &ranges) {
         size_t bytes;
-        auto dxil = capture_ray_shader(rec, &bytes);
+        auto dxil = samples ? capture_reflection_shader(false, &bytes) : capture_ray_shader(rec, &bytes);
         if (!bytes) return;
-        refit = capture_ray_refit(rec);
+        refit = samples || capture_ray_refit(rec);
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 caps = {};
         D3D12_FEATURE_DATA_SHADER_MODEL sm = {D3D_SHADER_MODEL_6_5};
         CHECK(r.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &caps, sizeof(caps)));
@@ -139,6 +154,10 @@ struct RayScene {
             if (!tree[g].length) fail("missing ray geometry", E_INVALIDARG);
         }
         if (cursor!=r.end) fail("ray mesh coverage", E_INVALIDARG);
+        // Only upward rays leave the surface. Reuse the prefix containing the
+        // street and wind-animated plants. No underwater poses or animal BLAS.
+        const UINT groups = samples ? Animals : Top;
+        if (samples) moving = animals;
         r.upload(faces,data,(r.end+moving)*4,read);
         free(seen);
         free(data);
@@ -146,7 +165,7 @@ struct RayScene {
         buffer(r,positions,UINT64(n)*12,"positions");
         D3D12_RAYTRACING_INSTANCE_DESC objects[Top] = {};
         const char *names[] = {"fixed","plants","cards","animals"};
-        for (UINT i=0; i<Top; ++i) {
+        for (UINT i=0; i<groups; ++i) {
             auto &b = tree[i];
             auto &geom = b.geometry;
             geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
@@ -169,18 +188,25 @@ struct RayScene {
             item.InstanceMask = 255;
             item.AccelerationStructure = b.result->GetGPUVirtualAddress();
         }
-        r.upload(instances,objects,sizeof(objects),read);
+        r.upload(instances,objects,groups*sizeof(objects[0]),read);
         account("instances",instances.p);
         auto &top = tree[Top].input;
         top.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-        top.NumDescs = Top;
+        top.NumDescs = groups;
         top.InstanceDescs = instances->GetGPUVirtualAddress();
         allocate(r,Top,"top");
         buffer(r,scratch,workspace,"scratch");
-        buffer(r,hits,UINT64(pixels)*8,"hits");
-        r.buffer(staging,UINT64(pixels)*8,D3D12_HEAP_TYPE_READBACK);
+        if (samples) {
+            r.image(reflection,width,height,scene,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,sample);
+            device->CreateRenderTargetView(reflection.p,nullptr,r.slot(r.rtv.p,gpu::rtv::count));
+            device->CreateShaderResourceView(reflection.p,nullptr,r.slot(r.srv.p,gpu::view::count));
+            account("reflection",reflection.p);
+        } else {
+            buffer(r,hits,UINT64(pixels)*8,"hits");
+            r.buffer(staging,UINT64(pixels)*8,D3D12_HEAP_TYPE_READBACK);
+            account("readback",staging.p);
+        }
         r.buffer(readings,marks*8,D3D12_HEAP_TYPE_READBACK);
-        account("readback",staging.p);
         account("clock",readings.p);
         D3D12_QUERY_HEAP_DESC desc = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, marks};
         CHECK(device->CreateQueryHeap(&desc, IID_PPV_ARGS(clock.put())));
@@ -205,7 +231,32 @@ struct RayScene {
         list->BuildRaytracingAccelerationStructure(&d,0,nullptr);
         barrier(); // Share scratch sequentially. Publish the BLAS before building the TLAS.
     }
-    void trace(Renderer &r, Resource *atlas) {
+    void reflectStreet(Renderer &r, Resource *plants) {
+        r.transition(plants,read,both);
+        r.transition(faces.p,read,both);
+        r.transition(r.vertex.p,read,both);
+        r.transition(reflection.p,sample,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto rt = r.slot(r.rtv.p,gpu::rtv::count);
+        list->OMSetRenderTargets(1,&rt,FALSE,nullptr);
+        r.viewport(width,height);
+        list->SetGraphicsRootShaderResourceView(gpu::reflection::mesh,r.vertex->GetGPUVirtualAddress());
+        list->SetGraphicsRootShaderResourceView(gpu::reflection::faces,faces->GetGPUVirtualAddress());
+        list->SetGraphicsRootShaderResourceView(gpu::reflection::world,tree[Top].result->GetGPUVirtualAddress());
+        UINT params[] = {samples,0,0};
+        list->SetGraphicsRoot32BitConstants(gpu::reflection::CameraSize,3,params,0);
+        list->SetPipelineState(primary.p);
+        list->DrawInstanced(3,1,0,0);
+        r.endTarget();
+        r.transition(reflection.p,D3D12_RESOURCE_STATE_RENDER_TARGET,sample);
+        r.transition(r.vertex.p,both,read);
+        r.transition(faces.p,both,read);
+        r.transition(plants,both,read);
+        // Separate graphics table, unaffected by the meter and bloom dispatches.
+        auto view = r.srv->GetGPUDescriptorHandleForHeapStart();
+        view.ptr += gpu::view::count * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        list->SetGraphicsRootDescriptorTable(gpu::reflection::mip,view);
+    }
+    void trace(Renderer &r, Resource *field) {
         if (r.w!=width || r.h!=height) fail("ray frame dimensions", E_INVALIDARG);
         mark(0);
         r.transition(r.vertex.p, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, read);
@@ -225,9 +276,16 @@ struct RayScene {
         r.transition(positions.p,write,read);
         mark(2);
         for (UINT i=Plants; i<=Top; ++i) {
-            build(i);
+            if (!samples || i!=Animals) build(i);
             mark(i+2);
         }
+        if (samples) reflectStreet(r,field);
+        else diagnose(r,field);
+        r.transition(r.vertex.p,read,D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        mark(7);
+        list->ResolveQueryData(clock.p,D3D12_QUERY_TYPE_TIMESTAMP,0,marks,readings.p,0);
+    }
+    void diagnose(Renderer &r, Resource *atlas) {
         r.transition(atlas,sample,read);
         r.bind(gpu::ray::leafAtlas,gpu::view::leavesMap);
         UINT size[] = {width,height,0};
@@ -239,16 +297,17 @@ struct RayScene {
         list->Dispatch(width/8,height/8,1);
         barrier(hits.p);
         r.transition(atlas,read,sample);
-        r.transition(r.vertex.p,read,D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-        mark(7);
-        list->ResolveQueryData(clock.p,D3D12_QUERY_TYPE_TIMESTAMP,0,marks,readings.p,0);
     }
     void collect(Renderer &r) {
         auto time = (const UINT64 *)r.map(readings.p,true);
         auto raster = (const UINT64 *)r.map(r.clockData.p,true);
-        if (time[0]<raster[r.timeCount-1]) fail("ray prelude order", E_FAIL);
-        printf("span,%u,%.6f,%.6f\n",tick,1000.*(time[marks-1]-raster[0])/r.hz,
-               1000.*(time[0]-raster[r.timeCount-1])/r.hz);
+        if (samples) {
+            if (time[0]<raster[0] || time[marks-1]>raster[r.timeCount-1]) fail("reflection order", E_FAIL);
+        } else {
+            if (time[0]<raster[r.timeCount-1]) fail("ray prelude order", E_FAIL);
+            printf("span,%u,%.6f,%.6f\n",tick,1000.*(time[marks-1]-raster[0])/r.hz,
+                   1000.*(time[0]-raster[r.timeCount-1])/r.hz);
+        }
         r.clockData->Unmap(0,nullptr);
         printf("ray,%u",tick++);
         for (UINT i=1;i<marks;++i) {

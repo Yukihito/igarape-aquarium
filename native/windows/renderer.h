@@ -27,6 +27,7 @@ struct Renderer {
     Ref<ID3D12QueryHeap> timers;
     Ref<ID3D12DescriptorHeap> rtv, dsv, srv;
     Ref<ID3D12RootSignature> root;
+    bool reflected = false;
     const UINT samples;
     UINT mirrorSamples = 0;
     explicit Renderer(UINT count) : samples(count) {}
@@ -90,7 +91,7 @@ struct Renderer {
         done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!done)
             fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
-        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count);
+        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count + UINT(reflected));
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, gpu::dsv::count);
         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }
@@ -394,6 +395,12 @@ struct Renderer {
         D3D12_ROOT_SIGNATURE_DESC desc = {street ? UINT(gpu::draw::count) : UINT(gpu::specimen::count),
                                           street ? draw : specimen, street ? 8u : 4u, samplers,
                                           D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+        D3D12_ROOT_PARAMETER extra[gpu::reflection::count] = {};
+        if (reflected) {
+            gpu::reflection::setup(extra);
+            desc.NumParameters = gpu::reflection::count;
+            desc.pParameters = extra;
+        }
         Ref<ID3DBlob> blob;
         CHECK(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr));
         CHECK(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),

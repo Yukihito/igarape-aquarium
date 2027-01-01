@@ -93,12 +93,12 @@ struct Shore {
         // Specialize the embedded shader once per observation. Leave the default
         // source (also used by the offline shader audit) on its native 2x path.
         char *variant = nullptr;
-        if (renderer.samples != 2 || internalHeight) {
+        if (renderer.samples != 2 || internalHeight || rays.samples) {
             size_t size = strlen(source) + 128;
             variant = (char *)malloc(size);
             if (!variant) fail("MSAA source", E_OUTOFMEMORY);
-            snprintf(variant, size, "#define SCENE_SAMPLES %u\n#define SSAA_HEIGHT %u\n%s",
-                     renderer.samples, internalHeight, source);
+            snprintf(variant, size, "#define SCENE_SAMPLES %u\n#define SSAA_HEIGHT %u\n%s%s",
+                     renderer.samples, internalHeight, rays.samples ? "#define RAY_WATER 1\n" : "", source);
             source = variant;
         }
         if (selection.enabled || auditShaders)
@@ -278,7 +278,7 @@ struct Shore {
     }
     void diagnostics(const char *png) {
         water.diagnostics(renderer, png);
-        if (rays.active()) rays.save(renderer, png);
+        if (rays.active() && !rays.samples) rays.save(renderer, png);
     }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
         AquaShoreDraw packet;
@@ -325,12 +325,13 @@ struct Shore {
         }
         drawStreet(state, f, UINT(packet.plumeCount));
         water.resolveSamples(renderer, targets.water);
+        if (rays.samples) rays.trace(renderer, wind.plants.p);
         MeterInputs inputs = {targets.water.worldColor.p, targets.water.worldZ.p, targets.reflection.mirror.p};
         lens.photograph(renderer, targets.lens, state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f, inputs, grid);
         renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         if (waves.separate()) waves.fields(renderer, wind, sample, read);
         renderer.endTiming();
-        if (rays.active()) rays.trace(renderer, daylight.maps[gpu::view::leavesMap].p);
+        if (rays.active() && !rays.samples) rays.trace(renderer, daylight.maps[gpu::view::leavesMap].p);
         if (selection.audit) selection.copy(renderer);
         return true;
     }
@@ -403,7 +404,9 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
                        : seconds && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
     app.renderer.profileCull = profile && app.selection.enabled;
     app.renderer.profileMembranes = profile && app.trialHeight;
-    app.renderer.start(gpu::view::count, profile ? TimeCount - 1 : 0);
+    if (rec) app.rays.samples = capture_reflection_samples(rec);
+    app.renderer.reflected = app.rays.samples != 0;
+    app.renderer.start(gpu::view::count + UINT(app.renderer.reflected), profile ? TimeCount - 1 : 0);
     if (profile) {
         printf("passes");
         for (const char *label : frameGroupNames)
