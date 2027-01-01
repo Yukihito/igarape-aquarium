@@ -1,5 +1,5 @@
-// One direct queue. One frame in flight also keeps replay timings independent
-// of swap-chain latency and lets us reuse the same constant buffer safely.
+// One direct queue. Standard rendering retires every submission immediately.
+// The observation experiment rotates CPU-writable resources by fence value.
 using Resource = ID3D12Resource;
 using State = D3D12_RESOURCE_STATES;
 using PSO = ID3D12PipelineState;
@@ -41,7 +41,7 @@ struct Renderer {
     UINT w = 0, h = 0, end = 0;
     // Observation only: render the scene at w x h, then develop into the output.
     UINT outputW = 0, outputH = 0;
-    UINT64 serial = 0, hz = 0;
+    UINT64 submitted = 0, serial = 0, hz = 0;
     HANDLE done = nullptr;
     char name[512] = {};
     ~Renderer() {
@@ -85,34 +85,59 @@ struct Renderer {
         D3D12_COMMAND_QUEUE_DESC q = {};
         CHECK(dev->CreateCommandQueue(&q, IID_PPV_ARGS(queue.put())));
         CHECK(queue->GetTimestampFrequency(&hz));
-        CHECK(dev->CreateCommandAllocator(q.Type, IID_PPV_ARGS(alloc.put())));
-        CHECK(dev->CreateCommandList(0, q.Type, alloc.p, nullptr, IID_PPV_ARGS(cmd.put())));
+        createRecording();
         CHECK(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence.put())));
         done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!done)
             fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
-        D3D12_QUERY_HEAP_DESC t = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, queryCount, 0};
-        CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
-        buffer(clockData, sizeof(UINT64) * queryCount, D3D12_HEAP_TYPE_READBACK);
-        buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
         heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count);
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, gpu::dsv::count);
         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }
-    // One list and allocator. No descriptor overwrite, CPU readback or
-    // destruction of a local upload until this submission has retired.
-    void submitAndWait() {
+    void createRecording() {
+        constexpr auto type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        CHECK(dev->CreateCommandAllocator(type, IID_PPV_ARGS(alloc.put())));
+        CHECK(dev->CreateCommandList(0, type, alloc.p, nullptr, IID_PPV_ARGS(cmd.put())));
+        D3D12_QUERY_HEAP_DESC t = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, queryCount, 0};
+        CHECK(dev->CreateQueryHeap(&t, IID_PPV_ARGS(timers.put())));
+        buffer(clockData, sizeof(UINT64) * queryCount, D3D12_HEAP_TYPE_READBACK);
+        buffer(model, (sizeof(AquaModelDraw) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD);
+    }
+    void submit() {
         CHECK(cmd->Close());
         ID3D12CommandList *list[] = {cmd.p};
         queue->ExecuteCommandLists(1, list);
-        CHECK(queue->Signal(fence.p, serial + 1));
-        CHECK(fence->SetEventOnCompletion(serial + 1, done));
-        if (WaitForSingleObject(done, 15000) != WAIT_OBJECT_0)
-            fail("GPU timeout", E_FAIL);
+        CHECK(queue->Signal(fence.p, submitted + 1));
+        ++submitted;
+    }
+    void waitFor(UINT64 value) {
+        if (value > submitted)
+            fail("unsignalled fence", E_UNEXPECTED);
+        if (value <= serial) return;
+        if (fence->GetCompletedValue() < value) {
+            CHECK(fence->SetEventOnCompletion(value, done));
+            if (WaitForSingleObject(done, 15000) != WAIT_OBJECT_0)
+                fail("GPU timeout", E_FAIL);
+        }
         CHECK(dev->GetDeviceRemovedReason());
-        ++serial; // Last completed submission, never a pending one.
+        serial = value;
+    }
+    double sharedWait = 0;
+    void beforeDescriptorChange() {
+        if (serial == submitted) return;
+        double t = now();
+        waitFor(submitted);
+        sharedWait += now() - t;
+    }
+    void resetRecording() {
+        if (frameFence > serial) fail("allocator in use", E_UNEXPECTED);
         CHECK(alloc->Reset());
         CHECK(cmd->Reset(alloc.p, nullptr));
+    }
+    void submitAndWait() {
+        submit();
+        waitFor(submitted);
+        resetRecording();
     }
     void heap(Ref<ID3D12DescriptorHeap> &obj, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) {
         D3D12_DESCRIPTOR_HEAP_DESC d = {type, count,
@@ -375,7 +400,7 @@ struct Renderer {
                                        IID_PPV_ARGS(root.put())));
     }
     void requireIdle() const {
-        if (frameFence > serial || targets.copyFence > serial)
+        if (submitted != serial || frameFence > serial || targets.copyFence > serial)
             fail("unfinished frame", E_UNEXPECTED);
     }
     void resize(UINT width, UINT height, HWND window = nullptr, DXGI_FORMAT sceneFormat = screen,
@@ -435,8 +460,8 @@ struct Renderer {
     bool traceFlow = traceFrames();
     UINT timingGroup = 0;
     void startTiming() {
-        requireIdle();
-        frameFence = serial + 1;
+        if (frameFence > serial) fail("recording in use", E_UNEXPECTED);
+        frameFence = submitted + 1;
         flow = {};
         timingGroup = 0;
         cmd->EndQuery(timers.p, D3D12_QUERY_TYPE_TIMESTAMP, 0);
@@ -502,7 +527,7 @@ struct Renderer {
             fail("invalid capture", E_UNEXPECTED);
         if (!targets.staging.p)
             buffer(targets.staging, UINT64(outputH) * stride(), D3D12_HEAP_TYPE_READBACK);
-        targets.copyFence = serial + 1;
+        targets.copyFence = submitted + 1;
         transition(targets.result.p, targets.resultState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
         dst.pResource = targets.staging.p;
@@ -512,10 +537,14 @@ struct Renderer {
         cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         transition(targets.result.p, D3D12_RESOURCE_STATE_COPY_SOURCE, targets.resultState);
     }
-    double gpuMS() {
-        if (!frameFence || frameFence != serial)
+    double gpuMS(UINT64 *ticks = nullptr) {
+        if (!frameFence || frameFence > serial)
             fail("no completed timestamps", E_UNEXPECTED);
         auto ptr = (UINT64 *)map(clockData.p, true);
+        if (ticks) {
+            ticks[0] = ptr[0];
+            ticks[1] = ptr[timeCount - 1];
+        }
         double ms = 1000. * (ptr[timeCount - 1] - ptr[0]) / hz;
         if (timeCount > 2) {
             printf("passes");

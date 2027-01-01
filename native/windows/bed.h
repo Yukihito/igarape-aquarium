@@ -64,8 +64,8 @@ struct Bed {
         memcpy(next.patches, data.patches, sizeof(next.patches));
         if (!data.imprintCount)
             return 0;
-        // Copy the borrowed Rust slice before any visibility query. Only one
-        // frame is in flight, so reuse the upload buffer at its high water mark.
+        // Copy the borrowed Rust slice before any visibility query. Reuse
+        // this recording slot's upload buffer at its high water mark.
         UINT bytes = UINT(data.imprintCount * sizeof(AquaImprint));
         if (!marks.p || marks->GetDesc().Width < bytes)
             r.buffer(marks, (UINT64(bytes) + 65535) & ~UINT64(65535), D3D12_HEAP_TYPE_UPLOAD);

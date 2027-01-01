@@ -22,6 +22,11 @@ fn switches() -> &'static [&'static str] {
             "LIVE_ROAD",
             "WATER_LAYERS",
             "GPU_STAGES",
+            "FLIGHT_1",
+            "FLIGHT_2",
+            "FLIGHT_3",
+            "FLIGHT_RESIZE",
+            "FLIGHT_60",
             "GPU_CULL",
             "CHECK_CULL",
             "DXC_SHARED",
@@ -184,6 +189,23 @@ option!(capture_live_road, "LIVE_ROAD");
 option!(capture_water_layers, "WATER_LAYERS");
 #[cfg(windows)]
 option!(capture_gpu_stages, "GPU_STAGES");
+#[cfg(windows)]
+option!(capture_flight_resize, "FLIGHT_RESIZE");
+#[cfg(windows)]
+option!(capture_flight_paced, "FLIGHT_60");
+
+const FLIGHTS: [&str; 3] = ["FLIGHT_1", "FLIGHT_2", "FLIGHT_3"];
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_flight_depth(rec: *const Recorder) -> u32 {
+    let flags = &unsafe { &*rec }.conditions.switches;
+    FLIGHTS
+        .iter()
+        .position(|key| flags.contains(key))
+        .map_or(0, |i| i as u32 + 1)
+}
+
 #[cfg(windows)]
 option!(capture_gpu_cull, "GPU_CULL");
 #[cfg(windows)]
@@ -350,6 +372,20 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             flags.push(flag);
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
+    }
+    if selected.iter().any(|key| key.starts_with("FLIGHT_")) {
+        let base = ["GPU_STAGES", "MIRROR_1080", "MSAA_2"];
+        if FLIGHTS.iter().filter(|key| selected.contains(key)).count() != 1
+            || !base.iter().all(|key| selected.contains(key))
+            || selected
+                .iter()
+                .any(|key| !base.contains(key) && !key.starts_with("FLIGHT_"))
+            || (selected.contains(&"FLIGHT_RESIZE") && selected.contains(&"FLIGHT_60"))
+        {
+            return Err(
+                "flight replay needs one depth, GPU_STAGES, MIRROR_1080 and MSAA_2 only".into(),
+            );
+        }
     }
     if (selected.contains(&"GPU_CULL") && selected.contains(&"DRAW_ALL"))
         || (["CHECK_CULL", "DXC_SHARED", "DXC_WAVE", "CULL_BATCH"]

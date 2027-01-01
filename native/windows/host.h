@@ -106,6 +106,7 @@ static void compile(const char *shader, const char *name, const char *target, Re
     }
 }
 #include "images.h"
+static double now();
 #include "renderer.h"
 #include "../check_lifetimes.h"
 static double now() {
@@ -172,8 +173,8 @@ struct ReplayCrop {
     }
 };
 
-template <class Scene> int replay(Scene &app, void *state, void *rec, const char *path, UINT w, UINT h,
-                                ReplayCrop *crop = nullptr) {
+template <class Scene> int prepareReplay(Scene &app, void *rec, const char *path, UINT w, UINT h,
+                                       ReplayCrop *crop = nullptr) {
     Renderer &r = app.renderer;
     if (rec) r.traceFlow = capture_pass_trace(rec);
     app.resize(w, h);
@@ -197,6 +198,13 @@ template <class Scene> int replay(Scene &app, void *state, void *rec, const char
                 return 1;
         }
     }
+    return 0;
+}
+
+template <class Scene> int replay(Scene &app, void *state, void *rec, const char *path, UINT w, UINT h,
+                                ReplayCrop *crop = nullptr) {
+    Renderer &r = app.renderer;
+    if (prepareReplay(app, rec, path, w, h, crop)) return 1;
     float aspect = float(r.w) / r.h;
     for (uint32_t i = 0;; i++) {
         const char *png = rec ? capture_input(rec, state, i, aspect) : path;

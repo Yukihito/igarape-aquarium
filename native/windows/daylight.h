@@ -3,7 +3,7 @@
 #include "../shore_history.h"
 
 namespace shore {
-// One frame in flight. Scratch descriptors for generating mips are reused
+// During startup, scratch descriptors for generating mips are reused
 // only after submitAndWait() has retired the previous material. The dome rotates
 // between three fixed UAVs without rewriting descriptors mid-dispatch.
 struct Daylight {
@@ -150,6 +150,8 @@ struct Daylight {
         auto sky = planSky(&next, &f);
         int epoch = next.skyEpoch;
         if (boundEpoch != epoch) {
+            // Only the SRV pair rotates. Retire users before rewriting it.
+            r.beforeDescriptorChange();
             boundEpoch = epoch;
             for (UINT i = 0; i < 2; i++)
                 r.dev->CreateShaderResourceView(dome[(epoch + i) % gpu::view::skyCount].p, nullptr, r.slot(r.srv.p, i ? gpu::view::nextSky : gpu::view::dawn));

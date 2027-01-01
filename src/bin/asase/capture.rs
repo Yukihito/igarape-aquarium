@@ -370,18 +370,47 @@ unsafe extern "C" fn capture_sample(
     thermal: i32,
     cached: bool,
 ) -> bool {
-    let (rec, state, f) = unsafe { (&mut *rec, &mut *state, &*f) };
+    // The usual path does both together. Pipelined replay records the
+    // borrowed simulation trace now and writes the timings in FIFO order.
+    unsafe { capture_trace(rec, state, i, f) && capture_metrics(rec, i, cpu, gpu, thermal, cached) }
+}
+
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn capture_metrics(
+    rec: *mut Recorder,
+    i: u32,
+    cpu: f64,
+    gpu: f64,
+    thermal: i32,
+    cached: bool,
+) -> bool {
+    let rec = unsafe { &mut *rec };
     let warmup = usize::from((i as usize) < rec.tape.warmup);
     let line = writeln!(
         rec.metrics,
         "{i},{warmup},{cpu:.6},{gpu:.6},{thermal},{}",
         u8::from(cached)
     );
-    if let Err(e) = line.and_then(|_| {
+    if let Err(e) = line {
+        eprintln!("{e}");
+        return false;
+    }
+    true
+}
+
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn capture_trace(
+    rec: *mut Recorder,
+    state: *mut Subject,
+    i: u32,
+    f: *const Frame,
+) -> bool {
+    let (rec, state, f) = unsafe { (&mut *rec, &mut *state, &*f) };
+    if let Err(e) = (|| {
         write!(rec.effects, "{i}")?;
         state.write_effects(&mut rec.effects)?;
         rec.write(i, f, state.trace())
-    }) {
+    })() {
         eprintln!("{e}");
         return false;
     }

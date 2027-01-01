@@ -203,6 +203,8 @@ struct Shore {
     // the current shadow and illumination on every frame.
     void bakeRoad(void *state, const AquaFrame &f) {
         if (!targets.road.p) {
+            // savedRoad is shared by every pending draw list.
+            renderer.beforeDescriptorChange();
             renderer.image(targets.road, renderer.w, renderer.h, scene, renderer.samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, sample);
             renderer.dev->CreateRenderTargetView(targets.road.p, nullptr, renderer.slot(renderer.rtv.p, colorSlot(TargetRoad)));
             renderer.dev->CreateShaderResourceView(targets.road.p, nullptr, renderer.slot(renderer.srv.p, gpu::view::savedRoad));
@@ -323,6 +325,11 @@ struct Shore {
         renderer.requireIdle();
         if (clockSelection) printf("record_us,%.3f\n", recordTime * 1e6);
         if (selection.audit) selection.verify(renderer, state);
+        advanceHistory(state);
+    }
+    // A successful submission fixes the order of all GPU-only history.
+    // Readbacks and reuse of upload memory still require completion.
+    void advanceHistory(void *state) {
         accepted = pending;
         lens.accept();
         shore_accept_view(state);
@@ -332,6 +339,7 @@ struct Shore {
 using shore::Shore;
 
 #include "endurance.h"
+#include "flight.h"
 
 int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, const uint32_t *ix,
               const AquaShoreRanges *ranges, const AquaShoreImages *images, const uint8_t *line,
@@ -400,6 +408,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
            app.cull ? "on" : "off");
     if (host.lifetimes)
         return checkLifetimes(app, state);
+    if (rec && capture_flight_depth(rec))
+        return flightReplay(app, state, rec, path);
     if (path && app.trialHeight) {
         ReplayCrop detail{0, 0, 512, 288};
         if (capture_detail_clip(rec, &detail.x, &detail.y))
