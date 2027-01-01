@@ -8,12 +8,14 @@ lib=runpy.run_path(str(win/"shaders.py"))
 r,layout=lib["r"],lib["layout"]
 out=Path(sys.argv[1])
 headers=Path(sys.argv[2])
+stage=sys.argv[3] if len(sys.argv)>3 else "reflection"
+assert stage in ("reflection","refraction")
 assets=Path("assets")
 def parts(folder, names):
     return "\n".join((folder/n).read_text() for n in names.split())
 regs=layout.inventory(r.VIEWS)
 views=layout.hlsl([v for v in r.RAY if v[0] in ("mesh","faces","world")])
-views+=f'cbuffer RayCount : register({regs["CameraSize"]}) {{uint raysPerPixel;}}'
+views+=f'cbuffer RayCount : register({regs["CameraSize"]}) {{uint raysPerPixel; uint flatSurface;}}'
 shader="\n".join([
     "#define BANK_LIGHT 1\n#define PROBE_LIGHT 1",
     parts(headers,"model.hlsl"),parts(win,"bindings.hlsl"),parts(assets/"shaders","shared.h"),
@@ -22,5 +24,5 @@ shader="\n".join([
     parts(assets,"shore_projection.h"),
     parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h"),
     parts(headers,"scenery.hlsl"),
-    lib["assemble"](parts(win,"reflection.hlsl"),{"TRACE_VIEWS":views})])
-(out/"reflection.hlsl").write_text(shader)
+    lib["assemble"](parts(win,stage+".hlsl"),{"TRACE_VIEWS":views})])
+(out/(stage+".hlsl")).write_text(shader)

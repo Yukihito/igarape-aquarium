@@ -27,7 +27,7 @@ struct Renderer {
     Ref<ID3D12QueryHeap> timers;
     Ref<ID3D12DescriptorHeap> rtv, dsv, srv;
     Ref<ID3D12RootSignature> root;
-    bool reflected = false;
+    bool reflected = false, bedMap = false;
     const UINT samples;
     UINT mirrorSamples = 0;
     explicit Renderer(UINT count) : samples(count) {}
@@ -91,7 +91,7 @@ struct Renderer {
         done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!done)
             fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
-        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count + UINT(reflected));
+        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count + UINT(reflected) + UINT(bedMap));
         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, gpu::dsv::count);
         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
     }

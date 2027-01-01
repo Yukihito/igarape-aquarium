@@ -23,6 +23,22 @@ def ripples():
 #else
         float4 detail=reflectionDetail(mirror,uv,reflectionMix);
 #endif""")
+    start = optics.index("float2 bend=")
+    end = optics.index("bottom*=",start)
+    optics = optics[:start]+"""
+#ifdef RAY_BED
+        float4 layer=mirrorSource.Load(int3(v.clip.xy,0));
+        float3 bottom=focusDetail(mirrorSource,v.uv,layer,focusMix).rgb;
+        // Use the newly visible surface for absorption. Preserve the
+        // raster shoreline mask and the exposure and lens histories.
+        float waterHeight=scene.a;
+        scene.a=layer.a;
+#else
+        float waterHeight=scene.a;
+        """+optics[start:end]+"""
+#endif
+        """+optics[end:]
+    optics = optics.replace("smoothstep(.0,.0015,-scene.a)", "smoothstep(.0,.0015,-waterHeight)")
     optics += "    }"
     if "float3 bottom=focusDetail(" not in optics:
         raise ValueError("Review water shader conversion at focusDetail")

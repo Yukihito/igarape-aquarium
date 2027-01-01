@@ -1,5 +1,44 @@
 #pragma once
 namespace shore {
+// Read after the ordinary screenshot and outside its timing interval.
+// R = residual in quarter pixels, G = depth in 2 mm, B = hit class.
+inline void RayScene::saveShift(Renderer &r, const char *path) {
+    if (!staging.p) r.buffer(staging,UINT64(pixels)*4,D3D12_HEAP_TYPE_READBACK);
+    D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
+    dst.pResource = staging.p;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Footprint = {screen,width,height,1,width*4};
+    src.pResource = shift.p;
+    r.transition(shift.p,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+    r.transition(shift.p,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    r.submitAndWait();
+    auto data = (const BYTE *)r.map(staging.p,true);
+    UINT *image = (UINT *)malloc(pixels*4);
+    if (!image) fail("refraction map",E_OUTOFMEMORY);
+    UINT hist[2][256] = {},miss = 0;
+    for (UINT i=0;i<pixels;++i) {
+        UINT kind=data[i*4],offset=data[i*4+2];
+        if (kind>3) fail("refraction class",E_FAIL);
+        if (kind>=2) hist[kind-2][offset]++;
+        if (kind==1) ++miss;
+        // Dark navy outside the water. Smooth cyan to amber ramp in stops.
+        float u=fminf(1,log2f(1+offset*.25f)/5);
+        float a=fminf(1,2*u), b=fmaxf(0,2*u-1);
+        UINT rgb=(UINT(12+36*a+207*b)<<16) | (UINT(27+175*a-78*b)<<8) | UINT(45+167*a-162*b);
+        image[i]=0xff000000|(kind==0 ? 0x080d15 : kind==1 ? 0xe642a0 : rgb);
+    }
+    printf("shift,%u,%u",tick-1,miss);
+    for (auto &bins:hist) for (auto n:bins) printf(",%u",n);
+    putchar('\n');
+    char file[4096];
+    int len=snprintf(file,sizeof(file),"%s.object.png",path);
+    if (len<0 || len>=int(sizeof(file))) fail("refraction path",E_INVALIDARG);
+    r.images.save(file,width,height,width*4,(BYTE *)image);
+    free(image);
+    staging->Unmap(0,nullptr);
+}
+
 inline void RayScene::save(Renderer &r, const char *path) {
     r.transition(hits.p,write,D3D12_RESOURCE_STATE_COPY_SOURCE);
     list->CopyResource(staging.p,hits.p);

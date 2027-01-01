@@ -30,6 +30,7 @@ extern "C" uint32_t capture_light_scale(const void *, bool);
 extern "C" uint32_t capture_internal_height(const void *);
 extern "C" uint32_t capture_scene_samples(const void *);
 extern "C" bool capture_detail_clip(const void *, uint32_t *, uint32_t *);
+extern "C" bool capture_rise_clip(const void *);
 extern "C" bool capture_mirror_clip(const void *);
 extern "C" bool shore_walking(const void *);
 // Translate effective settings, including unavailable resources, at the HLSL boundary.
@@ -98,7 +99,7 @@ struct Shore {
             variant = (char *)malloc(size);
             if (!variant) fail("MSAA source", E_OUTOFMEMORY);
             snprintf(variant, size, "#define SCENE_SAMPLES %u\n#define SSAA_HEIGHT %u\n%s%s",
-                     renderer.samples, internalHeight, rays.samples ? "#define RAY_WATER 1\n" : "", source);
+                     renderer.samples, internalHeight, rays.refracting ? "#define RAY_BED 1\n" : rays.samples ? "#define RAY_WATER 1\n" : "", source);
             source = variant;
         }
         if (selection.enabled || auditShaders)
@@ -278,6 +279,7 @@ struct Shore {
     }
     void diagnostics(const char *png) {
         water.diagnostics(renderer, png);
+        if (rays.refracting && rays.samples==1) rays.saveShift(renderer,png);
         if (rays.active() && !rays.samples) rays.save(renderer, png);
     }
     bool encode(void *state, float dt, Resource *dst, AquaFrame &f) {
@@ -404,7 +406,12 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
                        : seconds && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
     app.renderer.profileCull = profile && app.selection.enabled;
     app.renderer.profileMembranes = profile && app.trialHeight;
-    if (rec) app.rays.samples = capture_reflection_samples(rec);
+    if (rec) {
+        app.rays.samples = capture_water_samples(rec);
+        app.rays.refracting = capture_refraction(rec);
+        app.rays.flat = capture_flat_surface(rec);
+    }
+    app.renderer.bedMap = app.rays.refracting;
     app.renderer.reflected = app.rays.samples != 0;
     app.renderer.start(gpu::view::count + UINT(app.renderer.reflected), profile ? TimeCount - 1 : 0);
     if (profile) {
@@ -440,6 +447,9 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         ReplayCrop detail{0, 0, 512, 288};
         if (capture_detail_clip(rec, &detail.x, &detail.y))
             return replay(app, state, rec, path, 3840, 2160, &detail);
+        ReplayCrop rise{928, 792, 1024, 576};
+        if (capture_rise_clip(rec))
+            return replay(app, state, rec, path, 3840, 2160, &rise);
         ReplayCrop wires{2496, 480, 512, 224};
         return replay(app, state, rec, path, 3840, 2160, capture_mirror_clip(rec) ? &wires : nullptr);
     }

@@ -31,6 +31,9 @@ fn switches() -> &'static [&'static str] {
             "DXR_BUILD",
             "REFLECT_1",
             "REFLECT_4",
+            "REFRACT_FLAT",
+            "REFRACT_1",
+            "REFRACT_4",
             "ASYNC_BASE",
             "ASYNC_SERIAL",
             "ASYNC_WAVES",
@@ -55,6 +58,7 @@ fn switches() -> &'static [&'static str] {
             "FILM_2",
             "FILM_4",
             "CLIP_CANOPY",
+            "CLIP_RISE",
             "CLIP_BODY",
             "CLIP_BLADE",
             "CLIP_GLINT",
@@ -239,17 +243,34 @@ const PRIMARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/primary.dxil"))
 option!(capture_ray_refit, "DXR_REFIT");
 
 #[cfg(windows)]
+const REFRACTION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/refraction.dxil"));
+
+#[cfg(windows)]
+option!(capture_flat_surface, "REFRACT_FLAT");
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_refraction(rec: *const Recorder) -> bool {
+    unsafe { &*rec }
+        .conditions
+        .switches
+        .iter()
+        .any(|s| s.starts_with("REFRACT_"))
+}
+
+#[cfg(windows)]
 const REFLECTION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reflection.dxil"));
 #[cfg(windows)]
 const FULLSCREEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fullscreen.dxil"));
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn capture_reflection_samples(rec: *const Recorder) -> u32 {
+unsafe extern "C" fn capture_water_samples(rec: *const Recorder) -> u32 {
     let keys = &unsafe { &*rec }.conditions.switches;
-    if keys.contains(&"REFLECT_1") {
+    if keys.contains(&"REFLECT_1") || keys.contains(&"REFRACT_1") || keys.contains(&"REFRACT_FLAT")
+    {
         1
-    } else if keys.contains(&"REFLECT_4") {
+    } else if keys.contains(&"REFLECT_4") || keys.contains(&"REFRACT_4") {
         4
     } else {
         0
@@ -258,8 +279,18 @@ unsafe extern "C" fn capture_reflection_samples(rec: *const Recorder) -> u32 {
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn capture_reflection_shader(vertex: bool, size: *mut usize) -> *const u8 {
-    let bytes = if vertex { FULLSCREEN } else { REFLECTION };
+unsafe extern "C" fn capture_water_shader(
+    vertex: bool,
+    refract: bool,
+    size: *mut usize,
+) -> *const u8 {
+    let bytes = if vertex {
+        FULLSCREEN
+    } else if refract {
+        REFRACTION
+    } else {
+        REFLECTION
+    };
     unsafe { *size = bytes.len() };
     bytes.as_ptr()
 }
@@ -316,6 +347,9 @@ unsafe extern "C" fn capture_mirror_height(rec: *const Recorder) -> u32 {
 }
 #[cfg(windows)]
 option!(capture_mirror_clip, "MIRROR_CLIP");
+
+#[cfg(windows)]
+option!(capture_rise_clip, "CLIP_RISE");
 
 const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
 const CROPS: [&str; 7] = [
@@ -438,6 +472,18 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
     }
     #[cfg(windows)]
+    if selected.iter().any(|key| key.starts_with("REFRACT_")) {
+        if REFRACTION.is_empty()
+            || FULLSCREEN.is_empty()
+            || !["GPU_STAGES", "MIRROR_1080", "MSAA_2"]
+                .iter()
+                .all(|k| selected.contains(k))
+            || selected.len() != 4 + usize::from(selected.contains(&"CLIP_RISE"))
+        {
+            return Err("Refraction needs the experiment build, GPU_STAGES, MSAA_2, MIRROR_1080 and one refraction mode".into());
+        }
+    }
+    #[cfg(windows)]
     if selected.iter().any(|key| key.starts_with("REFLECT_")) {
         let required = ["GPU_STAGES", "MSAA_2", "MIRROR_1080"];
         if REFLECTION.is_empty()
@@ -516,7 +562,8 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .iter()
         .filter(|(key, _)| selected.contains(key))
         .count();
-    let crops = CROPS.iter().filter(|key| selected.contains(key)).count();
+    let crops = CROPS.iter().filter(|key| selected.contains(key)).count()
+        + usize::from(selected.contains(&"CLIP_RISE"));
     if samples > 1
         || (samples == 1 && mirrors != 1)
         || crops > 1
@@ -606,6 +653,16 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .any(|k| k.starts_with("REFLECT_"))
     {
         rec.asset("reflection_dxil", REFLECTION);
+        rec.asset("fullscreen_dxil", FULLSCREEN);
+    }
+    #[cfg(windows)]
+    if rec
+        .conditions
+        .switches
+        .iter()
+        .any(|k| k.starts_with("REFRACT_"))
+    {
+        rec.asset("refraction_dxil", REFRACTION);
         rec.asset("fullscreen_dxil", FULLSCREEN);
     }
     #[cfg(windows)]

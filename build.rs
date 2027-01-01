@@ -311,7 +311,9 @@ fn build_windows(out: &std::path::Path) {
     println!("cargo:rerun-if-env-changed=IGARAPE_CULL_DXIL");
     println!("cargo:rerun-if-env-changed=IGARAPE_DXR_DXIL");
     println!("cargo:rerun-if-env-changed=IGARAPE_REFLECTION_DXIL");
+    println!("cargo:rerun-if-env-changed=IGARAPE_REFRACTION_DXIL");
     for (name, variable) in [
+        ("refraction.dxil", "IGARAPE_REFRACTION_DXIL"),
         ("reflection.dxil", "IGARAPE_REFLECTION_DXIL"),
         ("fullscreen.dxil", "IGARAPE_REFLECTION_DXIL"),
         ("shared.dxil", "IGARAPE_CULL_DXIL"),
@@ -319,6 +321,11 @@ fn build_windows(out: &std::path::Path) {
         ("primary.dxil", "IGARAPE_DXR_DXIL"),
     ] {
         let bytes = env::var_os(variable)
+            .or_else(|| {
+                (name == "fullscreen.dxil")
+                    .then(|| env::var_os("IGARAPE_REFRACTION_DXIL"))
+                    .flatten()
+            })
             .map(|dir| {
                 let path = PathBuf::from(dir).join(name);
                 println!("cargo:rerun-if-changed={}", path.display());

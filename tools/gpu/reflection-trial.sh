@@ -9,7 +9,7 @@ job="Reflection-$1"
 windows_job_paths "$job"
 out="target/windows-link/$job"
 test ! -e "$out/run.cmd"
-unset IGARAPE_CULL_DXIL IGARAPE_DXR_DXIL
+unset IGARAPE_CULL_DXIL IGARAPE_DXR_DXIL IGARAPE_REFRACTION_DXIL
 export IGARAPE_REFLECTION_DXIL="$PWD/$out"
 build_windows asase
 cp "$win_bin/asase.exe" "$out/"

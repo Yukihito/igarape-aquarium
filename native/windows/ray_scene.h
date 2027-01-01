@@ -5,8 +5,10 @@
 extern "C" const uint8_t *capture_ray_shader(const void *, size_t *);
 extern "C" bool capture_ray_refit(const void *);
 
-extern "C" UINT capture_reflection_samples(const void *);
-extern "C" const uint8_t *capture_reflection_shader(bool, size_t *);
+extern "C" bool capture_refraction(const void *);
+extern "C" bool capture_flat_surface(const void *);
+extern "C" UINT capture_water_samples(const void *);
+extern "C" const uint8_t *capture_water_shader(bool, bool, size_t *);
 
 namespace shore {
 namespace ray_material {
@@ -37,7 +39,8 @@ struct RayScene {
     UINT64 workspace = 0;
     UINT tick = 0, moving = 0, animals = 0;
     UINT samples = 0;
-    Ref<Resource> reflection;
+    bool refracting = false, flat = false;
+    Ref<Resource> reflection, shift;
     bool refit = false;
     bool active() const { return device.p != nullptr; }
     void programs(Renderer &r, const char *shader, const BYTE *dxil, size_t bytes) {
@@ -60,7 +63,11 @@ struct RayScene {
             auto d = graphicsDesc(PassWaterLens, r.samples, r.mirrorSamples);
             d.pRootSignature = r.root.p;
             size_t length;
-            auto vs = capture_reflection_shader(true, &length);
+            auto vs = capture_water_shader(true, refracting, &length);
+            if (refracting) {
+                d.NumRenderTargets = 2;
+                d.RTVFormats[1] = screen;
+            }
             d.VS = {vs, length};
             d.PS = {dxil, bytes};
             CHECK(device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(primary.put())));
@@ -106,7 +113,7 @@ struct RayScene {
     void start(Renderer &r, const void *rec, const char *shader, const AquaVertex *v, UINT n,
                const uint32_t *ix, const AquaShoreRanges &ranges) {
         size_t bytes;
-        auto dxil = samples ? capture_reflection_shader(false, &bytes) : capture_ray_shader(rec, &bytes);
+        auto dxil = samples ? capture_water_shader(false, refracting, &bytes) : capture_ray_shader(rec, &bytes);
         if (!bytes) return;
         refit = samples || capture_ray_refit(rec);
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 caps = {};
@@ -154,10 +161,10 @@ struct RayScene {
             if (!tree[g].length) fail("missing ray geometry", E_INVALIDARG);
         }
         if (cursor!=r.end) fail("ray mesh coverage", E_INVALIDARG);
-        // Only upward rays leave the surface. Reuse the prefix containing the
+        // For reflection only, upward rays leave the surface. Reuse the prefix containing the
         // street and wind-animated plants. No underwater poses or animal BLAS.
-        const UINT groups = samples ? Animals : Top;
-        if (samples) moving = animals;
+        const UINT groups = samples && !refracting ? Animals : Top;
+        if (groups==Animals) moving = animals;
         r.upload(faces,data,(r.end+moving)*4,read);
         free(seen);
         free(data);
@@ -169,7 +176,7 @@ struct RayScene {
             auto &b = tree[i];
             auto &geom = b.geometry;
             geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            geom.Flags = i==Cards ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+            geom.Flags = (i==Cards || (refracting && i==Animals)) ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
             auto &t = geom.Triangles;
             t.IndexFormat = DXGI_FORMAT_R32_UINT;
             t.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
@@ -200,7 +207,12 @@ struct RayScene {
             r.image(reflection,width,height,scene,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,sample);
             device->CreateRenderTargetView(reflection.p,nullptr,r.slot(r.rtv.p,gpu::rtv::count));
             device->CreateShaderResourceView(reflection.p,nullptr,r.slot(r.srv.p,gpu::view::count));
-            account("reflection",reflection.p);
+            account(refracting ? "refraction" : "reflection",reflection.p);
+            if (refracting) {
+                r.image(shift,width,height,screen,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
+                device->CreateRenderTargetView(shift.p,nullptr,r.slot(r.rtv.p,gpu::rtv::count+1));
+                account("shift",shift.p);
+            }
         } else {
             buffer(r,hits,UINT64(pixels)*8,"hits");
             r.buffer(staging,UINT64(pixels)*8,D3D12_HEAP_TYPE_READBACK);
@@ -231,18 +243,18 @@ struct RayScene {
         list->BuildRaytracingAccelerationStructure(&d,0,nullptr);
         barrier(); // Share scratch sequentially. Publish the BLAS before building the TLAS.
     }
-    void reflectStreet(Renderer &r, Resource *plants) {
+    void waterRays(Renderer &r, Resource *plants) {
         r.transition(plants,read,both);
         r.transition(faces.p,read,both);
         r.transition(r.vertex.p,read,both);
         r.transition(reflection.p,sample,D3D12_RESOURCE_STATE_RENDER_TARGET);
         auto rt = r.slot(r.rtv.p,gpu::rtv::count);
-        list->OMSetRenderTargets(1,&rt,FALSE,nullptr);
+        list->OMSetRenderTargets(refracting ? 2 : 1,&rt,TRUE,nullptr);
         r.viewport(width,height);
         list->SetGraphicsRootShaderResourceView(gpu::reflection::mesh,r.vertex->GetGPUVirtualAddress());
         list->SetGraphicsRootShaderResourceView(gpu::reflection::faces,faces->GetGPUVirtualAddress());
         list->SetGraphicsRootShaderResourceView(gpu::reflection::world,tree[Top].result->GetGPUVirtualAddress());
-        UINT params[] = {samples,0,0};
+        UINT params[] = {samples,UINT(flat),0};
         list->SetGraphicsRoot32BitConstants(gpu::reflection::CameraSize,3,params,0);
         list->SetPipelineState(primary.p);
         list->DrawInstanced(3,1,0,0);
@@ -276,10 +288,10 @@ struct RayScene {
         r.transition(positions.p,write,read);
         mark(2);
         for (UINT i=Plants; i<=Top; ++i) {
-            if (!samples || i!=Animals) build(i);
+            if (!samples || refracting || i!=Animals) build(i);
             mark(i+2);
         }
-        if (samples) reflectStreet(r,field);
+        if (samples) waterRays(r,field);
         else diagnose(r,field);
         r.transition(r.vertex.p,read,D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         mark(7);
@@ -317,6 +329,7 @@ struct RayScene {
         putchar('\n');
         readings->Unmap(0,nullptr);
     }
+    void saveShift(Renderer &r, const char *path);
     void save(Renderer &r, const char *path);
 };
 } // namespace shore
