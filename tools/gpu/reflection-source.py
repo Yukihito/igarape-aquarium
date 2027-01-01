@@ -9,7 +9,7 @@ r,layout=lib["r"],lib["layout"]
 out=Path(sys.argv[1])
 headers=Path(sys.argv[2])
 stage=sys.argv[3] if len(sys.argv)>3 else "reflection"
-assert stage in ("reflection","refraction","underwater","penumbra","indirect")
+assert stage in ("reflection","refraction","underwater","waterside","penumbra","indirect")
 assets=Path("assets")
 def parts(folder, names):
     return "\n".join((folder/n).read_text() for n in names.split())
@@ -20,9 +20,19 @@ if stage=="indirect":
     views=views.replace("flatSurface","indirectFlags")
 scenery=parts(headers,"scenery.hlsl")
 template=parts(win,stage+".hlsl")
-if stage in ("underwater", "refraction"):
+if stage in ("underwater", "refraction", "waterside"):
     template=parts(win,"bed_surface.hlsl")+"\n"+template
 entry=lib["assemble"](template,{"TRACE_VIEWS":views})
+if stage == "waterside":
+    # Compile the existing water composite with local reflection queries.
+    # Separate generation keeps the released underwater shader reproducible.
+    start = "float4 water(Screen v):SV_Target"
+    lookup = "float4 detail=reflectionDetail(mirror,uv,reflectionMix);"
+    if scenery.count(start) != 1 or scenery.count(lookup) != 1:
+        raise ValueError("Review shore reflection composition")
+    scenery = "#define RAY_BED 2\n" + scenery.replace(start,entry+"\n"+start)
+    scenery = scenery.replace(lookup,lookup+"\n        detail=reflectBank(detail,p,reflected);")
+    entry = ""
 if stage=="penumbra":
     hook="float amount=shade(v.world,n,false,shadow,f);"
     start="float4 lightRoad(float3 c,Surface v)"
@@ -65,12 +75,13 @@ shader="\n".join([
 # shared materials, generated layouts or the embedded programs must be reviewed.
 if sys.argv[4:] == ["--check-release"]:
     import hashlib
-    if stage != "underwater":
-        raise ValueError("only the underwater stage is distributed")
+    if stage not in ("underwater", "waterside"):
+        raise ValueError("only the water stages are distributed")
     package = assets / "shore/dxr"
-    checks = (package / "compiler.txt").read_text().splitlines()[1:]
-    for line, name in zip(checks, ["underwater.hlsl", "fullscreen.dxil", "underwater.dxil"], strict=True):
+    manifest = "compiler.txt" if stage == "underwater" else "waterside.txt"
+    checks = (package / manifest).read_text().splitlines()[1:]
+    for line, name in zip(checks, [stage + ".hlsl", "fullscreen.dxil", stage + ".dxil"], strict=True):
         path = (out if name.endswith(".hlsl") else package) / name
         if line.split() != [hashlib.sha256(path.read_bytes()).hexdigest(), name]:
             raise ValueError(f"Review {name} and rebuild the water shader per docs/windows-asase-release.md")
-    print("DXR water source and embedded shaders OK")
+    print(f"DXR {stage} source and embedded shaders OK")

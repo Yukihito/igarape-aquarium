@@ -401,6 +401,7 @@ struct Shore {
         if (rays.samples && (!rays.live || renderer.tracingWater)) rays.trace(renderer, wind.plants.p);
         MeterInputs inputs = {targets.water.worldColor.p, targets.water.worldZ.p, targets.reflection.mirror.p};
         lens.photograph(renderer, targets.lens, state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f, inputs, grid);
+        if (renderer.tracingWater && renderer.shoreDXR) rays.finishWater(renderer, wind.plants.p);
         renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         if (waves.separate()) waves.fields(renderer, wind, sample, read);
         renderer.endTiming();
@@ -500,6 +501,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     if (requestWater) {
         if (shore::RayScene::supported(app.renderer)) {
             app.renderer.waterDXR = app.rays.live = true;
+            app.renderer.shoreDXR = rec ? capture_shore_dxr(rec) :
+                !GetEnvironmentVariableW(L"IGARAPE_NO_SHORE_DXR", nullptr, 0);
             app.rayInputs = {shader, v, UINT(n), ix};
         } else {
             // Never silently replay a DXR recording with screen-space optics.

@@ -33,6 +33,7 @@ if [[ ${1:-both} != mac ]]; then
     work=$(mktemp -d target/shore-modules.XXXXXXXX)
     out=$(generated_headers --target x86_64-pc-windows-gnu)
     python3 -I -S -B tools/gpu/reflection-source.py "$work" "$out" underwater --check-release
+    python3 -I -S -B tools/gpu/reflection-source.py "$work" "$out" waterside --check-release
     for file in shore_formats visibility grid daylight mirror water ripples wave_queue ray_scene bed lens; do
         echo "native/windows/$file.h"
         echo "#include \"$file.h\"" > "$work/$file.cpp"

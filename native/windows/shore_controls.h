@@ -26,7 +26,8 @@ struct ShoreControls {
         swprintf(text, 640, L"浅瀬    /    %ls%ls    Q  切り替え    |    %ls    ·    DirectX 12    |    "
                  L"F  歩行・鑑賞     WASD  移動     クリック  見回す・水面を叩く     C  しゃがむ     "
                  L"1  アノマロカリス     2  三葉虫     Esc  戻る", label,
-                 quality == shore::Quality::High && renderer.waterDXR ? L"・DXR 屈折" : L"", adapter);
+                 quality == shore::Quality::High && renderer.waterDXR ?
+                     (renderer.shoreDXR ? L"・DXR 屈折＋水際反射" : L"・DXR 屈折") : L"", adapter);
     }
     void toggleQuality(HWND hwnd) {
         // Only queue the change here. The render loop also handles concurrent WM_SIZE.
@@ -360,7 +361,8 @@ struct ShoreControls {
         if (!GetWindowTextW(hwnd, title, 640) || !wcsstr(title, high ? L"75%" : L"50%"))
             return false;
         if (renderer.tracingWater != (high && renderer.waterDXR) ||
-            (wcsstr(title, L"DXR 屈折") != nullptr) != renderer.tracingWater)
+            (wcsstr(title, L"DXR 屈折") != nullptr) != renderer.tracingWater ||
+            (wcsstr(title, L"水際反射") != nullptr) != (high && renderer.shoreDXR))
             return false;
         const auto sun = renderer.shadow->GetDesc();
         const UINT side = high ? 4096 : 2048;

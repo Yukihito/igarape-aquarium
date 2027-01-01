@@ -6,6 +6,8 @@ extern "C" const uint8_t *capture_ray_shader(const void *, size_t *);
 extern "C" bool capture_ray_refit(const void *);
 
 extern "C" const uint8_t *shore_bed_shader(bool vertex, size_t *);
+extern "C" const uint8_t *shore_mirror_shader(size_t *);
+extern "C" bool capture_shore_dxr(const void *);
 extern "C" bool capture_water_dxr(const void *);
 extern "C" bool capture_refraction(const void *);
 extern "C" bool capture_flat_surface(const void *);
@@ -68,19 +70,27 @@ struct RayScene {
     // Only the final water composite needs a second variant. It runs either
     // directly on the screen or before the depth-of-field pass.
     static void composites(Renderer &r, const char *source) {
-        size_t size = strlen(source) + 32;
-        auto variant = static_cast<char *>(malloc(size));
-        if (!variant) fail("water composite", E_OUTOFMEMORY);
-        snprintf(variant, size, "#define RAY_BED 2\n%s", source);
         Ref<ID3DBlob> vs, ps;
-        compile(variant, "fullScreen", "vs_5_0", vs);
-        compile(variant, "water", "ps_5_0", ps);
-        free(variant);
+        D3D12_SHADER_BYTECODE vertex, pixel;
+        if (r.shoreDXR) {
+            vertex.pShaderBytecode = shore_bed_shader(true, &vertex.BytecodeLength);
+            pixel.pShaderBytecode = shore_mirror_shader(&pixel.BytecodeLength);
+        } else {
+            size_t size = strlen(source) + 32;
+            auto variant = static_cast<char *>(malloc(size));
+            if (!variant) fail("water composite", E_OUTOFMEMORY);
+            snprintf(variant, size, "#define RAY_BED 2\n%s", source);
+            compile(variant, "fullScreen", "vs_5_0", vs);
+            compile(variant, "water", "ps_5_0", ps);
+            free(variant);
+            vertex = {vs->GetBufferPointer(), vs->GetBufferSize()};
+            pixel = {ps->GetBufferPointer(), ps->GetBufferSize()};
+        }
         auto make = [&](DrawPass pass, Ref<PSO> &result) {
             auto d = graphicsDesc(pass, r.samples, r.mirrorSamples);
             d.pRootSignature = r.root.p;
-            d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-            d.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            d.VS = vertex;
+            d.PS = pixel;
             CHECK(r.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(result.put())));
         };
         make(PassWater, r.wetScreen);
@@ -273,6 +283,8 @@ struct RayScene {
             item.Transform[0][0]=item.Transform[1][1]=item.Transform[2][2]=1;
             item.InstanceID = b.first/3;
             item.InstanceMask = indirect() ? (i==Fixed ? 1 : i==Animals ? 2 : 4) : 255;
+            // The upward water query ignores submerged animals. The downward one uses all bits.
+            if (r.shoreDXR) item.InstanceMask = i==Animals ? 2 : 1;
             item.AccelerationStructure = b.result->GetGPUVirtualAddress();
         }
         r.upload(instances,objects,groups*sizeof(objects[0]),read);
@@ -351,13 +363,17 @@ struct RayScene {
         list->DrawInstanced(3,1,0,0);
         r.endTarget();
         r.transition(reflection.p,D3D12_RESOURCE_STATE_RENDER_TARGET,sample);
-        r.transition(r.vertex.p,both,read);
-        r.transition(faces.p,both,read);
-        r.transition(plants,both,read);
+        // The combined surface pass still needs these three SRVs during photograph().
+        if (!r.shoreDXR) finishWater(r, plants);
         // Separate graphics table, unaffected by the meter and bloom dispatches.
         auto view = r.srv->GetGPUDescriptorHandleForHeapStart();
         view.ptr += gpu::view::count * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         list->SetGraphicsRootDescriptorTable(gpu::reflection::mip,view);
+    }
+    void finishWater(Renderer &r, Resource *plants) {
+        r.transition(r.vertex.p,both,D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        r.transition(faces.p,both,read);
+        r.transition(plants,both,read);
     }
     void bindWorld(Renderer &r, UINT rays, UINT plane) {
         list->SetGraphicsRootShaderResourceView(gpu::reflection::mesh,r.vertex->GetGPUVirtualAddress());
@@ -397,8 +413,10 @@ struct RayScene {
             return; // End after pavement for shadows, after animals for indirect light.
         }
         if (samples) waterRays(r,field);
-        else diagnose(r,field);
-        r.transition(r.vertex.p,read,D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        else {
+            diagnose(r,field);
+            r.transition(r.vertex.p,read,D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        }
         resolveClock();
     }
     static constexpr State roadVertex = State(D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | sample);

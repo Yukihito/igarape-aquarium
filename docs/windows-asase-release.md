@@ -27,14 +27,14 @@ Windows 11 x64、Direct3D 12 対応 GPU 向け。ZIP を展開して `Asase.exe`
 
 起動時は通常画質。Space で時間を止めて Q を押すと、同じ瞬間を見比べられる。現在の画質はタイトルバーに表示する。ウィンドウの大きさを変えても設定は維持される。終了後には保存しない。
 
-| 設定 | 主画面の MSAA | 反射画像の縦横 | 太陽の影 | 水中への屈折 |
+| 設定 | 主画面の MSAA | 反射画像の縦横 | 太陽の影 | 屈折と水際の反射 |
 |---|---:|---:|---:|---|
 | 通常 | 2倍 | 50% | 2048² | 従来方式 |
 | 高画質 | 4倍 | 75% | 4096² | 対応機で DXR |
 
 空を背景にした葉柄、風が収まった水面に映る電線、白線に落ちる木漏れ日で違いが分かりやすい。アノマロカリスの接写では、砂底に落ちる付属肢の影も見どころ。4倍 MSAA に対応しない GPU では主画面は2倍を維持し、反射と影の解像度を上げる。
 
-DXR 1.1 と Shader Model 6.5 に対応する GPU では、高画質にするとタイトルに「DXR 屈折」と表示される。初回の切り替え時に光線を追う準備で少し待つことがある。浮上するアノマロカリスを斜めから眺めると、頭の後ろの砂底との距離をつかみやすい。非対応機では高画質でも従来の屈折を使う。対応機で屈折だけ従来方式に戻すには、環境変数 `IGARAPE_NO_DXR=1` を設定して起動する。
+DXR 1.1 と Shader Model 6.5 に対応する GPU では、高画質にするとタイトルに「DXR 屈折＋水際反射」と表示される。初回の切り替え時に光線を追う準備で少し待つことがある。浮上するアノマロカリスを斜めから眺めると、頭の後ろの砂底との距離をつかみやすい。縁石の脇でしゃがんで水面を叩くと、小石の上で葉の映り込みが切れ、隙間に空がのぞく。非対応機では高画質でも従来の屈折と反射を使う。対応機で水際の反射だけを従来方式に戻すには環境変数 `IGARAPE_NO_SHORE_DXR=1`、屈折と反射の両方を戻すには `IGARAPE_NO_DXR=1` を設定して起動する。
 
 ## 任意の表示計測
 
@@ -52,9 +52,9 @@ set "IGARAPE_FRAME_LOG="
 - `cpu_ms` は状態更新と描画命令の記録、`submit_ms` は提出から GPU 完了待ちと状態の確定まで。`gpu_ms` は GPU が命令列を実行した区間で、提出・待ち時間に含まれる。
 - `present_ms` は垂直同期を指定した Present 呼び出しの所要時間。`status` はその戻り値。遮蔽などで 0 以外の行は別に扱う。これらから液晶が発光した瞬間や入力遅延は測れない。
 
-## 開発用　屈折の記録とシェーダーの更新
+## 開発用　屈折・反射の記録とシェーダーの更新
 
-高画質の新規観察記録には `WATER_DXR` と内蔵シェーダーの識別情報が入る。非対応機で高画質を記録する場合は `IGARAPE_NO_DXR=1` を明示する。再生は記録に従い、従来版の記録では従来方式を使う。DXR 必須の記録を非対応機で再生しようとした場合は停止する。
+高画質の新規観察記録には `WATER_DXR`（屈折）、`SHORE_DXR`（水際反射）と内蔵シェーダーの識別情報が入る。非対応機で高画質を記録する場合は `IGARAPE_NO_DXR=1` を明示する。再生は記録に従い、従来版の記録では従来方式を使う。DXR 必須の記録を非対応機で再生しようとした場合は停止する。
 
 開発時に限り Microsoft DXC v1.10.2611 を使う。通常のビルドは `assets/shore/dxr` のコンパイル済みプログラムを埋め込む。水中の材質、共有の風やレイアウトを変更した場合も `tests/shore_modules.sh windows` で生成ソースとバイナリの SHA-256 を照合する。更新するときは既存の Windows 実験環境と、保管済みの `target/windows-link/dxc-v1.10.2611/dxc.zip` を使う。配布アーカイブのハッシュは `stage-dxc.sh` が検査する。
 
@@ -66,5 +66,18 @@ tail -n +2 compiler.txt | shasum -a 256 -c -
 cd ../../..
 # 生成ソースの変更を確認してから3点を一緒に更新する
 cp target/windows-link/Underwater-water09b/{compiler.txt,fullscreen.dxil,underwater.dxil} assets/shore/dxr/
+tests/shore_modules.sh windows
+```
+
+水際の反射を更新する場合は、同様に別の作業名で以下を実行する。水面の合成処理を含むため、共有コードの変更時は両方の検査結果を確認する。頂点シェーダーは屈折と共通。異なる場合は両方を再生成して差を確認する。
+
+```sh
+tools/gpu/reflection-compile.sh bank10d waterside
+cd target/windows-link/Waterside-bank10d
+tail -n +2 compiler.txt | shasum -a 256 -c -
+cd ../../..
+cmp target/windows-link/Waterside-bank10d/fullscreen.dxil assets/shore/dxr/fullscreen.dxil
+cp target/windows-link/Waterside-bank10d/waterside.dxil assets/shore/dxr/
+cp target/windows-link/Waterside-bank10d/compiler.txt assets/shore/dxr/waterside.txt
 tests/shore_modules.sh windows
 ```
