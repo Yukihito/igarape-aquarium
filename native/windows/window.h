@@ -48,7 +48,7 @@ template <class Controls> struct Window : Controls {
             fail("RegisterClass", HRESULT_FROM_WIN32(GetLastError()));
         wchar_t title[640], adapter[512];
         MultiByteToWideChar(CP_UTF8, 0, r.name, -1, adapter, 512);
-        swprintf(title, 640, Controls::title, adapter);
+        this->formatTitle(title, adapter);
         constexpr int x = Controls::ratioW, y = Controls::ratioH;
         int w = GetSystemMetrics(SM_CXSCREEN) * 4 / 5, h = GetSystemMetrics(SM_CYSCREEN) * 4 / 5;
         if (w > h * x / y)

@@ -68,6 +68,9 @@ struct SpecimenControls {
     }
     static constexpr const wchar_t *title = L"標本室    /    %ls    ·    DirectX 12      |      Space  "
                                             L"再生・停止     1–6  視点     L  照明     B  背景     8  標本";
+    void formatTitle(wchar_t (&text)[640], const wchar_t *adapter) const {
+        swprintf(text, 640, title, adapter);
+    }
     static constexpr int ratioW = 8, ratioH = 5;
     LRESULT input(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 

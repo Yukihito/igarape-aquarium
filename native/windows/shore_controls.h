@@ -4,6 +4,9 @@
 struct ShoreControls {
     void *state;
     bool walking;
+    shore::Quality &quality;
+    const shore::Mirror &reflection;
+    const char *device;
     DWORD pad = XUSER_MAX_COUNT;
     ULONGLONG nextScan = 0;
     WORD buttons = 0;
@@ -14,9 +17,22 @@ struct ShoreControls {
     int lastX = 0, lastY = 0;
     float initialHeight = 0;
     float testForward[3] = {};
-    static constexpr const wchar_t *title =
-        L"浅瀬    /    %ls    ·    DirectX 12       |       F  歩行・鑑賞     WASD  移動     クリック  "
-        L"見回す・水面を叩く     C  しゃがむ     1  アノマロカリス     2  三葉虫     Esc  戻る";
+    void formatTitle(wchar_t (&text)[640], const wchar_t *adapter) const {
+        const wchar_t *label = quality == shore::Quality::High ? L"高画質（反射 75%）" : L"通常（反射 50%）";
+        swprintf(text, 640, L"浅瀬    /    %ls    Q  切り替え    |    %ls    ·    DirectX 12    |    "
+                 L"F  歩行・鑑賞     WASD  移動     クリック  見回す・水面を叩く     C  しゃがむ     "
+                 L"1  アノマロカリス     2  三葉虫     Esc  戻る", label, adapter);
+    }
+    void toggleQuality(HWND hwnd) {
+        // Only queue the change here. The render loop also handles concurrent WM_SIZE.
+        using shore::Quality;
+        quality = quality == Quality::Normal ? Quality::High : Quality::Normal;
+        dirty = true;
+        wchar_t title[640], adapter[512];
+        MultiByteToWideChar(CP_UTF8, 0, device, -1, adapter, 512);
+        formatTitle(title, adapter);
+        SetWindowTextW(hwnd, title);
+    }
     static constexpr int ratioW = 16, ratioH = 9;
     void release(HWND hwnd) {
         tapPending = false;
@@ -72,6 +88,8 @@ struct ShoreControls {
                       g.bLeftTrigger < 20 && g.bRightTrigger < 20;
             return;
         }
+        if (pressed & XINPUT_GAMEPAD_BACK)
+            toggleQuality(hwnd);
         auto axis = [](SHORT s) { return s / (s < 0 ? 32768.f : 32767.f); };
         shore_event(state, ShoreStick, axis(g.sThumbLX), axis(g.sThumbLY));
         // A mode transition sees the current movement before clearing it.
@@ -187,6 +205,9 @@ struct ShoreControls {
             if (direction(wp, msg == WM_KEYDOWN, repeat) || msg == WM_KEYUP || repeat)
                 return 0;
             switch (wp) {
+            case 'Q':
+                toggleQuality(hwnd);
+                break;
             case VK_ESCAPE:
                 command(hwnd, back());
                 break;
@@ -326,6 +347,20 @@ struct ShoreControls {
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
+    bool checkQuality(HWND hwnd, bool high) const {
+        auto &m = reflection;
+        UINT w = high ? (width * 3 + 3) / 4 : (width + 1) / 2;
+        UINT h = high ? (height * 3 + 3) / 4 : (height + 1) / 2;
+        wchar_t title[640];
+        if (!GetWindowTextW(hwnd, title, 640) || !wcsstr(title, high ? L"75%" : L"50%"))
+            return false;
+        Resource *images[] = {m.reflected.p, m.reflectedZ.p, m.mirror.p};
+        for (auto *image : images)
+            if (image->GetDesc().Width != w || image->GetDesc().Height != h)
+                return false;
+        printf("quality,%u,%u,%u,%u\n", width, height, w, h);
+        return true;
+    }
     bool verify(HWND hwnd, UINT i, const AquaFrame &f) {
         switch (i) {
         case 1:
@@ -445,7 +480,30 @@ struct ShoreControls {
                 rightStick(6300, -6300).y >= 0 || slow.x <= 0 || slow.x > .0001f ||
                 fabsf(diagonal.x + .7071f) > .0001f || fabsf(diagonal.y - .7071f) > .0001f)
                 return false;
-            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad / drift OK");
+            SendMessageW(hwnd, WM_KEYDOWN, 'Q', 0);
+            SendMessageW(hwnd, WM_KEYDOWN, 'Q', 1u << 30);
+            SendMessageW(hwnd, WM_KEYUP, 'Q', 1u << 30);
+            break;
+        }
+        case 22:
+            if (!checkQuality(hwnd, true))
+                return false;
+            SetWindowPos(hwnd, nullptr, 0, 0, 671, 499, SWP_NOMOVE | SWP_NOZORDER);
+            break;
+        case 23: {
+            if (!checkQuality(hwnd, true))
+                return false;
+            XINPUT_GAMEPAD g = {};
+            samplePad(hwnd, g);
+            g.wButtons = XINPUT_GAMEPAD_BACK;
+            samplePad(hwnd, g);
+            samplePad(hwnd, g);
+            break;
+        }
+        case 24: {
+            if (!checkQuality(hwnd, false))
+                return false;
+            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad / drift / quality OK");
             DestroyWindow(hwnd);
         }
         }

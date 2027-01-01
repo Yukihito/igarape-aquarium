@@ -2,14 +2,34 @@
 #include "grid.h"
 
 namespace shore {
+enum class Quality { Normal, High };
+
+// Scale each axis independently, including odd window sizes. Explicit
+// experimental heights refer to a 16:9 image even with supersampling.
+struct MirrorSize {
+    UINT w, h;
+};
+constexpr MirrorSize mirrorSize(UINT w, UINT h, Quality quality, UINT trialHeight = 0) {
+    if (trialHeight)
+        return {trialHeight * 16 / 9, trialHeight};
+    UINT quarters = quality == Quality::High ? 3 : 2;
+    return {(w * quarters + 3) / 4, (h * quarters + 3) / 4};
+}
+
 // Only the resolved mirror is sampled by the lens.
 struct Mirror {
     Ref<Resource> mirror, reflected, reflectedZ;
     UINT mw = 0, mh = 0, levels = 0;
 
-    void resize(Renderer &r, const Grid &grid, UINT trialHeight) {
-        mw = trialHeight ? trialHeight * 16 / 9 : (r.w + 1) / 2;
-        mh = trialHeight ? trialHeight : (r.h + 1) / 2;
+    void resize(Renderer &r, const Grid &grid, MirrorSize size, bool report) {
+        if (mw == size.w && mh == size.h)
+            return;
+        // The previous frame must have retired before replacing the shared
+        // SRVs and targets. A quality change leaves road and exposure intact.
+        r.requireIdle();
+        *this = {};
+        mw = size.w;
+        mh = size.h;
         levels = 1;
         while (levels < gpu::view::mirrorLevels && ((mw | mh) >> levels))
             ++levels;
@@ -22,7 +42,7 @@ struct Mirror {
         r.image(mirror, mw, mh, scene, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, sample, levels);
         r.dev->CreateShaderResourceView(mirror.p, nullptr, r.slot(r.srv.p, gpu::view::mirror));
         grid.mipViews(r, mirror.p, levels, gpu::view::mirrorMips);
-        if (trialHeight) {
+        if (report) {
             UINT64 bytes = 0;
             Resource *images[] = {reflected.p, reflectedZ.p, mirror.p};
             for (auto *resource : images) {

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水面に戻る細い線 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{margin:4vh auto 8vh;width:min(94%,1380px);color:#ecf3ef;background:#10191e;font:15px/1.65 system-ui}
+h1,h2{font:500 clamp(24px,3vw,34px) serif;margin:.3em 0}
+h2{font-size:23px;margin-top:1.6em}
+small{color:#c8b18a;letter-spacing:.12em}
+p{color:#c3d0cf;margin:.65em 0 1.1em}
+nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+button,select{background:#233238;color:inherit;border:1px solid #48606a;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button[aria-pressed=true]{background:#e5d3af;color:#121a1e}
+input{min-width:100px;flex:1;accent-color:#e5d3af}
+output{font-variant-numeric:tabular-nums}
+section,aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+aside{background:#233238;text-align:center;padding:.38em}
+video,canvas,img{display:block;width:100%}
+canvas{image-rendering:pixelated}
+#map{position:relative;cursor:crosshair;max-width:860px;margin:auto}
+#box{position:absolute;border:2px solid #ffdb85;box-shadow:0 0 0 1px #2227;pointer-events:none}
+@media(max-width:670px){button,select{font-size:13px;padding:5px 8px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　05　　Windows</small>
+<h1>水面に戻る細い線</h1>
+<p>太い電線の下に沿う細い線と、ところどころをつなぐ短い留め具に注目。風が水面を横切るとほどけて、やがてまた一本につながります。</p>
+<aside><span>通常　50%</span><span>高画質　75%</span></aside>
+<video autoplay loop muted playsinline src="../../target/return-mirror05/wind.mp4" aria-label="水面に映る電線の比較"></video>
+<nav>
+<button id="play">再生</button>
+<input type="range" min="0" max="779" value="0" aria-label="動画のコマ">
+<output>0.00 秒</output>
+<select aria-label="再生速度"><option value="1">等速</option><option value=".5">½ 倍速</option><option value=".25">¼ 倍速</option></select>
+</nav>
+<small>4K 切り出し　／　13 秒　／　60 fps</small>
+<h2>気になる場所を拡大する</h2>
+<p>下の全景をクリックすると、同じ場所の4K原画を左右に並べます。時刻を選ぶと動画もその位置に止まります。</p>
+<nav>
+<button data-t="20" aria-pressed="true">風の前</button>
+<button data-t="260" aria-pressed="false">波を止めて</button>
+<button data-t="335" aria-pressed="false">風の中</button>
+<button data-t="660" aria-pressed="false">収まった後</button>
+<button id="reset">電線に戻る</button>
+</nav>
+<aside><span>通常　1920 × 1080</span><span>高画質　2880 × 1620</span></aside>
+<section>
+<canvas width="512" height="224" aria-label="通常の切り出し"></canvas>
+<canvas width="512" height="224" aria-label="高画質の切り出し"></canvas>
+</section>
+<p id="note" aria-live="polite"></p>
+<div id="map"><img alt="水たまりの全景" src="../../target/return-mirror05/view.png"><div id="box"></div></div>
+<p>この場面のGPU時間は通常で3.46 ms、高画質で3.81 ms。RTX 4070 Ti SUPERで表示待ちを含めずに測った中央値です。アプリでは Q キー、またはXboxのビューボタンで切り替えられます。</p>
+<script>
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+const video=$('video'), pos=$('input'), map=$('#map'), box=$('#box');
+const labels={20:'風の前',260:'波を止めて',335:'風の中',660:'収まった後'};
+let x=2496,y=480,pair,frame,request=0;
+function draw(){
+  if(!pair)return;
+  all('canvas').forEach((c,i)=>c.getContext('2d').drawImage(pair[i],x,y,512,224,0,0,512,224));
+  Object.assign(box.style,{left:x/38.4+'%',top:y/21.6+'%',width:512/38.4+'%',height:224/21.6+'%'});
+  $('#note').textContent=labels[frame]+'　／　'+(frame/60).toFixed(2)+' 秒　／　512 × 224 画素';
+}
+async function load(t){
+  const ticket=++request;
+  $('#note').textContent='原画を読み込んでいます…';
+  try{
+    const images=await Promise.all(['normal','high'].map(async mode=>{
+      const a=new Image();
+      a.src='../../target/return-mirror05/'+mode+'/'+String(t).padStart(4,'0')+'.png';
+      await a.decode();
+      return a;
+    }));
+    if(ticket!==request)return;
+    frame=t;
+    pair=images;
+    $('#map img').src=pair[1].src;
+    all('[data-t]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.t)===t));
+    draw();
+  }catch(e){if(ticket===request)$('#note').textContent='4K原画を読み込めませんでした。保存先をご確認ください。'}
+}
+map.onclick=e=>{
+ const r=map.getBoundingClientRect();
+ x=Math.max(0,Math.min(3328,Math.round((e.clientX-r.left)*3840/r.width-256)));
+ y=Math.max(0,Math.min(1936,Math.round((e.clientY-r.top)*2160/r.height-112)));
+ draw();
+};
+$('#reset').onclick=()=>{x=2496;y=480;draw()};
+function update(){
+ pos.value=Math.round(video.currentTime*60);
+ $('output').value=video.currentTime.toFixed(2)+' 秒';
+ $('#play').textContent=video.paused?'再生':'一時停止';
+}
+function seek(t){video.pause();video.currentTime=t/60;update()}
+all('[data-t]').forEach(b=>b.onclick=()=>{const t=Number(b.dataset.t);seek(t);load(t)});
+video.ontimeupdate=video.onplay=video.onpause=update;
+pos.oninput=()=>seek(Number(pos.value));
+$('select').onchange=e=>video.playbackRate=Number(e.target.value);
+$('#play').onclick=()=>video.paused?video.play():video.pause();
+load(20);
+</script>
+</html>

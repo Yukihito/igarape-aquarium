@@ -72,6 +72,8 @@ fn switches() -> &'static [&'static str] {
             "CULL_BATCH",
             "WORLD_ONLY",
             "CULL_CLOCK",
+            "QUALITY_NORMAL",
+            "QUALITY_HIGH",
             "MIRROR_1080",
             "MIRROR_1620",
             "MIRROR_2160",
@@ -512,6 +514,10 @@ unsafe extern "C" fn capture_mirror_height(rec: *const Recorder) -> u32 {
     0
 }
 #[cfg(windows)]
+option!(capture_quality_normal, "QUALITY_NORMAL");
+#[cfg(windows)]
+option!(capture_quality_high, "QUALITY_HIGH");
+#[cfg(windows)]
 option!(capture_mirror_clip, "MIRROR_CLIP");
 
 #[cfg(windows)]
@@ -804,7 +810,20 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .iter()
         .filter(|(name, _)| selected.contains(name))
         .count();
-    if mirrors > 1 || (mirrors == 0 && selected.contains(&"MIRROR_CLIP")) {
+    let presets = usize::from(selected.contains(&"QUALITY_NORMAL"))
+        + usize::from(selected.contains(&"QUALITY_HIGH"));
+    if presets > 0
+        && (presets > 1
+            || selected.iter().any(|&key| {
+                !matches!(
+                    key,
+                    "QUALITY_NORMAL" | "QUALITY_HIGH" | "GPU_STAGES" | "MIRROR_CLIP"
+                )
+            }))
+    {
+        return Err("choose one quality preset without experiment overrides".into());
+    }
+    if mirrors > 1 || (mirrors + presets == 0 && selected.contains(&"MIRROR_CLIP")) {
         return Err("select exactly one mirror resolution for the 4K experiment".into());
     }
     let samples = SAMPLES

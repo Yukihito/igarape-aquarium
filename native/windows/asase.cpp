@@ -40,6 +40,8 @@ static UINT shoreDetails(const void *state) {
            (shore_effect_enabled(state, ShoreMicro) ? 0u : 4u);
 }
 #include "shore_controls.h"
+extern "C" bool capture_quality_high(const void *);
+extern "C" bool capture_quality_normal(const void *);
 
 // The street uses reversed Z. The sun map keeps near=0.
 extern "C" UINT capture_tissue_mode(const void *);
@@ -62,6 +64,8 @@ struct Shore {
     UINT detailMask = 0;
     bool roadReused = false;
     UINT causticMode = 0, scatterMode = 0, tissueMode = 0;
+    Quality quality = Quality::Normal;
+    bool observe4K = false;
     UINT trialHeight = 0, internalHeight = 0;
     struct ShoreTargets {
         WaterTargets water;
@@ -89,7 +93,7 @@ struct Shore {
             CHECK(renderer.dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &info, sizeof(info)));
             if (!info.NumQualityLevels)
                 renderer.mirrorSamples = 2;
-            if (trialHeight) {
+            if (observe4K) {
                 info = {format, renderer.samples};
                 CHECK(renderer.dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &info, sizeof(info)));
                 if (!info.NumQualityLevels)
@@ -175,23 +179,29 @@ struct Shore {
             cursor = span[1];
         }
     }
+    void resizeMirror() {
+        auto size = mirrorSize(renderer.w, renderer.h, quality, trialHeight);
+        targets.reflection.resize(renderer, grid, size, observe4K);
+    }
     void resize(UINT width, UINT height, HWND hwnd = nullptr) {
-        if (width == renderer.outputW && height == renderer.outputH)
+        if (width == renderer.outputW && height == renderer.outputH) {
+            resizeMirror();
             return;
+        }
         renderer.requireIdle();
         targets = {};
         discardRoad(&accepted);
         renderer.resize(width, height, hwnd, scene, internalHeight);
-        if (trialHeight) {
+        if (observe4K) {
             auto color = renderer.targets.color->GetDesc(), z = renderer.targets.z->GetDesc();
             printf("scene,%u,%llu,%llu\n", renderer.samples,
                    renderer.dev->GetResourceAllocationInfo(0, 1, &color).SizeInBytes,
                    renderer.dev->GetResourceAllocationInfo(0, 1, &z).SizeInBytes);
         }
         water.resize(renderer, targets.water);
-        targets.reflection.resize(renderer, grid, trialHeight);
+        resizeMirror();
         lens.resize(renderer, targets.lens);
-        if (trialHeight) {
+        if (observe4K) {
             UINT64 bytes = 0;
             Resource *images[] = {renderer.targets.color.p, renderer.targets.z.p,
                 targets.water.worldColor.p, targets.water.worldZ.p, targets.lens.filmImage.p,
@@ -400,6 +410,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.renderer.sunSize *= capture_light_scale(rec, false);
         app.bed.filmHeight *= capture_light_scale(rec, true);
         app.trialHeight = capture_mirror_height(rec);
+        app.quality = capture_quality_high(rec) ? shore::Quality::High : shore::Quality::Normal;
+        app.observe4K = app.trialHeight || capture_quality_normal(rec) || capture_quality_high(rec);
         app.internalHeight = capture_internal_height(rec);
         app.cull = !capture_draw_all(rec);
         app.selection.enabled = capture_gpu_cull(rec);
@@ -414,7 +426,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     bool profile = rec ? capture_gpu_stages(rec)
                        : seconds && GetEnvironmentVariableW(L"IGARAPE_GPU_STAGES", nullptr, 0);
     app.renderer.profileCull = profile && app.selection.enabled;
-    app.renderer.profileMembranes = profile && app.trialHeight;
+    app.renderer.profileMembranes = profile && app.observe4K;
     if (rec) {
         app.tissueMode = capture_tissue_mode(rec);
         app.scatterMode = capture_scatter_mode(rec);
@@ -437,7 +449,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     app.pipelines(shader);
     if (rec) app.waves.start(app.renderer, capture_queue_mode(rec));
     app.upload(*images, {bank, bankSize}, line, width, height);
-    if (app.trialHeight) {
+    if (app.observe4K) {
         auto allocation = [&](Resource *texture) {
             auto desc = texture->GetDesc();
             printf(",%llu,%u,%llu", desc.Width, desc.Height,
@@ -457,7 +469,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         return checkLifetimes(app, state);
     if (rec && capture_flight_depth(rec))
         return flightReplay(app, state, rec, path);
-    if (path && app.trialHeight) {
+    if (path && app.observe4K) {
         ReplayCrop detail{0, 0, 512, 288};
         if (capture_detail_clip(rec, &detail.x, &detail.y))
             return replay(app, state, rec, path, 3840, 2160, &detail);
@@ -471,7 +483,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         return replay(app, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
     if (seconds)
         return endurance(app, state, seconds);
-    Window<ShoreControls> window({state, shore_walking(state)});
+    Window<ShoreControls> window({state, shore_walking(state), app.quality, app.targets.reflection,
+                                   app.renderer.name});
     return window.run(app, host.test, trace);
 }
 
