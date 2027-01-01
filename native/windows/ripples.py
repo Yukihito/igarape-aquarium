@@ -42,16 +42,24 @@ def ripples():
     # Keep the original surface mix, glints and lens. Replace only the
     # submerged segment, ending at the same sample as the visible bottom.
     start = optics.index("float depth=max(0.,-scene.a")
-    end = optics.index("float3 color=mix(submerged", start)
+    stop = optics.index("float height=below.a", start)
+    end = optics.index("float3 color=mix(submerged", stop)
     optics = optics[:start] + """
-#if SCATTER_MODE
+#ifdef RAY_BED
+        float height=scene.a;
+#else
         float height=below.a<0.?below.a:scene.a;
+#endif
+#if SCATTER_MODE && SCATTER_MODE != 6
         float3 submerged=waterColumn(bottom,p,dir,normal,-height);
 #else
-        """ + optics[start:end] + """
+        """ + optics[start:stop] + """
+#if !SCATTER_MODE
+        submerged=suspendedLight(submerged,p,dir,normal,-height,f);
+#endif
 #endif
         """ + optics[end:]
     optics += "    }"
     if "float3 bottom=focusDetail(" not in optics:
         raise ValueError("Review water shader conversion at focusDetail")
-    return {"GLINT": adapt(sparkle), "OPTICS": adapt(optics)}
+    return {"SUSPENSION": source("suspension"), "GLINT": adapt(sparkle), "OPTICS": adapt(optics)}

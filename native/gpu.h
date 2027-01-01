@@ -76,6 +76,14 @@ typedef struct {
     AquaFloat4 origin, axis, floor, load;
 } AquaPlume;
 
+// Per-swimmer bounds and [first,end) indices, then nonempty lobe centres.
+// Split off the shape array to keep both Metal inline arguments under 4 KiB.
+enum { AquaSiltLobes = 240 };
+typedef struct {
+    AquaFloat4 lower[AquaSwimWakes], upper[AquaSwimWakes];
+    AquaFloat4 centers[AquaSiltLobes];
+} AquaSiltCloud;
+
 enum { AquaSplashes = 8, AquaWaveCount = 8 };
 // Asase pairs splashes/trains by footfall. Its ring stores the step
 // count, bounding circle centre (x,z) and squared radius in world space.

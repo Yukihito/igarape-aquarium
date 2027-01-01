@@ -48,4 +48,8 @@ void verifyPackets() {
         verifiedRows[row++] = plumes[i].floor;
         verifiedRows[row++] = plumes[i].load;
     }
+    for(uint i=0;i<AquaSwimWakes;i++) verifiedRows[row++]=mud.lower[i];
+    for(uint i=0;i<AquaSwimWakes;i++) verifiedRows[row++]=mud.upper[i];
+    [loop] for(uint i=0;i<AquaSiltLobes;i++) verifiedRows[row++]=mud.centers[i];
+    [loop] for(uint i=0;i<AquaSiltLobes;i++) verifiedRows[row++]=mudShape[i];
 }

@@ -77,7 +77,7 @@ class WaterStudy:
                     conf = (folder/"render.txt").read_text()
                     # The original experiment used the old material by default.
                     # Since adoption, request it explicitly for the control.
-                    explicit = self.prefix in ("TISSUE","CAUST") and " "+self.prefix+"_BASE" in conf
+                    explicit = self.prefix in ("TISSUE","CAUST","FOG") and " "+self.prefix+"_BASE" in conf
                     flag = " "+self.prefix+"_"+mode if mode!="BASE" or explicit else ""
                     flags = f"diagnostics=GPU_STAGES{flag} MIRROR_1080 MSAA_2 CLIP_{self.crops[scene][0]}\n"
                     if mounted:

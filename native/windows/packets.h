@@ -10,7 +10,10 @@ struct BedFrame {
     AquaFloat4 patches[AquaCrawlers];
     AquaFloat4 printTime;
     AquaPlume plumes[AquaSiltCapacity];
+    AquaSiltCloud mud;
+    AquaFloat4 mudShape[AquaSiltLobes];
 };
 static_assert(sizeof(ContactFrame) == sizeof(AquaWaves) + sizeof(AquaWake) * AquaSwimWakes);
 static_assert(sizeof(BedFrame) == 16 * (AquaSwimWakes * (1 + AquaBellyStations)
-                                       + AquaCrawlers + 1 + 4 * AquaSiltCapacity));
+                                       + AquaCrawlers + 1 + 4 * AquaSiltCapacity
+                                       + 2 * AquaSwimWakes + 2 * AquaSiltLobes));

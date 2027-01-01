@@ -1,5 +1,6 @@
 #import "shore_renderer.h"
 #import "capture.h"
+#import "suspension.h"
 #import "shore_actions.h"
 #import "metal/daylight.h"
 #import "metal/ripples.h"
@@ -541,6 +542,14 @@ typedef struct {
     [e setFragmentTexture:_waves.slope atIndex:7];
     [e setFragmentTexture:_waves.coast atIndex:8];
     [e setFragmentTexture:_shadow atIndex:9];
+    AquaSiltCloud mud={0};
+    AquaFloat4 shape[AquaSiltLobes]={0};
+    packSuspension(draw,&mud,shape);
+    [e setFragmentBytes:&mud length:sizeof(mud) atIndex:8];
+    [e setFragmentBytes:shape length:sizeof(shape) atIndex:9];
+    [e setFragmentBytes:draw->shadows length:sizeof(draw->shadows) atIndex:10];
+    [e setFragmentTexture:_daylight.noise atIndex:10];
+    [e setFragmentTexture:_bed.membranes atIndex:11];
     [e setFragmentTexture:_scene.color atIndex:0];
     [e setFragmentTexture:_scene.reflection.color atIndex:1];
     [e setFragmentTexture:_scene.shafts atIndex:4];

@@ -73,6 +73,8 @@ fn write_layout_checks(out: &std::path::Path) {
     compare!(abi::SILT_CAPACITY, "AquaSiltCapacity");
     check!(Plume, origin => origin, axis => axis, floor => floor, load => load);
     header.push_str("AQUA_CHECK(sizeof(AquaPlume) * AquaSiltCapacity <= 4096);\n");
+    header.push_str("AQUA_CHECK(AquaSiltLobes == 4 * AquaSiltCapacity);\n");
+    header.push_str("AQUA_CHECK(sizeof(AquaSiltCloud) <= 4096);\n");
     compare!(abi::SPLASHES, "AquaSplashes");
     compare!(abi::WAVE_COUNT, "AquaWaveCount");
     check!(Waves, trains => trains, ring => ring, splashes => splashes);
@@ -165,6 +167,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/frame_flow.h");
     println!("cargo:rerun-if-changed=native/check_lifetimes.h");
     println!("cargo:rerun-if-changed=native/shore_history.h");
+    println!("cargo:rerun-if-changed=native/suspension.h");
     println!("cargo:rerun-if-changed=src/abi.rs");
     println!("cargo:rerun-if-changed=src/math.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

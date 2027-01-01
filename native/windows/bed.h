@@ -1,6 +1,7 @@
 #pragma once
 #include "shore_formats.h"
 #include "packets.h"
+#include "../suspension.h"
 #include "../shore_history.h"
 
 namespace shore {
@@ -87,6 +88,7 @@ struct Bed {
         memcpy(data.patches, next.patches, sizeof(data.patches));
         data.printTime[0] = float(next.printTick) / AquaContactHz;
         memcpy(data.plumes, packet.plumes, sizeof(AquaPlume) * packet.plumeCount);
+        packSuspension(&packet, &data.mud, data.mudShape);
         memcpy(r.map(bedFrame.p), &data, sizeof(data));
         bedFrame->Unmap(0, nullptr);
         r.cmd->SetGraphicsRootConstantBufferView(gpu::draw::Bed, bedFrame->GetGPUVirtualAddress());

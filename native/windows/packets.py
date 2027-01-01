@@ -30,6 +30,6 @@ def declarations(headers, registers):
         return f"cbuffer {name} : register({registers[name]}) {{\n{body(host)}\n}};\n"
 
     model = structs("AquaFrame AquaPose AquaFeet AquaPlates") + buffer("Model", "AquaModelDraw")
-    street = structs("AquaWaves AquaWake AquaWindPacket AquaSwimmerShadow AquaPlume AquaImprint")
+    street = structs("AquaWaves AquaWake AquaWindPacket AquaSwimmerShadow AquaPlume AquaImprint AquaSiltCloud")
     street += buffer("Contacts", "ContactFrame") + buffer("Bed", "BedFrame")
     return model, street

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>泥が舞い、また澄んでいく ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10181d;color:#edf2ee;font:15px/1.7 system-ui;margin:4vh auto;width:min(94%,1380px)}
+small{color:#d4b587;letter-spacing:.14em} h1{font:500 clamp(24px,3vw,34px) serif;margin:.2em 0}
+nav,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:16px 0}
+button,select{font:inherit;color:inherit;background:#233138;border:1px solid #41545c;border-radius:6px;padding:5px 12px;cursor:pointer}
+button[aria-pressed=true]{background:#e8d6af;color:#161e20}
+select{margin-left:auto} p,span{color:#cbd9d9}
+section{display:flex;text-align:center;padding:6px 0;background:#213036}
+section span{flex:1}
+video{width:100%;display:block;background:#0d1215;aspect-ratio:1640/600}
+input{flex:1;min-width:80px;accent-color:#e8d6af}
+output{font-variant-numeric:tabular-nums}
+@media(max-width:700px){button,select{font-size:13px;padding:5px 7px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　04</small>
+<h1>泥が舞い、また澄んでいく</h1>
+
+<nav aria-label="カメラ">
+<button data-key="still" aria-pressed="true">三葉虫のそばに残る</button>
+<button data-key="clearing" aria-pressed="false">アノマロカリスを追う</button>
+<select aria-label="再生速度"><option value="1" selected>等速</option><option value=".5">½ 倍速</option><option value=".25">¼ 倍速</option></select>
+</nav>
+<p id="guide" aria-live="polite"></p>
+<section><span>採用前</span><span>採用後</span></section>
+<video autoplay muted loop playsinline src="../../target/return-scatter04/still.mp4" aria-label="同じ時刻の変更前後"></video>
+<footer>
+<button id="play">再生</button>
+<button data-seek="0.5">刺激の前</button>
+<button data-seek="1.6">砂煙の中</button>
+<button data-seek="2.4">薄れ始め</button>
+<button data-seek="4.8">澄んだ後</button>
+<input type="range" min="0" max="179" step="1" value="0" aria-label="表示コマ"><output>0.00 秒</output>
+</footer>
+<small>MacBook Air M2　／　30 fps　／　0.75秒で水面に触れます</small>
+<h2>三葉虫の輪郭に注目</h2>
+<p>下はWindowsの4K映像から切り出した、刺激から0.75秒後の一枚です。左では砂粒の間にくっきり見えていた甲羅の節が、右では泥の向こうにかすんでいます。水面に映る電線は引き続き見えます。</p>
+<section><span>採用前</span><span>採用後</span></section>
+<div style="display:flex"><img style="width:50%" alt="従来の砂煙" src="../../target/return-scatter04/old-close.png"><img style="width:50%" alt="微細な泥を追加" src="../../target/return-scatter04/new-close.png"></div>
+<p>RTX 4070 Ti SUPERで、逃避時のGPU時間は3.99 → 4.48 ms。Macでは15.87 → 18.75 msでした。いずれも画面外で計測した150コマの中央値です。</p>
+<script>
+const clips = {
+ still:'泥が流れてくると、三葉虫のすぐ上を通る細かな粒の奥で殻がかすみます。しばらく待つと節や触角がまた見えてきます。',
+ clearing:'画面左下に三葉虫がいます。アノマロカリスが飛び出した後も、砂煙は巻き上がった場所に残ります。'
+};
+const $=s=>document.querySelector(s), v=$('video'), bar=$('input'), speed=$('select');
+function update(){
+ bar.value=Math.round(v.currentTime*30);
+ $('output').value=v.currentTime.toFixed(2)+' 秒';
+}
+function seek(t){v.pause();v.currentTime=t;update()}
+function choose(key){
+ const time=v.currentTime, playing=!v.paused;
+ $('#guide').textContent=clips[key];
+ document.querySelectorAll('[data-key]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.key===key));
+ v.style.aspectRatio=key==='still'?'1640/600':'32/9';
+ v.autoplay=false;
+ v.onloadedmetadata=()=>{
+  v.currentTime=time;
+  v.playbackRate=Number(speed.value);
+  if(playing)v.play().catch(()=>{});
+ };
+ v.src='../../target/return-scatter04/'+key+'.mp4';
+}
+$('#guide').textContent=clips.still;
+document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>choose(b.dataset.key));
+document.querySelectorAll('[data-seek]').forEach(b=>b.onclick=()=>seek(Number(b.dataset.seek)));
+$('#play').onclick=()=>v.paused?v.play():v.pause();
+v.onplay=()=>$('#play').textContent='一時停止';
+v.onpause=()=>$('#play').textContent='再生';
+v.ontimeupdate=update;
+bar.oninput=()=>seek(Number(bar.value)/30);
+speed.onchange=()=>v.defaultPlaybackRate=v.playbackRate=Number(speed.value);
+</script>
+</html>

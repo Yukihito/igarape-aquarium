@@ -190,3 +190,23 @@ fn shore_history_handles_cancelled_frames_and_independent_clocks() {
     assert!(status.success());
     assert!(Command::new(executable).status().unwrap().success());
 }
+
+#[test]
+fn suspended_silt_stays_with_its_emission_and_expires() {
+    let executable = std::path::Path::new(env!("OUT_DIR")).join("suspension-test");
+    let status = Command::new("xcrun")
+        .args([
+            "clang",
+            "-I",
+            "native",
+            "-I",
+            env!("OUT_DIR"),
+            "tests/suspension.c",
+            "-o",
+        ])
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(executable).status().unwrap().success());
+}

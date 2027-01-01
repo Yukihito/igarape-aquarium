@@ -32,7 +32,8 @@ void adaptEye(uint id:SV_GroupIndex) {
 #endif
 float2 filmSize(Texture2D image);
 float4 unblurred(float3 c,uint2 pixel);
-#if SCATTER_MODE
+// @SUSPENSION
+#if SCATTER_MODE && SCATTER_MODE != 6
 // An additional fine suspended fraction. Keep the visible grains and eddies
 // untouched in every mode. The packed event list is zero-filled by Bed.
 float fines(float3 p){

@@ -113,7 +113,7 @@ static inline FrameAccess stepAccess(const FrameFlow *flow, FrameStep step) {
     if (step == StepStreet || step == StepDetail)
         a.reads |= ImgMembranes|waves;
     if (step == StepWater || step == StepWaterLens) {
-        a.reads |= ImgSky|ImgShadow|ImgAir|ImgMirror|waves;
+        a.reads |= ImgSky|ImgShadow|ImgMembranes|ImgAir|ImgMirror|waves;
         if (flow->mirrorMips) a.reads |= MirrorChain;
         if (flow->sunlight) a.reads |= SunChain;
         if (flow->adaptation || flow->lens) a.reads |= MeterHistory;

@@ -65,6 +65,8 @@ int main(void) {
                 }
 
     FrameFlow f=street(false,1,0,31);
+    assert(stepAccess(&f,StepWater).reads & ImgMembranes);
+    assert(stepAccess(&f,StepWaterLens).reads & ImgMembranes);
     expect(omit(f,StepBake),MissingInput,StepCached,ImgRoad);
     expect(omit(f,StepTracks),MissingInput,StepCached,ImgTracks);
     expect(omit(f,StepShadow),MissingInput,StepMirror,ImgShadow);

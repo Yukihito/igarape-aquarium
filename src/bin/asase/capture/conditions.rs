@@ -45,6 +45,7 @@ fn switches() -> &'static [&'static str] {
             "FOG_SUN",
             "FOG_4",
             "FOG_16",
+            "FOG_BASE",
             "CAUST_OFF",
             "CAUST_FLAT",
             "CAUST_WIND",
@@ -327,10 +328,12 @@ const GI_PROGRAMS: [(&str, &[u8]); 6] = [
 unsafe extern "C" fn capture_scatter_mode(rec: *const Recorder) -> u32 {
     let keys = &unsafe { &*rec }.conditions.switches;
     // Match the SCATTER_MODE specializations in lens.hlsl.
-    ["FOG_LOSS", "FOG_OPEN", "FOG_SUN", "FOG_4", "FOG_16"]
-        .iter()
-        .position(|name| keys.contains(name))
-        .map_or(0, |index| index as u32 + 1)
+    [
+        "FOG_LOSS", "FOG_OPEN", "FOG_SUN", "FOG_4", "FOG_16", "FOG_BASE",
+    ]
+    .iter()
+    .position(|name| keys.contains(name))
+    .map_or(0, |index| index as u32 + 1)
 }
 
 #[cfg(windows)]

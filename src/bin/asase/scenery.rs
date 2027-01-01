@@ -63,6 +63,7 @@ pub(super) const SHADER: &str = concat!(
     include_str!("../../../assets/shore/grain.metal"),
     include_str!("../../../assets/shore/adaptation.metal"),
     include_str!("../../../assets/shore/focus.metal"),
+    include_str!("../../../assets/shore/suspension.metal"),
     include_str!("../../../assets/shore/water.metal"),
     include_str!("../../../assets/shore/develop.metal"),
 );

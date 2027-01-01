@@ -57,7 +57,10 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
                       texture2d<half> glow [[texture(6)]],texture2d<half> slope [[texture(7)]],
                       texture2d<float> line [[texture(8)]],
-                      depth2d<float> sunMap [[texture(9)]]) {
+                      depth2d<float> sunMap [[texture(9)]],
+                      constant AquaSiltCloud& mud [[buffer(8)]],constant float4 *mudShape [[buffer(9)]],
+                      constant AquaSwimmerShadow *swimmers [[buffer(10)]],
+                      texture3d<half> cloudField [[texture(10)]],texture2d<half> film [[texture(11)]]) {
     constexpr sampler samp(filter::linear,address::clamp_to_edge);
     float4 scene=world.sample(samp,in.uv);
     float3 c=scene.rgb;
@@ -97,6 +100,8 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float depth=max(0.,-scene.a-.10);
         float3 attenuated=bottom*exp(-float3(1.42,.53,.30)*depth);
         float3 submerged=mix(attenuated,float3(.49,.625,.65),saturate(-scene.a*.88));
+        float height=below.a<0.?below.a:scene.a;
+        submerged=suspendedLight(submerged,p,dir,normal,-height,f,mud,mudShape,swimmers,film,sunMap,cloudField);
         float3 color=mix(submerged,env,.086+.73*fresnel);
         color+=max(env-.94,0.)*(.105+.35*fresnel);
         float activity=saturate(wind.w+12.*length(wake.xy));
