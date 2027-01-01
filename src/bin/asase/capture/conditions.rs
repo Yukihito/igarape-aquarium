@@ -320,10 +320,16 @@ unsafe extern "C" fn capture_scatter_mode(rec: *const Recorder) -> u32 {
 unsafe extern "C" fn capture_caustic_mode(rec: *const Recorder) -> u32 {
     let keys = &unsafe { &*rec }.conditions.switches;
     // Match the CAUSTIC_MODE specializations in ripples.hlsl.
-    ["CAUST_OFF", "CAUST_FLAT", "CAUST_WIND", "CAUST_7", "CAUST_13"]
-        .iter()
-        .position(|name| keys.contains(name))
-        .map_or(0, |index| index as u32 + 1)
+    [
+        "CAUST_OFF",
+        "CAUST_FLAT",
+        "CAUST_WIND",
+        "CAUST_7",
+        "CAUST_13",
+    ]
+    .iter()
+    .position(|name| keys.contains(name))
+    .map_or(0, |index| index as u32 + 1)
 }
 
 #[cfg(windows)]
@@ -627,7 +633,8 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             || selected.len() != 4 + usize::from(clip)
         {
             return Err(
-                "Water optics need GPU_STAGES, MSAA_2, MIRROR_1080 and one CAUST or FOG mode".into(),
+                "Water optics need GPU_STAGES, MSAA_2, MIRROR_1080 and one CAUST or FOG mode"
+                    .into(),
             );
         }
     }
