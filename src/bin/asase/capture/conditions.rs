@@ -27,6 +27,9 @@ fn switches() -> &'static [&'static str] {
             "FLIGHT_3",
             "FLIGHT_RESIZE",
             "FLIGHT_60",
+            "ASYNC_BASE",
+            "ASYNC_SERIAL",
+            "ASYNC_WAVES",
             "GPU_CULL",
             "CHECK_CULL",
             "DXC_SHARED",
@@ -193,6 +196,18 @@ option!(capture_gpu_stages, "GPU_STAGES");
 option!(capture_flight_resize, "FLIGHT_RESIZE");
 #[cfg(windows)]
 option!(capture_flight_paced, "FLIGHT_60");
+
+const QUEUES: [&str; 3] = ["ASYNC_BASE", "ASYNC_SERIAL", "ASYNC_WAVES"];
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_queue_mode(rec: *const Recorder) -> u32 {
+    let flags = &unsafe { &*rec }.conditions.switches;
+    QUEUES
+        .iter()
+        .position(|key| flags.contains(key))
+        .map_or(0, |i| i as u32 + 1)
+}
 
 const FLIGHTS: [&str; 3] = ["FLIGHT_1", "FLIGHT_2", "FLIGHT_3"];
 
@@ -373,13 +388,21 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
     }
+    if selected.iter().any(|key| QUEUES.contains(key))
+        && (!selected.contains(&"FLIGHT_1") || selected.len() != 5)
+    {
+        return Err(
+            "async replay needs FLIGHT_1, GPU_STAGES, MIRROR_1080, MSAA_2 and one queue mode"
+                .into(),
+        );
+    }
     if selected.iter().any(|key| key.starts_with("FLIGHT_")) {
         let base = ["GPU_STAGES", "MIRROR_1080", "MSAA_2"];
         if FLIGHTS.iter().filter(|key| selected.contains(key)).count() != 1
             || !base.iter().all(|key| selected.contains(key))
-            || selected
-                .iter()
-                .any(|key| !base.contains(key) && !key.starts_with("FLIGHT_"))
+            || selected.iter().any(|key| {
+                !base.contains(key) && !key.starts_with("FLIGHT_") && !QUEUES.contains(key)
+            })
             || (selected.contains(&"FLIGHT_RESIZE") && selected.contains(&"FLIGHT_60"))
         {
             return Err(

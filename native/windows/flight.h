@@ -60,7 +60,7 @@ struct FlightQueue {
 
     FlightQueue(Shore &scene, void *record)
         : app(scene), r(scene.renderer), rec(record), depth(capture_flight_depth(record)) {
-        if (!depth || depth > 3 || app.selection.enabled || app.water.layers)
+        if (!depth || depth > 3 || app.selection.enabled || app.water.layers || (app.waves.mode && depth != 1))
             fail("flight options", E_INVALIDARG);
         r.requireIdle();
         for (UINT i = 0; i < depth; ++i) {
@@ -87,6 +87,7 @@ struct FlightQueue {
         LARGE_INTEGER freq;
         QueryPerformanceFrequency(&freq);
         CHECK(r.queue->GetClockCalibration(&gpu, &cpu));
+        app.waves.calibrate(origin);
         printf("sync,%llu,%llu,%.9f\n", gpu, r.hz, double(cpu) / freq.QuadPart - origin);
     }
     void pace() {
@@ -111,6 +112,7 @@ struct FlightQueue {
         slot.swap(app);
         UINT64 times[2];
         double gpu = r.gpuMS(times);
+        app.waves.retire(r, slot.tick);
         r.resetRecording();
         slot.swap(app);
         printf("flight,%u,%llu,%u,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f,%llu,%llu,%.9f,%u,%u,%u\n",
@@ -160,6 +162,7 @@ struct FlightQueue {
             slot.encoded = now();
             slot.shared = r.sharedWait;
             if (*png) r.copy();
+            app.waves.submitPrefix(r);
             r.submit();
             slot.sent = now();
             app.advanceHistory(state);

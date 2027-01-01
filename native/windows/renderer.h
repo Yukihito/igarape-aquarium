@@ -480,6 +480,9 @@ struct Renderer {
     void begin(const AquaModelDraw &draw) {
         memcpy(map(model.p), &draw, sizeof(draw));
         model->Unmap(0, nullptr);
+        bindScene();
+    }
+    void bindScene() {
         cmd->SetGraphicsRootSignature(root.p);
         cmd->SetGraphicsRootConstantBufferView(gpu::draw::Model, model->GetGPUVirtualAddress());
         cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

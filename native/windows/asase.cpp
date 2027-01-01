@@ -16,7 +16,8 @@ extern "C" bool capture_check_cull(const void *);
 #include "daylight.h"
 #include "mirror.h"
 #include "water.h"
-#include "ripples.h"
+#include "wave_queue.h"
+extern "C" UINT capture_queue_mode(const void *);
 #include "bed.h"
 #include "lens.h"
 extern "C" bool capture_draw_all(const void *);
@@ -47,6 +48,7 @@ struct Shore {
     Grid grid;
     Daylight daylight;
     Ripples wind;
+    WaveQueue waves;
     Bed bed;
     Water water;
     Lens lens;
@@ -68,7 +70,7 @@ struct Shore {
         : renderer(count), ranges(spans), cull(!GetEnvironmentVariableW(L"IGARAPE_DRAW_ALL", nullptr, 0)) {}
     void upload(const AquaShoreImages &images, AquaRawMap bank, const BYTE *line, size_t width, size_t height) {
         daylight.landscape(renderer, images, bank);
-        wind.shoreline(renderer, line, width, height);
+        wind.shoreline(renderer, line, width, height, waves.separate());
         bed.upload(renderer, images.probes);
     }
     void pipelines(const char *source) {
@@ -284,6 +286,7 @@ struct Shore {
         float pitch = 2.f * lightFrame.lightRight[3] / renderer.sunSize;
         lightFrame.lightRight[0] = roundf(lightFrame.lightRight[0] / pitch) * pitch;
         lightFrame.lightRight[2] = roundf(lightFrame.lightRight[2] / pitch) * pitch;
+        waves.begin(renderer);
         renderer.startTiming();
         renderer.cmd->SetDescriptorHeaps(1, &renderer.srv.p);
         renderer.flow.validCache = validShoreCache(&accepted, targets.road.p != nullptr);
@@ -300,16 +303,27 @@ struct Shore {
         }
         detailMask = shoreDetails(state);
         lens.setOptics(renderer, state, detailMask);
-        wind.update(renderer, packet, grid);
+        waves.update(renderer, wind, grid, packet);
         renderer.cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, renderer.srv->GetGPUDescriptorHandleForHeapStart());
         bed.illuminate(renderer, state, packet, ranges, pending);
         drawShadow(state, lightFrame);
         drawMirror(state, lightFrame);
+        waves.join(renderer, wind);
+        if (waves.separate()) {
+            // The street starts a fresh direct list after waiting for the grid.
+            renderer.cmd->SetDescriptorHeaps(1, &renderer.srv.p);
+            renderer.bindScene();
+            lens.setOptics(renderer, state, detailMask);
+            renderer.cmd->SetGraphicsRootConstantBufferView(gpu::draw::Contacts, wind.contacts->GetGPUVirtualAddress());
+            renderer.cmd->SetGraphicsRootConstantBufferView(gpu::draw::Bed, bed.bedFrame->GetGPUVirtualAddress());
+            renderer.cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, renderer.srv->GetGPUDescriptorHandleForHeapStart());
+        }
         drawStreet(state, f, UINT(packet.plumeCount));
         water.resolveSamples(renderer, targets.water);
         MeterInputs inputs = {targets.water.worldColor.p, targets.water.worldZ.p, targets.reflection.mirror.p};
         lens.photograph(renderer, targets.lens, state, planMeter(&pending, dt), dst, lightFrame.focus[2] > 0.f, inputs, grid);
         renderer.transition(renderer.shadow.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        if (waves.separate()) waves.fields(renderer, wind, sample, read);
         renderer.endTiming();
         if (selection.audit) selection.copy(renderer);
         return true;
@@ -390,6 +404,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         putchar('\n');
     }
     app.pipelines(shader);
+    if (rec) app.waves.start(app.renderer, capture_queue_mode(rec));
     app.upload(*images, {bank, bankSize}, line, width, height);
     if (app.trialHeight) {
         auto allocation = [&](Resource *texture) {

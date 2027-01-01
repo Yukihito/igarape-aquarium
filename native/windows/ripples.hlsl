@@ -5,7 +5,7 @@ void prepareWind(uint lane:SV_DispatchThreadID){
     packetOut[lane]=windPacket(lane,f.eyeTime.w);
 }
 
-// Only one of these passes runs at a time. Each binds its own output at u0.
+// Each dispatch binds its own output at u0. The two grids are independent.
 [numthreads(8,8,1)]
 void plantWind(uint2 id:SV_DispatchThreadID){
     uint2 size;

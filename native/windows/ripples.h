@@ -14,7 +14,7 @@ struct Ripples {
         r.computePipeline(source, grid.layout.p, breeze, "plantWind");
         r.computePipeline(source, grid.layout.p, waves, "waveField");
     }
-    void shoreline(Renderer &r, const BYTE *line, size_t x, size_t y) {
+    void shoreline(Renderer &r, const BYTE *line, size_t x, size_t y, bool separate) {
         if (!line || !x || !y || x > 16384 || y > 16384)
             fail("shoreline", E_INVALIDARG);
         r.image(coast, UINT(x), UINT(y), DXGI_FORMAT_R8G8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE,
@@ -43,7 +43,7 @@ struct Ripples {
         constexpr auto flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         D3D12_RESOURCE_DESC b = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, sizeof(AquaWindPacket) * packetCount,
                                  1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, flags};
-        r.create(packets, b, D3D12_HEAP_TYPE_DEFAULT, both);
+        r.create(packets, b, D3D12_HEAP_TYPE_DEFAULT, separate ? D3D12_RESOURCE_STATE_COMMON : both);
         D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
         sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
         sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -61,41 +61,49 @@ struct Ripples {
             r.dev->CreateUnorderedAccessView(obj.p, nullptr, nullptr, r.slot(r.srv.p, output));
         };
         field(plants, 128, 192, gpu::view::branches, gpu::view::plants, read);
-        field(slope, waveSize, waveSize, gpu::view::slopes, gpu::view::slopesOut, sample);
-        field(curve, waveSize, waveSize, gpu::view::curvature, gpu::view::curvatureOut, sample);
+        field(slope, waveSize, waveSize, gpu::view::slopes, gpu::view::slopesOut, separate ? read : sample);
+        field(curve, waveSize, waveSize, gpu::view::curvature, gpu::view::curvatureOut, separate ? read : sample);
     }
-    void update(Renderer &r, const AquaShoreDraw &draw, const Grid &grid) {
+    void setContacts(Renderer &r, const AquaShoreDraw &draw) {
         BYTE *out = r.map(contacts.p);
         memcpy(out + offsetof(ContactFrame, steps), &draw.waves, sizeof(draw.waves));
         memcpy(out + offsetof(ContactFrame, wakes), draw.wakes, sizeof(draw.wakes));
         contacts->Unmap(0, nullptr);
         r.cmd->SetGraphicsRootConstantBufferView(gpu::draw::Contacts, contacts->GetGPUVirtualAddress());
+        r.flow.waves = draw.model.frame.focus[3] > 0.f;
+    }
+    void bindGrid(Renderer &r, const Grid &grid) {
         r.cmd->SetComputeRootSignature(grid.layout.p);
         r.cmd->SetComputeRootConstantBufferView(gpu::wind::Model, r.model->GetGPUVirtualAddress());
-        r.transition(packets.p, both, write);
+    }
+    void updatePackets(Renderer &r, bool separate) {
+        r.transition(packets.p, separate ? D3D12_RESOURCE_STATE_COMMON : both, write);
         r.bind(gpu::wind::packet, gpu::base::packet);
         r.recordStep(StepPackets);
         r.cmd->SetPipelineState(prepare.p);
         r.cmd->Dispatch(1, 1, 1);
-        r.transition(packets.p, write, both);
+        r.transition(packets.p, write, separate ? read : both);
+    }
+    void updatePlants(Renderer &r) {
         r.transition(plants.p, read, write);
         r.bind(gpu::wind::grid, gpu::view::plants);
         r.recordStep(StepPlants);
         r.cmd->SetPipelineState(breeze.p);
         r.cmd->Dispatch(128 / 8, 192 / 8, 1);
         r.transition(plants.p, write, read);
-        r.flow.waves = draw.model.frame.focus[3] > 0.f;
+    }
+    void updateWaves(Renderer &r, State ready) {
         if (r.flow.waves) {
             r.recordStep(StepWaves);
-            r.transition(slope.p, sample, write);
-            r.transition(curve.p, sample, write);
+            r.transition(slope.p, ready, write);
+            r.transition(curve.p, ready, write);
             r.bind(gpu::wind::waves, gpu::base::waves);
             r.bind(gpu::wind::grid, gpu::view::slopesOut);
             r.bind(gpu::wind::curve, gpu::base::curve);
             r.cmd->SetPipelineState(waves.p);
             r.cmd->Dispatch(waveSize / 8, waveSize / 8, 1);
-            r.transition(slope.p, write, sample);
-            r.transition(curve.p, write, sample);
+            r.transition(slope.p, write, ready);
+            r.transition(curve.p, write, ready);
         }
     }
 };

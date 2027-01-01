@@ -32,7 +32,7 @@ if [[ ${1:-both} != mac ]]; then
     mkdir -p target
     work=$(mktemp -d target/shore-modules.XXXXXXXX)
     out=$(generated_headers --target x86_64-pc-windows-gnu)
-    for file in shore_formats visibility grid daylight mirror water ripples bed lens; do
+    for file in shore_formats visibility grid daylight mirror water ripples wave_queue bed lens; do
         echo "native/windows/$file.h"
         echo "#include \"$file.h\"" > "$work/$file.cpp"
         "$ZIG" cc -target x86_64-windows-gnu -std=c++17 -fno-exceptions -fno-rtti -fms-extensions \
