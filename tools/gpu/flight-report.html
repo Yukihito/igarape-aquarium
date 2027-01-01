@@ -1,0 +1,147 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>次の一枚をいつ始めるか ｜ 浅瀬・GPU 07</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--mint:#94e5c5;--warm:#ffcd85;--dim:#adc8c5;--line:#2c4547}
+body{margin:auto;max-width:1390px;padding:30px 4vw 76px;background:#0a1619;color:#eff7f5;font:15px/1.82 -apple-system,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+h1,h2{font:500 clamp(29px,3.4vw,48px)/1.5 "Hiragino Mincho ProN",serif;letter-spacing:.05em;margin:0}h2{font-size:24px}
+p{margin:8px 0 16px;color:#c2d6d4}small,.tag{font:12px/2 ui-monospace,Menlo,monospace;color:var(--mint);letter-spacing:.07em}
+header,nav,.row{display:flex;flex-wrap:wrap;gap:7px;align-items:center}header,.row{justify-content:space-between}
+section{border-top:1px solid var(--line);margin-top:28px;padding-top:21px}
+button,a{font:inherit;font-size:13px;background:#13272a;color:#dceceb;padding:5px 15px;border:1px solid #395054;border-radius:30px;cursor:pointer;text-decoration:none}
+button:hover,a:hover,button[aria-pressed=true]{background:var(--mint);border-color:var(--mint);color:#0c2022}
+.split{display:grid;grid-template-columns:1.2fr 1fr;gap:2.6vw;align-items:center}
+figure{margin:0}img{width:100%;display:block;border-radius:7px;aspect-ratio:16/9;object-fit:contain;background:#061012}
+figcaption,.muted{color:var(--dim);font-size:13px;margin-top:7px}
+#shots{margin-top:10px;gap:5px}#shots button{flex:auto;padding:4px 7px}
+#bars{margin:16px 0 6px}.bar{display:grid;grid-template-columns:60px 1fr 88px;align-items:center;font-size:14px;gap:10px;margin:7px 0}
+.bar i{display:block;background:var(--c);height:9px;border-radius:2px}.bar b{text-align:right;color:var(--c);font-weight:500}.accent{color:var(--mint)}.gold{color:var(--warm)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:14px}
+td,th{padding:8px 10px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}th{font-size:13px;font-weight:400;color:var(--dim)}
+input{width:100%;accent-color:var(--mint);cursor:pointer;margin:10px 0}
+#chart{width:100%;min-width:750px;display:block}#frame{font:16px Menlo,monospace;color:var(--warm)}
+.legend{font-size:13px;color:var(--dim);margin:6px 0 0}.legend i{display:inline-block;width:16px;height:9px;margin:0 5px}
+#times{margin-bottom:4px}#pace{margin:9px 0}aside h2{font-size:21px}
+@media(max-width:900px){.split{grid-template-columns:1fr}.row{margin-bottom:8px}body{padding-top:14px}}
+</style>
+<header><small>浅瀬　 /　 GPU EXPERIMENTS　　 07　　FRAMES IN FLIGHT</small><small>RTX 4070 Ti SUPER　 /　4K　 /　2× MSAA</small></header>
+<h1>次の一枚をいつ始めるか</h1>
+<p>歩きながら水面を見下ろし、アノマロカリスを追う。GPU が今の景色を描いているうちに、CPU が次の一歩を計算するとどうなるだろう。</p>
+<div class="split"><figure>
+<img id="photo" alt="浅瀬の観察フレーム">
+<nav id="shots" aria-label="場面を選択"></nav>
+<figcaption id="caption"></figcaption>
+</figure>
+<aside>
+<div class="tag">01　/　同時に進める枚数</div>
+<h2>描画のペースと操作の応答</h2>
+<nav id="pace"><button>速度制限なし</button><button>60 Hz 相当</button></nav>
+<div id="bars"></div>
+<div class="muted" id="verdict"></div>
+</aside></div>
+<section><div class="tag">02　/　実測タイムライン</div>
+<div class="row"><h2>一つの入力を、描画完了まで追う</h2><nav id="pace2"><button>速度制限なし</button><button>60 Hz 相当</button></nav></div>
+<p class="legend"><i style="background:var(--warm)"></i>選択したフレームの CPU 準備と送信　<i style="background:var(--mint)"></i>同じフレームの GPU 描画　<i style="background:#466668"></i>ほかのフレーム　　縦線が入力開始</p>
+<div class="scroll"><svg viewBox="0 0 1160 292" id="chart" role="img" aria-label="フレーム別のCPUとGPUの処理時間"></svg></div>
+<div class="row"><span id="frame"></span><nav><button id="prev">← 1枚</button><button id="next">1枚 →</button><button id="stall">空の切り替え付近</button></nav></div>
+<input type="range" id="tick" min="30" max="774" value="508" aria-label="注目フレーム">
+<p class="muted" id="times"></p>
+<p class="muted">各段の時刻を選択フレームの入力開始でそろえた。速度制限なしは1巡目の記録。CPU の棒は入力から送信までで、描画の準備中に必要な待機も含む。GPU の棒の左端は先頭の時刻記録、右端は最終パス後の時刻記録。CPU と GPU の時計は各試行の前後で合わせた。</p>
+</section>
+<section><div class="tag">03　/　試行ごとの数値</div>
+<div class="row"><h2>短くなった時間、長くなった時間</h2><nav id="trials"><button>速度制限なし・全巡</button><button>1巡目</button><button>2巡目</button><button>3巡目</button><button>60 Hz 相当</button></nav></div>
+<p class="muted">単位は ms。画面外で計測した GPU 描画完了の間隔と、入力の読み取り開始からその画の GPU 描画完了までの推定時間。画面の表示待ちや手元の機器の遅延は含まない。</p>
+<div class="scroll"><table><thead><tr><th>上限</th><th>完了間隔 平均</th><th>同 P95</th><th>入力→完了 中央値</th><th>同 P95</th><th>GPU 描画</th><th>GPU 前後の空き</th><th>CPU の完了待ち</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="muted">右の3列は中央値。空きは前の描画終了と次の描画開始の間隔で、キューや時刻の記録も含む。CPU の完了待ちは先に送ったフレームの回収時に計測した。60 Hz の時間調整は除く。</p>
+<p id="notes"></p>
+</section>
+<section><div class="tag">04　/　履歴と画面サイズ</div>
+<div class="split"><aside><h2>画面を作り直しても、時間は続く</h2>
+<p>空、足跡、露出の履歴は次の描画に引き継ぎ、画面に合わせて保存した路面は作り直す。1フレームだけ奇数サイズを挟む試験に加えて、同じ大きさでしばらく描く区間も設けた。</p>
+<p id="audit"></p>
+<p class="muted">記録した15場面はすべて3条件の画像が一致。ここでは上限2枚の画像を表示している。サイズ変更は画面外の描画先で検査した。</p></aside>
+<figure><img id="resize" alt="画面サイズ変更の試験"><nav id="sizes"></nav><figcaption id="resCaption"></figcaption></figure>
+</div></section>
+<section><nav><a href="summary.csv">試行ごとの集計</a><a href="samples.csv">各フレームの時間</a><a href="runs.csv">履歴・同期・容量</a></nav></section>
+<script>
+const data=__DATA__, el=id=>document.getElementById(id), depths=[1,2,3], mint='#94e5c5', amber='#ffcd85'
+const summary=t=>data.summary.filter(r=>r.trial===t)
+const input=el('tick')
+let pace=false
+function active(id,i){[...el(id).children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j))}
+function bind(id,fn){[...el(id).children].forEach((b,j)=>b.onclick=()=>{active(id,j);fn(j)})}
+function chart(){
+ const tick=+input.value, index=tick-24, range=pace?100:34, scale=910/range, zero=144+910*.31
+ let svg='', text=[]
+ const label=(x,y,txt,c='#aac3c1',anchor='start')=>'<text font-family="Menlo, monospace" font-size="14" fill="'+c+'" x="'+x+'" y="'+y+'" text-anchor="'+anchor+'">'+txt+'</text>'
+ const X=t=>zero+scale*t
+ for(let t=pace?-30:-10;t<range*.69;t+=pace?10:2){
+  svg+='<path d="M'+X(t)+' 24v258" stroke="'+(t===0?amber:'#284042')+'" stroke-dasharray="'+(t===0?'3 2':'1 3')+'"/>'+label(X(t),16,t,t===0?amber:'#a8bdbc','middle')
+ }
+ svg+=label(1070,16,'ms')
+ depths.forEach((d,i)=>{
+  const a=data.chart[(pace?'paced':'1')+d], y=45+86*i, origin=a[index][0], duration=a[index][4]-origin
+  svg+=label(2,y+20,'上限 '+d+'枚','#e0ede8')+label(93,y+3,'CPU')+label(93,y+29,'GPU')
+  for(let j=index-6;j<=index+5;j++){
+   const row=a[j], chosen=index===j
+   for(const [k,l,offset,c] of [[0,2,-10,amber],[3,4,16,mint]]){
+    const left=Math.max(144,X(row[k]-origin)),right=Math.min(1054,X(row[l]-origin))
+    if(right<=left)continue
+    const width=Math.max(.8,right-left-.7)
+    svg+='<rect rx="2" x="'+left+'" y="'+(y+offset)+'" width="'+width+'" height="18" fill="'+(chosen?c:'#466668')+'"><title>'+ (j+24)+'　'+(k?'GPU':'CPU')+' '+(row[l]-row[k]).toFixed(3)+' ms</title></rect>'
+    if(width>35&&k)svg+=label(left+width/2,y+offset+14,j+24,chosen?'#0a2420':'#d4e9e6','middle')
+   }
+  }
+  svg+='<path d="M'+zero+' '+(y+44)+'H'+Math.min(X(duration),1054)+'" stroke="'+mint+'" />'+label(1156,y+26,duration.toFixed(2)+' ms',mint,'end')
+  const n=a.slice(index-d+1,index).filter(v=>v[4]>origin).length
+  text.push('上限'+d+'枚で '+n+' 枚')
+ })
+ el('chart').innerHTML=svg
+ el('frame').textContent='FRAME　'+tick
+ const block=data.chart[(pace?'paced':'1')+'3'][index][5]
+ el('times').textContent='入力を読んだとき、まだ描き終わっていない前の画は '+text.join('、')+'。右端の数値は入力から完了まで。'+(block>0?' このフレームは共有の参照先を更新した。上限3枚での参照先更新前の待ちは '+block.toFixed(3)+' ms。':'')
+}
+function table(i){
+ const a=summary(['all','1','2','3','paced'][i])
+ el('rows').innerHTML=a.map(r=>'<tr><td>上限 '+r.depth+'枚</td>'+['mean','interval_p95','latency','latency_p95','gpu','gap','wait'].map(k=>'<td>'+(+r[k]).toFixed(3)+'</td>').join('')+'</tr>').join('')
+}
+function mode(i){
+ pace=!!i
+ for(const id of ['pace','pace2'])active(id,i)
+ active('trials',i?4:0);table(i?4:0)
+ const a=summary(i?'paced':'all')
+ const strip=(k,title,color)=>'<span class="muted">'+title+'</span>'+a.map(r=>'<div class="bar" style="--c:'+color+'"><span>上限 '+r.depth+'枚</span><i style="width:'+100*r[k]/Math.max(...a.map(s=>s[k]))+'%"></i><b>'+(+r[k]).toFixed(3)+' ms</b></div>').join('')
+ el('bars').innerHTML=strip('mean','GPU が1枚を描き終える平均間隔',mint)+strip('latency','入力からその画の GPU 描画完了までの中央値',amber)
+ el('verdict').textContent=i?'毎秒60回のペースで入力を読むと、次の入力までに前の画が完成した。上限が3枚でも順番待ちは生じなかった。':'2枚まで許すと、1秒あたりに描き終わる枚数が約8%増えた。3枚では速さがほぼ変わらず、入力から完了までの時間がさらに延びた。'
+ chart()
+}
+for(const id of ['pace','pace2'])bind(id,mode)
+bind('trials',table)
+input.oninput=chart
+el('prev').onclick=()=>{input.stepDown();chart()}
+el('next').onclick=()=>{input.stepUp();chart()}
+el('stall').onclick=()=>{
+ const a=data.chart[(pace?'paced':'1')+'3']
+ input.value=24+a.findIndex((r,j)=>j>12&&r[6]!==a[j-1][6]);chart()
+}
+const names=['歩行','水際','しゃがむ','追跡開始','接写','旋回','歩行に復帰','見下ろす']
+for(const [id,type] of [['shots','sample'],['sizes','resize']]){
+ const shots=data.shots[type]
+ el(id).innerHTML=shots.map(t=>'<button>'+t+'</button>').join('')
+ bind(id,i=>{
+  const t=shots[i]
+  el(id==='shots'?'photo':'resize').src=type+'-2/'+String(t).padStart(4,'0')+'.png'
+  let size=[3840,2160]
+  for(const [j,w,h] of data.sizes)if(t>=j)size=[w,h]
+  if(id==='shots'){
+   input.value=t;chart()
+   el('caption').textContent=names[i]+'　／　フレーム '+t+'　　下の時系列もこの瞬間に移動します。'
+  }else el('resCaption').textContent='フレーム '+t+'　／　'+size.join(' × ')+'　／　3条件の画像が一致'
+ })
+ el(id).children[id==='shots'?4:3].click()
+}
+const resize=data.runs.filter(r=>r.trial==='resize'), runs=data.runs.filter(r=>r.trial==='sample')
+el('audit').textContent='上限3枚ではサイズ変更時に '+resize[2].pending.split('/').join('、')+' 枚の送信済みフレームを回収。路面の再利用は全条件とも180枚中 '+resize[0].road_hits+' 枚。'
+el('notes').textContent='速度制限なしは実行順を入れ替えた3巡、60 Hz 相当は1巡。各条件で先頭24枚を除く756枚を計測。歩行試験でフレームごとに分けたバッファの確保量は順に '+runs.map(r=>r.bytes/1024).join('、')+' KiB。4Kの画面用テクスチャや影は共有した。'
+mode(0)
+</script></html>
