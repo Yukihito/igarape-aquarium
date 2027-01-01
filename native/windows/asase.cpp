@@ -42,6 +42,8 @@ static UINT shoreDetails(const void *state) {
 #include "shore_controls.h"
 
 // The street uses reversed Z. The sun map keeps near=0.
+extern "C" UINT capture_caustic_mode(const void *);
+
 namespace shore {
 struct Shore {
     // Construct the device first and release it after the last resource.
@@ -57,6 +59,7 @@ struct Shore {
     Lens lens;
     UINT detailMask = 0;
     bool roadReused = false;
+    UINT causticMode = 0;
     UINT trialHeight = 0, internalHeight = 0;
     struct ShoreTargets {
         WaterTargets water;
@@ -94,12 +97,12 @@ struct Shore {
         // Specialize the embedded shader once per observation. Leave the default
         // source (also used by the offline shader audit) on its native 2x path.
         char *variant = nullptr;
-        if (renderer.samples != 2 || internalHeight || rays.samples) {
-            size_t size = strlen(source) + 128;
+        if (renderer.samples != 2 || internalHeight || rays.samples || causticMode) {
+            size_t size = strlen(source) + 192;
             variant = (char *)malloc(size);
             if (!variant) fail("MSAA source", E_OUTOFMEMORY);
-            snprintf(variant, size, "#define SCENE_SAMPLES %u\n#define SSAA_HEIGHT %u\n%s%s",
-                     renderer.samples, internalHeight, rays.refracting ? "#define RAY_BED 1\n" : rays.samples ? "#define RAY_WATER 1\n" : "", source);
+            snprintf(variant, size, "#define SCENE_SAMPLES %u\n#define SSAA_HEIGHT %u\n#define CAUSTIC_MODE %u\n%s%s",
+                     renderer.samples, internalHeight, causticMode, rays.refracting ? "#define RAY_BED 1\n" : rays.samples ? "#define RAY_WATER 1\n" : "", source);
             source = variant;
         }
         if (selection.enabled || auditShaders)
@@ -411,6 +414,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     app.renderer.profileCull = profile && app.selection.enabled;
     app.renderer.profileMembranes = profile && app.trialHeight;
     if (rec) {
+        app.causticMode = capture_caustic_mode(rec);
         app.rays.samples = capture_water_samples(rec);
         app.rays.refracting = capture_refraction(rec);
         app.rays.flat = capture_flat_surface(rec);

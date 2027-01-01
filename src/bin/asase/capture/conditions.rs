@@ -34,6 +34,11 @@ fn switches() -> &'static [&'static str] {
             "REFRACT_FLAT",
             "REFRACT_1",
             "REFRACT_4",
+            "CAUST_OFF",
+            "CAUST_FLAT",
+            "CAUST_WIND",
+            "CAUST_7",
+            "CAUST_13",
             "GI_CTRL",
             "GI_COLOR",
             "GI_BLOCK",
@@ -292,6 +297,17 @@ const GI_PROGRAMS: [(&str, &[u8]); 6] = [
         include_bytes!(concat!(env!("OUT_DIR"), "/gi_surface.dxil")),
     ),
 ];
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn capture_caustic_mode(rec: *const Recorder) -> u32 {
+    let keys = &unsafe { &*rec }.conditions.switches;
+    // Match the CAUSTIC_MODE specializations in ripples.hlsl.
+    ["CAUST_OFF", "CAUST_FLAT", "CAUST_WIND", "CAUST_7", "CAUST_13"]
+        .iter()
+        .position(|name| keys.contains(name))
+        .map_or(0, |index| index as u32 + 1)
+}
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
@@ -579,6 +595,17 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             flags.push(flag);
         }
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
+    }
+    #[cfg(windows)]
+    if selected.iter().any(|k| k.starts_with("CAUST_")) {
+        let clip = CROPS.iter().any(|k| selected.contains(k));
+        if !["GPU_STAGES", "MSAA_2", "MIRROR_1080"]
+            .iter()
+            .all(|k| selected.contains(k))
+            || selected.len() != 4 + usize::from(clip)
+        {
+            return Err("Caustics need GPU_STAGES, MSAA_2, MIRROR_1080 and one CAUST mode".into());
+        }
     }
     #[cfg(windows)]
     if selected.iter().any(|k| k.starts_with("GI_")) {

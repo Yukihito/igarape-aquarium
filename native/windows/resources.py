@@ -146,7 +146,7 @@ ROOTS = {
     "draw": ("Model", "street", "Contacts", "Bed", "marks", "Optics", "eye"),
     "resolve": ("samples",),
     "bake": ("tileInput", "tileOutput", "cloud", "bounds", "noise", "sky", "Bake"),
-    "wind": ("Model", "packet", "waves", "grid", "mip", "curve"),
+    "wind": ("Model", "packet", "waves", "grid", "mip", "curve", "Contacts"),
     "meter": ("Model", "exposure", "historyBuffer", "Meter"),
     "cull": ("Model", "cullBoxes", "cullJobs", "cullArgs"),
     "ray": ("Model", "CameraSize", "mesh", "faces", "posed", "world", "hits", "windField", "leafAtlas"),

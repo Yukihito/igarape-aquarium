@@ -97,6 +97,7 @@ struct Ripples {
             r.recordStep(StepWaves);
             r.transition(slope.p, ready, write);
             r.transition(curve.p, ready, write);
+            r.cmd->SetComputeRootConstantBufferView(gpu::wind::Contacts, contacts->GetGPUVirtualAddress());
             r.bind(gpu::wind::waves, gpu::base::waves);
             r.bind(gpu::wind::grid, gpu::view::slopesOut);
             r.bind(gpu::wind::curve, gpu::base::curve);
