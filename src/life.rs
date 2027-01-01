@@ -38,24 +38,27 @@ pub use wake::WakeHistory;
 
 // The phase is continuous across the lip. A longer beat occasionally
 // carries one turn out of the hollow and along the submerged pavement.
-fn swim(pool: Hollow, t: f32, i: f32) -> V {
+fn swim_offset(pool: Hollow, t: f32, i: f32) -> V {
     let phase = t * gait::route_rate(i) + i * 4.53 + 0.25;
     let a = phase + 0.092 * (phase * 2.19).sin() - 0.051 * (phase * 3.38).sin();
     let excursion = (0.5 + 0.5 * ((a - PI * 0.5) / 2.).cos()).powi(6);
     let u = (0.51 + 0.054 * (phase * 2.72).sin()) * a.cos();
     let v = (0.51 + 0.047 * (phase * 1.88).cos()) * a.sin();
-    let x = pool.x + pool.width * u;
-    let z =
-        pool.z + pool.length * v + pool.shelf * excursion * (0.74 + 0.043 * (0.72 * phase).sin());
+    let x = pool.width * u;
+    let z = pool.length * v + pool.shelf * excursion * (0.74 + 0.043 * (0.72 * phase).sin());
     // Start climbing while still over sand. The broad smooth envelope
     // ignores individual stones and allows room for the head and tail.
-    let r = (u * u + ((z - pool.z) / pool.length).powi(2)).sqrt();
+    let r = (u * u + (z / pool.length).powi(2)).sqrt();
     let ascent = ((r - 0.43) / 0.41).clamp(0., 1.);
     let dive = 1. - ascent * ascent * (3. - 2. * ascent);
     let depth = 0.043
         + 0.003 * (phase * 3.1).sin()
         + dive * (0.091 + 0.018 * i + 0.016 * (phase * 1.62).sin());
     V(x, -depth, z)
+}
+
+fn swim(pool: Hollow, t: f32, i: f32) -> V {
+    V(pool.x, 0., pool.z) + swim_offset(pool, t, i)
 }
 
 pub const SWIMMERS: usize = HOLLOWS.len();
@@ -73,7 +76,9 @@ const CRAWLERS: [(usize, f32, f32); 8] = [
 pub const COUNT: usize = SWIMMERS + CRAWLERS.len();
 
 fn velocity(index: usize, t: f32) -> V {
-    let at = |s| swim(HOLLOWS[index], s, index as f32);
+    // Difference the short chord before adding the world origin. In a slow
+    // turn, rounding either endpoint in world space can change the heading.
+    let at = |s| swim_offset(HOLLOWS[index], s, index as f32);
     (at(t + 0.15) - at(t - 0.15)) / 0.3
 }
 
@@ -296,6 +301,19 @@ fn margins(p: &Swimmer, spine: &Spine) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patrol_velocity_matches_the_same_path_at_the_origin() {
+        for (index, mut pool) in HOLLOWS.into_iter().enumerate() {
+            pool.x = 0.;
+            pool.z = 0.;
+            let at = |s| swim(pool, s, index as f32);
+            for t in [3.6, 6.0833335, 18.25] {
+                assert_eq!(velocity(index, t), (at(t + 0.15) - at(t - 0.15)) / 0.3);
+            }
+        }
+    }
+
     #[test]
     fn cross_the_lip_safely_and_return_to_sand() {
         let mut poses = Poses::default();
