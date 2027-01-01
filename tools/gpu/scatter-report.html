@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水の中で見える光　｜　浅瀬　GPU 実験 15</title>
+<style>
+:root{color-scheme:dark;--ink:#eef4ef;--line:#304349;--sea:#71dccf;--muted:#a4babd;--amber:#ffb06d}
+*{box-sizing:border-box}body{background:#0d171c;color:var(--ink);font:15px/1.8 system-ui,"Hiragino Sans",sans-serif;margin:auto;max-width:1440px;padding:36px 5vw 90px;font-variant-numeric:tabular-nums}
+header,section{padding:32px 0;border-bottom:1px solid var(--line)}header{padding-top:0}h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,4vw,58px);letter-spacing:.09em;line-height:1.6}h2{font-size:25px;margin-bottom:14px}
+p{color:#d5e2e0;max-width:78ch}small{font:12px ui-monospace,monospace;letter-spacing:.16em;color:var(--sea)}
+a{color:var(--sea)}.bar,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bar{justify-content:space-between;margin:10px 0}
+button,select{appearance:auto;font:inherit;color:inherit;background:#17272e;border:1px solid var(--line);padding:5px 11px;border-radius:6px;cursor:pointer}button:hover,button.on{background:var(--sea);color:#102329}
+.muted,figcaption{font-size:13px;color:var(--muted)}figure{margin:0}img,video{width:100%;display:block;border-radius:5px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;cursor:ew-resize;touch-action:none;isolation:isolate;background:#17272e;border-radius:6px}
+#stage img{position:absolute;pointer-events:none;user-select:none;transform-origin:0 0}
+#right{position:absolute;inset:0;overflow:hidden}#cut{position:absolute;width:2px;top:0;bottom:0;background:white;box-shadow:0 0 3px #111;pointer-events:none}
+#cut:before{content:"↔";position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:30px;background:white;color:#142222;font:bold 20px/32px system-ui;text-align:center;width:32px}
+#stage.diff #right{mix-blend-mode:difference}#stage.diff{filter:brightness(var(--boost,12))}#stage.diff #cut{display:none}
+#hint{margin:12px 0;min-height:2em}input{accent-color:var(--sea);width:100%;margin:10px 0}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:32px;align-items:start}
+
+table{width:100%;border-collapse:collapse;white-space:nowrap;margin:10px 0}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--muted);font-size:13px;font-weight:500}td:first-child,th:first-child{text-align:left}td strong{color:var(--sea)}.scroll{overflow:auto}
+#clock{color:var(--amber);font-size:24px}.note{border-left:2px solid var(--amber);padding:10px 16px;background:#19272b;margin:18px 0}
+.track{height:8px;min-width:74px;background:#233a40;border-radius:5px}.track i{height:100%;display:block;background:var(--sea);border-radius:5px}
+details{margin:18px 0;color:var(--muted)}summary{cursor:pointer;color:var(--ink)}.legend{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}body{padding:18px 4vw 55px;font-size:14px}button,select{padding:5px 8px}td,th{padding:6px}section{padding:22px 0}}
+#chart{display:block;width:100%;cursor:crosshair;touch-action:pan-y}
+#terms{margin:18px 0 6px}
+#measure{margin:12px 0;min-height:1.8em}
+.kpi{font-size:21px;color:var(--sea);white-space:nowrap}
+#watch{max-width:920px;margin:auto}
+#summary{padding-top:14px}
+#tone{display:flex;gap:8px;flex-wrap:wrap}
+#tone span{font:14px ui-monospace,monospace}
+#links{padding-top:12px}
+#map{position:relative;background:#13242b;cursor:crosshair;aspect-ratio:16/9}
+#grid{width:100%;height:100%;position:absolute;inset:0;touch-action:pan-y}
+#map img{opacity:.37}
+#read{margin-top:12px;font:14px ui-monospace,monospace}
+</style>
+<header><small>浅瀬　 /　 GPU STUDIES　　 15　 ／　 20</small>
+<div class="bar"><h1>水の中で見える光</h1><p>砂を蹴って泳ぎ去る。<br>その場に残った濁りの向こうに、三葉虫が見える。</p></div></header>
+<section><small>01　 /　 SCATTERING　　 3840 × 2160</small>
+<div class="bar"><nav id="scenes"></nav><nav id="times"></nav></div>
+<nav id="terms"></nav>
+<nav><button id="cloud">三葉虫を覆う砂煙 ↗</button><button id="fan">ヒレの影だけを見る ↗</button></nav>
+<p id="hint"></p>
+<div class="bar"><label>左　<select id="a"></select></label>
+<nav><button id="zoom">注目箇所を拡大</button><button id="peak">最大差へ</button><button id="diff">差分 ×12</button><button id="swap">左右入替</button></nav>
+<label>右　<select id="b"></select></label></div>
+<div id="stage"><img id="first" alt="左側の描画"><div id="right"><img id="second" alt="右側の描画"></div><div id="cut"></div></div>
+<input type="range" min="0" max="100" value="50" id="split" aria-label="比較位置">
+<div class="bar muted"><a id="leftLink" target="_blank">左の原寸画像 ↗</a><span>ドラッグで比較　／　ダブルクリックでその場所を拡大　／　左右キーで時刻変更</span><a id="rightLink" target="_blank">右の原寸画像 ↗</a></div>
+<div id="measure"></div><div class="bar muted"><span id="region"></span><div id="tone"></div></div>
+<div class="grid" id="summary"><div id="map"><img id="guide" alt="比較位置"><canvas width="960" height="540" id="grid"></canvas></div>
+<div><h2 id="mapTitle">光が集まる場所</h2><p id="scale"></p>
+<p class="muted">平均の変化を80画素四方ごとに重ねました。色が濃いほど変化が大きい場所です。図に触れるとRGBの平均変化が分かります。クリックで上の写真がその位置に寄ります。</p><p id="read"></p></div></div>
+<details><summary>何を変えたか、数値の読み方</summary>
+<p>現行は水深に合わせて水の色を重ねます。実験では水面から物体までの光の道筋を分割し、各区間で失う光と、太陽や空から視線に入ってくる光を求めます。全条件で水面の反射、従来の集光、砂粒と渦を維持。追加する濁りは、ヒレの動きで生じた砂煙のうち水中に広く残る成分を想定しています。</p>
+<p>細部の明暗差は動画の範囲で上下・左右に8画素離れた点の輝度差の絶対値を平均したものです。光の筋や粒子でも変わるため、透明度そのものではありません。RGBの数値は0〜255のRGB各成分の絶対差を平均したものです。「最大差」は全画面を80画素四方に分割し、平均の差が最も大きい区画。RGBの符号付きの値は、その区画で右から左の値を引いた平均です。差分表示は絶対値を強調するため、明るさの向きは判別できません。</p></details>
+</section>
+<section><small>02　 /　 IN MOTION　　 60 FPS</small>
+<div class="bar"><h2>その場に残る濁り</h2><nav id="clips"></nav></div>
+<div class="bar"><p>上段　現行 ／ 16分割　　 下段　<span id="lower">細かい濁りの差</span> ／ 4分割と16分割 の差</p><nav id="speed"></nav></div>
+<div id="watch"><video muted loop playsinline controls id="movie"></video>
+<svg id="chart" viewBox="0 0 900 102" aria-label="下段の比較による明るさの差の推移"></svg>
+<div class="bar"><nav id="jump"></nav><span id="clock"></span></div>
+<div class="bar muted"><span style="color:var(--sea)" id="lineA"></span><span style="color:var(--amber)" id="lineB"></span></div>
+<p class="muted">動画の下段はRGBの絶対差を12倍に強調。グラフは圧縮前の512 × 288画素での明るさの絶対差の平均です。縦軸は場面ごとに自動調整。線に触れるとその時刻で止まります。F20・90・165 は上の静止画も連動します。</p></div></section>
+<section><small>03　 /　 UNDER THE FIN　　 光の道筋</small>
+<div class="bar"><h2>同じ濁りでも、影の位置が変わると</h2><output id="pathValue"></output></div>
+<svg id="rays" style="width:100%;display:block" viewBox="0 0 960 285" aria-label="水面から砂底までの散乱の寄与と透過率"></svg>
+<div class="grid"><label>影の中心　<input id="shade" type="range" min="0" max="30" value="22" step=".5"></label>
+<label>砂煙の濃さ　<input id="dust" type="range" min="0" max="10" value="6" step=".25"></label></div>
+<p>右端が砂底です。水中で影が重なる場所を動かしてみてください。光を散らす粒が多いところでも、そこに直射光が届かなければ暗くなります。影を動かすだけでは、砂底から届く光の透過率は変わりません。</p>
+<p class="muted">水深30 cmを真上から眺めた模式計算。実験と同じ緑成分の係数を使い、幅6 cmの影と、水深22 cm付近の仮想の砂煙を置いています。橙の棒は各区間から目に届く散乱光、青緑の線はその深さまでの透過率です。砂底の照明は固定しています。</p>
+</section>
+<section><small>04　 /　 GPU TIME　　 RTX 4070 Ti SUPER</small>
+<div class="bar"><h2>水中で光を追う時間</h2><nav id="perf"></nav></div>
+<div style="overflow:auto"><table><thead><tr><th>条件</th><th>全体 ms</th><th>P95</th><th>水面・仕上げ</th><th>路面</th><th>小物・生物など</th><th>全体の中央値</th></tr></thead><tbody id="timings"></tbody></table></div>
+<svg id="cost" viewBox="0 0 900 180" style="width:100%;display:block" aria-label="各フレームのGPU時間"></svg>
+<div class="bar muted"><span style="color:#c4ced6">現行</span><span style="color:var(--sea)">4分割</span><span style="color:var(--amber)">16分割</span><span>縦軸はGPU時間（ms）　横軸は録画開始からの秒数</span></div>
+<p class="muted" id="extra"></p><p class="note" id="finding"></p>
+<details><summary>測定条件</summary><p>Windows・Direct3D 12、4K、2× MSAA、反射1920 × 1080。1条件につき1回、準備24コマと、以降の静止画保存フレームから各3コマを除く150コマを集計しました。GPUの描画時間で、実画面への表示待ちや動画の転送時間は含みません。各区間の値は全体の内数です。水面・仕上げは空気中の光やレンズの処理も含む区間です。実験順は場面ごとに入れ替えました。</p></details>
+<nav id="links"><a href="summary.csv">集計</a><a href="series.csv">各フレーム</a><a href="contrast.csv">細部の明暗差</a><a id="areas">静止画の差</a><a id="motion">動画の差</a></nav>
+</section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id);
+const modes=["BASE","LOSS","OPEN","SUN","4","16"];
+const names={BASE:"現行",LOSS:"減衰のみ",OPEN:"散乱 ＋ 一様な日照",SUN:"散乱 ＋ 影",4:"濁りあり 4分割",16:"濁りあり 16分割"};
+const pairs={
+ total:["現行と比べる","BASE","16","光を失う効果と受け取る効果を両方含みます。"],
+ dust:["細かい濁り","SUN","16","舞い上がった細かい泥の寄与だけを比べます。"],
+ shadow:["水中の影","OPEN","SUN","右は体やヒレなどが遮った直射光を散乱から引いています。"],
+ source:["散乱で届く光","LOSS","OPEN","水の中で光が視線の方へ散らされ、色が戻る様子です。"],
+ budget:["分割数","4","16","一段ずつ変わる明暗がないか、差分と動画で比較できます。"],
+ extinction:["減衰のみ","BASE","LOSS","現行の水の色付けを外し、光の減衰だけを入れた途中段階です。"]
+};
+const scenes={
+ escape:["砂を蹴って逃げる",[[.42,.5,"まだ刺激を与える前。"],[.25,.684,"水面を叩いて0.75秒後。砂煙の中の三葉虫に注目。"],[.26,.15,"左上に残る砂煙と、浮いた体の下の陰り。"]]],
+ deep:["深いくぼみ",[[.47,.61,"ヒレの縁に沿って水の明暗を見てください。"],[.47,.61,"砂底に体を寄せているとき。"],[.47,.61,"体が離れ始めたとき。"]]],
+ clear:["澄んだ浅瀬",[[.55,.54,"白線の近くの三葉虫。"],[.55,.54,"殻を取り巻く浅い水。"],[.55,.54,"浅い水の中でどこまで変化が見えるでしょうか。"]]]
+};
+const keys=Object.keys(scenes),labels=keys.map(k=>scenes[k][0]),ticks=[20,90,165];
+let scene="escape",index=0,zoom=true,diff=false,cx,cy,term="total",spot;
+
+function nav(id,labels,callback,selected=0){
+ const box=$(id);box.replaceChildren();
+ labels.forEach((name,i)=>{
+  const b=document.createElement("button");b.textContent=name;b.classList.toggle("on",i===selected);
+  b.onclick=()=>{for(const x of box.children)x.classList.toggle("on",x===b);callback(i)};
+  box.append(b);
+ });
+}
+function magnify(on,x,y){
+ zoom=on;cx=Math.max(.1,Math.min(.9,x));cy=Math.max(.1,Math.min(.9,y));
+ for(const id of ["first","second"])$(id).style.transform=zoom?"translate("+(50-cx*500)+"%,"+(50-cy*500)+"%) scale(5)":"";
+ $("zoom").textContent=zoom?"全体へ戻る":"注目箇所を拡大";$("zoom").classList.toggle("on",zoom);
+}
+function cut(n){
+ $("split").value=n;const v=$("split").value;
+ $("cut").style.left=v+"%";$("right").style.clipPath=diff?"none":"inset(0 0 0 "+v+"%)";
+}
+$("diff").onclick=()=>{diff=!diff;$("stage").classList.toggle("diff",diff);$("diff").classList.toggle("on",diff);
+ $("split").disabled=diff;cut($("split").value)};
+$("zoom").onclick=()=>magnify(!zoom,cx,cy);
+const stage=$("stage");
+function position(e){const r=stage.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);cut(100*position(e)[0])};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))cut(100*position(e)[0])};
+stage.ondblclick=e=>{magnify(!zoom,...position(e));cut(50)};
+$("split").oninput=e=>cut(e.target.value);
+document.addEventListener("keydown",e=>{
+ if(!["ArrowLeft","ArrowRight"].includes(e.key)||/INPUT|SELECT|VIDEO/.test(e.target.tagName))return;
+ const list=$("times").children;list[(index+list.length+(e.key==="ArrowRight"?1:-1))%list.length].click();
+});
+const modesByPair=Object.keys(pairs),fmt=n=>Number(n).toFixed(3);
+const signed=v=>(v>0?"+":"")+fmt(v);
+const site=$("grid"),ctx=site.getContext("2d");
+let tiles=[],picked=0;
+function point(i){
+ picked=i;
+ const u=i%48,v=Math.floor(i/48);
+ $("read").textContent="("+ (80*u+40)+", "+(80*v+40)+")　"+tiles[i].map((x,j)=>"RGB"[j]+" "+signed(x)).join("　");
+ ctx.clearRect(0,0,960,540);
+ for(let j=0;j<tiles.length;j++){
+  ctx.fillStyle=tiles[j].ink;ctx.fillRect((j%48)*20,Math.floor(j/48)*20,20,20);
+ }
+ ctx.strokeStyle="white";ctx.lineWidth=2;ctx.strokeRect(u*20+1,v*20+1,18,18);
+}
+function samplePoint(e){
+ const r=site.getBoundingClientRect();
+ return Math.min(47,Math.max(0,Math.floor((e.clientX-r.left)*48)))+48*Math.min(26,Math.max(0,Math.floor((e.clientY-r.top)*27)));
+}
+site.onpointermove=e=>point(samplePoint(e));
+site.onclick=e=>{point(samplePoint(e));magnify(true,(picked%48+.5)/48,(Math.floor(picked/48)+.5)/27);cut(50)};
+function mapLight(a,b,t){
+ const samples=k=>data.grids[scene].find(r=>r.t===t&&r.m===k).values;
+ const left=samples(a),right=samples(b);
+ const scale=term==="budget"?.5:term==="shadow"?4:term==="source"?32:10;
+ tiles=right.map((rgb,i)=>{
+  const dv=rgb.map((c,j)=>(c-left[i][j])/6400);
+  const luma=dv[0]*.2126+dv[1]*.7152+dv[2]*.0722;
+  const v=luma;
+  const color=v<0?"67,159,252":"255,180,75";
+  dv.ink="rgba("+color+","+Math.min(.9,Math.abs(v)/scale)+")";
+  return dv;
+ });
+ $("guide").src=path(a);
+ $("mapTitle").textContent="明るくなった場所、暗くなった場所";
+ $("scale").textContent="橙は右のほうが明るく、青は暗い場所。明るさの変化を ±"+scale+" 階調を目安に強調。";
+ point(spot?Math.floor(spot.x/80)+48*Math.floor(spot.y/80):Math.floor(cx*48)+48*Math.floor(cy*27));
+}
+function path(mode){return scene+"-"+mode+"/"+String(ticks[index]).padStart(4,"0")+".png"}
+function load(){
+ const a=$("a").value,b=$("b").value,t=ticks[index];
+ $("first").src=$("leftLink").href=path(a);
+ $("second").src=$("rightLink").href=path(b);
+ term=modesByPair.find(k=>[a,b].includes(pairs[k][1])&&[a,b].includes(pairs[k][2]));
+ for(const [i,btn] of Array.from($("terms").children).entries())btn.classList.toggle("on",modesByPair[i]===term);
+ const boost=term==="budget"?32:term==="source"||term==="extinction"?3:term==="shadow"?24:8;
+ $("stage").style.setProperty("--boost",boost);
+ $("diff").textContent="差分 ×"+boost;
+ $("hint").textContent="F"+t+"　"+scenes[scene][1][index][2]+(term?pairs[term][3]:"");
+ spot=data.areas.find(r=>r.scene===scene&&r.term===term&&+r.tick===t);
+ $("peak").disabled=!spot||+spot.peak===0;
+ $("measure").textContent=spot?"RGB平均絶対差　　全景 "+Number(spot.full).toFixed(5)+"　　 動画の範囲 "+Number(spot.crop).toFixed(5)+"　　 最大差の区画 "+Number(spot.peak).toFixed(5):"上の比較項目を選ぶと、差の数値も表示します。";
+ const local=k=>data.contrast.find(r=>r.scene===scene&&+r.tick===t&&r.mode===k);
+ $("measure").textContent+="　　細部の明暗差 "+fmt(local(a).detail)+" → "+fmt(local(b).detail);
+ $("region").textContent=spot&&+spot.peak>0?"最大差の区画の中心　("+spot.x+", "+spot.y+")":"";
+ $("tone").textContent=spot&&+spot.peak>0?["r","g","b"].map(k=>k.toUpperCase()+" "+signed((pairs[term][2]===b?1:-1)*spot[k])).join("　"):"";
+ mapLight(a,b,t);
+}
+function show(i){
+ index=i;const [x,y]=scenes[scene][1][i];
+ magnify(zoom,x,y);load();cut(50);
+}
+for(const id of ["a","b"]){for(const k of modes)$(id).add(new Option(names[k],k));$(id).onchange=load}
+$("b").value="16";
+$("swap").onclick=()=>{const a=$("a"),b=$("b");[a.value,b.value]=[b.value,a.value];load()};
+$("peak").onclick=()=>{magnify(true,spot.x/3840,spot.y/2160);cut(50)};
+nav("terms",Object.values(pairs).map(r=>r[0]),i=>{
+ const [,a,b]=pairs[modesByPair[i]];$("a").value=a;$("b").value=b;load();cut(50);
+});
+function choose(s,i){
+ scene=s;
+ nav("scenes",labels,n=>choose(keys[n],index),keys.indexOf(s));
+ nav("times",ticks.map(t=>(t/60).toFixed(2)+" 秒"),show,i);show(i);
+}
+function feature(frame,comparison,all){
+ choose("escape",frame);
+ $("terms").children[modesByPair.indexOf(comparison)].click();
+ if(diff!==all)$("diff").click();
+ magnify(!all,cx,cy);cut(50);
+}
+$("fan").onclick=()=>feature(2,"shadow",true);
+$("cloud").onclick=()=>feature(1,"dust",false);
+const video=$("movie"),chart=$("chart");let speed=.5,clipScene;
+function clip(n){
+ const s=keys[n];clipScene=s;video.src=s+".mp4";
+ const rows=data.motion[s];
+ $("lower").textContent=s==="escape"?"細かい濁りの差":"現行と16分割の差";
+ const key=s==="escape"?"SUN":"BASE";
+ const max=Math.max(.01,...rows.map(r=>Math.max(+r["error_"+key],+r.error_4)));
+ chart.innerHTML='<rect width="900" height="102" fill="#13242b"/>'+[key,"4"].map((k,j)=>{
+  const points=rows.map((r,i)=>(2.5+i*5)+","+(96-89*r["error_"+k]/max)).join(" ");
+  return '<polyline points="'+points+'" fill="none" stroke-width="2.5" stroke="'+(j?"#ffb06d":"#71dccf")+'"/>';
+ }).join("")+'<path d="M0 0V102" stroke="white" stroke-width="2" id="pointer"/>';
+ nav("jump",ticks.map(t=>"F"+t),i=>{seek(ticks[i]);choose(s,i)},-1);
+ if(s==="escape"){
+  const peak=document.createElement("button");
+  const at=rows.findIndex(r=>+r.error_SUN===Math.max(...rows.map(t=>+t.error_SUN)));
+  peak.textContent="濁りの差が最大の F"+at;peak.onclick=()=>seek(at);$("jump").append(peak);
+ }
+ $("motion").href=s+"-motion.csv";$("areas").href=s+"-areas.csv";
+ video.play().catch(()=>{});
+}
+function seek(i){video.pause();video.currentTime=(i+.2)/60;meter()}
+function meter(){
+ const t=Math.min(179,Math.floor(video.currentTime*60)),r=data.motion[clipScene][t];
+ $("pointer").setAttribute("transform","translate("+(t*5+2.5)+" 0)");
+ $("lineA").textContent=$("lower").textContent+"　"+fmt(clipScene==="escape"?r.error_SUN:r.error_BASE);
+ $("lineB").textContent="4分割と16分割 の差　"+fmt(r.error_4);
+ $("clock").textContent="F"+t+"　"+video.currentTime.toFixed(2)+" s";
+}
+function scrub(e){const r=chart.getBoundingClientRect();seek(Math.min(179,Math.max(0,Math.floor(180*(e.clientX-r.left)/r.width))))}
+chart.onpointerdown=e=>{chart.setPointerCapture(e.pointerId);scrub(e)};
+chart.onpointermove=e=>{if(chart.hasPointerCapture(e.pointerId))scrub(e)};
+video.ontimeupdate=meter;
+video.onloadedmetadata=()=>{video.playbackRate=speed;meter()};
+nav("speed",["¼ 倍","½ 倍","等速"],i=>video.playbackRate=speed=[.25,.5,1][i],1);
+function perf(n){
+ const rows=data.summary.filter(r=>r.scene===keys[n]);
+ const max=Math.max(...rows.map(r=>+r.total));
+ const x=f=>40+f*4.7,y=ms=>152-7.5*ms;
+ let draw=[0,5,10,15].map(t=>'<path d="M40 '+y(t)+'H886" stroke="#304349"/><text x="5" y="'+(y(t)+4)+'" fill="#a4babd">'+t+'</text>').join("");
+ for(const t of [.5,1,1.5,2,2.5,3])draw+='<text x="'+(x(t*60)-15)+'" y="174" fill="#a4babd">'+t+'s</text>';
+ if(n===0)draw+='<path d="M'+x(45)+' 22V152" stroke="white" stroke-dasharray="3 4"/><text x="'+(x(45)+6)+'" y="24" fill="white">水面を叩く</text>';
+ for(const [key,color] of [["BASE","#c4ced6"],["4","#71dccf"],["16","#ffb06d"]]){
+  let last=-1,path="";
+  for(const r of data.series.filter(r=>r.scene===keys[n]&&r.mode===key)){
+   path+=(+r.tick===last+1?"L":"M")+x(+r.tick)+" "+y(+r.total);last=+r.tick;
+  }
+  draw+='<path d="'+path+'" stroke-width="1.7" stroke="'+color+'" fill="none"/>';
+ }
+ $("cost").innerHTML=draw;
+ $("timings").innerHTML=rows.map(r=>'<tr><td>'+names[r.mode]+'</td><td><strong>'+fmt(r.total)+'</strong></td><td>'+fmt(r.total_p95)+'</td><td>'+(+r.film?fmt(r.film):"—")+'</td><td>'+fmt(r.draw)+'</td><td>'+fmt(r.detail)+'</td><td><div class="track"><i style="width:'+100*r.total/max+'%"></i></div></td></tr>').join("");
+ $("extra").textContent="現行からの増分　4分割 は "+signed(rows[4].total-rows[0].total)+" ms、16分割 は "+signed(rows[5].total-rows[0].total)+" ms。追加の描画用テクスチャはありません。";
+ $("finding").textContent=["F90では、細かい濁りを加えると三葉虫付近の明暗差が約40%下がりました。16分割の処理時間はその後も伸びます。個体が移動しても、沈み切っていない泥の記録を参照するためです。","砂底から体が離れると、ヒレの下にも水の陰りが広がります。明暗の境目は4分割のほうが段になりやすい場所です。","F90の動画範囲で4分割と16分割の平均差は約0.007階調。浅い場所にも等しく16分割を使う利点は小さそうです。"][n];
+}
+function column(){
+ const center=+$("shade").value,load=+$("dust").value;
+ const mu=-Math.cos(Math.asin(.75*Math.sin(Math.atan(Math.hypot(.74,.06)/.65))));
+ const phase=(1-.26**2)/(1+.26**2-2*.26*mu)**1.5;
+ let T=1,L=0,table="",path="M30 52";
+ const ds=.3/120;
+ for(let i=0;i<120;i++){
+  const z=(i+.5)*ds,dust=load*Math.exp(-.5*((z-.22)/.031)**2);
+  const direct=(Math.abs(z*100-center)<3?0:1)*phase*.94*Math.exp(1.04*z/mu);
+  const sigma=1.04+dust,tr=Math.exp(-sigma*ds);
+  const emit=.74*(.32+direct)+dust*.72*(.42+direct);
+  const gain=T*emit*(1-tr)/sigma;
+  L+=gain;T*=tr;
+  const h=9500*gain,x=30+i*7.5;
+  table+='<rect x="'+x+'" y="'+(241-h)+'" width="6" height="'+h+'" fill="#ffb06d"/>';
+  path+=" L"+(x+7.5)+" "+(241-189*T);
+ }
+ const a=Math.max(0,center-3),b=Math.min(30,center+3);
+ const depth=[0,5,10,15,20,25,30].map(n=>'<text x="'+(30+30*n)+'" y="268" text-anchor="middle" font-size="15" fill="#c5dcdb">'+n+' cm</text>').join("");
+ $("pathValue").textContent="影の中心 "+center.toFixed(1)+" cm　／　濁り "+load.toFixed(2)+" m⁻¹";
+ $("rays").innerHTML='<rect width="960" height="285" fill="#152931"/><rect x="'+(30+30*a)+'" y="41" width="'+30*(b-a)+'" height="200" fill="#08151a"/>'+table+'<path d="'+path+'" fill="none" stroke="#71dccf" stroke-width="3"/>'+depth+'<text x="30" y="28" font-size="16" fill="#71dccf">砂底からの透過率　'+(100*T).toFixed(1)+' %</text><text x="930" text-anchor="end" y="28" font-size="16" fill="#ffb06d">視線に入る散乱光　'+L.toFixed(3)+'（相対値）</text>';
+}
+$("shade").oninput=$("dust").oninput=column;column();
+choose("escape",1);nav("clips",labels,clip,0);clip(0);nav("perf",labels,perf,0);perf(0);
+</script></html>
