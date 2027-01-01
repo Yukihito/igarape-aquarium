@@ -802,6 +802,12 @@ fn quality_preset(
     Ok(1)
 }
 
+// The released presets include the meniscus. Keep the original explicit
+// waves-only comparison and let old recordings supply their own markers.
+fn bank_effects(fixed: bool, waves_only: bool, meniscus: bool) -> (bool, bool) {
+    (!fixed, !fixed && (!waves_only || meniscus))
+}
+
 pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recorder>), String> {
     if args.len() < 3
         || !matches!(
@@ -819,8 +825,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     let mut selected = Vec::new();
     let old = tail[0] == "--replay";
     let mut bank_contact = true;
-    let mut meniscus = enabled("BANK_MENISCUS");
-    let mut bank_waves = enabled("BANK_WAVES") || meniscus;
+    let (bank_waves, meniscus);
     let saved;
     if old {
         if !args.is_empty() {
@@ -839,6 +844,11 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         meniscus = names.contains(&"BANK_MENISCUS");
         selected.extend(switches().iter().copied().filter(|k| names.contains(k)));
     } else {
+        (bank_waves, meniscus) = bank_effects(
+            enabled("BANK_FIXED"),
+            enabled("BANK_WAVES"),
+            enabled("BANK_MENISCUS"),
+        );
         let mut it = args.iter();
         while let Some(arg) = it.next() {
             let flag = arg.to_str().ok_or("invalid observation flag")?;
@@ -1158,6 +1168,14 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_water_defaults_keep_both_comparison_modes() {
+        assert_eq!(bank_effects(false, false, false), (true, true));
+        assert_eq!(bank_effects(false, true, false), (true, false));
+        assert_eq!(bank_effects(false, true, true), (true, true));
+        assert_eq!(bank_effects(true, false, false), (false, false));
+    }
+
     #[test]
     fn bank_projection_and_shading_follow_the_recorded_revision() {
         assert_eq!(bank_version(&["WATER_DXR"]), 1);

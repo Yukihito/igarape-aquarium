@@ -34,7 +34,7 @@ Windows 11 x64、Direct3D 12 対応 GPU 向け。ZIP を展開して `Asase.exe`
 
 空を背景にした葉柄、風が収まった水面に映る電線、白線に落ちる木漏れ日で違いが分かりやすい。アノマロカリスの接写では、砂底に落ちる付属肢の影も見どころ。4倍 MSAA に対応しない GPU では主画面は2倍を維持し、反射と影の解像度を上げる。
 
-**水際の上下動と表面張力（試作）**　V で上下動を切り替える。N で上下動に表面張力を加え、もう一度 N で上下動だけに戻す。両方有効な状態で V を押すと両方オフになる。初期状態はオフで、タイトルに状態を表示する。C でしゃがんで崩れた縁石の近くの水面を叩き、波が届いたらスペースで一時停止して V を押す。Q で画質を変更しても上下動の設定は維持する。
+**水際の上下動と表面張力**　通常・高画質ともに起動時は両方オン。V で両方をまとめて切り替える。N で上下動を有効にしたまま表面張力を切り替える。タイトルに状態を表示する。C でしゃがんで崩れた縁石の近くの水面を叩き、波が届いたらスペースで一時停止すると比較しやすい。Q で画質を変更しても水際の設定は維持する。
 
 DXR 1.1 と Shader Model 6.5 に対応する GPU では、高画質にするとタイトルに「DXR 屈折＋水際反射」と表示される。初回の切り替え時に光線を追う準備で少し待つことがある。浮上するアノマロカリスを斜めから眺めると、頭の後ろの砂底との距離をつかみやすい。縁石の脇でしゃがんで水面を叩くと、小石の上で葉の映り込みが切れ、隙間に空がのぞく。非対応機では高画質でも従来の屈折と反射を使う。対応機で水際の反射だけを従来方式に戻すには環境変数 `IGARAPE_NO_SHORE_DXR=1`、屈折と反射の両方を戻すには `IGARAPE_NO_DXR=1` を設定して起動する。
 
@@ -58,7 +58,9 @@ set "IGARAPE_FRAME_LOG="
 
 DXR 対応機の高画質の新規観察記録には `WATER_DXR`（屈折）、`WATERLINE`（水面をまたぐ形の投影）、`SHORE_DXR`（水際反射）と内蔵シェーダーの識別情報が入る。非対応機で高画質を記録する場合は `IGARAPE_NO_DXR=1` を明示する。再生は記録に従い、従来版の記録では従来方式を使う。DXR 必須の記録を非対応機で再生しようとした場合は停止する。
 
-`WATER_DXR` があり `WATERLINE` のない旧記録は、修正前の投影と `underwater-v1.dxil` を組み合わせて再生する。現行の Windows 版は画質によらず `BANK_CONTACT` を記録し、縁石の水上部分を実寸で描く。`WATERLINE` のみで `BANK_CONTACT` のない屈折は `underwater-v2.dxil` で再生する。上下動の試作は観察時に `IGARAPE_BANK_WAVES=1` で選択し、`BANK_WAVES` として記録する。再生時は記録を優先する。上下動のない記録では `BANK_CONTACT` 付きの屈折に `underwater-v3.dxil`、水際反射に `waterside-v1.dxil` を使う。表面張力は `IGARAPE_BANK_MENISCUS=1` で選択する。記録には `BANK_WAVES` と `BANK_MENISCUS` が両方入る。上下動のみの記録では `underwater-v4.dxil` と `waterside-v2.dxil` を使う。版番号付きのファイルは下記の更新対象に含めない。
+`WATER_DXR` があり `WATERLINE` のない旧記録は、修正前の投影と `underwater-v1.dxil` を組み合わせて再生する。現行の Windows 版は画質によらず `BANK_CONTACT` を記録し、縁石の水上部分を実寸で描く。`WATERLINE` のみで `BANK_CONTACT` のない屈折は `underwater-v2.dxil` で再生する。上下動のない記録では `BANK_CONTACT` 付きの屈折に `underwater-v3.dxil`、水際反射に `waterside-v1.dxil` を使う。上下動のみの記録では `underwater-v4.dxil` と `waterside-v2.dxil` を使う。版番号付きのファイルは下記の更新対象に含めない。
+
+Windows 版「浅瀬」の新規観察では標準で `BANK_WAVES` と `BANK_MENISCUS` が両方入る。負荷や見た目の比較には `IGARAPE_BANK_FIXED=1` で水位固定、`IGARAPE_BANK_WAVES=1` 単独で上下動のみを選択できる。試作時の `IGARAPE_BANK_MENISCUS=1` は両方オンの指定として残す。固定指定が優先。再生時は記録を優先する。
 
 開発時に限り Microsoft DXC v1.10.2611 を使う。通常のビルドは `assets/shore/dxr` のコンパイル済みプログラムを埋め込む。水中の材質、共有の風やレイアウトを変更した場合も `tests/shore_modules.sh windows` で生成ソースとバイナリの SHA-256 を照合する。更新するときは既存の Windows 実験環境と、保管済みの `target/windows-link/dxc-v1.10.2611/dxc.zip` を使う。配布アーカイブのハッシュは `stage-dxc.sh` が検査する。
 

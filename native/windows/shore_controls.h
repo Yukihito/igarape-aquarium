@@ -217,7 +217,7 @@ struct ShoreControls {
             switch (wp) {
             case 'V':
                 renderer.movingBank = !renderer.movingBank;
-                renderer.meniscus = false;
+                renderer.meniscus = renderer.movingBank;
                 refreshTitle(hwnd);
                 break;
             case 'N':
@@ -480,13 +480,17 @@ struct ShoreControls {
         }
         case 16:
         case 17: {
-            SendMessageW(hwnd, WM_KEYDOWN, 'V', 0);
-            if (renderer.movingBank != (i == 16)) return false;
             if (i == 16) {
+                if (!renderer.meniscus || !renderer.movingBank) return false;
                 SendMessageW(hwnd, WM_KEYDOWN, 'N', 0);
                 SendMessageW(hwnd, WM_KEYDOWN, 'N', 1u << 30);
+                if (renderer.meniscus || !renderer.movingBank) return false;
+                SendMessageW(hwnd, WM_KEYDOWN, 'V', 0);
+                if (renderer.meniscus || renderer.movingBank) return false;
+            } else {
+                SendMessageW(hwnd, WM_KEYDOWN, 'V', 0);
                 if (!renderer.meniscus || !renderer.movingBank) return false;
-            } else if (renderer.meniscus) return false;
+            }
             const char keys[] = "GBEPOILM";
             for (auto k : keys)
                 if (k) SendMessageW(hwnd, WM_KEYDOWN, k, 0);
@@ -551,6 +555,7 @@ struct ShoreControls {
         }
         case 25:
             pausedTime = f.eyeTime[3];
+            SendMessageW(hwnd, WM_KEYDOWN, 'N', 0);
             break;
         case 36:
         case 48:
@@ -558,6 +563,8 @@ struct ShoreControls {
             if (f.eyeTime[3] != pausedTime || !checkQuality(hwnd, i == 48) ||
                 (renderer.mirrorSamples == 4 && !road.p && !GetEnvironmentVariableW(L"IGARAPE_LIVE_ROAD", nullptr, 0)))
                 return false;
+            if (!renderer.movingBank || renderer.meniscus != (i == 60)) return false;
+            if (i == 48) SendMessageW(hwnd, WM_KEYDOWN, 'N', 0);
             if (i < 60) {
                 SendMessageW(hwnd, WM_KEYDOWN, 'Q', 0);
                 break;
