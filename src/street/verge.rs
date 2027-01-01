@@ -600,12 +600,14 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
             foot(1., d, z)
         };
         let r = rng.range(0.003, 0.023);
+        let first = m.vertices.len();
         m.ellipsoid(
             p,
             V(1.17, 0.72, 1.) * r,
             Mat::Stone.skin(V(0.48, 0.41, 0.35) * rng.range(0.61, 1.29)),
             6,
         );
+        super::aggregate::mark_waterline(&mut m.vertices[first..]);
     }
     route::follow(m, start);
     let distant = courtyard(m);

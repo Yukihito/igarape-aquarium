@@ -5,7 +5,8 @@
 extern "C" const uint8_t *capture_ray_shader(const void *, size_t *);
 extern "C" bool capture_ray_refit(const void *);
 
-extern "C" const uint8_t *shore_bed_shader(bool vertex, size_t *);
+extern "C" const uint8_t *shore_bed_shader(bool vertex, bool waterline, size_t *);
+extern "C" bool capture_waterline(const void *);
 extern "C" const uint8_t *shore_mirror_shader(size_t *);
 extern "C" bool capture_shore_dxr(const void *);
 extern "C" bool capture_water_dxr(const void *);
@@ -73,7 +74,7 @@ struct RayScene {
         Ref<ID3DBlob> vs, ps;
         D3D12_SHADER_BYTECODE vertex, pixel;
         if (r.shoreDXR) {
-            vertex.pShaderBytecode = shore_bed_shader(true, &vertex.BytecodeLength);
+            vertex.pShaderBytecode = shore_bed_shader(true, r.waterline, &vertex.BytecodeLength);
             pixel.pShaderBytecode = shore_mirror_shader(&pixel.BytecodeLength);
         } else {
             size_t size = strlen(source) + 32;
@@ -151,7 +152,7 @@ struct RayScene {
             auto d = graphicsDesc(PassWaterLens, r.samples, r.mirrorSamples);
             d.pRootSignature = r.root.p;
             size_t length;
-            auto vs = live ? shore_bed_shader(true, &length) : capture_water_shader(true, refracting, &length);
+            auto vs = live ? shore_bed_shader(true, r.waterline, &length) : capture_water_shader(true, refracting, &length);
             if (refracting && !live) {
                 d.NumRenderTargets = 2;
                 d.RTVFormats[1] = screen;
@@ -202,7 +203,7 @@ struct RayScene {
     void start(Renderer &r, const void *rec, const char *shader, const AquaVertex *v, UINT n,
                const uint32_t *ix, const AquaShoreRanges &ranges) {
         size_t bytes;
-        auto dxil = live ? shore_bed_shader(false, &bytes) : roadRays() ? capture_road_shader(indirect(),1, &bytes) :
+        auto dxil = live ? shore_bed_shader(false, r.waterline, &bytes) : roadRays() ? capture_road_shader(indirect(),1, &bytes) :
                     samples ? capture_water_shader(false, refracting, &bytes) : capture_ray_shader(rec, &bytes);
         if (!bytes) return;
         refit = roadRays() || samples || capture_ray_refit(rec);

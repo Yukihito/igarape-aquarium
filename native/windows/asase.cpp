@@ -131,11 +131,11 @@ struct Shore {
             {PassSky,            "fullScreen",       "daylight"},
             {PassMirror,         "reflectedStreet",  "surfaceMirror"},
             {PassLeafMirror,     "reflectedStreet",  "leafMirror"},
-            {PassWorld,          "street",           "surface"},
+            {PassWorld,          "streetView",       "surface"},
             {PassLiveRoad,       "street",           "liveRoad"},
             {PassBakeRoad,       "street",           "bakeRoad"},
             {PassLitRoad,        "street",           "litRoad"},
-            {PassLeafWorld,      "street",           "leafWorld"},
+            {PassLeafWorld,      "streetView",       "leafWorld"},
             {PassBody,           "creature",         "shell"},
             {PassWings,          "creature",         "shell"},
             {PassSediment,       "siltVertex",       "siltFragment"},
@@ -501,6 +501,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     if (requestWater) {
         if (shore::RayScene::supported(app.renderer)) {
             app.renderer.waterDXR = app.rays.live = true;
+            app.renderer.waterline = !rec || capture_waterline(rec);
             app.renderer.shoreDXR = rec ? capture_shore_dxr(rec) :
                 !GetEnvironmentVariableW(L"IGARAPE_NO_SHORE_DXR", nullptr, 0);
             app.rayInputs = {shader, v, UINT(n), ix};

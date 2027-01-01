@@ -52,14 +52,14 @@ float4 refractWater(Screen screen) : SV_Target {
     float3 hit = beam.Origin + t * beam.Direction;
     // Reuse the resolved opaque image, including sediment and MSAA, only
     // where it actually sees this surface. Wings are composited below.
-    float4 clip = submergedClip(hit,f);
+    bool animal = q.CommittedInstanceIndex() == 3;
+    uint3 tri = bedTriangle(q.CommittedInstanceID(),q.CommittedPrimitiveIndex());
+    float4 clip = animal ? submergedClip(hit,f) : bankClip(hit,mesh[tri.x]);
     float2 uv = .5 + float2(.5,-.5) * clip.xy / max(.00001,clip.w);
     float4 projected = sceneColor.SampleLevel(waterSampler,uv,0);
     float3 rgb = projected.rgb;
     if (any(uv != saturate(uv)) || clip.w <= 0. || projected.a >= 0. ||
         abs(projected.a - hit.y) > .0025) {
-        uint3 tri = bedTriangle(q.CommittedInstanceID(),q.CommittedPrimitiveIndex());
-        bool animal = q.CommittedInstanceIndex() == 3;
         Surface v = bedSurface(tri,q.CommittedTriangleBarycentrics(),hit,animal);
         if (animal) rgb = shell(v).rgb;
         else if (v.kind == ShorePavement) rgb = liveRoad(v).rgb;

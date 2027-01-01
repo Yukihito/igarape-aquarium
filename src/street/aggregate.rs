@@ -128,6 +128,17 @@ pub(super) fn build(m: &mut Mesh, base: V, r: f32, skin: Skin, tilt: f32, angle:
         }
     }
     m.vertices.push(vertex(V::UP));
+    mark_waterline(&mut m.vertices[bottom as usize..]);
+}
+
+// Stone and grit have no motion. Use that lane for a per-piece flag so
+// rasterization and ray hits choose one projection for the entire mesh.
+pub(super) fn mark_waterline(piece: &mut [crate::Vertex]) {
+    if piece.iter().any(|v| v.p.1 < 0.) && piece.iter().any(|v| v.p.1 >= 0.) {
+        for v in piece {
+            v.motion = 1.;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -135,6 +146,17 @@ mod tests {
     use super::*;
     use crate::scene::Material as Mat;
     use std::collections::HashSet;
+
+    #[test]
+    fn only_stones_spanning_the_surface_use_the_bank_projection() {
+        let mut mesh = Mesh::default();
+        for (y, flag) in [(-0.1, 0.), (0., 1.), (0.1, 0.)] {
+            let start = mesh.vertices.len();
+            let skin = Mat::Stone.skin(super::super::WHITE);
+            build(&mut mesh, V(0., y, 0.), 0.02, skin, 0., 0.);
+            assert!(mesh.vertices[start..].iter().all(|v| v.motion == flag));
+        }
+    }
 
     #[test]
     fn worn_fragments_have_closed_faces_and_outward_unit_normals() {

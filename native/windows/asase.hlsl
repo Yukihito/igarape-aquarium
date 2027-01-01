@@ -1,3 +1,11 @@
+// Only the colour pass needs this mask. Shadows, reflections, and the
+// acceleration structure continue to use the actual swaying mesh.
+Surface streetView(AquaVertex a) {
+    Surface v = street(a);
+    if (detailMask & 8u) v.clip = bankClip(v.world,a);
+    return v;
+}
+
 [numthreads(8,8,1)]
 void resolveStreet(uint3 at:SV_DispatchThreadID){
     uint w,h;

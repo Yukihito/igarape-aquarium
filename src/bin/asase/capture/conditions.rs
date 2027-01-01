@@ -85,6 +85,7 @@ fn switches() -> &'static [&'static str] {
             "SSAA_8K",
             "SUN_2",
             "WATER_DXR",
+            "WATERLINE",
             "SHORE_DXR",
             "SUN_4",
             "FILM_2",
@@ -421,6 +422,17 @@ const BED_PS: &[u8] = include_bytes!(concat!(
     "/assets/shore/dxr/underwater.dxil"
 ));
 #[cfg(windows)]
+const LEGACY_BED_PS: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/shore/dxr/underwater-v1.dxil"
+));
+
+#[cfg(windows)]
+fn bed_pixel_shader(waterline: bool) -> &'static [u8] {
+    if waterline { BED_PS } else { LEGACY_BED_PS }
+}
+
+#[cfg(windows)]
 const BED_VS: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/assets/shore/dxr/fullscreen.dxil"
@@ -428,14 +440,24 @@ const BED_VS: &[u8] = include_bytes!(concat!(
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shore_bed_shader(vertex: bool, size: *mut usize) -> *const u8 {
-    let bytes = if vertex { BED_VS } else { BED_PS };
+unsafe extern "C" fn shore_bed_shader(
+    vertex: bool,
+    waterline: bool,
+    size: *mut usize,
+) -> *const u8 {
+    let bytes = if vertex {
+        BED_VS
+    } else {
+        bed_pixel_shader(waterline)
+    };
     unsafe { *size = bytes.len() };
     bytes.as_ptr()
 }
 
 #[cfg(windows)]
 option!(capture_water_dxr, "WATER_DXR");
+#[cfg(windows)]
+option!(capture_waterline, "WATERLINE");
 #[cfg(windows)]
 option!(capture_shore_dxr, "SHORE_DXR");
 
@@ -685,8 +707,10 @@ fn quality_preset(
     if selected.contains(&"WATER_DXR") && !(replay && high && selected.contains(&"SUN_2")) {
         return Err("WATER_DXR requires a recorded high preset with sun shadows".into());
     }
-    if selected.contains(&"SHORE_DXR") && !selected.contains(&"WATER_DXR") {
-        return Err("SHORE_DXR requires a recorded DXR water preset".into());
+    if (selected.contains(&"SHORE_DXR") || selected.contains(&"WATERLINE"))
+        && !selected.contains(&"WATER_DXR")
+    {
+        return Err("SHORE_DXR and WATERLINE require a recorded DXR water preset".into());
     }
     if !high && !normal {
         return Ok(0);
@@ -695,7 +719,7 @@ fn quality_preset(
     if (high && normal)
         || selected.iter().any(|&key| match key {
             "QUALITY_NORMAL" | "QUALITY_HIGH" | "GPU_STAGES" | "MIRROR_CLIP" | "CLIP_RISE"
-            | "WATER_DXR" | "SHORE_DXR" => false,
+            | "WATER_DXR" | "WATERLINE" | "SHORE_DXR" => false,
             "MSAA_4" => !saved_high,
             "SUN_2" => !saved_high || !selected.contains(&"MSAA_4"),
             _ => !CROPS.contains(&key),
@@ -712,8 +736,9 @@ fn quality_preset(
         selected.splice(at..at, ["MSAA_4", "SUN_2"]);
         if dxr {
             selected.insert(at + 2, "WATER_DXR");
+            selected.insert(at + 3, "WATERLINE");
             if shore {
-                selected.insert(at + 3, "SHORE_DXR");
+                selected.insert(at + 4, "SHORE_DXR");
             }
         }
     }
@@ -1038,7 +1063,10 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     }
     #[cfg(windows)]
     if rec.conditions.switches.contains(&"WATER_DXR") {
-        rec.asset("underwater_dxil", BED_PS);
+        rec.asset(
+            "underwater_dxil",
+            bed_pixel_shader(rec.conditions.switches.contains(&"WATERLINE")),
+        );
         rec.asset("water_vertex_dxil", BED_VS);
         if rec.conditions.switches.contains(&"SHORE_DXR") {
             rec.asset("waterside_dxil", SHORE_PS);
@@ -1066,6 +1094,7 @@ mod tests {
                 "MSAA_4",
                 "SUN_2",
                 "WATER_DXR",
+                "WATERLINE",
                 "SHORE_DXR",
                 "CLIP_BODY"
             ]
@@ -1076,10 +1105,16 @@ mod tests {
         assert!(quality_preset(&mut vec!["WATER_DXR"], true, true, true).is_err());
         let mut refraction = vec!["QUALITY_HIGH"];
         assert_eq!(quality_preset(&mut refraction, false, true, false), Ok(1));
-        assert_eq!(refraction, ["QUALITY_HIGH", "MSAA_4", "SUN_2", "WATER_DXR"]);
+        assert_eq!(
+            refraction,
+            ["QUALITY_HIGH", "MSAA_4", "SUN_2", "WATER_DXR", "WATERLINE"]
+        );
+        assert!(quality_preset(&mut vec!["WATERLINE"], true, true, true).is_err());
         assert!(quality_preset(&mut vec!["SHORE_DXR"], true, true, true).is_err());
         for saved in [
             refraction,
+            vec!["QUALITY_HIGH", "MSAA_4", "SUN_2", "WATER_DXR"],
+            vec!["QUALITY_HIGH", "MSAA_4", "SUN_2", "WATER_DXR", "SHORE_DXR"],
             current,
             previous,
             vec!["QUALITY_HIGH"],
