@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水面までの距離　｜　浅瀬　GPU 実験 11</title>
+<style>
+:root{color-scheme:dark;--ink:#eef4ef;--line:#304349;--sea:#71dccf;--muted:#a4babd;--amber:#ffb06d}
+*{box-sizing:border-box}body{background:#0d171c;color:var(--ink);font:15px/1.8 system-ui,"Hiragino Sans",sans-serif;margin:auto;max-width:1440px;padding:36px 5vw 90px;font-variant-numeric:tabular-nums}
+header,section{padding:32px 0;border-bottom:1px solid var(--line)}header{padding-top:0}h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,4vw,58px);letter-spacing:.09em;line-height:1.6}h2{font-size:25px;margin-bottom:14px}
+p{color:#d5e2e0;max-width:78ch}small{font:12px ui-monospace,monospace;letter-spacing:.16em;color:var(--sea)}
+a{color:var(--sea)}.bar,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bar{justify-content:space-between;margin:10px 0}
+button,select{appearance:auto;font:inherit;color:inherit;background:#17272e;border:1px solid var(--line);padding:5px 11px;border-radius:6px;cursor:pointer}button:hover,button.on{background:var(--sea);color:#102329}
+.muted,figcaption{font-size:13px;color:var(--muted)}figure{margin:0}img,video{width:100%;display:block;border-radius:5px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;cursor:ew-resize;touch-action:none;isolation:isolate;background:#17272e;border-radius:6px}
+#stage img{position:absolute;pointer-events:none;user-select:none;transform-origin:0 0}
+#right{position:absolute;inset:0;overflow:hidden}#cut{position:absolute;width:2px;top:0;bottom:0;background:white;box-shadow:0 0 3px #111;pointer-events:none}
+#cut:before{content:"↔";position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:30px;background:white;color:#142222;font:bold 20px/32px system-ui;text-align:center;width:32px}
+#stage.diff #right{mix-blend-mode:difference}#stage.diff{filter:brightness(4)}#stage.diff #cut{display:none}
+#hint{margin:12px 0;min-height:2em}input{accent-color:var(--sea);width:100%;margin:10px 0}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:32px;align-items:start}
+.ramp{height:7px;border-radius:4px;background:linear-gradient(to right,#0c1b2d,#30cad4,#ff7c32);margin-top:10px}
+table{width:100%;border-collapse:collapse;white-space:nowrap;margin:10px 0}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--muted);font-size:13px;font-weight:500}td:first-child,th:first-child{text-align:left}td strong{color:var(--sea)}.scroll{overflow:auto}
+#depth{width:100%;display:block;margin:15px auto 5px}#clock{color:var(--amber);font-size:24px}.note{border-left:2px solid var(--amber);padding:10px 16px;background:#19272b;margin:18px 0}
+.track{height:8px;min-width:74px;background:#233a40;border-radius:5px}.track i{height:100%;display:block;background:var(--sea);border-radius:5px}
+details{margin:18px 0;color:var(--muted)}summary{cursor:pointer;color:var(--ink)}.legend{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}body{padding:18px 4vw 55px;font-size:14px}button,select{padding:5px 8px}td,th{padding:6px}section{padding:22px 0}}
+</style>
+<header><small>浅瀬　 /　 GPU STUDIES　　 11　 ／　 20</small>
+<div class="bar"><h1>水面までの距離</h1><p>水面に近づくにつれて、アノマロカリスの姿は二つの方式で重なっていく。<br>その下の砂や小石は、まだ違う場所に見えている。</p></div></header>
+<section><small>01　 /　 THROUGH THE WATER　　 3840 × 2160</small>
+<div class="bar"><nav id="scenes"></nav><nav id="times"></nav></div>
+<p id="hint"></p>
+<div class="bar"><label>左　<select id="a"></select></label>
+<nav><button id="zoom">注目箇所を拡大</button><button id="diff">差分 ×4</button><button id="swap">左右入替</button></nav>
+<label>右　<select id="b"></select></label></div>
+<div id="stage"><img id="first" alt="左側の描画"><div id="right"><img id="second" alt="右側の描画"></div><div id="cut"></div></div>
+<input type="range" min="0" max="100" value="50" id="split" aria-label="比較位置">
+<div class="bar muted"><a id="leftLink" target="_blank">左の原寸画像 ↗</a><span>ドラッグで比較　／　ダブルクリックでその場所を拡大　／　左右キーで時刻変更</span><a id="rightLink" target="_blank">右の原寸画像 ↗</a></div>
+<details><summary>4つの条件の違い</summary>
+<p>現行は見かけの深さに頂点を移動し、波に合わせて画像をずらします。平面は水中に進む光線だけが波の傾きを無視します。1本は画素の中央、4本は画素内の4点から水中を調べます。どの条件も水面の反射と太陽のきらめきは現行のままです。</p></details>
+</section>
+<section><small>02　 /　 DISPLACEMENT</small>
+<div class="bar"><h2>同じ画素の向こうに何が見えるか</h2><nav id="mapMode"></nav></div>
+<div class="grid"><figure><a id="mapLink" target="_blank"><img id="map" alt="同じ時刻の位置のずれ"></a>
+<div class="ramp"></div><div class="legend"><span>0 px</span><span>1</span><span>3</span><span>7</span><span>15</span><span>31 px 以上</span></div>
+<figcaption id="caption"></figcaption></figure>
+<div><p>水中で光線が最初に触れた点を、現行版の水中画像に投影します。その位置と、現行版が実際に色を拾った位置との距離を色にしました。暖色ほど遠く、水面の外は黒、光線が外れた場所はピンクです。</p>
+<div class="scroll"><table><thead><tr><th>光線の到達点</th><th>中央値</th><th>95%点</th><th>4 px 以上</th></tr></thead><tbody id="offset"></tbody></table></div>
+<p class="muted">同じ場面の1画素1本の記録。生物には三葉虫とピカイアも含みます。距離は0.25 px 刻みで63.75 px が上限です。投影位置の差には、手前の物に隠れていた面も含まれます。</p>
+<div class="note">「浮上」の最初と最後を切り替えると、砂底から体が離れていく様子が、この地図だけでも分かります。</div></div></div>
+</section>
+<section><small>03　 /　 ASCENT　　 60 Hz</small><h2>砂底から浅瀬へ</h2>
+<div class="grid"><div><video id="movie" src="rise.mp4" controls loop muted playsinline preload="auto"></video>
+<div class="bar"><span>上　現行　　 下　DXR 1本</span><nav id="speed"></nav></div></div>
+<div><p>前方の付属肢と目の下を通り過ぎる砂粒に注目してください。上と下は同じ4.4秒間を、4K画像の同じ位置で切り出しています。</p>
+<div class="bar"><span>水面から体の基準点まで</span><b id="clock"></b></div>
+<svg id="depth" viewBox="0 0 540 190" role="img" aria-label="遊泳する個体の水深と動画の再生位置"></svg>
+<div class="muted">上が水面。線上をクリックするとその時刻から再生します。</div><nav id="jump" style="margin:16px 0"></nav><a href="rise.mp4">動画を開く ↗</a>
+</div></div></section>
+<section><small>04　 /　 RTX 4070 Ti SUPER　　 4K　 ·　 MSAA 2×</small><h2>光線を増やすとどうなるか</h2>
+<nav id="perf"></nav><div class="scroll"><table><thead><tr><th>屈折</th><th>GPU 中央値</th><th>全体の時間</th><th>95%点</th><th>構造更新など</th><th>光線と着色</th><th>反射</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="perfNote" class="muted"></p>
+<div class="note">今回の判断　　通常版は維持し、高画質設定の候補に1本を残します。浮上の最初の顔まわりで、現行から1本にすると色が8階調以上変わる画素は65.3%。1本から4本では0.85%です。前方の付属肢やヒレの細い縁が比較の目安です。</div>
+<p class="muted">くぼみの縁のF076では、水面と判定された画素のうち7,563画素（約0.11%）で光線が外れました。すべて水面の外から縦横8画素以内にあり、現行の水中画像の色で補っています。</p>
+<details><summary>描画上の近似と計測条件</summary><p>界面の高さを一定に保ち、波の傾きで屈折方向を変えます。ヒレなどの半透明な面は最も近い1枚と、その奥の不透明な面を合成。舞い上がる泥の粒子はこの探索に含みません。4本では光線の起点と方向を一次近似します。反射、測光、ピントには従来の画像や深度を使います。各条件1回の再生から初めの24枚と静止画取得から3枚を除外。動画用の回も除きます。</p></details>
+<a href="summary.csv">計測結果</a>　<a href="series.csv">各フレーム</a>　<a href="depth.csv">水深</a>　<a href="metrics.json">位置の差</a>　<a href="areas.csv">部分比較</a>　<a href="shoreline.csv">水際</a>
+</section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id);
+const modes=["BASE","FLAT","1","4"],names={BASE:"現行",FLAT:"DXR 平面",1:"DXR 1本",4:"DXR 4本"};
+const scenes={
+ rise:["浮上",[
+ [20,.318,.592,"目と前方の付属肢を境界線で横切ってみてください。水面から遠いところほど位置の差が出ています。"],
+ [95,.325,.507,"体が水平に近づきます。背中と、その下を流れる砂底でずれ方が違います。"],
+ [145,.324,.476,"左側の小石と付属肢の重なりを比べます。尾の向こうに三葉虫も見えます。"],
+ [231,.316,.495,"浅瀬に乗り出すと目の位置がほとんど重なります。尾の下の砂底にはまだ差があります。"]]],
+ back:["背中と波紋",[
+ [20,.462,.52,"ほぼ真上から。背中と砂底の境目、半透明のヒレ越しに見える小石を比べます。"],
+ [68,.424,.55,"波の輪が胴体を通る瞬間。左を「DXR 平面」にすると、波で屈折方向が変わる効果を切り分けられます。"],
+ [128,.54,.49,"輪が遠ざかったあと。ヒレの縁を1本と4本で比べると、細い輪郭の滑らかさに差が出ます。"]]],
+ lip:["くぼみの縁",[
+ [20,.74,.397,"電線の反射を目印に、青いくぼみの奥に見える砂と小石を比べてみてください。"],
+ [76,.584,.541,"風景の反射はどちらも同じです。波紋の下の砂底と、下の地図に現れる輪を見比べてください。"],
+ [130,.798,.491,"右奥で浅い舗装面が砂に変わるところ。水面の下にある物の位置が、深さに応じて少しずつ変わります。"]]]
+};
+function nav(id,labels,callback,selected=0){
+ const box=$(id);box.replaceChildren();
+ labels.forEach((name,i)=>{
+  const b=document.createElement("button");b.textContent=name;b.classList.toggle("on",i===selected);
+  b.onclick=()=>{for(const x of box.children)x.classList.toggle("on",x===b);callback(i)};
+  box.append(b);
+ });
+}
+let scene="rise",index=0,zoom=false,diff=false,kind="1",cx,cy;
+function path(mode){return scene+"-"+mode+"/"+String(scenes[scene][1][index][0]).padStart(4,"0")+".png"}
+function load(){
+ for(const [key,image,link] of [["a","first","leftLink"],["b","second","rightLink"]]){
+  $(image).src=$(link).href=path($(key).value);
+ }
+}
+for(const id of ["a","b"]){for(const m of modes)$(id).add(new Option(names[m],m));$(id).onchange=load}
+$("b").value="1";
+$("swap").onclick=()=>{const a=$("a"),b=$("b");[a.value,b.value]=[b.value,a.value];load()};
+function map(){
+ $("map").src=$("mapLink").href=path(kind)+".object.png";
+ const cur=scenes[scene][1][index][0];
+ const r=data.observations.find(r=>r.scene===scene&&r.mode===kind&&r.tick===cur);
+ $("caption").textContent=scenes[scene][0]+"　F"+cur+"　／　"+names[kind]+" と現行の差　／　未到達 "+r.misses.toLocaleString()+" 画素";
+ const val=n=>n===null?"—":n.toFixed(2)+(n===63.75?"+":"")+" px";
+ $("offset").innerHTML=["animals","bed"].map((k,i)=>{
+  const v=r[k];return "<tr><td>"+(i?"水底など":"生物")+"</td><td><strong>"+val(v.p50)+"</strong></td><td>"+val(v.p95)+"</td><td>"+(v.count?(100*v.over4/v.count).toFixed(1)+" %":"—")+"</td></tr>";
+ }).join("");
+}
+nav("mapMode",["波に沿う","屈折のみ平面"],i=>{kind=i?"FLAT":"1";map()});
+function magnify(on,x,y){
+ zoom=on;cx=Math.max(.1,Math.min(.9,x));cy=Math.max(.1,Math.min(.9,y));
+ for(const id of ["first","second"])$(id).style.transform=zoom?"translate("+(50-cx*500)+"%,"+(50-cy*500)+"%) scale(5)":"";
+ $("zoom").textContent=zoom?"全体へ戻る":"注目箇所を拡大";$("zoom").classList.toggle("on",zoom);
+}
+function cut(n){
+ $("split").value=n;const v=$("split").value;
+ $("cut").style.left=v+"%";$("right").style.clipPath=diff?"none":"inset(0 0 0 "+v+"%)";
+}
+function show(i){
+ index=i;const [tick,x,y,hint]=scenes[scene][1][i];
+ $("hint").textContent="F"+String(tick).padStart(4,"0")+"　"+hint;
+ magnify(zoom,x,y);load();cut(50);map();
+}
+function select(s){
+ scene=s;nav("times",scenes[s][1].map(([t])=>s==="rise"?Number(data.depth[t].cm).toFixed(1)+" cm":"F"+t),show);show(0);
+}
+nav("scenes",Object.values(scenes).map(v=>v[0]),i=>select(Object.keys(scenes)[i]));select(scene);
+$("diff").onclick=()=>{diff=!diff;$("stage").classList.toggle("diff",diff);$("diff").classList.toggle("on",diff);
+ $("split").disabled=diff;cut($("split").value)};
+$("zoom").onclick=()=>magnify(!zoom,cx,cy);
+const stage=$("stage");
+function position(e){const r=stage.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);cut(100*position(e)[0])};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))cut(100*position(e)[0])};
+stage.ondblclick=e=>{magnify(!zoom,...position(e));cut(50)};
+$("split").oninput=e=>cut(e.target.value);
+document.addEventListener("keydown",e=>{
+ if(!["ArrowLeft","ArrowRight"].includes(e.key)||/INPUT|SELECT|VIDEO/.test(e.target.tagName))return;
+ const list=$("times").children;list[(index+list.length+(e.key==="ArrowRight"?1:-1))%list.length].click();
+});
+const video=$("movie"),chart=$("depth");
+nav("speed",["¼ 倍","½ 倍","等速"],i=>video.playbackRate=[.25,.5,1][i],2);
+nav("jump",["くぼみ","浮上中","浅瀬へ"],i=>{video.currentTime=[0,1.25,2.8][i];video.play()},-1);
+const x=t=>40+t*480/(data.depth.length-1),y=d=>16+8*d;
+chart.innerHTML=[0,5,10,15,20].map(d=>"<text x='6' y='"+(y(d)+4)+"' fill='#a4babd' font-size='13'>"+d+"</text><path stroke='#40555b' d='M40 "+y(d)+"h480'/>").join("")+
+ "<polyline fill='none' stroke='#71dccf' stroke-width='3' points='"+data.depth.map(r=>x(r.tick)+","+y(r.cm)).join(" ")+"'/><circle id='cursor' r='7' fill='#ffb06d'/>";
+function follow(){
+ const i=Math.min(data.depth.length-1,Math.floor(video.currentTime*60)),d=+data.depth[i].cm;
+ $("cursor").setAttribute("cx",x(i));$("cursor").setAttribute("cy",y(d));$("clock").textContent=d.toFixed(1)+" cm";
+ if(!video.paused)requestAnimationFrame(follow);
+}
+video.onplay=follow;video.onseeked=()=>{if(video.paused)follow()};follow();
+chart.onclick=e=>{const r=chart.getBoundingClientRect();video.currentTime=Math.max(0,Math.min(263/60,((e.clientX-r.left)/r.width*540-40)/480*263/60));video.play()};
+function perf(i){
+ const rows=data.summary.filter(r=>r.scene===Object.keys(scenes)[i]);
+ const mb=Object.values(data.memory.alloc).reduce((x,y)=>x+y,0)/1048576;
+ const peak=Math.max(...rows.map(r=>+r.total));
+ $("rows").innerHTML=rows.map(r=>{
+  const ms=k=>+r[k]?(+r[k]).toFixed(3):"—";
+  return "<tr><td>"+names[r.mode]+"</td><td><strong>"+ms("total")+"</strong></td><td><div class='track'><i style='width:"+r.total*100/peak+"%'></i></div></td>"+
+  ["total_p95","update","trace","mirror"].map(k=>"<td>"+ms(k)+"</td>").join("")+"</tr>";
+ }).join("");
+ $("perfNote").textContent="各条件 "+rows[0].frames+" 枚。単位は ms。画面への提示を含まないGPU時間です。DXRの追加確保量は位置の地図を含めて "+mb.toFixed(1)+" MiB（静止画の読み戻しを除く）。";
+}
+nav("perf",Object.values(scenes).map(v=>v[0]),perf);perf(0);
+</script></html>
