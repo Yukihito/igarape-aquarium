@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4Kの浅瀬を歩く ｜ 三つの画質設定</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--gold:#ecd19d;--blue:#8ac9cb;--muted:#b7c8c9;--rule:#32454c}
+body{max-width:1250px;width:94%;margin:4vh auto 10vh;color:#eff3ee;background:#10191e;font:16px/1.75 system-ui;font-variant-numeric:tabular-nums}
+h1,h2{font:500 clamp(26px,4vw,42px)/1.4 serif;margin:.25em 0}
+h2{font-size:clamp(21px,3vw,28px);margin-top:1.7em}
+small{color:var(--gold);letter-spacing:.1em}
+p{color:var(--muted);max-width:58em;margin:.5em 0 1em}
+a{color:var(--blue)}
+strong{color:#f4e8d2}
+nav,header,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+button,select{font:inherit;cursor:pointer;border-radius:5px;background:#1b2a30;color:inherit;border:1px solid #48606a;padding:5px 14px}
+button[aria-pressed=true]{background:var(--gold);color:#142125}
+#view{width:100%;aspect-ratio:16/9;overflow:hidden;position:relative;cursor:ew-resize;touch-action:pan-y;background:#23333b;--cut:50%}
+#view img{position:absolute;max-width:none;user-select:none;pointer-events:none}
+#layer{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut))}
+#divider{position:absolute;left:var(--cut);height:100%;width:2px;background:#fff2c9;box-shadow:0 0 4px #17222c}
+#divider:after{content:'‹  ›';position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:38px;line-height:38px;background:#102027d0;text-align:center;color:var(--gold);font-size:22px}
+#balance{width:100%;accent-color:var(--gold);margin:14px 0 0}
+header{justify-content:space-between}header div{display:flex;align-items:center;gap:10px}
+#guide{min-height:2em}#cost{margin-left:auto;color:var(--gold)}
+.wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:15px;text-align:right;white-space:nowrap}
+td,th{border-bottom:1px solid var(--rule);padding:9px 12px}
+th{font-weight:500;color:var(--muted)}
+td:first-child,th:first-child{text-align:left}
+td:nth-last-child(3){color:var(--gold)}
+tr.active{background:#203039}
+#chart{display:grid;grid-template-columns:repeat(3,1fr);gap:2em;margin:1.6em auto}
+#chart div{border-top:1px solid #586971;padding-top:.75em}
+#chart strong{font:500 clamp(24px,3vw,34px)/1.6 system-ui;color:var(--gold);display:block}
+#chart span{font-size:14px;color:var(--muted)}
+footer{border-top:1px solid var(--rule);margin-top:32px;padding-top:16px;font-size:14px;gap:18px}
+@media(max-width:760px){body{font-size:14px}button,select{padding:5px 8px}#chart{grid-template-columns:1fr;gap:1em}#cost{width:100%}nav{gap:5px}td,th{padding:7px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　08　　Windows</small>
+<h1>4Kの浅瀬を歩く</h1>
+<p>水面の反射、細い輪郭、地面に落ちる影。それぞれを精細に描くと、どこが変わり、どれだけ時間がかかるでしょうか。RTX 4070 Ti SUPER で同じ4場面を5通りに描きました。</p>
+<nav aria-label="場面">
+<button data-key="walk">歩行</button><button data-key="wind">水面を渡る風</button>
+<button data-key="body">接写</button><button data-key="escape">逃避</button>
+<span id="cost"></span>
+</nav>
+<header><a id="base" target="_blank">左　通常 ↗</a>
+<div><label for="setting">右</label>
+<select id="setting">
+<option value="high">高画質　すべて</option>
+<option value="mirror">反射のみ　75%</option>
+<option value="msaa">輪郭のみ　4倍 MSAA</option>
+<option value="sun">太陽の影のみ　4096²</option>
+</select><a id="other" target="_blank">原画 ↗</a></div></header>
+<div id="view"><img id="normal" alt="通常画質"><div id="layer"><img id="variant" alt="選択した画質"></div><div id="divider"></div></div>
+<input type="range" id="balance" min="0" max="100" value="50" aria-label="通常画質の表示割合">
+<nav aria-label="拡大"><button data-mag="1">全景</button><button data-mag="3">3倍</button><button data-mag="6">6倍</button>
+<span>境界をドラッグして比較。全景で見たい場所をクリックすると拡大します。</span></nav>
+<p id="guide"></p>
+<h2>三つの負荷は足し算で見積もれるか</h2>
+<p>通常は反射を縦横50%、主画面を2倍 MSAA、太陽の影を2048²で描きます。この状態から毎回一つだけ変えて増減を測り、三つの増減を通常の描画時間に足しました。表の単位はすべてミリ秒です。</p>
+<div class="wrap"><table><thead><tr><th>場面</th><th>通常</th><th>反射</th><th>輪郭</th><th>影</th><th>足し算</th><th>高画質の実測</th><th>実測 − 予測</th><th>高画質 P95</th></tr></thead><tbody id="results"></tbody></table></div>
+<p id="finding">4場面とも足し算と実測の差は0.024 ms以内でした。通常から高画質にしたときの増加は歩行で約24%、接写で約13%です。特に影の高精細化の負荷は、歩行時の+0.251 msから、砂底のアノマロカリスを追う場面では+0.028 msまで下がりました。今回の範囲では3項目を一緒に使うことで負荷が跳ね上がる兆候はなく、通常と高画質の2段階を維持します。</p>
+<p>各条件1回。GPU 時間の中央値を比較し、重い側も分かるように95%のフレームが収まる時間を併記しました。冒頭24枚と撮影フレームからの3枚を除外。微小な差には測定のばらつきも含まれます。画面への表示待ちを含まないので、実際のフレームレートには換算していません。</p>
+<h2>何度も切り替えたあとに</h2>
+<section id="chart"><div>連続描画<strong>108,000 枚</strong><span>世界の中で30分、実時間で7分11秒</span></div>
+<div>画質の切り替え<strong>120 回</strong><span>ほかに画面サイズを120回変更</span></div>
+<div>定点でのメモリ増分<strong>+517 MiB</strong><span>通常 1,078 MiB　高画質 1,595 MiB</span></div></section>
+<p>生物も風も毎周そのまま進め、同じ場所で画質を5秒ごとに往復しました。6周とも定点のメモリ使用量の中央値は同じです。初回と画質・サイズの変更フレームを除いた4Kの104,219枚は、最も重い1枚でも処理が13.65 msで終わりました。</p>
+<h2>切り替えの後にもう一つの山</h2>
+<nav><button data-preset="4" aria-pressed="true">通常 → 高画質</button><button data-preset="2" aria-pressed="false">高画質 → 通常</button></nav>
+<div class="wrap">
+<svg viewBox="0 0 920 265" id="timeline" style="width:100%;min-width:690px" role="img" aria-label="切り替え前後の各フレームの所要時間">
+<g fill="#b7c8c9" font-size="14"><text x="8" y="22">ms</text>
+<text x="20" y="227">0</text><text x="10" y="157">10</text><text x="10" y="87">20</text>
+<text x="640" y="24" fill="#ecd19d">■　処理全体</text><text x="766" y="24" fill="#8ac9cb">■　GPU</text></g>
+<path stroke="#48606a" d="M44 222H900 M44 152H900 M44 82H900"/>
+<g id="bars"></g>
+<path stroke="#fff" stroke-opacity=".7" stroke-dasharray="3,5" d="M44 105.33H900"/>
+<text x="787" y="99" fill="#eef3ee" font-size="13">60 fps の目安</text>
+</svg></div>
+<p id="readout"></p>
+<p>各位置は60回の中央値。全体は入力処理から GPU 完了待ちまでの実時間で、GPU 時間を含みます。切り替え時に描画用の画像を作り直し、カメラが静止していると8枚目で道路の色を保存。9枚目からはその色を再利用し、影や光は毎回描き直します。</p>
+<p>停止中、初期化を済ませてから画質を往復させると、切り替え直後と道路の再利用開始時の計8枚すべてが、それぞれの基準画像と全画素一致しました。</p>
+<footer>
+<a href="../../target/return-quality08/timing.csv">20条件と工程別の計測値</a>
+<a href="../../target/return-quality08/laps.csv">周回別の記録</a>
+<a href="../../target/return-quality08/profile.csv">切り替え前後の内訳</a>
+<a href="../../target/return-quality08/switches.csv">切り替え全120回</a>
+<a href="../../Gallery/index.html">制作ギャラリー</a>
+</footer>
+<script>
+const profiles = {"2": [[3.6105, 3.204], [3.6015, 3.2025], [17.1285, 3.6705], [3.8305, 3.4205], [3.973, 3.5855], [3.961, 3.5715], [3.967, 3.5815], [3.9645, 3.5805], [3.9815, 3.5835], [7.903, 4.1725], [3.1775, 2.682], [3.078, 2.6755], [3.1935, 2.67], [3.0625, 2.671], [3.0675, 2.6685], [3.0335, 2.653], [3.0185, 2.6355]], "4": [[2.9795, 2.594], [2.9895, 2.601], [26.7435, 4.5115], [4.497, 4.09], [4.4755, 4.088], [4.473, 4.0925], [4.491, 4.0835], [4.4975, 4.0815], [4.5145, 4.107], [11.9835, 5.1765], [3.8995, 3.397], [3.783, 3.3935], [3.886, 3.386], [3.794, 3.377], [3.758, 3.3835], [3.773, 3.3715], [3.7595, 3.37]]};
+function profile(preset) {
+  const rows=profiles[preset];
+  document.querySelectorAll("[data-preset]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.preset===preset));
+  const axis=["前々","直前","切替"];
+  el("bars").innerHTML=rows.map(([total,gpu],i)=>{
+    const label=axis[i]||(i-1)+"枚目";
+    return `<g transform="translate(${68+i*50} 222)" text-anchor="middle">
+      <title>${label}　全体 ${total} ms ／ GPU ${gpu} ms</title>
+      <rect x="-16" width="32" height="${7*total}" y="${-7*total}" fill="#ecd19d"/>
+      <rect x="-16" width="32" height="${7*gpu}" y="${-7*gpu}" fill="#8ac9cb"/>
+      <text y="24" font-size="13" fill="#dce7e6">${label}</text>
+      ${i===2||i===9||i===10?'<text fill="#ecd19d" y="'+(-7*total-8)+'">'+total.toFixed(2)+'</text>':''}
+      </g>`;
+  }).join("");
+  el("readout").textContent="切り替えた1枚目は "+rows[2][0].toFixed(2)+" ms。うち画質変更に伴う準備に "+(preset==="4"?"20.89":"12.09")+" ms かかりました。8枚目は "+rows[9][0].toFixed(2)+" ms、9枚目は "+rows[10][0].toFixed(2)+" ms です。";
+}
+const data = {"walk": {"estimate": 5.9095, "p95": 6.13888, "normal": 4.79027, "mirror": 5.07187, "msaa": 5.37702, "sun": 5.04115, "high": 5.92384}, "wind": {"estimate": 4.44003, "p95": 4.53632, "normal": 3.46931, "mirror": 3.81283, "msaa": 3.88454, "sun": 3.68128, "high": 4.45798}, "body": {"estimate": 4.02416, "p95": 4.09805, "normal": 3.57888, "mirror": 3.67702, "msaa": 3.89837, "sun": 3.60653, "high": 4.04787}, "escape": {"estimate": 5.02978, "p95": 5.42106, "normal": 4.57318, "mirror": 4.65818, "msaa": 4.8937, "sun": 4.62426, "high": 5.01248}};
+const shots = {
+  walk: ["歩行",225,888,414,"左手の木の枝の隙間、空を横切る電線、奥の白い団地の手すりをたどってみてください。『輪郭のみ』では主に直接見える景色の縁が変わります。"],
+  wind: ["風",20,2752,592,"水面に映った電線に注目してください。反射のみを選ぶと、波の形を変えずに、細い線のつながりを見比べられます。"],
+  body: ["接写",90,1400,1750,"前部付属肢の細い棘と、砂底に映るその影を見比べてみてください。『輪郭のみ』と『太陽の影のみ』で、効く場所が入れ替わります。"],
+  escape: ["逃避",90,2650,1320,"水面を叩いてから0.75秒後。泥を巻き上げて進む頭の両側で、眼柄と付属肢の輪郭をたどってみてください。反射だけを変えると、体を横切る電線の像にも違いが出ます。"]
+};
+const el = id => document.getElementById(id);
+const signed = n => (n>=0?"+":"−")+Math.abs(n).toFixed(3);
+let key="body", mag=3, center=shots[key].slice(2,4), drag;
+for (const [id, [title]] of Object.entries(shots)) {
+  const d=data[id], row=el("results").insertRow();
+  row.id="row-"+id;
+  for(const v of [title,d.normal,signed(d.mirror-d.normal),signed(d.msaa-d.normal),signed(d.sun-d.normal),d.estimate,d.high,signed(d.high-d.estimate),d.p95])
+    row.insertCell().textContent=typeof v==="number"?v.toFixed(3):v;
+}
+function zoom() {
+  const offset=(i,size)=>Math.min(0,Math.max(1-mag,.5-center[i]*mag/size))*100+"%";
+  for(const img of [el("normal"),el("variant")])
+    Object.assign(img.style,{width:mag*100+"%",left:offset(0,3840),top:offset(1,2160)});
+  document.querySelectorAll("[data-mag]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.mag===mag));
+}
+function display() {
+  const [name,t,x,y,guide]=shots[key], mode=el("setting").value;
+  const path=m=>"../../target/return-quality08/"+key+"-"+m+"/"+String(t).padStart(4,"0")+".png";
+  el("normal").src=el("base").href=path("normal");
+  el("variant").src=el("other").href=path(mode);
+  el("guide").textContent=guide;
+  el("cost").textContent="GPU 中央値　"+data[key].normal.toFixed(3)+" → "+data[key][mode].toFixed(3)+" ms";
+  document.querySelectorAll("[data-key]").forEach(b=>{
+    b.setAttribute("aria-pressed",b.dataset.key===key);
+    el("row-"+b.dataset.key).classList.toggle("active",b.dataset.key===key);
+  });
+  zoom();
+}
+document.querySelectorAll("[data-key]").forEach(b=>b.onclick=()=>{
+  key=b.dataset.key; center=shots[key].slice(2,4); display();
+});
+document.querySelectorAll("[data-mag]").forEach(b=>b.onclick=()=>{mag=+b.dataset.mag; zoom()});
+el("setting").onchange=display;
+const range=el("balance"), view=el("view");
+range.oninput=()=>view.style.setProperty("--cut",range.value+"%");
+function move(e){
+  const box=view.getBoundingClientRect();
+  range.value=100*(e.clientX-box.left)/box.width;
+  range.oninput();
+}
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag=e.clientX};
+view.onpointermove=e=>{if(drag!=null && Math.abs(e.clientX-drag)>3)move(e)};
+view.onpointerup=e=>{
+  if(drag!=null && Math.abs(e.clientX-drag)<=3 && mag===1){
+    const box=view.getBoundingClientRect();
+    center=[3840*(e.clientX-box.left)/box.width,2160*(e.clientY-box.top)/box.height];
+    mag=3;zoom();
+  } else move(e);
+  drag=null;
+};
+view.onpointercancel=()=>drag=null;
+document.querySelectorAll("[data-preset]").forEach(b=>b.onclick=()=>profile(b.dataset.preset));
+profile("4");
+display();
+</script>
+</html>

@@ -435,7 +435,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
             return 1;
     }
     bool trace = GetEnvironmentVariableW(L"IGARAPE_FRAME_LOG", nullptr, 0) > 0;
-    Host host(seconds || trace ? "" : path);
+    bool check = !path && GetEnvironmentVariableW(L"IGARAPE_TEST_QUALITY", nullptr, 0);
+    Host host(seconds || trace || check ? "" : path);
     const UINT requested = rec ? capture_scene_samples(rec) : 2;
     const bool high4 = rec && capture_quality_high(rec) && requested == 4;
     Shore app(*ranges, high4 ? 2 : requested);
@@ -516,6 +517,8 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
     }
     if (path)
         return replay(app, state, rec, path, rec ? 2304 : 1600, rec ? 1296 : 900);
+    if (check)
+        return checkQuality(app, state);
     if (seconds)
         return endurance(app, state, seconds);
     Window<ShoreControls> window({state, shore_walking(state), app.quality, app.targets.reflection,
