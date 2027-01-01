@@ -313,7 +313,14 @@ fn build_windows(out: &std::path::Path) {
     println!("cargo:rerun-if-env-changed=IGARAPE_REFLECTION_DXIL");
     println!("cargo:rerun-if-env-changed=IGARAPE_REFRACTION_DXIL");
     println!("cargo:rerun-if-env-changed=IGARAPE_PENUMBRA_DXIL");
+    println!("cargo:rerun-if-env-changed=IGARAPE_INDIRECT_DXIL");
     for (name, variable) in [
+        ("gi_receiver.dxil", "IGARAPE_INDIRECT_DXIL"),
+        ("gi_indirect.dxil", "IGARAPE_INDIRECT_DXIL"),
+        ("gi_live.dxil", "IGARAPE_INDIRECT_DXIL"),
+        ("gi_creature.dxil", "IGARAPE_INDIRECT_DXIL"),
+        ("gi_shell.dxil", "IGARAPE_INDIRECT_DXIL"),
+        ("gi_surface.dxil", "IGARAPE_INDIRECT_DXIL"),
         ("receiver.dxil", "IGARAPE_PENUMBRA_DXIL"),
         ("penumbra.dxil", "IGARAPE_PENUMBRA_DXIL"),
         ("live.dxil", "IGARAPE_PENUMBRA_DXIL"),
@@ -331,7 +338,7 @@ fn build_windows(out: &std::path::Path) {
                     .flatten()
             })
             .map(|dir| {
-                let path = PathBuf::from(dir).join(name);
+                let path = PathBuf::from(dir).join(name.strip_prefix("gi_").unwrap_or(name));
                 println!("cargo:rerun-if-changed={}", path.display());
                 std::fs::read(path).unwrap()
             })

@@ -9,13 +9,15 @@ r,layout=lib["r"],lib["layout"]
 out=Path(sys.argv[1])
 headers=Path(sys.argv[2])
 stage=sys.argv[3] if len(sys.argv)>3 else "reflection"
-assert stage in ("reflection","refraction","penumbra")
+assert stage in ("reflection","refraction","penumbra","indirect")
 assets=Path("assets")
 def parts(folder, names):
     return "\n".join((folder/n).read_text() for n in names.split())
 regs=layout.inventory(r.VIEWS)
 views=layout.hlsl([v for v in r.RAY if v[0] in ("mesh","faces","world")])
 views+=f'cbuffer RayCount : register({regs["CameraSize"]}) {{uint raysPerPixel; uint flatSurface;}}'
+if stage=="indirect":
+    views=views.replace("flatSurface","indirectFlags")
 scenery=parts(headers,"scenery.hlsl")
 entry=lib["assemble"](parts(win,stage+".hlsl"),{"TRACE_VIEWS":views})
 if stage=="penumbra":
@@ -24,6 +26,24 @@ if stage=="penumbra":
     if scenery.count(hook)!=1 or scenery.count(start)!=1:
         raise ValueError("Review the road receiver and its direct light")
     scenery=scenery.replace(hook,"float amount=sunCoverage(v);").replace(start,entry+"\n"+start)
+    entry=""
+if stage=="indirect":
+    # Replace only the local ambient contribution. Keep the existing
+    # direct sun, contact, caustics, and optical post-processing.
+    hooks = {
+        "Surface creature(AquaVertex a)": entry+"\nSurface creature(AquaVertex a)",
+        "indirect=swimmerFill(probes,p,n,c,tissue);":
+            "indirect=swimmerFill(probes,p,n,c,tissue)+movingFill(v,n,c,tissue);",
+        "    c+=focusedLight(v.world,pixel);":
+            "    bounce-=(.22*c+bounce)*shelter(v);\n    c+=focusedLight(v.world,pixel);",
+        "        c+=focusedLight(p,pixel);":
+            "        if(v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit)\n"
+            "            bounce-=(.22*c+bounce)*shelter(v);\n        c+=focusedLight(p,pixel);",
+    }
+    for hook,body in hooks.items():
+        if scenery.count(hook)!=1:
+            raise ValueError("Review ambient term: "+hook)
+        scenery=scenery.replace(hook,body)
     entry=""
 shader="\n".join([
     "#define BANK_LIGHT 1\n#define PROBE_LIGHT 1",

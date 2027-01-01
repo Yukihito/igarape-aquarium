@@ -264,12 +264,13 @@ struct Shore {
         renderer.useDraw(PassWorld);
         draw(state, f, AquaViewWorld, 0, ranges.foliageStart);
         renderer.recordStep(useRoad ? StepCached : StepLive);
-        if (rays.roadShadows()) rays.trace(renderer, wind.plants.p);
+        if (rays.roadRays()) rays.trace(renderer, wind.plants.p);
         renderer.useDraw(useRoad ? PassLitRoad : PassLiveRoad);
         draw(state, f, AquaViewWorld, ranges.pavementStart, ranges.detailsStart);
-        if (rays.roadShadows()) rays.finishRoad(renderer);
+        if (rays.sunRays >= 0) rays.finishRoad(renderer);
         renderer.recordStep(StepDetail);
         renderer.useDraw(PassWorld);
+        if (rays.indirect()) renderer.cmd->SetPipelineState(rays.detail.p);
         draw(state, f, AquaViewWorld, ranges.detailsStart, ranges.animalsStart);
         renderer.useDraw(PassBody);
         draw(state, f, AquaViewWorld, ranges.animalsStart, ranges.translucentStart);
@@ -278,6 +279,7 @@ struct Shore {
         bed.drawSediment(renderer, plumeCount);
         renderer.useDraw(PassWings);
         draw(state, f, AquaViewWorld, ranges.translucentStart, ranges.end);
+        if (rays.indirect()) rays.finishRoad(renderer);
     }
     void diagnostics(const char *png) {
         water.diagnostics(renderer, png);
@@ -413,9 +415,10 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.rays.refracting = capture_refraction(rec);
         app.rays.flat = capture_flat_surface(rec);
         app.rays.sunRays = capture_sun_rays(rec);
+        app.rays.giFlags = capture_indirect(rec,&app.rays.giSamples);
     }
     app.renderer.bedMap = app.rays.refracting;
-    app.renderer.reflected = app.rays.samples != 0 || app.rays.roadShadows();
+    app.renderer.reflected = app.rays.samples != 0 || app.rays.roadRays();
     app.renderer.start(gpu::view::count + UINT(app.renderer.reflected), profile ? TimeCount - 1 : 0);
     if (profile) {
         printf("passes");

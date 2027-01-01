@@ -11,7 +11,8 @@ extern "C" UINT capture_water_samples(const void *);
 extern "C" const uint8_t *capture_water_shader(bool, bool, size_t *);
 
 extern "C" int capture_sun_rays(const void *);
-extern "C" const uint8_t *capture_road_shader(UINT, size_t *);
+extern "C" int capture_indirect(const void *, UINT *);
+extern "C" const uint8_t *capture_road_shader(bool, UINT, size_t *);
 
 namespace shore {
 namespace ray_material {
@@ -43,8 +44,12 @@ struct RayScene {
     UINT tick = 0, moving = 0, animals = 0;
     UINT samples = 0;
     int sunRays = -1;
-    bool roadShadows() const { return sunRays >= 0; }
-    bool diagnostic() const { return active() && !samples && !roadShadows(); }
+    int giFlags = -1;
+    UINT giSamples = 0;
+    Ref<PSO> detail;
+    bool indirect() const { return giFlags >= 0; }
+    bool roadRays() const { return sunRays >= 0 || indirect(); }
+    bool diagnostic() const { return active() && !samples && !roadRays(); }
     bool refracting = false, flat = false;
     Ref<Resource> reflection, shift;
     bool refit = false;
@@ -65,10 +70,10 @@ struct RayScene {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline = {};
         pipeline.pRootSignature = root.p;
         pipeline.CS = {dxil, bytes};
-        if (roadShadows()) {
+        if (roadRays()) {
             size_t vsLen, liveLen;
-            auto vs = capture_road_shader(0,&vsLen);
-            auto live = capture_road_shader(2,&liveLen);
+            auto vs = capture_road_shader(indirect(),0,&vsLen);
+            auto live = capture_road_shader(indirect(),2,&liveLen);
             const DrawPass roads[] = {PassLitRoad,PassLiveRoad};
             for (auto pass : roads) {
                 auto d = graphicsDesc(pass, r.samples, r.mirrorSamples);
@@ -78,6 +83,27 @@ struct RayScene {
                                          : D3D12_SHADER_BYTECODE{live,liveLen};
                 r.graphics[pass].reset();
                 CHECK(device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(r.graphics[pass].put())));
+            }
+            if (indirect()) {
+                size_t animalLen, shellLen, detailLen;
+                auto animal = capture_road_shader(true,3,&animalLen);
+                auto shell = capture_road_shader(true,4,&shellLen);
+                auto surface = capture_road_shader(true,5,&detailLen);
+                const DrawPass bodies[] = {PassBody, PassWings};
+                for (auto pass : bodies) {
+                    auto d = graphicsDesc(pass, r.samples, r.mirrorSamples);
+                    d.pRootSignature = r.root.p;
+                    d.VS = {animal,animalLen};
+                    d.PS = {shell,shellLen};
+                    r.graphics[pass].reset();
+                    CHECK(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(r.graphics[pass].put())));
+                }
+                // PassWorld is also used before the acceleration structure is ready.
+                auto d = graphicsDesc(PassWorld, r.samples, r.mirrorSamples);
+                d.pRootSignature = r.root.p;
+                d.VS = {vs,vsLen};
+                d.PS = {surface,detailLen};
+                CHECK(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(detail.put())));
             }
         } else if (samples) {
             auto d = graphicsDesc(PassWaterLens, r.samples, r.mirrorSamples);
@@ -133,10 +159,10 @@ struct RayScene {
     void start(Renderer &r, const void *rec, const char *shader, const AquaVertex *v, UINT n,
                const uint32_t *ix, const AquaShoreRanges &ranges) {
         size_t bytes;
-        auto dxil = roadShadows() ? capture_road_shader(1, &bytes) :
+        auto dxil = roadRays() ? capture_road_shader(indirect(),1, &bytes) :
                     samples ? capture_water_shader(false, refracting, &bytes) : capture_ray_shader(rec, &bytes);
         if (!bytes) return;
-        refit = roadShadows() || samples || capture_ray_refit(rec);
+        refit = roadRays() || samples || capture_ray_refit(rec);
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 caps = {};
         D3D12_FEATURE_DATA_SHADER_MODEL sm = {D3D_SHADER_MODEL_6_5};
         CHECK(r.dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &caps, sizeof(caps)));
@@ -197,7 +223,7 @@ struct RayScene {
             auto &b = tree[i];
             auto &geom = b.geometry;
             geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            geom.Flags = (i==Cards || ((refracting || roadShadows()) && i==Animals)) ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+            geom.Flags = (i==Cards || ((refracting || roadRays()) && i==Animals)) ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
             auto &t = geom.Triangles;
             t.IndexFormat = DXGI_FORMAT_R32_UINT;
             t.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
@@ -213,7 +239,7 @@ struct RayScene {
             auto &item = objects[i];
             item.Transform[0][0]=item.Transform[1][1]=item.Transform[2][2]=1;
             item.InstanceID = b.first/3;
-            item.InstanceMask = 255;
+            item.InstanceMask = indirect() ? (i==Fixed ? 1 : i==Animals ? 2 : 4) : 255;
             item.AccelerationStructure = b.result->GetGPUVirtualAddress();
         }
         r.upload(instances,objects,groups*sizeof(objects[0]),read);
@@ -234,7 +260,7 @@ struct RayScene {
                 device->CreateRenderTargetView(shift.p,nullptr,r.slot(r.rtv.p,gpu::rtv::count+1));
                 account("shift",shift.p);
             }
-        } else if (!roadShadows()) {
+        } else if (!roadRays()) {
             buffer(r,hits,UINT64(pixels)*8,"hits");
             r.buffer(staging,UINT64(pixels)*8,D3D12_HEAP_TYPE_READBACK);
             account("readback",staging.p);
@@ -315,11 +341,12 @@ struct RayScene {
             if (!samples || refracting || i!=Animals) build(i);
             mark(i+2);
         }
-        if (roadShadows()) {
+        if (roadRays()) {
             r.transition(r.vertex.p,read,roadVertex);
             r.transition(faces.p,read,both);
-            bindWorld(r,UINT(sunRays),0);
-            return; // The regular pavement draw finishes this interval.
+            if (indirect()) bindWorld(r,giSamples,UINT(giFlags));
+            else bindWorld(r,UINT(sunRays),0);
+            return; // End after pavement for shadows, after animals for indirect light.
         }
         if (samples) waterRays(r,field);
         else diagnose(r,field);
@@ -352,7 +379,7 @@ struct RayScene {
     void collect(Renderer &r) {
         auto time = (const UINT64 *)r.map(readings.p,true);
         auto raster = (const UINT64 *)r.map(r.clockData.p,true);
-        if (samples || roadShadows()) {
+        if (samples || roadRays()) {
             if (time[0]<raster[0] || time[marks-1]>raster[r.timeCount-1]) fail("inline ray order", E_FAIL);
         } else {
             if (time[0]<raster[r.timeCount-1]) fail("ray prelude order", E_FAIL);
