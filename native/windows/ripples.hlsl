@@ -108,3 +108,38 @@ float3 curbMeniscus(float2 p,float3 view,float wave){
     h*=1.-smoothstep(.012,.020,abs(wall.x));
     return float3(outward*(h/capillary),h);
 }
+
+// p is the eye ray's intersection with the mean plane, in metres.
+// Keep this parameterisation for the wind, wake and shoreline grids.
+float2 meanWaterPoint(float3 view) {
+    return f.eyeTime.xz - view.xz * (f.eyeTime.y / view.y);
+}
+
+// Coverage needs only rise. The final water pass also uses the separate
+// waves for planar reflection, caustics and glitter. All callers inline
+// this calculation so unused fields need no texture or intermediate pass.
+struct BankSurface {
+    float4 wake, wind;
+    float rise, capillaryHeight;
+    float2 slope;
+    float3 normal;
+};
+
+BankSurface sampleBankSurface(float2 p, float3 view) {
+    BankSurface s;
+    s.wake = contactSurface(p,f,shoreMap);
+    s.wind = windSample(p,f,slopes,shoreMap,waveTable,false);
+    float2 slope = s.wake.xy + s.wind.xy;
+    float wave = bankElevation(p,view,s.wake,s.wind);
+    float3 meniscus = curbMeniscus(p,view,wave);
+    s.rise = wave + meniscus.z;
+    s.capillaryHeight = meniscus.z;
+    s.slope = slope + meniscus.xy;
+    s.normal = normalize(float3(s.slope.x,1.,s.slope.y));
+    return s;
+}
+
+// Move along the eye ray, not straight up. Both optical rays start here.
+float3 waterRayOrigin(float2 p, float3 view, float rise) {
+    return float3(p.x,0.,p.y) + view*(rise/view.y);
+}

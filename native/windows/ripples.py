@@ -7,16 +7,18 @@ def ripples():
     sparkle = region(water, "float sunGlints(", "fragment float4 water(")
     sparkle = sparkle.replace(".sample_compare(test,", ".SampleCmpLevelZero(pcf,")
     optics = region(water, "    if(scene.a<0. && dir.y<-.001)", "    }else{\n        float2 uv=skylineRefraction")
-    optics = optics.replace("steps,wakes,line", "shoreMap").replace("slope,line,packets,", "slopes,shoreMap,waveTable,")
-    optics = optics.replace("float3 wake=contactWaves(", "float4 wake=contactSurface(")
-    gradient = "float2 grad=wind.xy+wake.xy;"
-    if optics.count(gradient) != 1:
-        raise ValueError("Review meniscus normal and ray origin")
-    optics = optics.replace(gradient, """
-        float rise=bankElevation(p,dir,wake,wind);
-        float3 meniscus=curbMeniscus(p,dir,rise);
-        rise+=meniscus.z;
-        float2 grad=wind.xy+wake.xy+meniscus.xy;""")
+    # Replace the Metal wave sample as a unit, including its normal.
+    sample = """float3 wake=contactWaves(p,f,steps,wakes,line);
+        float4 wind=windSample(p,f,slope,line,packets,false);
+        float2 grad=wind.xy+wake.xy;
+        float3 normal=normalize(float3(grad.x,1.,grad.y));"""
+    if optics.count(sample) != 1:
+        raise ValueError("Review shared water intersection")
+    optics = optics.replace(sample, """BankSurface waterHit=sampleBankSurface(p,dir);
+        float4 wake=waterHit.wake, wind=waterHit.wind;
+        float rise=waterHit.rise;
+        float2 grad=waterHit.slope;
+        float3 normal=waterHit.normal;""")
     # Project the short path from the surface to nearby concrete into
     # the flat mirror. Rotating the entire eye ray samples the distant sky
     # instead, painting a blue stripe. Keep the full normal for Fresnel,
@@ -25,7 +27,7 @@ def ripples():
     if optics.count(mirror_ray) != 1:
         raise ValueError("Review planar mirror projection")
     optics = optics.replace(mirror_ray, mirror_ray + """
-        if(meniscus.z>0.){
+        if(waterHit.capillaryHeight>0.){
             float2 waveSlope=wind.xy+wake.xy;
             float3 waveRay=reflect(dir,normalize(float3(waveSlope.x,1.,waveSlope.y)));
             float reach=.015;

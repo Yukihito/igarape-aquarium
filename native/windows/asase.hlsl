@@ -17,10 +17,7 @@ float4 streetSurface(Surface v) : SV_Target {
         [branch] if ((detailMask & 32u) && abs(v.world.y) < .018) {
             float3 view = normalize(v.world-f.eyeTime.xyz);
             if (view.y < -.04) {
-                float2 p = f.eyeTime.xz - view.xz*(f.eyeTime.y/view.y);
-                rise = bankElevation(p,view,contactSurface(p,f,shoreMap),
-                                     windSample(p,f,slopes,shoreMap,waveTable,false));
-                rise += curbMeniscus(p,view,rise).z;
+                rise = sampleBankSurface(meanWaterPoint(view),view).rise;
                 rise *= 1.-smoothstep(.009,.018,abs(v.world.y));
             }
         }

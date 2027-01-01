@@ -436,7 +436,9 @@ const LEGACY_BED_PS: &[u8] = include_bytes!(concat!(
 // The raster projection and the refraction program must be replayed as a pair.
 #[cfg(any(windows, test))]
 fn bank_version(switches: &[&str]) -> u32 {
-    if switches.contains(&"BANK_MENISCUS") {
+    if switches.contains(&"BANK_SURFACE") {
+        6
+    } else if switches.contains(&"BANK_MENISCUS") {
         5
     } else if switches.contains(&"BANK_WAVES") {
         4
@@ -492,7 +494,7 @@ unsafe extern "C" fn capture_bank_version(rec: *const Recorder) -> u32 {
     // A null recorder is the interactive renderer, always on the current version.
     match unsafe { rec.as_ref() } {
         Some(rec) => bank_version(&rec.conditions.switches),
-        None => 5,
+        None => 6,
     }
 }
 #[cfg(windows)]
@@ -515,6 +517,11 @@ fn mirror_pixel_shader(version: u32) -> &'static [u8] {
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/assets/shore/dxr/waterside-v2.dxil"
+        ))
+    } else if version == 5 {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/shore/dxr/waterside-v3.dxil"
         ))
     } else {
         SHORE_PS
@@ -825,7 +832,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     let mut selected = Vec::new();
     let old = tail[0] == "--replay";
     let mut bank_contact = true;
-    let (bank_waves, meniscus);
+    let (bank_waves, meniscus, shared_surface);
     let saved;
     if old {
         if !args.is_empty() {
@@ -842,8 +849,10 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         bank_contact = names.contains(&"BANK_CONTACT");
         bank_waves = names.contains(&"BANK_WAVES");
         meniscus = names.contains(&"BANK_MENISCUS");
+        shared_surface = names.contains(&"BANK_SURFACE");
         selected.extend(switches().iter().copied().filter(|k| names.contains(k)));
     } else {
+        shared_surface = true;
         (bank_waves, meniscus) = bank_effects(
             enabled("BANK_FIXED"),
             enabled("BANK_WAVES"),
@@ -1075,6 +1084,10 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             selected.push("BANK_WAVES");
             if meniscus {
                 selected.push("BANK_MENISCUS");
+                // Only the local mirror changed bytecode. Preserve v5 replays.
+                if shared_surface && selected.contains(&"SHORE_DXR") {
+                    selected.push("BANK_SURFACE");
+                }
             }
         }
     }
@@ -1178,6 +1191,10 @@ mod tests {
 
     #[test]
     fn bank_projection_and_shading_follow_the_recorded_revision() {
+        assert_eq!(
+            bank_version(&["SHORE_DXR", "BANK_MENISCUS", "BANK_SURFACE"]),
+            6
+        );
         assert_eq!(bank_version(&["WATER_DXR"]), 1);
         assert_eq!(bank_version(&["WATER_DXR", "WATERLINE"]), 2);
         assert_eq!(bank_version(&["QUALITY_NORMAL", "BANK_CONTACT"]), 3);

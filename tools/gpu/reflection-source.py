@@ -95,6 +95,7 @@ if sys.argv[4:] == ["--check-release"]:
             ("waterside-v1.dxil", "3977cc6403780566dc7b20b58859130320dd79a0cb178545eb84cf84cfb93dd6"),
             ("underwater-v4.dxil", "e2d14c0e7a1b1b8431dbc45d9477ed7dc5c668522d2845897f903801bbe12afd"),
             ("waterside-v2.dxil", "a5e464a160ac67f1ae7a831013461f41e1bacea61eb9ac9c1a170a3bf26cf814"),
+            ("waterside-v3.dxil", "661540ef9a67d9dabfda663ec954c3c5b01a56922300f35163d8e5fae8bdcb20"),
         ):
             if hashlib.sha256((package / name).read_bytes()).hexdigest() != expected:
                 raise ValueError(f"Incorrect archived water shader: {name}")
