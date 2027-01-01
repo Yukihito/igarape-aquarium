@@ -18,7 +18,8 @@ def frame(root, scene, mode, tick):
 
 
 class WaterStudy:
-    def __init__(self, prefix, modes, crops, movie, pairs, passes, event):
+    def __init__(self, prefix, modes, crops, movie, pairs, passes, event, mounts=None):
+        self.mounts = mounts or {}
         self.prefix, self.modes, self.crops = prefix, modes, crops
         # The event movie isolates a fourth input, such as the fine sediment.
         self.clip_modes, self.pairs, self.passes, self.event = movie, pairs, passes, event
@@ -47,6 +48,7 @@ class WaterStudy:
             scenes=self.crops
         summaries, series = [], []
         for scene in scenes:
+            mounted = scene in self.mounts
             expected = {}
             def same(key,value):
                 require(expected.setdefault(key,value)==value,(scene,key))
@@ -69,11 +71,15 @@ class WaterStudy:
                         with path.open("rb") as f:
                             require(f.read(24)[16:24]==struct.pack(">II",3840,2160),path)
                     device = (folder/"device.txt").read_text().strip()
-                    require(device.startswith("3840x2160 / MSAA 2 / mirror 4 / NVIDIA GeForce RTX 4070 Ti SUPER / Direct3D 12"),device)
+                    layout = "MSAA 4 / mirror 0" if mounted else "MSAA 2 / mirror 4"
+                    require(device.startswith(f"3840x2160 / {layout} / NVIDIA GeForce RTX 4070 Ti SUPER / Direct3D 12"),device)
                     same("device",device)
                     conf = (folder/"render.txt").read_text()
                     flag = " "+self.prefix+"_"+mode if mode!="BASE" else ""
                     flags = f"diagnostics=GPU_STAGES{flag} MIRROR_1080 MSAA_2 CLIP_{self.crops[scene][0]}\n"
+                    if mounted:
+                        flags = f"diagnostics=MOUNT_4K{flag}\n"
+                        require("app=specimen\n" in conf and f"flags={self.mounts[scene]}\n" in conf,conf)
                     require(flags in conf,conf)
                     same("settings",conf.replace(flags,""))
                     frames = table(folder/"frames.csv")
@@ -82,27 +88,36 @@ class WaterStudy:
                         log = list(csv.reader(f))
                     def records(name):
                         return [r[1:] for r in log if r and r[0]==name]
-                    rays = records("ray")
-                    header,*times = records("passes")
-                    require(len(frames)==len(times)==FRAMES and not rays,tag)
-                    sun = 2048
-                    w,h,size,atlas,tile,film = map(int,records("lighting")[0])
-                    require((w,h,atlas,tile)==(sun,sun,1152,384),tag)
-                    same("allocations",[records(k) for k in ("scene","mirror","raster","lighting")])
+                    require(len(frames)==FRAMES and not records("ray"),tag)
+                    passes = records("passes")
+                    if mounted:
+                        # The viewer records the full GPU frame only.
+                        require(not passes,tag)
+                    else:
+                        header,*times = passes
+                        require(len(times)==FRAMES,tag)
+                        w,h,size,atlas,tile,film = map(int,records("lighting")[0])
+                        require((w,h,atlas,tile)==(2048,2048,1152,384),tag)
+                        same("allocations",[records(k) for k in ("scene","mirror","raster","lighting")])
                     timed = []
                     for i,row in enumerate(frames):
                         require(int(row["tick"])==i and int(row["warmup"])==int(i<24),tag)
                         total = float(row["gpu_ms"])
-                        parts = dict(zip(header,map(float,times[i]),strict=True))
-                        require(all(v>=0 and math.isfinite(v) for v in parts.values()) and
-                                abs(sum(parts.values())-total)<.00002,(tag,i))
+                        require(math.isfinite(total) and total>0,(tag,i))
+                        phases = dict.fromkeys(self.passes,"")
+                        if not mounted:
+                            parts = dict(zip(header,map(float,times[i]),strict=True))
+                            require(all(v>=0 and math.isfinite(v) for v in parts.values()) and
+                                    abs(sum(parts.values())-total)<.00002,(tag,i))
+                            phases = {k:parts[v] for k,v in self.passes.items()}
                         if i>=24 and not any(0<=i-t<=2 for t in TICKS):
-                            timed.append(dict(scene=scene,mode=mode,tick=i,total=total,**{k:parts[v] for k,v in self.passes.items()}))
+                            timed.append(dict(scene=scene,mode=mode,tick=i,total=total,**phases))
                     require(len(timed)==150,tag)
                     series.extend(timed)
                     item = dict(scene=scene,mode=mode,frames=len(timed))
                     for key in ("total",*self.passes):
-                        item[key],item[key+"_p95"]=stats([r[key] for r in timed])
+                        values = [r[key] for r in timed if r[key]!=""]
+                        item[key],item[key+"_p95"]=stats(values) if values else ("","")
                     summaries.append(item)
         if set(scenes)==set(self.crops):
             write_csv(root/"summary.csv",summaries)

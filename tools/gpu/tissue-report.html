@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ヒレと外皮を通る光　｜　浅瀬　GPU 実験 16</title>
+<style>
+:root{color-scheme:dark;--ink:#eef4ef;--line:#304349;--sea:#71dccf;--muted:#a4babd;--amber:#ffb06d}
+*{box-sizing:border-box}body{background:#0d171c;color:var(--ink);font:15px/1.8 system-ui,"Hiragino Sans",sans-serif;margin:auto;max-width:1440px;padding:36px 5vw 90px;font-variant-numeric:tabular-nums}
+header,section{padding:32px 0;border-bottom:1px solid var(--line)}header{padding-top:0}h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,4vw,58px);letter-spacing:.09em;line-height:1.6}h2{font-size:25px;margin-bottom:14px}
+p{color:#d5e2e0;max-width:78ch}small{font:12px ui-monospace,monospace;letter-spacing:.16em;color:var(--sea)}
+a{color:var(--sea)}.bar,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bar{justify-content:space-between;margin:10px 0}
+button,select{appearance:auto;font:inherit;color:inherit;background:#17272e;border:1px solid var(--line);padding:5px 11px;border-radius:6px;cursor:pointer}button:hover,button.on{background:var(--sea);color:#102329}
+.muted,figcaption{font-size:13px;color:var(--muted)}figure{margin:0}img,video{width:100%;display:block;border-radius:5px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;cursor:ew-resize;touch-action:none;isolation:isolate;background:#17272e;border-radius:6px}
+#stage img{position:absolute;pointer-events:none;user-select:none;transform-origin:0 0}
+#right{position:absolute;inset:0;overflow:hidden}#cut{position:absolute;width:2px;top:0;bottom:0;background:white;box-shadow:0 0 3px #111;pointer-events:none}
+#cut:before{content:"↔";position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:30px;background:white;color:#142222;font:bold 20px/32px system-ui;text-align:center;width:32px}
+#stage.diff #right{mix-blend-mode:difference}#stage.diff{filter:brightness(var(--boost,12))}#stage.diff #cut{display:none}
+#hint{margin:12px 0;min-height:2em}input{accent-color:var(--sea);width:100%;margin:10px 0}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:32px;align-items:start}
+
+table{width:100%;border-collapse:collapse;white-space:nowrap;margin:10px 0}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--muted);font-size:13px;font-weight:500}td:first-child,th:first-child{text-align:left}td strong{color:var(--sea)}.scroll{overflow:auto}
+#clock{color:var(--amber);font-size:24px}.note{border-left:2px solid var(--amber);padding:10px 16px;background:#19272b;margin:18px 0}
+.track{height:8px;min-width:74px;background:#233a40;border-radius:5px}.track i{height:100%;display:block;background:var(--sea);border-radius:5px}
+details{margin:18px 0;color:var(--muted)}summary{cursor:pointer;color:var(--ink)}.legend{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}body{padding:18px 4vw 55px;font-size:14px}button,select{padding:5px 8px}td,th{padding:6px}section{padding:22px 0}}
+#chart{display:block;width:100%;cursor:crosshair;touch-action:pan-y}
+#terms{margin:18px 0 6px}
+#measure{margin:12px 0;min-height:1.8em}
+.kpi{font-size:21px;color:var(--sea);white-space:nowrap}
+#watch{max-width:920px;margin:auto}
+#summary{padding-top:14px}
+#tone{display:flex;gap:8px;flex-wrap:wrap}
+#tone span{font:14px ui-monospace,monospace}
+#links{padding-top:12px}
+#map{position:relative;background:#13242b;cursor:crosshair;aspect-ratio:16/9}
+#grid{width:100%;height:100%;position:absolute;inset:0;touch-action:pan-y}
+#map img{opacity:.37}
+#read{margin-top:12px;font:14px ui-monospace,monospace}
+</style>
+<header><small>浅瀬 ＋ 標本室　 /　 GPU STUDIES　　 16　 ／　 20</small>
+<div class="bar"><h1>ヒレと外皮を通る光</h1><p>逆光に浮かぶヒレの縁。<br>その隣で、厚みのある節が光を遮る。</p></div></header>
+<section><small>01　 /　 TRANSLUCENCY　　 3840 × 2160</small>
+<div class="bar"><nav id="scenes"></nav><nav id="times"></nav></div>
+<nav id="terms"></nav>
+<nav><button id="pair">節とヒレを見比べる ↗</button><button id="switch">同じ姿勢で照明を切替 ↗</button><button id="edge">逆光でヒレの付け根へ ↗</button><button id="wide">広がりが見える場所へ ↗</button></nav>
+<p id="hint"></p>
+<div class="bar"><label>左　<select id="a"></select></label>
+<nav><button id="zoom">注目箇所を拡大</button><button id="peak">最大差へ</button><button id="diff">差分 ×10</button><button id="swap">左右入替</button></nav>
+<label>右　<select id="b"></select></label></div>
+<div id="stage"><img id="first" alt="左側の描画"><div id="right"><img id="second" alt="右側の描画"></div><div id="cut"></div></div>
+<input type="range" min="0" max="100" value="50" id="split" aria-label="比較位置">
+<div class="bar muted"><a id="leftLink" target="_blank">左の原寸画像 ↗</a><span>ドラッグで比較　／　ダブルクリックでその場所を拡大　／　左右キーで時刻変更</span><a id="rightLink" target="_blank">右の原寸画像 ↗</a></div>
+<p id="probe" class="note"></p><div id="measure"></div><div class="bar muted"><span id="region"></span><div id="tone"></div></div>
+<div class="grid" id="summary"><div id="map"><img id="guide" alt="比較位置"><canvas width="960" height="540" id="grid"></canvas></div>
+<div><h2 id="mapTitle">光が集まる場所</h2><p id="scale"></p>
+<p class="muted">平均の変化を80画素四方ごとに重ねました。色が濃いほど変化が大きい場所です。「節とヒレを見比べる」では、中央の境界線に沿って上下に並ぶ2区画（中心 1960,1240 と 1960,1400）を測ります。図に触れるとRGBの平均変化が分かります。クリックで上の写真がその位置に寄ります。</p><p id="read"></p></div></div>
+<details><summary>何を変えたか、数値の読み方</summary>
+<p>現行も部位の厚さと光の角度で透過光に色を付けます。今回はヒレの中央に厚みを足し、組織を通った光と、内部で散って戻る光を別々に近似しました。光源から見た深度を近くと奥の二段階で調べ、離れた物体の影では透過光を弱めます。1点はその場所の光だけ、4点は周囲の一つの輪、12点は三つの輪から色別の重みで光を受け取ります。背景の透け具合や表面の模様、目、付属肢、地面に落ちる影の計算は共通です。</p>
+<p>細部の明暗差は動画の範囲で上下・左右に8画素離れた点の輝度差の絶対値を平均したものです。光の筋や粒子でも変わるため、透明度そのものではありません。RGBの数値は0〜255のRGB各成分の絶対差を平均したものです。「最大差」は全画面を80画素四方に分割し、平均の差が最も大きい区画。RGBの符号付きの値は、その区画で右から左の値を引いた平均です。差分表示は絶対値を強調するため、明るさの向きは判別できません。</p></details>
+</section>
+<section><small>02　 /　 IN MOTION　　 60 FPS</small>
+<div class="bar"><h2>ヒレが重なる一瞬</h2><nav id="clips"></nav></div>
+<div class="bar"><p>上段　現行 ／ 12点　　 下段　<span id="lower">1点と12点の差</span> ／ 4点と12点 の差</p><nav id="speed"></nav></div>
+<div id="watch"><video muted loop playsinline controls id="movie"></video>
+<svg id="chart" viewBox="0 0 900 102" aria-label="下段の比較による明るさの差の推移"></svg>
+<div class="bar"><nav id="jump"></nav><span id="clock"></span></div>
+<div class="bar muted"><span style="color:var(--sea)" id="lineA"></span><span style="color:var(--amber)" id="lineB"></span></div>
+<p class="muted">動画の下段はRGBの絶対差を12倍に強調。グラフは圧縮前の512 × 288画素での明るさの絶対差の平均です。縦軸は場面ごとに自動調整。線に触れるとその時刻で止まります。F20・90・165 は上の静止画も連動します。</p></div></section>
+<section><small>03　 /　 ACROSS THE FIN　　 透過光の色</small>
+<div class="bar"><h2>根元から先端へ</h2><output id="pathValue"></output></div>
+<svg id="rays" style="width:100%;display:block" viewBox="0 0 960 285" aria-label="ヒレの位置とRGB別の透過率"></svg>
+<div class="grid"><label>根元からの位置　<input id="span" type="range" min="0" max="100" value="38"></label>
+<label>光の傾き　<input id="angle" type="range" min="0" max="90" value="24"></label></div>
+<p>ヒレの真裏から当たる光を、寝かせていくとどうなるでしょう。光が組織を長く通るほど青や緑が先に弱まり、残る光は赤みを帯びます。最も薄い先端では、三色の差は小さくなります。</p>
+<p class="muted">実験のヒレ中央を通る断面で、色の減衰だけを取り出しました。曲面をかすめる光には経路長の上限を設けています。厚さと係数は造形をもとに決めた仮説です。照明の強さ、影、散って戻る光、背景との合成も加わるため、画面のRGB値とは異なります。</p>
+</section>
+<section><small>04　 /　 GPU TIME　　 RTX 4070 Ti SUPER</small>
+<div class="bar"><h2>光を拾う範囲と描画時間</h2><nav id="perf"></nav></div>
+<div style="overflow:auto"><table><thead><tr><th>条件</th><th>全体 ms</th><th>P95</th><th>現行との差</th><th>小物・生物など</th><th>全体の中央値</th></tr></thead><tbody id="timings"></tbody></table></div>
+<svg id="cost" viewBox="0 0 900 180" style="width:100%;display:block" aria-label="各フレームのGPU時間"></svg>
+<div class="bar muted"><span style="color:#c4ced6">現行</span><span style="color:var(--sea)">4点</span><span style="color:var(--amber)">12点</span><span>縦軸はGPU時間（ms、場面ごとに調整）　横軸は録画開始からの秒数</span></div>
+<p class="muted" id="extra"></p><p class="note" id="finding"></p>
+<details><summary>測定条件</summary><p>Windows・Direct3D 12、4K。標本室は4× MSAA、浅瀬は2× MSAA、反射1920 × 1080。1条件につき1回、準備24コマと、以降の静止画保存フレームから各3コマを除く150コマを集計しました。GPUの描画時間で、実画面への表示待ちや動画の転送時間は含みません。小物・生物などの区間は浅瀬のみ。半透明の膜の描画も含めた総費用は全体の列で比較してください。実験順は場面ごとに入れ替えました。</p></details>
+<nav id="links"><a href="summary.csv">集計</a><a href="series.csv">各フレーム</a><a href="contrast.csv">細部の明暗差</a><a id="areas">静止画の差</a><a id="motion">動画の差</a></nav>
+</section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id);
+const modes=["BASE","FIN","SKIN","POINT","4","12"];
+const names={BASE:"現行",FIN:"ヒレだけ 12点",SKIN:"胴体だけ 12点",POINT:"両方 1点",4:"両方 4点",12:"両方 12点"};
+const pairs={
+ total:["現行と比べる","BASE","12","境界を左右に動かして、節と膜を別々に見てください。"],
+ fin:["ヒレだけ","BASE","FIN","遊泳ヒレと尾扇だけを変更。線状の模様の間を通る光に注目。"],
+ skin:["胴体だけ","BASE","SKIN","節の膨らみと薄い縁の明暗を比べます。"],
+ spread:["光の広がりだけ","POINT","12","厚みと色の処理を揃え、周囲の光も拾ったときの差です。"],
+ budget:["4点と12点","4","12","影の境目で三つの輪を使う価値があるでしょうか。"],
+ local:["1点だけで試す","BASE","POINT","光を拾う場所は中央だけ。新しい厚み、色、局所的な遮光と散乱を含みます。"]
+};
+const scenes={
+ rim:["標本室・逆光",[20,90,165].map(()=>[1960/3840,1320/2160,"上は節の縁、下は隣り合うヒレの根元。"])],
+ front:["標本室・通常",[20,90,165].map(()=>[.55,.373,"明るい側の背中の膨らみと、節を横切る光。"])],
+ leaf:["浅瀬・落ち葉",[20,90,165].map(()=>[.44,.389,"水面越しに、背中の茶色の濃淡を見比べます。"])],
+ lift:["浅瀬・砂底",[20,90,165].map(()=>[.47,.61,"砂の上、ヒレの動きで変わる陰りに注目。"])]
+};
+const keys=Object.keys(scenes),labels=keys.map(k=>scenes[k][0]),ticks=[20,90,165];
+let scene="rim",index=0,zoom=true,diff=false,cx,cy,term="total",spot;
+
+function nav(id,labels,callback,selected=0){
+ const box=$(id);box.replaceChildren();
+ labels.forEach((name,i)=>{
+  const b=document.createElement("button");b.textContent=name;b.classList.toggle("on",i===selected);
+  b.onclick=()=>{for(const x of box.children)x.classList.toggle("on",x===b);callback(i)};
+  box.append(b);
+ });
+}
+function magnify(on,x,y){
+ zoom=on;cx=Math.max(.1,Math.min(.9,x));cy=Math.max(.1,Math.min(.9,y));
+ for(const id of ["first","second"])$(id).style.transform=zoom?"translate("+(50-cx*500)+"%,"+(50-cy*500)+"%) scale(5)":"";
+ $("zoom").textContent=zoom?"全体へ戻る":"注目箇所を拡大";$("zoom").classList.toggle("on",zoom);
+}
+function cut(n){
+ $("split").value=n;const v=$("split").value;
+ $("cut").style.left=v+"%";$("right").style.clipPath=diff?"none":"inset(0 0 0 "+v+"%)";
+}
+$("diff").onclick=()=>{diff=!diff;$("stage").classList.toggle("diff",diff);$("diff").classList.toggle("on",diff);
+ $("split").disabled=diff;cut($("split").value)};
+$("zoom").onclick=()=>magnify(!zoom,cx,cy);
+const stage=$("stage");
+function position(e){const r=stage.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);cut(100*position(e)[0])};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))cut(100*position(e)[0])};
+stage.ondblclick=e=>{magnify(!zoom,...position(e));cut(50)};
+$("split").oninput=e=>cut(e.target.value);
+document.addEventListener("keydown",e=>{
+ if(!["ArrowLeft","ArrowRight"].includes(e.key)||/INPUT|SELECT|VIDEO/.test(e.target.tagName))return;
+ const list=$("times").children;list[(index+list.length+(e.key==="ArrowRight"?1:-1))%list.length].click();
+});
+const modesByPair=Object.keys(pairs),fmt=n=>Number(n).toFixed(3);
+const signed=v=>(v>0?"+":"")+fmt(v);
+const site=$("grid"),ctx=site.getContext("2d");
+let tiles=[],picked=0;
+function point(i){
+ picked=i;
+ const u=i%48,v=Math.floor(i/48);
+ $("read").textContent="("+ (80*u+40)+", "+(80*v+40)+")　"+tiles[i].map((x,j)=>"RGB"[j]+" "+signed(x)).join("　");
+ ctx.clearRect(0,0,960,540);
+ for(let j=0;j<tiles.length;j++){
+  ctx.fillStyle=tiles[j].ink;ctx.fillRect((j%48)*20,Math.floor(j/48)*20,20,20);
+ }
+ ctx.strokeStyle="white";ctx.lineWidth=2;ctx.strokeRect(u*20+1,v*20+1,18,18);
+}
+function samplePoint(e){
+ const r=site.getBoundingClientRect();
+ return Math.min(47,Math.max(0,Math.floor((e.clientX-r.left)*48)))+48*Math.min(26,Math.max(0,Math.floor((e.clientY-r.top)*27)));
+}
+site.onpointermove=e=>point(samplePoint(e));
+site.onclick=e=>{point(samplePoint(e));magnify(true,(picked%48+.5)/48,(Math.floor(picked/48)+.5)/27);cut(50)};
+function mapLight(a,b,t){
+ const samples=k=>data.grids[scene].find(r=>r.t===t&&r.m===k).values;
+ const left=samples(a),right=samples(b);
+ const scale=term==="budget"?.5:term==="spread"?1.5:9;
+ tiles=right.map((rgb,i)=>{
+  const dv=rgb.map((c,j)=>(c-left[i][j])/6400);
+  const luma=dv[0]*.2126+dv[1]*.7152+dv[2]*.0722;
+  const v=luma;
+  const color=v<0?"67,159,252":"255,180,75";
+  dv.ink="rgba("+color+","+Math.min(.9,Math.abs(v)/scale)+")";
+  return dv;
+ });
+ $("guide").src=path(a);
+ $("mapTitle").textContent="明るくなった場所、暗くなった場所";
+ $("scale").textContent="橙は右のほうが明るく、青は暗い場所。明るさの変化を ±"+scale+" 階調を目安に強調。";
+ point(spot?Math.floor(spot.x/80)+48*Math.floor(spot.y/80):Math.floor(cx*48)+48*Math.floor(cy*27));
+}
+function path(mode){return scene+"-"+mode+"/"+String(ticks[index]).padStart(4,"0")+".png"}
+function load(){
+ const a=$("a").value,b=$("b").value,t=ticks[index];
+ $("first").src=$("leftLink").href=path(a);
+ $("second").src=$("rightLink").href=path(b);
+ term=modesByPair.find(k=>[a,b].includes(pairs[k][1])&&[a,b].includes(pairs[k][2]));
+ for(const [i,btn] of Array.from($("terms").children).entries())btn.classList.toggle("on",modesByPair[i]===term);
+ const boost=term==="budget"?48:term==="spread"?32:10;
+ $("stage").style.setProperty("--boost",boost);
+ $("diff").textContent="差分 ×"+boost;
+ $("hint").textContent="F"+t+"　"+scenes[scene][1][index][2]+(term?pairs[term][3]:"");
+ spot=data.areas.find(r=>r.scene===scene&&r.term===term&&+r.tick===t);
+ $("peak").disabled=!spot||+spot.peak===0;
+ $("measure").textContent=spot?"RGB平均絶対差　　全景 "+Number(spot.full).toFixed(5)+"　　 動画の範囲 "+Number(spot.crop).toFixed(5)+"　　 最大差の区画 "+Number(spot.peak).toFixed(5):"上の比較項目を選ぶと、差の数値も表示します。";
+ const local=k=>data.contrast.find(r=>r.scene===scene&&+r.tick===t&&r.mode===k);
+ $("measure").textContent+="　　細部の明暗差 "+fmt(local(a).detail)+" → "+fmt(local(b).detail);
+ $("region").textContent=spot&&+spot.peak>0?"最大差の区画の中心　("+spot.x+", "+spot.y+")":"";
+ $("tone").textContent=spot&&+spot.peak>0?["r","g","b"].map(k=>k.toUpperCase()+" "+signed((pairs[term][2]===b?1:-1)*spot[k])).join("　"):"";
+ mapLight(a,b,t);
+ const probe=$("probe");
+ probe.hidden=!["rim","front"].includes(scene)||t!==90;
+ if(!probe.hidden){
+  const rgb=y=>tiles[Math.floor(y/80)*48+24].map(v=>(v>0?"+":"")+v.toFixed(1)).join("　");
+  probe.textContent="同じ場所を測る　｜　右の画像 − 左の画像（R・G・B）　　節の縁 "+rgb(1240)+"　／　ヒレ "+rgb(1400);
+ }
+}
+function show(i){
+ index=i;const [x,y]=scenes[scene][1][i];
+ magnify(zoom,x,y);load();cut(50);
+}
+for(const id of ["a","b"]){for(const k of modes)$(id).add(new Option(names[k],k));$(id).onchange=load}
+$("b").value="12";
+$("swap").onclick=()=>{const a=$("a"),b=$("b");[a.value,b.value]=[b.value,a.value];load()};
+$("peak").onclick=()=>{magnify(true,spot.x/3840,spot.y/2160);cut(50)};
+nav("terms",Object.values(pairs).map(r=>r[0]),i=>{
+ const [,a,b]=pairs[modesByPair[i]];$("a").value=a;$("b").value=b;load();cut(50);
+});
+function choose(s,i){
+ scene=s;
+ nav("scenes",labels,n=>choose(keys[n],index),keys.indexOf(s));
+ nav("times",ticks.map(t=>(t/60).toFixed(2)+" 秒"),show,i);show(i);
+}
+$("switch").onclick=()=>{
+ const x=cx,y=cy,v=$("split").value,mounted=scene==="rim"||scene==="front";
+ choose(scene==="rim"?"front":"rim",index);
+ if(mounted){magnify(zoom,x,y);cut(v)}
+};
+function feature(s,key,showDiff){
+ choose(s,1);$("terms").children[modesByPair.indexOf(key)].click();
+ if(diff!==showDiff)$("diff").click();
+ $("peak").click();
+}
+$("pair").onclick=()=>{
+ feature("rim","total",false);magnify(true,1960/3840,1320/2160);
+};
+$("edge").onclick=()=>feature("rim","fin",false);
+$("wide").onclick=()=>feature("front","spread",true);
+const video=$("movie"),chart=$("chart");let speed=.5,clipScene;
+function clip(n){
+ const s=keys[n];clipScene=s;video.src=s+".mp4";
+ const rows=data.motion[s];
+ $("lower").textContent=s==="rim"?"1点と12点の差":"現行と12点の差";
+ const key=s==="rim"?"POINT":"BASE";
+ const max=Math.max(.01,...rows.map(r=>Math.max(+r["error_"+key],+r.error_4)));
+ chart.innerHTML='<rect width="900" height="102" fill="#13242b"/>'+[key,"4"].map((k,j)=>{
+  const points=rows.map((r,i)=>(2.5+i*5)+","+(96-89*r["error_"+k]/max)).join(" ");
+  return '<polyline points="'+points+'" fill="none" stroke-width="2.5" stroke="'+(j?"#ffb06d":"#71dccf")+'"/>';
+ }).join("")+'<path d="M0 0V102" stroke="white" stroke-width="2" id="pointer"/>';
+ nav("jump",ticks.map(t=>"F"+t),i=>{seek(ticks[i]);choose(s,i)},-1);
+ if(s==="rim"){
+  const peak=document.createElement("button");
+  const at=rows.findIndex(r=>+r.error_POINT===Math.max(...rows.map(t=>+t.error_POINT)));
+  peak.textContent="広がりの差が最大の F"+at;peak.onclick=()=>seek(at);$("jump").append(peak);
+ }
+ $("motion").href=s+"-motion.csv";$("areas").href=s+"-areas.csv";
+ video.play().catch(()=>{});
+}
+function seek(i){video.pause();video.currentTime=(i+.2)/60;meter()}
+function meter(){
+ const t=Math.min(179,Math.floor(video.currentTime*60)),r=data.motion[clipScene][t];
+ $("pointer").setAttribute("transform","translate("+(t*5+2.5)+" 0)");
+ $("lineA").textContent=$("lower").textContent+"　"+fmt(clipScene==="rim"?r.error_POINT:r.error_BASE);
+ $("lineB").textContent="4点と12点 の差　"+fmt(r.error_4);
+ $("clock").textContent="F"+t+"　"+video.currentTime.toFixed(2)+" s";
+}
+function scrub(e){const r=chart.getBoundingClientRect();seek(Math.min(179,Math.max(0,Math.floor(180*(e.clientX-r.left)/r.width))))}
+chart.onpointerdown=e=>{chart.setPointerCapture(e.pointerId);scrub(e)};
+chart.onpointermove=e=>{if(chart.hasPointerCapture(e.pointerId))scrub(e)};
+video.ontimeupdate=meter;
+video.onloadedmetadata=()=>{video.playbackRate=speed;meter()};
+nav("speed",["¼ 倍","½ 倍","等速"],i=>video.playbackRate=speed=[.25,.5,1][i],1);
+function perf(n){
+ const rows=data.summary.filter(r=>r.scene===keys[n]);
+ const max=Math.max(...rows.map(r=>+r.total));
+ const visible=data.series.filter(r=>r.scene===keys[n]&&["BASE","4","12"].includes(r.mode));
+ const step=n<2?.1:.2,min=Math.floor(Math.min(...visible.map(r=>+r.total))/step)*step;
+ const high=Math.ceil(Math.max(...visible.map(r=>+r.total))/step)*step;
+ const x=f=>40+f*4.7,y=ms=>152-132*(ms-min)/(high-min);
+ let draw="";
+ for(let j=0;j<=4;j++){
+  const t=min+j*(high-min)/4;
+  draw+='<path d="M40 '+y(t)+'H886" stroke="#304349"/><text x="3" y="'+(y(t)+4)+'" font-size="12" fill="#a4babd">'+t.toFixed(2)+'</text>';
+ }
+ for(const t of [.5,1,1.5,2,2.5,3])draw+='<text x="'+(x(t*60)-15)+'" y="174" fill="#a4babd">'+t+'s</text>';
+ for(const [key,color] of [["BASE","#c4ced6"],["4","#71dccf"],["12","#ffb06d"]]){
+  let last=-1,path="";
+  for(const r of data.series.filter(r=>r.scene===keys[n]&&r.mode===key)){
+   path+=(+r.tick===last+1?"L":"M")+x(+r.tick)+" "+y(+r.total);last=+r.tick;
+  }
+  draw+='<path d="'+path+'" stroke-width="1.7" stroke="'+color+'" fill="none"/>';
+ }
+ $("cost").innerHTML=draw;
+ $("timings").innerHTML=rows.map(r=>'<tr><td>'+names[r.mode]+'</td><td><strong>'+fmt(r.total)+'</strong></td><td>'+fmt(r.total_p95)+'</td><td>'+signed(r.total-rows[0].total)+'</td><td>'+(r.detail===""?"—":fmt(r.detail))+'</td><td><div class="track"><i style="width:'+100*r.total/max+'%"></i></div></td></tr>').join("");
+ $("extra").textContent="現行からの増分　4点 は "+signed(rows[4].total-rows[0].total)+" ms、12点 は "+signed(rows[5].total-rows[0].total)+" ms。追加の描画用テクスチャはありません。";
+ const motion=data.motion[keys[n]];
+ const avg=k=>fmt(motion.reduce((sum,r)=>sum+(+r["error_"+k]),0)/motion.length);
+ $("finding").textContent=["逆光では、ヒレの付け根は明るく、節の縁は暗くなります。現行と外皮だけの条件で時間が長いコマもあるため、中央値とP95を分けて見てください。","同じ姿勢でも、通常照明では背中が明るくなります。周囲の光を拾う差は、この構図で特に確認しやすくなりました。","落ち葉のそばでは、背中の広い範囲に赤みを帯びた光が戻ります。水面越しに見ても、変更の多くは1点ですでに現れています。","水面を通して見る砂底のヒレでは、4点から12点に増やしても差が小さい場面です。"][n]+"　動画範囲での12点との平均輝度絶対差は、現行 "+avg("BASE")+"、1点 "+avg("POINT")+"、4点 "+avg("4")+" 階調。";
+}
+function column(){
+ const angle=+$("angle").value,span=+$("span").value;
+ function pathAt(i){
+  const u=Math.min(1,Math.max(0,(i/100-.04)/.59));
+  return 1.14*(9+(.56-9)*u*u*(3-2*u))/Math.max(.38,Math.cos(angle*Math.PI/180));
+ }
+ let plot='<rect width="960" height="285" fill="#152931"/>';
+ for(const t of [0,.25,.5,.75,1]){
+  const y=235-185*t;
+  plot+='<path d="M65 '+y+'H925" stroke="#304349"/><text x="54" text-anchor="end" y="'+(y+5)+'" fill="#b8c7cd">'+100*t+'%</text>';
+ }
+ const x=i=>65+8.6*i;
+ plot+='<path d="M'+x(span)+' 43V235" stroke="white" stroke-dasharray="4 3"/>';
+ [.16,.27,.43].forEach((k,c)=>{
+  const color=["#ff9376","#8fe2a4","#75bfff"][c],v=i=>2**(-pathAt(i)*k),y=i=>235-185*v(i);
+  let d="M65 "+y(0);
+  for(let i=1;i<=100;i++)d+=" L"+x(i)+" "+y(i);
+  plot+='<path d="'+d+'" stroke-width="3" fill="none" stroke="'+color+'"/><circle cx="'+x(span)+'" cy="'+y(span)+'" r="5" fill="'+color+'"/><text x="'+(65+c*173)+'" y="27" font-size="17" fill="'+color+'">'+"RGB"[c]+'　'+(100*v(span)).toFixed(1)+'%</text>';
+ });
+ $("pathValue").textContent="位置 "+span+"%　／　傾き "+angle+"°　／　光の道のり "+pathAt(span).toFixed(2)+" mm";
+ $("rays").innerHTML=plot+'<text x="65" y="264" fill="#c5dcdb">根元</text><text x="925" y="264" text-anchor="end" fill="#c5dcdb">先端</text>';
+}
+$("span").oninput=$("angle").oninput=column;column();
+choose("rim",1);nav("clips",labels,clip,0);clip(0);nav("perf",labels,perf,0);perf(0);
+</script></html>
