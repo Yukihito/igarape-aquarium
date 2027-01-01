@@ -42,6 +42,10 @@ void evolve(uint3 id:SV_DispatchThreadID){
             float v;
             if(endcap){
                 v=loadF(int2(p.x==0?1:W-2,p.y),k);
+                // Relax the outlet towards the adjacent state over one
+                // advective cell crossing. Do not reflect grid-scale noise
+                // straight back into the last fluid column.
+                if(p.x==W-1)v=lerp(loadF(p,k),v,speed);
             }else if(from.y<0 || from.y>=H){
                 v=loadF(p,opposite[k]); // halfway no slip
             }else if(!decay && dot(d,d)<=rr){

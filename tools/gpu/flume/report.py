@@ -63,6 +63,85 @@ def analyse(root):
             series[name]=[[r["cd"],r["cl"]] for r in rows]
         else:
             record["rel_l2"]=rows[-1]["rel_l2"]
+        if reynolds==100:
+            # Coarse regressions, distinct from the tighter published intervals.
+            require(.28 < record["st"] < .32 and 3 < record["cd"] < 3.5
+                    and .8 < record["cl"] < 1.2, name)
+        if reynolds==20:
+            require(max(abs(r["cl"]) for r in tail)<.02 and 5.3<record["cd"]<5.9,name)
+        if reynolds:
+            require(abs(record["flux_gap"])<.012,name)
+        else:
+            require(record["rel_l2"]<.006,name)
         result.append(record)
     write_csv(root/"summary.csv",result)
     return result,series
+
+
+def movies(root):
+    exe=root/"wake"
+    subprocess.run(["rustc","-O",HERE/"wake.rs","-o",exe],check=True)
+    for s in FIELDS:
+        with subprocess.Popen([exe,root/(s+".uv")],stdout=subprocess.PIPE) as frames:
+            subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-f","rawvideo",
+                            "-pix_fmt","rgb24","-s","1280x448","-r","30","-i","-",
+                            "-c:v","libx264","-threads","4","-crf","13","-preset","fast",
+                            "-pix_fmt","yuv420p","-movflags","+faststart",root/(s+".mp4")],
+                           stdin=frames.stdout,check=True)
+            require(frames.wait()==0,s)
+        subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-ss","6.2","-i",root/(s+".mp4"),
+                        "-frames:v","1",root/(s+".png")],check=True)
+
+
+def probes(root,s):
+    # The flow probe uses the recorded velocities at 10 samples per diameter.
+    # Encode a compact copy directly in the page for file:// playback.
+    import array
+    import base64
+    xy=array.array('h',(root/(s+".uv")).read_bytes())
+    if sys.byteorder!="little":
+        xy.byteswap()
+    return base64.b64encode(bytes(128+round((xy[i]+xy[i+2]+xy[i+880]+xy[i+882])/768)
+                     for y in range(0,82*161,2) for x in range(0,240,2)
+                     for i in (880*y+2*x,880*y+2*x+1))).decode("ascii")
+
+
+def page(root):
+    rows,series=analyse(root)
+    data=dict(rows=rows,series=series,flow={s:probes(root,s) for s in FIELDS})
+    template=(HERE/"flume.html").read_text()
+    (root/"index.html").write_text(template.replace("__DATA__",json.dumps(data,allow_nan=False)))
+
+
+def publish(root,name):
+    paths=[root/(s+".png") for s in ("steady","refined")]
+    attachments=[root/n for n in FILES+["files-channel.json","middle.png","summary.csv"]]
+    subprocess.run(["tools/gallery.sh","add","flume-"+name,*paths,
+                    "--title","17　仮想水槽と円柱の後流","--labels","静かな後流","交互に離れる渦",
+                    "--note","同じ円柱を流れが回り込む。渦と揚力の同期、格子と時間刻みによる誤差を観察する。",
+                    "--settings","D2Q9  ／  Re 20・100  ／  直径20〜60セル",
+                    "--decision","実験限定","--report",root/"index.html",
+                    "--revision",(root/"revision.txt").read_text().splitlines()[0][:12],
+                    "--command",f"python3 -I -S -B tools/gpu/flume/report.py {name} restore",
+                    "--attach",*attachments,*(root/(s+".mp4") for s in FIELDS)],check=True)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("name")
+    parser.add_argument("action",choices=("fetch","report","publish","restore"))
+    args=parser.parse_args()
+    require(re.fullmatch("[A-Za-z0-9_-]+",args.name),"invalid name")
+    root=Path("target/windows-link/Flume-"+args.name)
+    if args.action=="fetch":
+        fetch(root)
+        analyse(root)
+    elif args.action=="report":
+        analyse(root)
+        movies(root)
+        page(root)
+    elif args.action=="restore":
+        restore_files(root,root,["flume-"+args.name])
+        page(root)
+    else:
+        publish(root,args.name)
