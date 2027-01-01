@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>水面から見た街　｜　浅瀬　GPU 実験 10</title>
+<style>
+:root{color-scheme:dark;--mint:#a8e3cd;--ink:#eff6ef;--muted:#a6b9b8;--line:#334442;--bg:#101918}
+*{box-sizing:border-box}body{margin:0 auto;padding:40px 4vw 90px;max-width:1450px;background:var(--bg);color:var(--ink);font:15px/1.8 system-ui,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+header,.bar,.bands,.labels,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.bar,.labels{justify-content:space-between}header,section{border-bottom:1px solid var(--line);padding:0 0 26px}section{padding:32px 0}
+small,.k{font:12px/1.6 ui-monospace,monospace;color:var(--mint);letter-spacing:.13em}h1,h2,p{margin:0}h1{font-size:clamp(24px,3.4vw,46px);letter-spacing:.06em}h2{font-size:24px;margin:5px 0 11px}p{max-width:76ch;color:#cadad5}a{color:var(--mint)}
+button,select{background:#1d2a29;border:1px solid var(--line);color:inherit;padding:8px 13px;border-radius:6px;cursor:pointer;font:inherit;line-height:1.3}
+button.on,button:hover{color:#10201d;background:var(--mint)}nav{margin:10px 0}.bar{margin:14px 0}.muted, .labels{color:var(--muted);font-size:13px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;cursor:ew-resize;touch-action:none;isolation:isolate;background:#1c2625;border-radius:6px}
+#stage img{position:absolute;width:100%;pointer-events:none;user-select:none;transform-origin:0 0}#cut{position:absolute;width:2px;top:0;bottom:0;background:white;box-shadow:0 0 3px #111}
+#cut:before{content:"↔";position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:30px;background:white;color:#142222;font:bold 20px/32px system-ui;text-align:center;width:32px}
+#right{position:absolute;inset:0;overflow:hidden}#stage.diff #right{mix-blend-mode:difference}#stage.diff{filter:brightness(6)}#stage.diff #cut{display:none}
+input{width:100%;accent-color:var(--mint);margin:13px 0}#hint{min-height:3.6em}
+video{width:100%;display:block;margin:8px 0;border-radius:6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:18px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;border-bottom:1px solid var(--line);padding:9px 10px}td:first-child,th:first-child{text-align:left}th{color:var(--muted);font-size:13px;font-weight:500}
+td b{color:var(--mint)}.track{background:#24312f;min-width:85px}.track i{display:block;height:7px;background:var(--mint)}.trace i{background:#efbf87}
+#area{margin-top:18px;background:#1b2b29;padding:15px 19px;border-left:2px solid var(--mint)}details{margin:20px 0;color:var(--muted)}summary{cursor:pointer;color:var(--ink)}.bands{margin-top:12px}#stage.zoom img{image-rendering:pixelated}
+@media(max-width:760px){body{padding-top:20px;font-size:14px}.grid{grid-template-columns:1fr}button,select{padding:7px 8px}.muted{font-size:12px}td,th{padding:8px 5px}}
+</style>
+<header><div><div class="k">浅瀬　 /　 GPU STUDIES　　 10　 ／　20</div><h1>水面から見た街</h1></div>
+<p>同じ朝、同じ風、同じ波。<br>水面のどこから景色を見ているかで、映るものは変わるだろうか。</p></header>
+<section><small>01　 /　 4K STILL</small>
+<div class="bar"><nav id="scenes"></nav><nav id="when"></nav></div>
+<p id="hint"></p>
+<div class="bar"><label>左　<select id="a"></select></label><div class="bands"><button id="magnify">注目箇所を拡大</button><button id="diff">差分 ×6</button></div><label>右　<select id="b"></select></label></div>
+<div id="stage"><img id="first" alt="左の条件"><div id="right"><img id="second" alt="右の条件"></div><div id="cut"></div></div>
+<input type="range" min="0" max="100" value="50" id="split" aria-label="比較位置">
+<div class="labels"><a id="leftLink" target="_blank">左の原寸画像 ↗</a><span>左右にドラッグで比較　／　ダブルクリックでその位置を拡大</span><a id="rightLink" target="_blank">右の原寸画像 ↗</a></div>
+<div id="area"></div>
+</section>
+<section><small>02　 /　 MOTION　　 8 s　 ·　 60 Hz</small><h2>風のあとに、二つの輪</h2>
+<p>同じ電線を画面の同じ場所で切り出し、縦横を2倍にしました。4.3秒でいったん時間を止め、5.75秒と5.85秒に水面に触れています。細い線の連なりと、風が来たときの像のほどけ方にご注目ください。</p>
+<div class="labels" style="margin-top:16px"><span>左上　鏡像 1080p</span><span>右上　鏡像 4K</span></div>
+<video id="movie" controls loop playsinline muted preload="auto" src="wind.mp4"></video>
+<div class="labels"><span>左下　DXR 1本</span><span>右下　DXR 4本</span></div>
+<div class="bar"><nav id="seek"></nav><nav id="speed"></nav></div>
+<h2>細い電線はどう見えるか</h2>
+<div class="scroll"><table><thead><tr><th>反射</th><th>線の濃さ</th><th>静かな水面</th><th>風</th><th>一時停止</th><th>波紋</th></tr></thead><tbody id="change"></tbody></table></div>
+<p class="muted">線の濃さは項目1と同じ位置で測った周囲との明暗差。右の4列は、前フレームから輝度が8階調以上変わった画素の割合。実際の波の動きも含むため、ちらつきだけを測る指標にはなりません。すべて動画の圧縮前に集計しています。</p>
+</section>
+<section><small>03　 /　 RTX 4070 Ti SUPER　　 3840 × 2160　 ·　 MSAA 2×</small><h2>水面の広さと描画時間</h2>
+<nav id="perf"></nav><div class="scroll"><table><thead><tr><th>反射</th><th>GPU 中央値</th><th>全体の時間</th><th>95%点</th><th>鏡像</th><th>構造更新など</th><th>光線と着色</th><th>追加確保</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="muted" id="count"></p>
+<div class="grid"><div><h2>なぜ水際で違うのか</h2><p>鏡像方式では平らな水面に映る街を先に描き、波の傾きでその画像を読み出す位置をずらします。近くの草と遠くの空に同じ補正がかかります。DXR は水面まで来た光線をその場で折り返すので、すぐそばの葉が空を隠すといった前後関係が変わります。</p></div>
+<div><h2>なぜ電線は難しいのか</h2><p>1画素より細く映る線には、光線が当たったり外れたりします。鏡像はあらかじめ周囲の色を平均した画像も持っているので、波で押し縮められた細部を滑らかにできます。4本の光線でも、その平均を常に再現できるとは限りません。</p></div></div>
+<h2 style="margin-top:24px">今回の判断</h2>
+<p>通常版は今の鏡像を維持します。水際の波紋では1本でも、すぐそばにある草が映る効果の大半を得られました。電線では4本にすると波の中での明暗の変化が小さくなりますが、線も少し柔らかくなります。次に試すなら、水際では光線を使い、遠くの電線や団地には高解像度の鏡像を使い分けたいところです。</p>
+<details><summary>測定条件とデータ</summary>
+<p>Windows の同一実行ファイルで各条件を1回ずつ再生。露出の計算に使う1080p鏡像はDXRの実験でも残しています。4K鏡像の条件では測光用も4Kです。光線は水面から上向きの1回反射。空、太陽のきらめき、水底の屈折、被写界深度などは従来の処理です。4本は画素内の4点で位置と方向を一次近似。近傍の色も混ぜます。初めの24フレームと静止画取得から3フレーム、動画収録用の回を集計から除外しました。</p>
+<a href="summary.csv">時間集計</a>　<a href="series.csv">フレーム別</a>　<a href="wire.csv">電線</a>　<a href="areas.csv">静止画の差</a>　<a href="memory.json">確保容量</a>　<a href="wind.mp4">動画</a></details></section>
+
+<script>
+const data=__DATA__, el=id=>document.getElementById(id);
+const names={BASE:"鏡像 1080p",HI:"鏡像 4K",1:"DXR 1本",4:"DXR 4本"}, modes=["BASE","HI","1","4"];
+const views={
+ bank:["縁石と草",[
+ ["波紋",173,2516/3840,1042/2160,"小石の下を横切る波の輪に注目。鏡像で青く抜ける場所に、DXRではすぐそばの草が映ります。左側を4K鏡像に替えても残る差です。"],
+ ["水際",145,2516/3840,1042/2160,"水際を低い位置から見ます。水面に映り込む細い茎と、その隙間からのぞく光を見比べてください。"],
+ ["立ち位置",22,.26,.34,"一歩引いて見ると、縁石の左の暗い水面で、草の映り込みが変わります。"]]],
+ wind:["水面と電線",[
+ ["静けさ",20,2752/3840,592/2160,"いちばん細い電線の縁を拡大してみてください。1本と4本を左右に置くと、線を拾う密度の違いがよく見えます。"],
+ ["風",251,2752/3840,592/2160,"波の傾きが変わり、電線が細かくちぎれる瞬間。下の動画でも同じ範囲を追えます。"],
+ ["二つの輪",378,2752/3840,592/2160,"二つの波紋が電線を横切ります。明るい空と細い黒い線の入り交じり方を見比べてください。"],
+ ["余韻",479,2752/3840,592/2160,"波が通り過ぎたあとの水面。木の映り込みと空の境界にも注目してください。"]]],
+ street:["通学路",[
+ ["歩き始め",80,.51,.266,"普段の目線で眺めたときの差です。奥の白い団地と電柱が水面に折り返す位置を見比べてください。"],
+ ["くぼみ",331,.41,.285,"足元に近づくと、青いくぼみの向こうの水面に街並みが小さく映ります。"]]]
+};
+function buttons(id,items,handler,initial=0){
+ const parent=el(id);parent.replaceChildren();
+ items.forEach((txt,i)=>{const b=document.createElement("button");b.textContent=txt;b.classList.toggle("on",initial===i);
+ b.onclick=()=>{for(const x of parent.children)x.classList.toggle("on",x===b);handler(i)};parent.append(b)});
+}
+let scene="bank", index=0, zoom=false, diff=false, cx,cy;
+for(const id of ["a","b"]){for(const m of modes)el(id).add(new Option(names[m],m));el(id).onchange=images}
+el("b").value="4";
+function images(){
+ const t=views[scene][1][index][1];
+ const areas=data.areas.filter(r=>r.scene===scene && +r.tick===t);
+ el("area").hidden=!areas.length;
+ el("area").textContent="注目箇所の中央 512 × 224 画素で、色が8階調以上変わった割合（RGBのうち1つ以上）";
+ for(const row of areas){
+  if(row.a==="HI")continue;
+  const pct=document.createElement("div");
+  pct.textContent=names[row.a]+" → "+names[row.b]+"　　 "+(+row.percent).toFixed(2)+" %";
+  el("area").append(pct);
+ }
+ const tick=String(views[scene][1][index][1]).padStart(4,"0");
+ for(const [id,pic,link] of [["a","first","leftLink"],["b","second","rightLink"]]){
+  const file=scene+"-"+el(id).value+"/"+tick+".png";el(pic).src=file;el(link).href=file;
+ }
+}
+function magnify(on,x,y){
+ zoom=on;cx=Math.max(.1,Math.min(.9,x));cy=Math.max(.1,Math.min(.9,y));
+ for(const id of ["first","second"])el(id).style.transform=zoom?"translate("+(50-cx*500)+"%,"+(50-cy*500)+"%) scale(5)":"";
+ el("stage").classList.toggle("zoom",zoom);el("magnify").textContent=zoom?"全体へ戻る":"注目箇所を拡大";
+ el("magnify").classList.toggle("on",zoom);
+}
+function cut(n){
+ el("split").value=n;const v=el("split").value;
+ el("cut").style.left=v+"%";el("right").style.clipPath=diff?"none":"inset(0 0 0 "+v+"%)";
+}
+function show(i){
+ index=i;const [,tick,x,y,hint]=views[scene][1][i];
+ el("hint").textContent="F"+String(tick).padStart(4,"0")+"　"+hint;
+ magnify(zoom,x,y);images();cut(50);
+}
+function select(s){
+ scene=s;buttons("when",views[s][1].map(x=>x[0]),show);show(0);
+}
+buttons("scenes",Object.values(views).map(v=>v[0]),i=>select(Object.keys(views)[i]));select(scene);
+el("diff").onclick=()=>{diff=!diff;el("stage").classList.toggle("diff",diff);el("diff").classList.toggle("on",diff);
+ el("split").disabled=diff;cut(el("split").value)};
+el("magnify").onclick=()=>magnify(!zoom,cx,cy);
+const stage=el("stage");
+function position(e){const r=stage.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);cut(100*position(e)[0])};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))cut(100*position(e)[0])};
+stage.ondblclick=e=>{magnify(!zoom,...position(e));cut(50)};
+el("split").oninput=e=>cut(e.target.value);
+const video=el("movie");
+buttons("seek",["先頭","風","波紋"],i=>{video.currentTime=[0,3.35,5.65][i];video.play()},-1);
+buttons("speed",["¼ 倍","½ 倍","等速"],i=>video.playbackRate=[.25,.5,1][i],2);
+for(const mode of modes){
+ const rows=data.wire.filter(r=>r.mode===mode);
+ el("change").insertAdjacentHTML("beforeend","<tr><td>"+names[mode]+"</td><td>"+(+rows[0].contrast).toFixed(1)+"</td>"+rows.map(r=>"<td>"+(+r.percent).toFixed(3)+" %</td>").join("")+"</tr>");
+}
+function perf(i){
+ const rows=data.summary.filter(r=>r.scene===["timing","bank","street"][i]);
+ const size=m=>Object.values(data.memory[m]).reduce((a,b)=>a+b,0)/1048576;
+ el("rows").innerHTML=rows.map(r=>{
+ const ms=k=>+r[k]?(+r[k]).toFixed(3):"—";
+ const color=+r.trace?"trace":"";
+ return "<tr><td>"+names[r.mode]+"</td><td><b>"+ms("total")+"</b></td><td><div class='track "+color+"'><i style='width:"+r.total*100/12+"%'></i></div></td>"+
+ ["total_p95","mirror","update","trace"].map(k=>"<td>"+ms(k)+"</td>").join("")+"<td>"+(size(r.mode)-size("BASE")).toFixed(1)+" MiB</td></tr>";
+ }).join("");
+ el("count").textContent="各条件 "+rows[0].frames+" フレーム。単位は ms。時間は画面への提示を含まないGPU計測値です。追加確保は通常の鏡像に対する比較で、DXRの作業領域も含みます。";
+}
+buttons("perf",["水面と電線","縁石と草","通学路"],perf);perf(0);
+</script></html>
