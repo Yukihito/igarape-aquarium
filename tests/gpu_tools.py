@@ -18,6 +18,25 @@ resources = shaders["r"]
 
 
 class VirtualFlume(unittest.TestCase):
+    def test_foil_interval_average(self):
+        m = runpy.run_path(str(ROOT / "tools/gpu/flume/foil.py"))
+        log = [{"ct": 99}] + [{"ct": i % 40} for i in range(640)]
+        self.assertEqual(m["cycles"](log), [19.5]*16)
+        for name, high in m["HIGH"].items():
+            self.assertEqual(m["PLAN"][name][2:], m["PLAN"][high][2:])
+
+    def test_foil_probe_coordinates(self):
+        m = runpy.run_path(str(ROOT / "tools/gpu/flume/foil.py"))
+        # Probe 3 chords downstream (x=5 in the crop), ignoring the
+        # repeated final frame and the transverse velocity.
+        v = [0]*(200*80*81*2)
+        for t in range(80):
+            v[(t*80+37)*400+198] = 4096
+            v[(t*80+37)*400+201] = -4096
+        p = m["section"](v)
+        self.assertEqual(p[37], .5)
+        self.assertEqual(sum(p), .5)
+
     def test_lift_frequency(self):
         import math
         estimate = runpy.run_path(str(ROOT / "tools/gpu/flume/report.py"))["frequency"]
