@@ -193,7 +193,7 @@ def add(args):
     paths = [safe(Path.cwd(), n) for n in args.paths + args.attach]
     entry["start"] = args.start
     for src in paths:
-        if not src.is_file() or src.suffix.lower() not in (*IMAGES, ".mp4", ".csv", ".txt", ".json", ".scene"):
+        if not src.is_file() or src.suffix.lower() not in (*IMAGES, ".mp4", ".csv", ".txt", ".json", ".scene", ".uv"):
             raise ValueError(f"対応していないファイルです {src}")
         entry["files"].append(dict(name=src.name, local=str(src.relative_to(Path.cwd())),
                                    size=src.stat().st_size, sha256=digest(src)))
