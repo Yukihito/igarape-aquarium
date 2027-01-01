@@ -12,7 +12,7 @@ src=tools/gpu/flume
 cp "$src/channel.hlsl" "$out/"
 {
     git rev-parse HEAD
-    shasum -a 256 "$src/driver.cpp" "$out/channel.hlsl" "$out/flume.exe"
+    shasum -a 256 "$src/driver.cpp" "$src/channel.h" "$out/channel.hlsl" "$out/flume.exe"
 } > "$out/revision.txt"
 {
     echo '@echo off'

@@ -1,13 +1,25 @@
 // D2Q9 with f_i - w_i stored for accuracy at small Mach numbers.
 // Each dispatch pulls the previous post-collision populations. Lattice units.
+#ifndef FIN
 cbuffer Run : register(b0) {
     int W, H, D, stepId;
     float speed, omega;
     uint decay, observe;
 };
+#else
+cbuffer Motion : register(b0) {
+    int W,H,D,stepId;
+    float speed,omega;
+    uint first,observe;
+    float sine,cosine,heave,vy;
+    float spin,enabled;
+};
+#endif
 RWStructuredBuffer<float> src : register(u0);
 RWStructuredBuffer<float> dst : register(u1);
+#ifndef FIN
 RWStructuredBuffer<float4> field : register(u2);
+#endif
 static const int2 c[9]={int2(0,0),int2(1,0),int2(-1,0),int2(0,1),int2(0,-1),
                          int2(1,1),int2(-1,-1),int2(1,-1),int2(-1,1)};
 static const int opposite[9]={0,2,1,4,3,6,5,8,7};
@@ -18,6 +30,7 @@ float eq(int k,float dr,float2 u){
 }
 float loadF(int2 p,int k){return src[p.x+W*(p.y+H*k)];}
 
+#ifndef FIN
 [numthreads(32,8,1)]
 void evolve(uint3 id:SV_DispatchThreadID){
     int2 p=id.xy;
@@ -83,3 +96,4 @@ void evolve(uint3 id:SV_DispatchThreadID){
     }
     if(observe)field[n]=float4(u/speed,force);
 }
+#endif
