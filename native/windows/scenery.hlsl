@@ -126,8 +126,10 @@ float4 streetColor(Surface v,bool reflection){
     // @BOUNCE
 #endif
     if(!reflection){
+        bool bed=p.y<0. && (v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit);
+        if(bed)bounce-=crawlerLoss(p,n,c,bounce);
         c+=focusedLight(p,pixel);
-        if(p.y<0. && (v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit))
+        if(bed)
             c*=swimmerLighting(p,f,membraneMap,true,shadeAmount);
     }
     c*=lerp(1.,float3(.51,.575,.665),shadeAmount*(v.kind==ShoreButterbur?.43:.65));
@@ -147,11 +149,13 @@ float3 baseRoad(Surface v){
 float4 lightRoad(float3 c,Surface v){
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     c=trackedSand(c,v,pixel,f.light.xyz,printMap);
-    float amount=shade(v.world,normalize(v.normal),false,shadow,f);
+    float3 n=normalize(v.normal);
+    float amount=shade(v.world,n,false,shadow,f);
     float3 bounce=0.;
 #ifdef BANK_LIGHT
     bounce=c*groundGain(v.world.xz,bank)*lerp(.34,.48,amount);
 #endif
+    if(v.world.y<0.)bounce-=crawlerLoss(v.world,n,c,bounce);
     c+=focusedLight(v.world,pixel);
     if(v.world.y<0.)c*=swimmerLighting(v.world,f,membraneMap,true,amount);
     c*=lerp(1.,float3(.51,.575,.665),amount*.72);

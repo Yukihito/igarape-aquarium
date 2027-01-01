@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三葉虫の下に残る陰り ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}body{margin:4vh auto 8vh;width:min(94%,1190px);background:#10191d;color:#e9f1ee;font:16px/1.8 system-ui}
+small{color:#e3be87;letter-spacing:.12em}h1,h2{font:500 clamp(23px,3vw,35px)/1.4 serif;margin:.3em 0}h2{font-size:24px;margin-top:2em}
+p,figcaption{color:#c2d2d3}p{max-width:49em;margin:.8em 0}video,img{width:100%;display:block}video{aspect-ratio:2}
+header,.pair,.grid{display:grid;grid-template-columns:1fr 1fr}header,figcaption{text-align:center;background:#213036;font-size:14px;padding:.3em}
+.grid{gap:1em}figure{margin:0;min-width:0}label{display:inline-block;background:#23343b;padding:.28em 1em;border-radius:6px;cursor:pointer;margin:.5em .25em .65em 0}
+input{position:absolute;opacity:0;width:1px;height:1px}input:focus-visible+label{outline:2px solid white}input:checked+label{background:#e8d6af;color:#161e20}
+.grid figure{display:grid;grid-template-columns:auto auto 1fr}.grid img{grid-area:2/1/3/4}input:first-child:checked~img:last-child{visibility:hidden}input:nth-of-type(2):checked~img:first-of-type{visibility:hidden}
+@media(max-width:650px){body{font-size:14px}.grid{grid-template-columns:1fr}header,figcaption{font-size:12px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　03</small>
+<h1>三葉虫の下に残る陰り</h1>
+<p>歩き出す三葉虫の尾にご注目ください。棘の隙間からのぞく地面に、殻の縁に沿った柔らかい陰りがついていきます。</p>
+<header><span>採用前</span><span>採用後</span></header>
+<video autoplay muted controls loop playsinline src="../../target/return-contact03/crossing.mp4" poster="../../target/return-contact03/cover.png" aria-label="小石をまたぐ三葉虫の比較"></video>
+<small>MacBook Air M2　／　同一時刻の中央を切り出し　30 fps</small>
+<h2>同じ位置で切り替える</h2>
+<p>各写真のボタンで切り替えられます。小石の上では甲羅のすぐ外側、砂の上では胸の両脇と脚の隙間を見ると、わずかな変化を追いやすくなります。</p>
+<div class="grid">
+<figure>
+<input id="a" name="stone" type="radio"><label for="a">採用前</label>
+<input id="b" name="stone" type="radio" checked><label for="b">採用後</label>
+<img alt="小石をまたぐ個体の採用前" src="../../target/return-contact03/win-old-chip.png">
+<img alt="小石をまたぐ個体の採用後" src="../../target/return-contact03/win-new-chip.png">
+</figure>
+<figure>
+<input id="c" name="sand" type="radio"><label for="c">採用前</label>
+<input id="d" name="sand" type="radio" checked><label for="d">採用後</label>
+<img alt="砂底の個体の採用前" src="../../target/return-contact03/trail-ctrl.png">
+<img alt="砂底の個体の採用後" src="../../target/return-contact03/trail-fine.png">
+</figure>
+</div>
+<h2>光線を追った実験と、どこまで似たか</h2>
+<p>それぞれの方式で遮蔽を加えたときの変化を10倍に強調しました。明るい部分ほど大きく変わった場所です。黒く抜けた殻の内側は、変更の影響がほとんどありません。</p>
+<div class="pair">
+<figure><figcaption>今回の近似</figcaption><img alt="頭・胸・尾による遮蔽の差分" src="../../target/return-contact03/change.png"></figure>
+<figure><figcaption>実験13　DXR・16本</figcaption><img alt="光線追跡による遮蔽の差分" src="../../target/return-contact03/study.png"></figure>
+</div>
+<p>両方とも尾の付け根から棘の間へ、陰りが薄く広がります。今回は頭・胸・尾の傾きと底の距離を使い、触角や細い脚が周囲の光を遮る分は省きました。脚が日差しを遮る影は従来のままです。</p>
+<small>RTX 4070 Ti SUPER　／　4K 中央 1040 × 1040　／　1.50 秒</small>
+<p>小石の場面で増えたGPU時間は約0.035 ms。実験13では約12.72 msでした。実験後に水底の集光も変わったため、各時点での遮蔽の有無を比べています。</p>
+</html>

@@ -6,24 +6,25 @@ float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
 #endif
                       constant AquaSwimmerShadow *swimmers,texture2d<half> film,
                       constant float4 *patches,texture2d<half> tracks,
-                      depth2d<float> shadow,texture2d<half> beams){
+                      depth2d<float> shadow,texture2d<half> beams SHELL_PARAMS){
     float3 p=v.world;
     c=trackedSand(c,v,pixel,f.light.xyz,patches,tracks);
-    float shadeAmount=shade(p,normalize(v.normal),false,shadow,f);
+    float3 n=normalize(v.normal);
+    float shadeAmount=shade(p,n,false,shadow,f);
+    float3 bounce=0.;
 #ifdef BANK_LIGHT
-    float3 bounce=c*groundGain(p.xz,bank)*mix(.34,.48,shadeAmount);
+    bounce=c*groundGain(p.xz,bank)*mix(.34,.48,shadeAmount);
 #endif
+    if(p.y<0.)bounce-=crawlerLoss(p,n,c,bounce SHELL_ARGS);
     c+=refractedLight(p,f,pixel,beams);
     if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
-#ifdef BANK_LIGHT
     c+=bounce;
-#endif
     return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
 }
 
 fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
-                        BANK_ARGUMENT
+                        BANK_ARGUMENT SHELL_INPUTS
                          texture2d<float> cracks [[texture(24)]],
                          constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                          constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
@@ -37,12 +38,12 @@ fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     float3 c=roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
                           asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail,micro);
-    return illuminateRoad(c,v,f,pixel,BANK_ROAD swimmers,film,patches,tracks,shadow,beams);
+    return illuminateRoad(c,v,f,pixel,BANK_ROAD swimmers,film,patches,tracks,shadow,beams SHELL_ARGS);
 }
 
 // Match the original MSAA coverage even on the broken edge of a hollow.
 fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
-                        BANK_ARGUMENT
+                        BANK_ARGUMENT SHELL_INPUTS
                         uint face [[primitive_id]],constant AquaFrame& f [[buffer(1)]],
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant float4 *patches [[buffer(3)]],texture2d<half> tracks [[texture(22)]],
@@ -62,5 +63,5 @@ fragment float4 litRoad(Surface v [[stage_in]],uint mask [[sample_mask]],
     }
     float3 c=float3(cached.rgb);
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
-    return illuminateRoad(c,v,f,pixel,BANK_ROAD swimmers,film,patches,tracks,shadow,beams);
+    return illuminateRoad(c,v,f,pixel,BANK_ROAD swimmers,film,patches,tracks,shadow,beams SHELL_ARGS);
 }

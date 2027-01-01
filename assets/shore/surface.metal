@@ -1,5 +1,5 @@
 fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
-                        BANK_ARGUMENT
+                        BANK_ARGUMENT SHELL_INPUTS
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant uint& reflection [[buffer(4)]],
                         depth2d<float> shadow [[texture(0)]],
@@ -155,8 +155,9 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         indirect=swimmerFill(probes,p,n,c,tissue);
     }
 #endif
-    c+=refractedLight(p,f,pixel,beams);
     bool bed=v.kind==ShoreLitter || v.kind==ShoreStone || v.kind==ShoreGrit;
+    if(!reflection && bed && p.y<0.)indirect-=crawlerLoss(p,n,c,float3(0.) SHELL_ARGS);
+    c+=refractedLight(p,f,pixel,beams);
     bool crawler=trilobitePart(v);
     if(p.y<0. && (bed || crawler || v.kind==ShorePikaia))
         c*=swimmerLighting(p,f,swimmers,film,bed,shadeAmount);

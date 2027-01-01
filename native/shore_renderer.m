@@ -389,6 +389,8 @@ typedef struct {
     [e setFragmentBytes:next->patches length:sizeof(next->patches) atIndex:3];
     const uint32_t reflection=mirror;
     [e setFragmentBytes:&reflection length:sizeof(reflection) atIndex:4];
+    [e setFragmentBytes:draw->model.poses+AquaSwimWakes length:AquaCrawlers*sizeof(AquaPose) atIndex:6];
+    [e setFragmentBytes:draw->model.plates.frames length:sizeof(draw->model.plates.frames) atIndex:7];
     [e setFragmentBytes:draw->shadows length:sizeof(draw->shadows) atIndex:2];
     [e setFragmentTexture:_materials.danchi atIndex:1];
     [e setFragmentTexture:_materials.albedo[Concrete] atIndex:4];

@@ -21,7 +21,7 @@ if stage=="indirect":
 scenery=parts(headers,"scenery.hlsl")
 entry=lib["assemble"](parts(win,stage+".hlsl"),{"TRACE_VIEWS":views})
 if stage=="penumbra":
-    hook="float amount=shade(v.world,normalize(v.normal),false,shadow,f);"
+    hook="float amount=shade(v.world,n,false,shadow,f);"
     start="float4 lightRoad(float3 c,Surface v)"
     if scenery.count(hook)!=1 or scenery.count(start)!=1:
         raise ValueError("Review the road receiver and its direct light")
@@ -34,6 +34,9 @@ if stage=="indirect":
         "Surface creature(AquaVertex a)": entry+"\nSurface creature(AquaVertex a)",
         "indirect=swimmerFill(probes,p,n,c,tissue);":
             "indirect=swimmerFill(probes,p,n,c,tissue)+movingFill(v,n,c,tissue);",
+        # Compare the DXR approximation to the original unoccluded bed.
+        "    if(v.world.y<0.)bounce-=crawlerLoss(v.world,n,c,bounce);": "",
+        "        if(bed)bounce-=crawlerLoss(p,n,c,bounce);": "",
         "    c+=focusedLight(v.world,pixel);":
             "    bounce-=(.22*c+bounce)*shelter(v);\n    c+=focusedLight(v.world,pixel);",
         "        c+=focusedLight(p,pixel);":
@@ -51,6 +54,6 @@ shader="\n".join([
     parts(headers,"animal-materials.h"),parts(assets/"shaders","noise.h animal_pose.h tissue.h animal_material.h"),
     parts(headers,"street-buffers.hlsl shore-materials.h"),parts(win,"street.hlsl"),
     parts(assets,"shore_projection.h"),
-    parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h caustics.h"),
+    parts(assets/"shaders","sky.h gust.h plant.h bank.h wind_waves.h contact_waves.h caustics.h crawler_light.h"),
     scenery,entry])
 (out/(stage+".hlsl")).write_text(shader)
