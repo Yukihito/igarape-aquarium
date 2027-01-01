@@ -19,9 +19,10 @@ struct ShoreControls {
     float initialHeight = 0, pausedTime = 0;
     float testForward[3] = {};
     void formatTitle(wchar_t (&text)[640], const wchar_t *adapter) const {
-        const wchar_t *label = L"通常（2× MSAA・反射 50%）";
+        const wchar_t *label = L"通常（2× MSAA・反射 50%・影 2048）";
         if (quality == shore::Quality::High)
-            label = renderer.mirrorSamples == 4 ? L"高画質（4× MSAA・反射 75%）" : L"高画質（2× MSAA・反射 75%）";
+            label = renderer.mirrorSamples == 4 ? L"高画質（4× MSAA・反射 75%・影 4096）"
+                                                : L"高画質（2× MSAA・反射 75%・影 4096）";
         swprintf(text, 640, L"浅瀬    /    %ls    Q  切り替え    |    %ls    ·    DirectX 12    |    "
                  L"F  歩行・鑑賞     WASD  移動     クリック  見回す・水面を叩く     C  しゃがむ     "
                  L"1  アノマロカリス     2  三葉虫     Esc  戻る", label, adapter);
@@ -357,6 +358,11 @@ struct ShoreControls {
         wchar_t title[640];
         if (!GetWindowTextW(hwnd, title, 640) || !wcsstr(title, high ? L"75%" : L"50%"))
             return false;
+        const auto sun = renderer.shadow->GetDesc();
+        const UINT side = high ? 4096 : 2048;
+        if (!wcsstr(title, high ? L"影 4096" : L"影 2048") || renderer.sunSize != side ||
+            sun.Width != side || sun.Height != side || sun.SampleDesc.Count != 1)
+            return false;
         Resource *images[] = {m.reflected.p, m.reflectedZ.p, m.mirror.p};
         for (auto *image : images)
             if (image->GetDesc().Width != w || image->GetDesc().Height != h)
@@ -367,7 +373,7 @@ struct ShoreControls {
             renderer.targets.z->GetDesc().SampleDesc.Count != count ||
             (road.p && road->GetDesc().SampleDesc.Count != count))
             return false;
-        printf("quality,%u,%u,%u,%u,%u,%u\n", width, height, w, h, count, UINT(road.p != nullptr));
+        printf("quality,%u,%u,%u,%u,%u,%u,%u\n", width, height, w, h, count, UINT(road.p != nullptr), side);
         return true;
     }
     bool verify(HWND hwnd, UINT i, const AquaFrame &f) {
@@ -529,7 +535,7 @@ struct ShoreControls {
                 SendMessageW(hwnd, WM_KEYDOWN, 'Q', 0);
                 break;
             }
-            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad / drift / paused MSAA OK");
+            puts("Win32 walk / crouch / focus / resize / swimmer / tap / crawler / optics / simulated pad / drift / paused MSAA and sun map OK");
             DestroyWindow(hwnd);
         }
         }

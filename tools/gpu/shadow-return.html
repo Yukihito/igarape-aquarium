@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>白線と砂底に落ちる影 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+body{margin:4vh auto 8vh;width:min(94%,1360px);color:#eef3ef;background:#10191e;font:15px/1.65 system-ui}
+h1,h2{font:500 clamp(24px,3vw,34px) serif;margin:.25em 0}
+h2{font-size:23px;margin-top:1.4em}
+small{color:#c8b18a;letter-spacing:.12em}
+p{color:#c3d0cf;margin:.65em 0 1.1em}
+nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+button,select{background:#233238;color:inherit;border:1px solid #48606a;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button[aria-pressed=true]{background:#e5d3af;color:#121a1e}
+input{min-width:100px;flex:1;accent-color:#e5d3af}
+output{font-variant-numeric:tabular-nums}
+aside{display:grid;grid-template-columns:1fr 1fr;background:#233238;text-align:center;padding:.38em}
+[hidden]{display:none!important}
+video,img{display:block;width:100%}
+video{aspect-ratio:32/9}
+#detail{position:relative;width:min(100%,960px);overflow:hidden;aspect-ratio:16/9;touch-action:pan-y;cursor:ew-resize}
+#detail img{position:absolute;inset:0;width:200%;max-width:none}
+#detail #high{left:-100%}
+#detail #diff{width:100%}
+#rule{position:absolute;top:0;bottom:0;width:2px;pointer-events:none;background:#f9e2ab;box-shadow:0 0 4px #222}
+#split{width:min(100%,960px);margin:10px 0}
+a{color:#b5d6e5}
+@media(max-width:670px){button,select{font-size:13px;padding:5px 8px}}
+</style>
+<small>浅瀬　／　GPU 実験の反映　07　　Windows</small>
+<h1>白線と砂底に落ちる影</h1>
+<p>太陽の影を描く画像の一辺を2倍にしました。主画面は4倍 MSAA、反射は縦横75%、ヒレの透過光は1匹あたり384²にそろえています。</p>
+<nav aria-label="場面と表示方法">
+<button data-scene="canopy" aria-pressed="true">白線の木漏れ日</button>
+<button data-scene="body" aria-pressed="false">砂底の付属肢</button>
+<button id="compare" aria-pressed="false">動画の差分を8倍に強調</button>
+</nav>
+<p id="guide" aria-live="polite"></p>
+<aside><span id="left">前回の高画質　2048²</span><span id="right">今回の高画質　4096²</span></aside>
+<video autoplay muted loop playsinline src="../../target/return-shadow07/canopy.mp4" aria-label="太陽の影の違い"></video>
+<nav>
+<button id="play">再生</button>
+<button id="stop">1.50 秒で止める</button>
+<input type="range" id="time" min="0" max="179" value="0" aria-label="動画のコマ">
+<output>0.00 秒</output>
+<select aria-label="再生速度"><option value="1">等速</option><option value=".5">½ 倍速</option><option value=".25">¼ 倍速</option></select>
+</nav>
+<small>4K 切り出し　／　各 3 秒　／　60 fps</small>
+<h2>1.50 秒の影を重ねて見る</h2>
+<p>境界を左右に動かして、影の先端を見比べてください。Q キーで同じ場所を交互に表示できます。差分は設定変更で色が変わった部分を示します。</p>
+<nav aria-label="静止画">
+<button data-mode="before">2048²</button>
+<button data-mode="split">左 2048² ／ 右 4096²</button>
+<button data-mode="after">4096²</button>
+<button data-mode="diff">差分を8倍に強調</button>
+</nav>
+<div id="detail">
+<img id="low" alt="前回の高画質" src="../../target/return-shadow07/canopy.png">
+<img id="high" alt="今回の高画質" src="../../target/return-shadow07/canopy.png">
+<img id="diff" alt="明るいところほど差が大きい" src="../../target/return-shadow07/canopy-delta.png" hidden>
+<div id="rule"></div>
+</div>
+<input type="range" id="split" min="0" max="100" value="50" aria-label="比較境界">
+<p>4Kの全景を開く　<a id="before">2048²</a>　<a id="after">4096²</a></p>
+<p id="cost"></p>
+<small>RTX 4070 Ti SUPER　／　3840 × 2160　／　画面外で測定した156フレームの中央値</small>
+<script>
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+const video=$('video'), pos=$('#time'), slider=$('#split'), base='../../target/return-shadow07/';
+let scene='canopy', difference=false, mode='split';
+function still(){
+ const cut=Number(slider.value);
+ $('#high').style.clipPath='inset(0 0 0 '+(50+cut/2)+'%)';
+ $('#diff').hidden=mode!=='diff';
+ $('#rule').hidden=mode!=='split';
+ $('#rule').style.left=cut+'%';
+ all('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+}
+function change(value){
+ slider.value=value;
+ mode=slider.value==='0'?'after':slider.value==='100'?'before':'split';
+ still();
+}
+function setScene(){
+ const leaf=scene==='canopy';
+ $('#guide').textContent=leaf?'白線の上、右側にある細長い葉の影に注目。葉と葉の間の明るい隙間が見えやすくなります。':'画面の左下を通る付属肢の影に注目。水中の光が揺れる中で、内側に並ぶ棘の形が浮かびます。';
+ $('#cost').textContent=leaf?'描画全体は 4.23 → 4.51 ms。影の作成に加えて、光の帯を描く際も高精細な影の画像を参照します。':'描画全体は 3.99 → 4.02 ms。頭や付属肢の輪郭に変化が現れます。ヒレの影を柔らかくする設定は共通です。';
+ all('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===scene));
+ $('#low').src=$('#high').src=base+scene+'.png';
+ $('#diff').src=base+scene+'-delta.png';
+ $('#before').href=base+scene+'-prev/0090.png';
+ $('#after').href=base+scene+'-high/0090.png';
+ still();
+}
+function changeMovie(){
+ const time=video.currentTime, playing=!video.paused;
+ $('#compare').setAttribute('aria-pressed',String(difference));
+ $('#left').textContent=difference?'今回の高画質　4096²':'前回の高画質　2048²';
+ $('#right').textContent=difference?'差分　8倍':'今回の高画質　4096²';
+ video.autoplay=false;
+ video.onloadedmetadata=()=>{
+  video.currentTime=time;
+  video.playbackRate=Number($('select').value);
+  if(playing)video.play().catch(()=>{});
+ };
+ video.src=base+scene+(difference?'-diff':'')+'.mp4';
+}
+function update(){
+ pos.value=Math.round(video.currentTime*60);
+ $('output').value=video.currentTime.toFixed(2)+' 秒';
+ $('#play').textContent=video.paused?'再生':'一時停止';
+}
+function seek(t){video.pause();video.currentTime=t/60;update()}
+all('[data-scene]').forEach(b=>b.onclick=()=>{
+ if(scene===b.dataset.scene)return;
+ scene=b.dataset.scene; setScene(); changeMovie();
+});
+$('#compare').onclick=()=>{difference=!difference;changeMovie()};
+all('[data-mode]').forEach(b=>b.onclick=()=>{
+ const key=b.dataset.mode;
+ if(key==='diff'){mode=key;still()}else change(key==='split'?50:key==='after'?0:100);
+});
+slider.oninput=()=>change(slider.value);
+const detail=$('#detail');
+function slide(e){const r=detail.getBoundingClientRect();change(100*(e.clientX-r.left)/r.width)}
+detail.onpointerdown=e=>{detail.setPointerCapture(e.pointerId);slide(e)};
+detail.onpointermove=e=>{if(detail.hasPointerCapture(e.pointerId))slide(e)};
+detail.ondragstart=()=>false;
+document.addEventListener('keydown',e=>{
+ if(e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.key.toLowerCase()!=='q')return;
+ change(mode==='after'?100:0);
+});
+video.ontimeupdate=video.onplay=video.onpause=update;
+pos.oninput=()=>seek(Number(pos.value));
+$('#stop').onclick=()=>seek(90);
+$('select').onchange=e=>video.playbackRate=Number(e.target.value);
+$('#play').onclick=()=>video.paused?video.play():video.pause();
+setScene();
+</script>
+</html>

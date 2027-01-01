@@ -271,6 +271,15 @@ struct Renderer {
     }
     void textures(const AquaPng &png) {
         texture(png, pigment, gpu::view::pigment);
+        resizeSun(sunSize);
+    }
+    // This depth map follows the light, not the window. The DSV and SRV
+    // share a resource and must be replaced together between submissions.
+    void resizeSun(UINT side) {
+        if (shadow.p && sunSize == side)
+            return;
+        requireIdle();
+        sunSize = side;
         image(shadow, sunSize, sunSize, DXGI_FORMAT_R32_TYPELESS, 1,
               D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};

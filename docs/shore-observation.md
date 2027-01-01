@@ -34,7 +34,7 @@ target/release/specimen --replay target/head-a target/head-b
 ```
 
 - 起動オプションは `--observe` の前に書く。浅瀬は `--no-grain`、`--no-spill`、`--no-adaptation`、`--no-focus-drift`、`--no-dof`、`--no-probes`、`--no-micro`、`--no-bounce` または `--bank-light FILE`。外部の水際マップは検査後に `trial.bank` として記録内に保存し、付随する `.meta` もあれば同梱する。標本室は `--ivory`、`--backlight`、`--pikaia`、`--trilobite`。開始視点と時刻はシーンの先頭行が決める。
-- Windows の浅瀬で画質を比較するには、観察時に `IGARAPE_QUALITY_NORMAL=1` または `IGARAPE_QUALITY_HIGH=1` を片方だけ指定する。出力は4K。両方とも未指定の場合は従来の観察サイズに従う。`IGARAPE_GPU_STAGES` と、電線の `IGARAPE_MIRROR_CLIP` または `IGARAPE_CLIP_LEAF` などの切り出しを1つ併用できる。画質指定時にMSAAを手動で重ねて指定することはできない。新しい高画質の記録には `MSAA_4` が自動で残る。再生は記録した画質を使い、項目5の高画質も当時の2倍で再現する。通常起動の Q 操作は観察に影響しない。
+- Windows の浅瀬で画質を比較するには、観察時に `IGARAPE_QUALITY_NORMAL=1` または `IGARAPE_QUALITY_HIGH=1` を片方だけ指定する。出力は4K。両方とも未指定の場合は従来の観察サイズに従う。`IGARAPE_GPU_STAGES` と、電線の `IGARAPE_MIRROR_CLIP` または `IGARAPE_CLIP_LEAF` などの切り出しを1つ併用できる。画質指定時に MSAA や影の倍率を重ねて指定することはできない。高画質の新規記録には `MSAA_4` と `SUN_2` が自動で残る。再生は記録した画質を使い、項目5の高画質は2倍・影2048²、項目6は4倍・影2048²を再現する。通常起動の Q 操作は観察に影響しない。
 - 診断設定は両機種の `IGARAPE_PASS_TRACE`（値が1）と、Windows の浅瀬での `IGARAPE_DRAW_ALL`、`IGARAPE_LIVE_ROAD`、`IGARAPE_WATER_LAYERS`、`IGARAPE_GPU_STAGES`（空でない値で有効。0も有効）。記録には有効な名前を接頭辞なしで残す。再生ではこの一覧のみを参照し、親プロセスの環境変数は変更しない。ウィンドウ試験や長時間試験の設定は含まない。
 - 再生時にはシーン、起動条件、読み込んだ事前計算データなどを描画前に照合する。終了時に実際の解像度・本体と反射の MSAA、全フレームの効果を照合し、相違をエラーにする。成功時のみ `render.txt` を確定する。機種名や OS は `device.txt` に残す。コード全体や画素、実行時間の一致を保証するものではない。画像と挙動は別途 `compare` で検査する。
 - 旧記録や別機種との比較、素材や設定を意図的に変える実験には `./observe-shore.sh capture target/shore-after target/shore-before/*/input.scene` で操作だけを引き継ぐ。旧版の条件は未記録として扱う。機種間の定番比較は描画 API と診断設定の違いを許し、画に関係する設定と毎フレームの効果を照合する。

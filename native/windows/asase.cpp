@@ -195,6 +195,10 @@ struct Shore {
         targets.reflection.resize(renderer, grid, size, observe4K);
     }
     void resize(UINT width, UINT height, HWND hwnd = nullptr) {
+        // 4K recordings already selected their map before upload, including
+        // earlier High recordings and fixed-resolution shadow experiments.
+        if (!observe4K)
+            renderer.resizeSun(quality == Quality::High ? shadowSize * 2 : shadowSize);
         const UINT count = water.resolve4.p ? (quality == Quality::High ? 4u : 2u) : renderer.samples;
         const bool changed = count != renderer.samples;
         if (changed) {

@@ -628,6 +628,36 @@ const MIRRORS: [(&str, u32); 3] = [
     ("MIRROR_2160", 2160),
 ];
 
+// The first High recording only scaled reflections. Later captures added
+// MSAA_4, then SUN_2. Replays must retain exactly the settings they saved.
+fn quality_preset(selected: &mut Vec<&'static str>, replay: bool) -> Result<usize, String> {
+    let high = selected.contains(&"QUALITY_HIGH");
+    let normal = selected.contains(&"QUALITY_NORMAL");
+    if !high && !normal {
+        return Ok(0);
+    }
+    let saved_high = replay && high;
+    if (high && normal)
+        || selected.iter().any(|&key| match key {
+            "QUALITY_NORMAL" | "QUALITY_HIGH" | "GPU_STAGES" | "MIRROR_CLIP" => false,
+            "MSAA_4" => !saved_high,
+            "SUN_2" => !saved_high || !selected.contains(&"MSAA_4"),
+            _ => !CROPS.contains(&key),
+        })
+    {
+        return Err("choose one quality preset without experiment overrides".into());
+    }
+    if high && !replay {
+        // Keep the same order as switches(), including when a crop is recorded.
+        let at = selected
+            .iter()
+            .position(|key| CROPS.contains(key))
+            .unwrap_or(selected.len());
+        selected.splice(at..at, ["MSAA_4", "SUN_2"]);
+    }
+    Ok(1)
+}
+
 pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recorder>), String> {
     if args.len() < 3
         || !matches!(
@@ -810,31 +840,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .iter()
         .filter(|(name, _)| selected.contains(name))
         .count();
-    let presets = usize::from(selected.contains(&"QUALITY_NORMAL"))
-        + usize::from(selected.contains(&"QUALITY_HIGH"));
-    if presets > 0 {
-        let high = selected.contains(&"QUALITY_HIGH");
-        // The first high preset only changed reflection size. Persist the
-        // new sample count explicitly, leaving those older recordings at 2x.
-        if presets > 1
-            || selected.iter().any(|&key| {
-                !matches!(
-                    key,
-                    "QUALITY_NORMAL" | "QUALITY_HIGH" | "GPU_STAGES" | "MIRROR_CLIP"
-                ) && !CROPS.contains(&key)
-                    && !(old && high && key == "MSAA_4")
-            })
-        {
-            return Err("choose one quality preset without experiment overrides".into());
-        }
-        if high && !old {
-            let at = selected
-                .iter()
-                .position(|key| CROPS.contains(key))
-                .unwrap_or(selected.len());
-            selected.insert(at, "MSAA_4");
-        }
-    }
+    let presets = quality_preset(&mut selected, old)?;
     if mirrors > 1 || (mirrors + presets == 0 && selected.contains(&"MIRROR_CLIP")) {
         return Err("select exactly one mirror resolution for the 4K experiment".into());
     }
@@ -859,7 +865,8 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         .iter()
         .filter(|(key, _, _)| selected.contains(key))
         .count();
-    if lights > 0
+    if presets == 0
+        && lights > 0
         && (lights + scales > 1
             || !selected.contains(&"MIRROR_1080")
             || !selected.contains(&"MSAA_2")
@@ -972,6 +979,31 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn high_quality_records_sun_size_without_upgrading_older_captures() {
+        let mut current = vec!["GPU_STAGES", "QUALITY_HIGH", "CLIP_BODY"];
+        assert_eq!(quality_preset(&mut current, false), Ok(1));
+        assert_eq!(
+            current,
+            ["GPU_STAGES", "QUALITY_HIGH", "MSAA_4", "SUN_2", "CLIP_BODY"]
+        );
+        for saved in [
+            current,
+            vec!["QUALITY_HIGH"],
+            vec!["QUALITY_HIGH", "MSAA_4"],
+            vec!["QUALITY_NORMAL"],
+        ] {
+            let mut replay = saved.clone();
+            assert_eq!(quality_preset(&mut replay, true), Ok(1));
+            assert_eq!(replay, saved);
+        }
+        for key in ["SUN_2", "SUN_4", "FILM_2", "MSAA_4", "QUALITY_NORMAL"] {
+            assert!(quality_preset(&mut vec!["QUALITY_HIGH", key], false).is_err());
+        }
+        assert!(quality_preset(&mut vec!["QUALITY_HIGH", "SUN_2"], true).is_err());
+        assert!(quality_preset(&mut vec!["QUALITY_NORMAL", "MSAA_4", "SUN_2"], true).is_err());
+    }
+
     #[test]
     fn replay_checks_inputs_before_drawing_and_every_effect_afterwards() {
         let base = std::env::temp_dir().join(format!(
