@@ -17,6 +17,18 @@ layout = shaders["layout"]
 resources = shaders["r"]
 
 
+class VirtualFlume(unittest.TestCase):
+    def test_lift_frequency(self):
+        import math
+        estimate = runpy.run_path(str(ROOT / "tools/gpu/flume/report.py"))["frequency"]
+        # Start between peaks and sample a period not divisible by dt.
+        rows = [dict(t=i/10, cl=math.sin(math.tau*.302*i/10+.84)) for i in range(401)]
+        self.assertAlmostEqual(estimate(rows), .302, places=5)
+        for short in (rows[:50], [dict(t=i/10, cl=0) for i in range(401)]):
+            with self.assertRaisesRegex(ValueError, "too few"):
+                estimate(short)
+
+
 class WindowsCollection(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

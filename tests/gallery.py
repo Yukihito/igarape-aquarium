@@ -31,6 +31,13 @@ class GalleryTests(unittest.TestCase):
                            date="2027-01-01", files=[self.item])
         g["save"](self.record)
 
+    def test_velocity_fields(self):
+        path = "experiments/Flume-run/steady.uv"
+        self.assertTrue(t["remote"](path).endswith(path))
+        for bad in ("../steady.uv", "steady.uv.exe", "steady.uv/../a.uv"):
+            with self.assertRaises(ValueError):
+                t["remote"]("experiments/Flume-run/" + bad)
+
     def test_offline(self):
         g["build"]()
         self.assertIn(r"\u003c/script>", Path("Gallery/index.html").read_text())

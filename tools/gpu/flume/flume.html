@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>17　仮想水槽 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--water:#66e3e0;--fire:#ffab77;--ink:#ebf5f9;--dim:#a6becb;--line:#284053}
+body{margin:auto;background:#08141e;color:var(--ink);max-width:1420px;padding:38px 5vw 100px;font:15px/1.8 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,p{margin:0}h1{font-size:clamp(38px,5vw,64px);letter-spacing:.1em}h2{font-size:clamp(22px,3vw,32px);margin:10px 0}
+header,section{border-bottom:1px solid var(--line);padding:24px 0 36px}
+header{padding:0 0 16px;margin-bottom:10px}p{max-width:76ch;color:#c8d9e1}strong,a,small{color:var(--water)}small{font:13px ui-monospace,monospace;letter-spacing:.12em}
+.bar,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.bar{justify-content:space-between;margin:12px 0}
+button{cursor:pointer;color:var(--ink);border:1px solid #365264;background:#102637;border-radius:6px;font:inherit;padding:4px 12px}
+button.on,button:hover{color:#071720;background:var(--water)}
+.minor,figcaption{font-size:13px;color:var(--dim)}
+#box{position:relative;aspect-ratio:1280/448;background:#061220;overflow:hidden;border-radius:6px}
+video,canvas,svg{width:100%;display:block}
+canvas{position:absolute;inset:0;cursor:crosshair;touch-action:pan-y}
+#probe{font-size:14px}#key{font-size:13px;color:var(--dim)}
+input{accent-color:var(--water);cursor:pointer;display:block;width:100%;margin:0}
+#trace{cursor:crosshair;touch-action:none}
+svg text{font:14px ui-monospace,monospace;fill:var(--dim)}
+.mono,output{font:15px ui-monospace,monospace}
+.orange{color:var(--fire)}#point{color:#ffda80}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:18px}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+td,th{text-align:right;border-bottom:1px solid var(--line);padding:9px 10px}
+td:first-child,th:first-child{text-align:left}th{font-weight:500;color:var(--dim);font-size:13px}
+.note{margin:18px 0 8px;padding:14px 18px;border-left:2px solid var(--fire);background:#102330}
+details{margin:20px 0 0}summary{cursor:pointer;color:var(--water)}
+.scroll{overflow:auto}#force{font-size:17px}.tile{background:#0e2130;padding:16px;border-radius:6px}
+#downloads{margin-top:12px}a{text-underline-offset:4px}
+@media(max-width:760px){.cols{grid-template-columns:1fr}body{font-size:14px;padding:24px 3vw}button{font-size:13px;padding:4px 8px}}
+</style>
+<header><small>浅瀬　 ／　 GPU STUDIES　　 17　/　20</small>
+<div class="bar"><h1>仮想水槽</h1><p>水路に、動かない円柱を一本。<br>一定の流れの中から、ひとりでにリズムが生まれる。</p></div></header>
+<section>
+<div class="bar"><small>01　 /　 WAKE　　 円柱の後ろで</small><nav id="cases"></nav></div>
+<div id="box"><video id="wake" muted playsinline loop preload="auto"></video><canvas id="dye" width="1280" height="448" aria-label="流れに触れて金色の粒を流す"></canvas></div>
+<div class="bar" id="key"><span><span class="orange">● 反時計回り</span>　<strong>● 時計回り</strong>　 白い筋は水の動き　<span id="point">● 触れた場所に粒を放つ</span></span><span id="probe"></span></div>
+<input type="range" id="time" min="0" max="479" step="1" value="0" aria-label="時刻">
+<div class="bar"><nav><button id="play">再生</button><nav id="rate"></nav><button id="seed">円柱のすぐ後ろに放つ</button></nav><output id="clock"></output></div>
+<p id="hint"></p>
+<div class="bar"><nav><strong>━ 揚力（上下）</strong><span class="orange">━ 抗力（下流）</span></nav><output id="force"></output></div>
+<svg viewBox="0 0 1080 200" id="trace" aria-label="時刻と揚力係数・抗力係数。押すとその時刻の映像に移動"></svg>
+<div class="bar minor"><span id="axis"></span><a id="movie">動画を開く ↗</a></div>
+<p>グラフに触れるとその瞬間で止まります。揚力がひと往復する間に、抗力にはいくつの山が現れるでしょうか。</p>
+<div class="bar"><button id="cycle">揚力のひと往復をスロー再生</button><span class="minor" id="crests"></span></div>
+<details><summary>色と時間の読み方</summary>
+<p>流れは左から右へ。色はその場の水の回転の向きと強さ（渦度）です。壁際でも、隣り合う水の速さが違うと色が付きます。映像の範囲は全長22直径の水路のうち上流側約11.7直径です。円柱の直径を D、入口の平均流速を U とし、時間を D/U、速度を U で表します。再生1倍で1秒に1 D/U進みます。</p>
+<p>白い筋は保存した速度場に沿って動かした標識です。金色の粒と指先の計測には、同じデータを直径あたり10セルに縮めたものを使います。これらは流体に影響しません。円柱のすぐ近くでは補間の誤差が大きくなります。録画の末尾から先頭に戻るときに粒をリセットします。</p>
+</details></section>
+<section><small>02　 /　 ONSET　　 流れの立ち上がり</small>
+<h2>揺れはいつから始まったか</h2>
+<p>水を静止させた状態から、最初の8 D/Uで入口の流速を上げて一定にします。水路の中心より円柱がわずかに下にあり、上下の対称性が崩れています。周期的な外力は与えていません。</p>
+<svg viewBox="0 0 1080 215" id="start" aria-label="Re 20と100の全計算時間の揚力"></svg>
+<div class="bar minor"><span><strong>━ Re 100</strong>　<span class="orange">━ Re 20</span>　同じ直径40セルで比較</span><span>色帯は動画に収めた区間　／　横軸 t U/D</span></div>
+<p>Re は慣性と粘性の効き方の比です。今回は流入速度と円柱をそろえ、粘性を変えました。Re 20では上下の渦がほぼ同じ場所にとどまり、Re 100では交互に離れていきます。</p>
+</section>
+<section><small>03　 /　 BENCHMARK　　 信頼できる範囲</small>
+<h2>渦の周期と、円柱が受ける力</h2>
+<p>一定の流れになった後の40 D/Uで測定。St は渦の周波数を D/U で正規化した値です。表の見出しの下にあるのは、公開ベンチマークの参考範囲です。範囲に収まる値を青緑、外れる値を橙で示します。</p>
+<div class="scroll"><table><thead><tr><th>直径の分割数</th><th>時間刻み Δt U/D</th><th>St<br>0.295〜0.305</th><th>最大抗力係数<br>3.22〜3.24</th><th>最大揚力係数<br>0.99〜1.01</th><th>出入口の流量差</th><th>GPU時間</th></tr></thead><tbody id="bench"></tbody></table></div>
+<p class="note">時間刻みの違いは、渦の周期よりも、押す力のほうにはっきり出ました。格子を細かくするだけでは解消しません。次のヒレでは、弱い力の差を見つけたら条件を変えて再測定します。</p>
+<p class="minor">各組の下段は時間刻みを半分にした条件。流量差は出口と入口の断面平均速度の差を U で割った時間平均。GPU時間は140 D/U分の更新と計測用の出力処理。読み戻し・動画化を除きます。</p>
+<div class="cols"><div class="tile"><small>04　 /　 CHECK</small><h2>静まる水で答え合わせ</h2>
+<p>円柱を取り除き、壁でゼロ、中央で最大になる正弦波の速度分布を与えます。理論上、10 D/U後に中央の速度は初期の37.27%まで落ちます。右表の数値は断面全体の速度の相対誤差です。</p></div>
+<div class="scroll"><table><thead><tr><th>直径相当</th><th>通常の刻み</th><th>半分の刻み</th></tr></thead><tbody id="shear"></tbody></table></div></div>
+<details><summary>計算条件とデータ</summary>
+<p>Direct3D 12 ／ RTX 4070 Ti SUPER。二次元格子ボルツマン法（D2Q9、単一緩和時間）。水路幅4.1 D、長さ22 D、円柱中心 (2 D, 2 D)、放物線流入。円柱上で反射する運動量から力を求めます。出口は一定密度で速度の変化を緩和。原論文の流出境界とは異なります。</p>
+<p>力は0.1 D/Uごとに記録し、揚力の上向きゼロ交差から周期を測定。二次元の固定円柱で得た結果です。三次元のヒレが動く場合の精度は未検証です。</p>
+<nav id="downloads"><a href="summary.csv">集計 CSV</a><a href="refined.csv">高精細の時系列</a><a href="https://www.mathematik.tu-dortmund.de/lsiii/cms/papers/SchaeferTurek1996.pdf#page=13">Schäfer &amp; Turek 原論文 ↗</a></nav></details>
+</section>
+<script>
+const $=id=>document.getElementById(id),data=__DATA__;
+const movie=$("wake"),canvas=$("dye"),ctx=canvas.getContext("2d"),scale=448/4.1;
+const ids=["steady","middle","refined"];
+let key,rate=1,series,flow,last=0,dots=[],probe=[3.62,2],ink=777;
+function nav(id,labels,cb,selected){
+ labels.forEach((s,i)=>{
+ const button=document.createElement("button");button.textContent=s;
+ button.classList.toggle("on",i===selected);
+ button.onclick=()=>{for(const b of $(id).children)b.classList.toggle("on",b===button);cb(i)};
+ $(id).append(button);
+ });
+}
+function current(){return Math.min(159.99,10*movie.currentTime)}
+function pick(i){
+ key=ids[i];series=data.series[key].slice(1240);flow=atob(data.flow[key]);
+ dots=[];last=0;movie.src=key+".mp4";movie.poster=key+".png";movie.playbackRate=rate;
+ $("movie").href=movie.src;$("movie").target="_blank";
+ $("hint").textContent=["円柱のすぐ後ろに金色の粒を置いてみてください。水は流れ続けていても、下流に出られずに戻ってくる粒があります。","円柱も入口の流速も同じです。粘性を5分の1にすると、上下の渦が交互に粒を連れ去っていきます。","上下に渦が離れるたびに、円柱を押す力が変わります。金色の粒を流して、水の通る道を追ってみてください。"][i];
+ plot();movie.play().catch(()=>{});
+}
+function velocity(x,y,t){
+ const a=Math.max(0,Math.min(118.999,x*10-.5)),b=Math.max(0,Math.min(39.999,y*10-.5));
+ const i=2*(Math.floor(a)+120*(Math.floor(b)+41*Math.floor(t)));
+ const dx=a%1,dy=b%1,dt=t%1;
+ function layer(j){
+   return (flow.charCodeAt(j)*(1-dx)+flow.charCodeAt(j+2)*dx)*(1-dy)+
+     (flow.charCodeAt(j+240)*(1-dx)+flow.charCodeAt(j+242)*dx)*dy;
+ }
+ const v=j=>(layer(j)*(1-dt)+layer(j+9840)*dt-128)*3/128;
+ return [v(i),v(i+1)];
+}
+function random(){ink=(Math.imul(1664525,ink)+1013904223)>>>0;return ink/4294967296}
+function seed(x,y){
+ if(Math.hypot(x-2,y-2)<.5)return;
+ for(let i=0;i<380;i++){
+ const a=random()*6.283,r=Math.sqrt(random())*.14;
+ dots.push([x+Math.cos(a)*r,y+Math.sin(a)*r]);
+ }
+ dots=dots.slice(-3600);
+ if(movie.paused)movie.play().catch(()=>{});
+}
+function locate(e){
+ const r=canvas.getBoundingClientRect();
+ probe=[1280*(e.clientX-r.left)/r.width/scale,4.1*(r.bottom-e.clientY)/r.height];
+}
+canvas.onpointermove=locate;
+canvas.onclick=e=>{locate(e);seed(...probe)};
+$("seed").onclick=()=>seed(2.95,2.07);
+function update(t){
+ if(t<last)dots=[];
+ while(dots.length && last<t){
+ const dt=Math.min(.25,t-last),h=dt*.1;
+ dots=dots.filter(p=>{
+   const [x,y]=p,[a,b]=velocity(x,y,last),[u,v]=velocity(x+h*a/2,y+h*b/2,last+dt/2);
+   p[0]+=u*h;p[1]+=v*h;
+   return p[0]>0&&p[0]<1280/scale&&p[1]>0&&p[1]<4.1&&Math.hypot(p[0]-2,p[1]-2)>.5
+ });
+ last+=dt;
+ }
+ last=t;
+ ctx.clearRect(0,0,1280,448);
+ ctx.fillStyle="#ffdf65";
+ for(const [x,y] of dots)ctx.fillRect(x*scale,448-y*scale,2.7,2.7);
+ const [x,y]=probe,[u,v]=velocity(x,y,t);
+ $("probe").textContent=Math.hypot(x-2,y-2)<.5?"円柱の内側":"速度　横 "+u.toFixed(2)+" U　／　縦 "+v.toFixed(2)+" U";
+ ctx.strokeStyle="#fff9";ctx.beginPath();ctx.arc(x*scale,448-y*scale,5,0,2*Math.PI);ctx.stroke();
+ const k=Math.round(t),[cd,cl]=series[k];
+ $("time").value=Math.round(t*3);
+ $("clock").textContent="t U/D = "+(124+t/10).toFixed(2);
+ $("force").textContent="CL "+cl.toFixed(3)+"　 CD "+cd.toFixed(3);
+ $("cursor").setAttribute("transform","translate("+(65+990*t/160)+" 0)");
+}
+function axis(y,label){
+ return '<path d="M65 '+y+'H1055" stroke="#30475a"/><text x="55" text-anchor="end" y="'+(y+5)+'">'+label+'</text>';
+}
+function line(rows,j,y,color){
+ const pts=rows.map((r,i)=>(65+i*990/(rows.length-1))+","+y(r[j])).join(" ");
+ return '<polyline fill="none" stroke-width="2.25" stroke="'+color+'" points="'+pts+'"/>';
+}
+function labels(start,step,n,y){
+ let s="";
+ for(let i=0;i<=n;i++)s+='<text x="'+(65+i*990/n)+'" y="'+y+'" text-anchor="middle">'+(start+i*step)+'</text>';
+ return s;
+}
+let stopAt=null,cycleStart,cycleEnd;
+function peaks(j){
+ return series.map((r,i)=>i).filter(i=>i>0&&i<160&&series[i][j]>series[i-1][j]&&series[i][j]>series[i+1][j]);
+}
+function plot(){
+ stopAt=null;
+ const low=key==="steady",cd=low?5.66:3.2;
+ let region="";
+ $("cycle").disabled=low;
+ $("crests").textContent=low?"Re 100 に切り替えると、揚力の周期を選べます。":"";
+ if(!low){
+   [cycleStart,cycleEnd]=peaks(1);
+   const ds=peaks(0).filter(i=>i>cycleStart&&i<cycleEnd);
+   region='<rect x="'+(65+990*cycleStart/160)+'" y="4" width="'+(cycleEnd-cycleStart)*990/160+'" height="168" fill="#17343e"/>';
+   $("crests").textContent="色帯の区間　"+(124+cycleStart/10).toFixed(1)+" 〜 "+(124+cycleEnd/10).toFixed(1)+"　／　抗力のピーク "+ds.map(i=>(124+i/10).toFixed(1)).join(" と ");
+ }
+ $("trace").innerHTML=region+axis(15,"1")+axis(55,"0")+axis(95,"−1")+axis(118,(cd+.1).toFixed(2))+axis(168,(cd-.1).toFixed(2))+
+   line(series,1,v=>55-40*v,"#66e3e0")+line(series,0,v=>143-250*(v-cd),"#ffab77")+
+   labels(124,2,8,192)+'<path id="cursor" stroke="#fff" stroke-width="1.5" d="M0 4V172"/>';
+ $("axis").textContent="横軸 t U/D　／　上段は揚力係数、下段は抗力係数。抗力の目盛りの中心は "+cd.toFixed(2)+"。";
+}
+function seek(t){
+ stopAt=null;movie.pause();dots=[];movie.currentTime=Math.min(479/30,16*t);update(current());
+}
+function scrub(e){
+ const r=$("trace").getBoundingClientRect();seek(Math.max(0,((e.clientX-r.left)*1080/r.width-65)/990));
+}
+$("trace").onpointerdown=e=>{$("trace").setPointerCapture(e.pointerId);scrub(e)};
+$("trace").onpointermove=e=>{if($("trace").hasPointerCapture(e.pointerId))scrub(e)};
+$("time").oninput=e=>seek(+e.target.value/480);
+$("play").onclick=()=>movie.paused?movie.play():movie.pause();
+movie.onplay=()=>$("play").textContent="一時停止";
+movie.onpause=()=>$("play").textContent="再生";
+movie.onloadedmetadata=()=>{movie.playbackRate=rate};
+nav("rate",["¼ 倍","½ 倍","1 倍"],i=>{movie.playbackRate=rate=[.25,.5,1][i]},2);
+nav("cases",["Re 20 ・ 静かな流れ","Re 100 ・ 同じ格子","Re 100 ・ 高精細"],pick,2);
+$("start").innerHTML='<rect x="942" y="15" width="113" height="164" fill="#17343e"/>'+
+   axis(20,"1")+axis(95,"0")+axis(170,"−1")+line(data.series.middle,1,v=>95-75*v,"#66e3e0")+
+   line(data.series.steady,1,v=>95-75*v,"#ffab77")+labels(0,10,14,202);
+function test(v,a,b){return '<td style="color:var(--'+(v>=a&&v<=b?'water':'fire')+')">'+v.toFixed(5)+'</td>'}
+for(const d of [20,40,60]){
+ for(const r of data.rows.filter(r=>r.d===d&&r.re===100).sort((a,b)=>b.dt-a.dt)){
+  $("bench").innerHTML+='<tr><td>'+d+' セル</td><td>1 / '+Math.round(1/r.dt)+'</td>'+test(r.st,.295,.305)+test(r.cd,3.22,3.24)+test(r.cl,.99,1.01)+'<td>'+(100*r.flux_gap).toFixed(3)+' %</td><td>'+(r.gpu_ms/1000).toFixed(3)+' 秒</td></tr>';
+ }
+ $("shear").innerHTML+='<tr><td>'+d+' セル</td>'+data.rows.filter(r=>r.d===d&&!r.re).sort((a,b)=>b.dt-a.dt).map(r=>'<td>'+(100*r.rel_l2).toFixed(3)+' %</td>').join("")+'</tr>';
+}
+pick(2);
+$("cycle").onclick=()=>{
+ seek(cycleStart/160);stopAt=cycleEnd;
+ $("rate").children[1].click();
+ movie.play().catch(()=>{});
+};
+function draw(){
+ if(stopAt!==null && current()>=stopAt)seek(stopAt/160);
+ update(current());requestAnimationFrame(draw)
+}
+draw();
+</script></html>
