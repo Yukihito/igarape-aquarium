@@ -34,6 +34,11 @@ fn switches() -> &'static [&'static str] {
             "REFRACT_FLAT",
             "REFRACT_1",
             "REFRACT_4",
+            "FOG_LOSS",
+            "FOG_OPEN",
+            "FOG_SUN",
+            "FOG_4",
+            "FOG_16",
             "CAUST_OFF",
             "CAUST_FLAT",
             "CAUST_WIND",
@@ -78,6 +83,7 @@ fn switches() -> &'static [&'static str] {
             "CLIP_BLADE",
             "CLIP_LEGS",
             "CLIP_LITTER",
+            "CLIP_PLUME",
             "CLIP_GLINT",
             "CLIP_LEAF",
             "CLIP_FEELER",
@@ -300,6 +306,17 @@ const GI_PROGRAMS: [(&str, &[u8]); 6] = [
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
+unsafe extern "C" fn capture_scatter_mode(rec: *const Recorder) -> u32 {
+    let keys = &unsafe { &*rec }.conditions.switches;
+    // Match the SCATTER_MODE specializations in lens.hlsl.
+    ["FOG_LOSS", "FOG_OPEN", "FOG_SUN", "FOG_4", "FOG_16"]
+        .iter()
+        .position(|name| keys.contains(name))
+        .map_or(0, |index| index as u32 + 1)
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn capture_caustic_mode(rec: *const Recorder) -> u32 {
     let keys = &unsafe { &*rec }.conditions.switches;
     // Match the CAUSTIC_MODE specializations in ripples.hlsl.
@@ -473,7 +490,7 @@ option!(capture_mirror_clip, "MIRROR_CLIP");
 option!(capture_rise_clip, "CLIP_RISE");
 
 const SAMPLES: [(&str, u32); 3] = [("MSAA_2", 2), ("MSAA_4", 4), ("MSAA_8", 8)];
-const CROPS: [&str; 9] = [
+const CROPS: [&str; 10] = [
     "CLIP_LEAF",
     "CLIP_FEELER",
     "CLIP_FIN",
@@ -483,6 +500,7 @@ const CROPS: [&str; 9] = [
     "CLIP_BLADE",
     "CLIP_LEGS",
     "CLIP_LITTER",
+    "CLIP_PLUME",
 ];
 const LIGHT: [(&str, bool, u32); 4] = [
     ("SUN_2", false, 2),
@@ -537,6 +555,7 @@ unsafe extern "C" fn capture_detail_clip(rec: *const Recorder, x: *mut u32, y: *
         (1576, 1560),
         (2056, 1056),
         (1304, 586),
+        (768, 1248),
     ]) {
         if switches.contains(&name) {
             unsafe {
@@ -597,14 +616,19 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         selected.extend(switches().iter().copied().filter(|k| enabled(k)));
     }
     #[cfg(windows)]
-    if selected.iter().any(|k| k.starts_with("CAUST_")) {
+    if selected
+        .iter()
+        .any(|k| k.starts_with("CAUST_") || k.starts_with("FOG_"))
+    {
         let clip = CROPS.iter().any(|k| selected.contains(k));
         if !["GPU_STAGES", "MSAA_2", "MIRROR_1080"]
             .iter()
             .all(|k| selected.contains(k))
             || selected.len() != 4 + usize::from(clip)
         {
-            return Err("Caustics need GPU_STAGES, MSAA_2, MIRROR_1080 and one CAUST mode".into());
+            return Err(
+                "Water optics need GPU_STAGES, MSAA_2, MIRROR_1080 and one CAUST or FOG mode".into(),
+            );
         }
     }
     #[cfg(windows)]

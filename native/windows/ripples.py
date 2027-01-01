@@ -39,6 +39,18 @@ def ripples():
 #endif
         """+optics[end:]
     optics = optics.replace("smoothstep(.0,.0015,-scene.a)", "smoothstep(.0,.0015,-waterHeight)")
+    # Keep the original surface mix, glints and lens. Replace only the
+    # submerged segment, ending at the same sample as the visible bottom.
+    start = optics.index("float depth=max(0.,-scene.a")
+    end = optics.index("float3 color=mix(submerged", start)
+    optics = optics[:start] + """
+#if SCATTER_MODE
+        float height=below.a<0.?below.a:scene.a;
+        float3 submerged=waterColumn(bottom,p,dir,normal,-height);
+#else
+        """ + optics[start:end] + """
+#endif
+        """ + optics[end:]
     optics += "    }"
     if "float3 bottom=focusDetail(" not in optics:
         raise ValueError("Review water shader conversion at focusDetail")

@@ -32,6 +32,85 @@ void adaptEye(uint id:SV_GroupIndex) {
 #endif
 float2 filmSize(Texture2D image);
 float4 unblurred(float3 c,uint2 pixel);
+#if SCATTER_MODE
+// An additional fine suspended fraction. Keep the visible grains and eddies
+// untouched in every mode. The packed event list is zero-filled by Bed.
+float fines(float3 p){
+    float density=0.;
+    [loop] for(uint i=0;i<AquaSiltCapacity;i++){
+        AquaPlume kick=plumes[i];
+        if(kick.origin.z<=0.)break;
+        float age=kick.origin.w;
+        float2 d=(p.xz-kick.origin.xy)/kick.origin.z;
+        if(dot(d,d)>.25 || age>=3.)continue;
+        // Four banks of lobes, in the emission frame rather than today's pose.
+        float2 axis=kick.axis.xy;
+        float reach=1.-exp(-2.95*age);
+        float4 load=min(1.4,kick.load);
+        float4 spread=reach*(.043+.044*load+.029*kick.axis.w);
+        float4 dx=dot(d,axis)-float4(.052,.052,-.059,-.059)+.56*spread;
+        float4 dz=dot(d,float2(-axis.y,axis.x))*float4(-1,1,-1,1)
+                  -float4(.064,.064,.055,.055)-spread;
+        float4 lift=(.016+.033*load+.020*kick.axis.w)*(1.-exp(-4.8*age))*(1.-age*age/9.);
+        float4 dy=(p.y-kick.floor)/kick.origin.z-.002-.67*lift;
+        float radius=.038+.032*reach+.014*age;
+        float4 h=.014+.36*lift+.009*reach;
+        float4 r2=(dx*dx+dz*dz)/(radius*radius)+dy*dy/(h*h);
+        float fade=smoothstep(0.,.19,age)*(1.-smoothstep(.45,3.,age))/(1.+1.3*age);
+        density+=fade*dot(load,exp2(-1.42*r2));
+    }
+    if(density<=.0001)return 0.;
+    float2 swirl=cloudField.SampleLevel(volumeSampler,p*8.+float3(0,-.18*f.eyeTime.w,0),0).rg;
+    return min(2.,density)*clamp(.1+dot(swirl,float2(.8,1.)),.5,1.6);
+}
+
+float columnSun(float3 p){
+    float3 q=shadowPosition(p,f);
+    float visibility=shadow.SampleCmpLevelZero(pcf,q.xy*float2(.5,-.5)+.5,q.z-.00022);
+    float shadeAmount=(1.-visibility)*(1.-smoothstep(.90,.996,max(abs(q.x),abs(q.y))));
+    swimmerLighting(p,f,membraneMap,false,shadeAmount);
+    return 1.-shadeAmount;
+}
+
+// Integrate the camera segment front to back, with exact transmittance
+// within each piecewise constant cell. Distances are metres. Coefficients
+// are study parameters in the renderer's colour space, not measured water.
+float3 waterColumn(float3 bottom,float2 surface,float3 view,float3 normal,float depth){
+    float3 dir=refract(view,normal,.75);
+    float lengthInWater=depth/max(.25,-dir.y);
+    const float3 extinction=float3(1.49,1.04,.86);
+#if SCATTER_MODE == 1
+    return bottom*exp(-extinction*lengthInWater);
+#else
+    const int count=SCATTER_MODE==4?4:16;
+    float ds=lengthInWater/count;
+    float3 sunlight=refract(-normalize(f.light.xyz),float3(0,1,0),.75);
+    float mu=dot(-dir,sunlight);
+    const float g=.26;
+    float phase=(1.-g*g)*pow(1.+g*g-2.*g*mu,-1.5);
+    float3 through=1.,lightSum=0.;
+    [loop] for(int j=0;j<count;j++){
+        float3 p=float3(surface.x,0.,surface.y)+dir*((j+.5)*ds);
+        float solar=1.,dust=0.;
+#if SCATTER_MODE >= 3
+        solar=columnSun(p);
+#endif
+#if SCATTER_MODE >= 4
+        dust=6.5*fines(p);
+#endif
+        float3 direct=solar*phase*float3(.98,.94,.84)*exp(-extinction*(p.y/sunlight.y));
+        float3 source=float3(.63,.74,.78)*(float3(.24,.32,.36)+direct)
+                     +dust*float3(.88,.72,.48)*(.42+direct);
+        float3 sigma=extinction+dust;
+        float3 transmittance=exp(-sigma*ds);
+        lightSum+=through*source*((1.-transmittance)/sigma);
+        through*=transmittance;
+    }
+    return through*bottom+lightSum;
+#endif
+}
+#endif
+
 float4 water(Screen v):SV_Target {
     float4 scene=sceneColor.Load(int3(v.clip.xy,0));
     float3 c=scene.rgb;
