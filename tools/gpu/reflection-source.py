@@ -36,7 +36,7 @@ if stage == "waterside":
     scenery = scenery.replace(lookup,lookup+"\n        detail=reflectBank(detail,p,reflected,dir,rise);")
     entry = ""
 if stage=="penumbra":
-    hook="float amount=shade(v.world,n,false,shadow,f);"
+    hook="float amount=roadShade(v.world,n);"
     start="float4 lightRoad(float3 c,Surface v)"
     if scenery.count(hook)!=1 or scenery.count(start)!=1:
         raise ValueError("Review the road receiver and its direct light")
@@ -94,6 +94,7 @@ if sys.argv[4:] == ["--check-release"]:
             ("underwater-v3.dxil", "2418ce6bc59cb0bee8597a40b612bd02dcd9cb9488e5645a5f9178873d0c3942"),
             ("waterside-v1.dxil", "3977cc6403780566dc7b20b58859130320dd79a0cb178545eb84cf84cfb93dd6"),
             ("underwater-v4.dxil", "e2d14c0e7a1b1b8431dbc45d9477ed7dc5c668522d2845897f903801bbe12afd"),
+            ("underwater-v5.dxil", "d255fef1e99602402ed4137ec29023490101de7d803cf156c8e84349ca24b5cb"),
             ("waterside-v2.dxil", "a5e464a160ac67f1ae7a831013461f41e1bacea61eb9ac9c1a170a3bf26cf814"),
             ("waterside-v3.dxil", "661540ef9a67d9dabfda663ec954c3c5b01a56922300f35163d8e5fae8bdcb20"),
         ):

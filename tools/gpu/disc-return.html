@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>葉までの距離、足元の距離 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--gold:#ecd19d;--blue:#8ac9cb;--muted:#b7c8c9;--rule:#32454c}
+body{max-width:1250px;width:94%;margin:4vh auto 10vh;color:#eff3ee;background:#10191e;font:16px/1.75 system-ui;font-variant-numeric:tabular-nums}
+h1,h2{font:500 clamp(26px,4vw,42px)/1.4 serif;margin:.25em 0}
+h2{font-size:clamp(21px,3vw,28px);margin-top:1.7em}
+small{color:var(--gold);letter-spacing:.1em}
+p{color:var(--muted);max-width:58em;margin:.5em 0 1em}
+a{color:var(--blue)}
+strong{color:#f4e8d2}
+nav,header,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+button,select{font:inherit;cursor:pointer;border-radius:5px;background:#1b2a30;color:inherit;border:1px solid #48606a;padding:5px 14px}
+button[aria-pressed=true]{background:var(--gold);color:#142125}
+#view{width:100%;aspect-ratio:16/9;overflow:hidden;position:relative;cursor:ew-resize;touch-action:pan-y;background:#23333b;--cut:50%}
+#view img{position:absolute;max-width:none;user-select:none;pointer-events:none}
+#layer{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut))}
+#divider{position:absolute;left:var(--cut);height:100%;width:2px;background:#fff2c9;box-shadow:0 0 4px #17222c}
+#divider:after{content:'‹  ›';position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:38px;line-height:38px;background:#102027d0;text-align:center;color:var(--gold);font-size:22px}
+#balance{width:100%;accent-color:var(--gold);margin:14px 0 0}
+header{justify-content:space-between}header div{display:flex;align-items:center;gap:10px}
+#guide{min-height:2em}#cost{margin-left:auto;color:var(--gold)}
+.wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:15px;text-align:right;white-space:nowrap}
+td,th{border-bottom:1px solid var(--rule);padding:9px 12px}
+th{font-weight:500;color:var(--muted)}
+td:first-child,th:first-child{text-align:left}
+tr.active{background:#203039}
+video{display:block;width:100%;aspect-ratio:32/9;background:#23333b}
+#player{display:grid;grid-template-columns:1fr 1fr;text-align:center;background:#23333b;padding:.32em;color:var(--gold)}
+footer{border-top:1px solid var(--rule);margin-top:32px;padding-top:16px;font-size:14px;gap:18px}
+@media(max-width:740px){body{font-size:14px}button,select{padding:5px 8px}nav{gap:5px}td,th{padding:7px}}
+#view.delta{isolation:isolate}
+#view.delta #layer{mix-blend-mode:difference;clip-path:none}
+#view.delta #divider{display:none}
+#view.delta{filter:brightness(5)}
+</style>
+
+<small>浅瀬　／　GPU 実験の反映　11　　Windows・4K</small>
+<h1>葉までの距離、足元の距離</h1>
+<p>白線を横切る葉の影が、光の斑点へほどけます。左上にある小石の影はどうでしょう。同じ地面に落ちる影の縁を、光を遮るものの高さで描き分けました。</p>
+<nav id="scenes" aria-label="場面"></nav>
+<p id="guide"></p>
+<div id="player"><span>前回の高画質</span><span>今回の高画質</span></div>
+<video id="movie" autoplay muted loop playsinline controls aria-label="高画質の影の比較"></video>
+<nav id="speed" aria-label="再生速度">
+<button data-rate="1" aria-pressed="true">等速</button>
+<button data-rate=".5" aria-pressed="false">1/2 倍</button>
+<button data-rate=".25" aria-pressed="false">1/4 倍</button>
+<a id="open">動画を開く ↗</a>
+</nav>
+<h2>同じ瞬間の4K原画</h2>
+<nav id="frames" aria-label="時刻"></nav>
+<header><a id="base" target="_blank">左の原画 ↗</a>
+<select id="setting" aria-label="左右の比較条件">
+<option value="old,new">前回の高画質　／　今回の高画質</option>
+<option value="fixed,ray">従来方式　／　光線16本</option>
+<option value="disc,ray">今回の方式　／　光線16本</option>
+<option value="fixed,disc">従来方式　／　今回の方式（実験設定）</option>
+</select><a id="other" target="_blank">右の原画 ↗</a></header>
+<div id="view"><img id="normal" alt="左の比較条件"><div id="layer"><img id="variant" alt="右の比較条件"></div><div id="divider"></div></div>
+<input type="range" id="balance" min="0" max="100" value="50" aria-label="左側の表示割合">
+<nav aria-label="拡大"><button data-mag="1">全景</button><button data-mag="3">3倍</button><button data-mag="6">6倍</button>
+<button id="delta" aria-pressed="false">差を5倍に強調</button><span>境界をドラッグして比較。全景で見たい場所をクリックすると拡大します。</span></nav>
+<p>動画と最初の比較は、Windows 版の高画質で影だけを切り替えました。残りの3組は太陽の円盤へ16本の光線を飛ばす実験に合わせ、左右とも主画面を MSAA 2倍、反射を1080p、水際を従来方式に統一しています。光線16本の像にも細かな粒が残ります。</p>
+<h2>太陽がどれだけ見えるか</h2>
+<p>足先が砂に近ければ、足先のすぐ横で太陽全体が見えます。高いところの葉ほど、太陽の一部だけが見える場所が広がります。今回の高画質では、太陽から見た地面までの間に何があるかを高さごとに分け、近い影は狭く、遠い影は広く集めます。画面全体のピントは変えていません。</p>
+<h2>4Kでの描画時間</h2>
+<div class="wrap"><table><thead><tr><th>場面</th><th>前回の高画質</th><th>今回の高画質</th><th>増加分</th><th>今回の95%点</th></tr></thead><tbody>
+<tr id="row-canopy"><td>白線の木漏れ日</td><td>6.915</td><td>7.608</td><td>+0.694</td><td>7.716</td></tr>
+<tr id="row-walk"><td>歩く三葉虫</td><td>5.089</td><td>5.882</td><td>+0.793</td><td>5.926</td></tr>
+<tr id="row-legs"><td>砂底の三葉虫</td><td>5.604</td><td>6.459</td><td>+0.855</td><td>6.520</td></tr>
+<tr id="row-body"><td>泳ぐアノマロカリス</td><td>6.725</td><td>7.698</td><td>+0.973</td><td>7.777</td></tr>
+</tbody></table></div>
+<p>RTX 4070 Ti SUPER、3840 × 2160、単位は ms。各条件1回の GPU 時間の中央値と、95%のフレームが収まる時間です。先頭24枚、静止画の取得から各3枚、動画収録の回を除外し、各150枚を集計しました。画面への表示待ちは含みません。</p>
+<h2>光線16本との比較</h2>
+<p>動画と同じ領域を3時点で切り出し、光線16本の像と各色がどれだけ違うかを0〜255で平均しました。右の2列は同じ実験設定での GPU 時間の中央値です。</p>
+<div class="wrap"><table><thead><tr><th>場面</th><th>従来の差</th><th>今回の差</th><th>今回 ms</th><th>光線16本 ms</th></tr></thead>
+<tbody><tr><td>白線の木漏れ日</td><td>2.912</td><td>1.662</td><td>4.34</td><td>29.61</td></tr>
+<tr><td>歩く三葉虫</td><td>0.908</td><td>0.684</td><td>3.65</td><td>24.22</td></tr>
+<tr><td>砂底の三葉虫</td><td>3.296</td><td>1.553</td><td>4.16</td><td>21.77</td></tr>
+<tr><td>泳ぐアノマロカリス</td><td>0.161</td><td>0.167</td><td>4.62</td><td>35.22</td></tr></tbody></table></div>
+<p>最初の試作では、歩く三葉虫の触角の影が二つに分かれ、1.50秒の平均差が 0.938 から 1.149 に増えました。足元の影を集める範囲を狭め、0.716 まで下げたのが今回の版です。アノマロカリスの場面では、参照との差が平均で 0.006 階調ほど増えました。</p>
+<footer><a href="../../target/return-discsun02/timing.csv">全条件の計測値</a><a href="../../target/return-discsun02/error.csv">光線16本との画素差</a><a href="shore-return.html">前回の水際の反射</a></footer>
+<script>
+const shots={
+ canopy:["白線の木漏れ日",1648,360,"白線の中央で葉の影が重なり、光の抜ける場所が絶えず移ります。"],
+ walk:["歩く三葉虫",2312,1200,"脚の先と、右へ伸びる触角の下に注目してください。影と脚の間隔が変わります。"],
+ legs:["砂底の三葉虫",2312,1200,"ほとんど動かない三葉虫。全景に戻し、差を強調すると砂に落ちる木の影が分かります。"],
+ body:["泳ぐアノマロカリス",1320,1960,"砂の上の影を追うと、付属肢の形が浮かびます。水面の揺れと重なるので、原画での比較もおすすめです。"]
+};
+const el=id=>document.getElementById(id), root="../../target/return-discsun02/";
+let key="canopy", tick=20, mag=6, center=shots.canopy.slice(1,3), drag;
+function buttons(id,items,selected,choose) {
+  const bar=el(id);
+  bar.replaceChildren();
+  for(const [value,title] of items){
+    let b=document.createElement("button");
+    b.textContent=title;
+    b.setAttribute("aria-pressed",value===selected);
+    b.onclick=()=>choose(value);
+    bar.append(b);
+  }
+}
+
+function display(){
+  const movie=el("movie");
+  buttons("scenes",Object.keys(shots).map(k=>[k,shots[k][0]]),key,k=>{
+    key=k; tick=20; mag=6; center=shots[k].slice(1,3); display();
+  });
+  if(movie.dataset.key!==key){
+    movie.dataset.key=key;
+    movie.src=el("open").href=root+key+".mp4";
+    movie.playbackRate=+document.querySelector('[data-rate][aria-pressed="true"]').dataset.rate;
+  }
+  buttons("frames",[20,90,165].map(t=>[t,(t/60).toFixed(2)+" 秒"]),tick,t=>{
+    tick=t; movie.pause(); movie.currentTime=t/60; display();
+  });
+  const path=m=>root+key+"-"+m+"/"+String(tick).padStart(4,"0")+".png";
+  const [left,right]=el("setting").value.split(",");
+  el("normal").src=el("base").href=path(left);
+  el("variant").src=el("other").href=path(right);
+  el("guide").textContent=shots[key][3];
+  for(const k in shots)el("row-"+k).classList.toggle("active",k===key);
+  zoom();
+}
+const speed=document.querySelectorAll("[data-rate]");
+speed.forEach(b=>b.onclick=()=>{
+  el("movie").playbackRate=+b.dataset.rate;el("movie").play();
+  speed.forEach(a=>a.setAttribute("aria-pressed",a===b));
+});
+function zoom() {
+  const offset=(i,size)=>Math.min(0,Math.max(1-mag,.5-center[i]*mag/size))*100+"%";
+  for(const img of [el("normal"),el("variant")])
+    Object.assign(img.style,{width:mag*100+"%",left:offset(0,3840),top:offset(1,2160)});
+  document.querySelectorAll("[data-mag]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.mag===mag));
+}
+document.querySelectorAll("[data-mag]").forEach(b=>b.onclick=()=>{mag=+b.dataset.mag; zoom()});
+el("setting").onchange=display;
+const range=el("balance"), view=el("view");
+el("delta").onclick=()=>{
+  range.disabled=view.classList.toggle("delta");
+  el("delta").setAttribute("aria-pressed",range.disabled);
+};
+range.oninput=()=>view.style.setProperty("--cut",range.value+"%");
+function move(e){
+  if(range.disabled)return;
+  const box=view.getBoundingClientRect();
+  range.value=100*(e.clientX-box.left)/box.width;
+  range.oninput();
+}
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag=e.clientX};
+view.onpointermove=e=>{if(drag!=null && Math.abs(e.clientX-drag)>3)move(e)};
+view.onpointerup=e=>{
+  if(drag!=null && Math.abs(e.clientX-drag)<=3 && mag===1){
+    const box=view.getBoundingClientRect();
+    center=[3840*(e.clientX-box.left)/box.width,2160*(e.clientY-box.top)/box.height];
+    mag=3;zoom();
+  } else move(e);
+  drag=null;
+};
+view.onpointercancel=()=>drag=null;
+display();
+</script>
+</html>

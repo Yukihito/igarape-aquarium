@@ -40,6 +40,7 @@ static UINT shoreDetails(const void *state) {
            (shore_effect_enabled(state, ShoreMicro) ? 0u : 4u);
 }
 #include "shore_controls.h"
+extern "C" bool capture_solar_disc(const void *);
 extern "C" bool capture_quality_high(const void *);
 extern "C" bool capture_quality_normal(const void *);
 
@@ -493,6 +494,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         app.rays.sunRays = capture_sun_rays(rec);
         app.rays.giFlags = capture_indirect(rec,&app.rays.giSamples);
     }
+    app.renderer.solarDisc = !rec || capture_solar_disc(rec);
     app.renderer.bankVersion = capture_bank_version(rec);
     app.renderer.movingBank = app.renderer.bankVersion >= 4;
     app.renderer.meniscus = app.renderer.bankVersion >= 5;

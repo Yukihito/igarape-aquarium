@@ -452,7 +452,7 @@ fn bank_version(switches: &[&str]) -> u32 {
 }
 
 #[cfg(windows)]
-fn bed_pixel_shader(version: u32) -> &'static [u8] {
+fn bed_pixel_shader(version: u32, solar_disc: bool) -> &'static [u8] {
     match version {
         1 => LEGACY_BED_PS,
         2 => WATERLINE_BED_PS,
@@ -463,6 +463,10 @@ fn bed_pixel_shader(version: u32) -> &'static [u8] {
         4 => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/assets/shore/dxr/underwater-v4.dxil"
+        )),
+        _ if !solar_disc => include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/shore/dxr/underwater-v5.dxil"
         )),
         _ => BED_PS,
     }
@@ -476,11 +480,16 @@ const BED_VS: &[u8] = include_bytes!(concat!(
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shore_bed_shader(vertex: bool, version: u32, size: *mut usize) -> *const u8 {
+unsafe extern "C" fn shore_bed_shader(
+    vertex: bool,
+    version: u32,
+    solar_disc: bool,
+    size: *mut usize,
+) -> *const u8 {
     let bytes = if vertex {
         BED_VS
     } else {
-        bed_pixel_shader(version)
+        bed_pixel_shader(version, solar_disc)
     };
     unsafe { *size = bytes.len() };
     bytes.as_ptr()
@@ -488,6 +497,8 @@ unsafe extern "C" fn shore_bed_shader(vertex: bool, version: u32, size: *mut usi
 
 #[cfg(windows)]
 option!(capture_water_dxr, "WATER_DXR");
+#[cfg(windows)]
+option!(capture_solar_disc, "SOLAR_DISC");
 #[cfg(windows)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn capture_bank_version(rec: *const Recorder) -> u32 {
@@ -832,6 +843,7 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     let mut selected = Vec::new();
     let old = tail[0] == "--replay";
     let mut bank_contact = true;
+    let solar_disc;
     let (bank_waves, meniscus, shared_surface);
     let saved;
     if old {
@@ -846,12 +858,14 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
         let names = field(&saved, "diagnostics=")?
             .split_ascii_whitespace()
             .collect::<Vec<_>>();
+        solar_disc = names.contains(&"SOLAR_DISC");
         bank_contact = names.contains(&"BANK_CONTACT");
         bank_waves = names.contains(&"BANK_WAVES");
         meniscus = names.contains(&"BANK_MENISCUS");
         shared_surface = names.contains(&"BANK_SURFACE");
         selected.extend(switches().iter().copied().filter(|k| names.contains(k)));
     } else {
+        solar_disc = !enabled("FIXED_SHADOW") && (enabled("QUALITY_HIGH") || enabled("SOLAR_DISC"));
         shared_surface = true;
         (bank_waves, meniscus) = bank_effects(
             enabled("BANK_FIXED"),
@@ -1091,6 +1105,9 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
             }
         }
     }
+    if cfg!(windows) && Subject::APP == "asase" && solar_disc && selected.contains(&"SUN_2") {
+        selected.push("SOLAR_DISC");
+    }
     let mut rec = Recorder::open(&input, dir)?;
     let c = &mut rec.conditions;
     c.record.push_str(&format!(
@@ -1161,7 +1178,10 @@ pub fn arguments(mut args: Vec<OsString>) -> Result<(Vec<OsString>, Option<Recor
     if rec.conditions.switches.contains(&"WATER_DXR") {
         rec.asset(
             "underwater_dxil",
-            bed_pixel_shader(bank_version(&rec.conditions.switches)),
+            bed_pixel_shader(
+                bank_version(&rec.conditions.switches),
+                rec.conditions.switches.contains(&"SOLAR_DISC"),
+            ),
         );
         rec.asset("water_vertex_dxil", BED_VS);
         if rec.conditions.switches.contains(&"SHORE_DXR") {

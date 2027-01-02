@@ -146,11 +146,64 @@ float3 baseRoad(Surface v){
     return roadMaterial(v,normalize(v.normal),view,f.light.xyz,pixel,cracks,
                         asphalt,asphaltDetail,silt,siltDetail,humus,soilDetail,micro);
 }
+// The sun map is sheared onto the horizontal road. Project the angular
+// radius of the solar disc along that shear: the footprint on the road is
+// an ellipse. Filter three overlapping height bands independently so a
+// foreground leg never inherits the filter width of a neighbouring tree.
+float discTap(float2 uv, float texels, float depth, int band) {
+    // Classify before interpolating. Bilinear filtering raw depth first
+    // would invent an intermediate blocker along every silhouette.
+    float4 gap = (depth - shadow.GatherRed(edgeSampler,uv)) / .091;
+    float4 mid = smoothstep(.12,.65,gap);
+    float4 farMask = smoothstep(.85,2.6,gap);
+    float4 weight = band == 0 ? (1.-mid)*step(.0012,gap) :
+                    band == 1 ? mid-farMask : farMask;
+    float2 t = frac(uv*texels-.5);
+    // Gather order is lower left, lower right, upper right, upper left.
+    return lerp(lerp(weight.w,weight.z,t.x),lerp(weight.x,weight.y,t.x),t.y);
+}
+
+float2 discOffset(int i, int count, float2 axis, float stretch) {
+    // Fixed equal-area spiral. No dependence on screen pixels or time.
+    float theta = 2.39996323 * float(i);
+    float radius = sqrt((float(i)+.5)/float(count));
+    return radius*(cos(theta)*stretch*axis + sin(theta)*float2(-axis.y,axis.x));
+}
+
+float roadShade(float3 p, float3 n) {
+    if (!(detailMask & 128u)) return shade(p,n,false,shadow,f);
+    float3 q = shadowPosition(p,f);
+    float edge = max(abs(q.x),abs(q.y));
+    if (edge >= .996) return 0.;
+    uint width,height;
+    shadow.GetDimensions(width,height);
+    float2 uv = q.xy*float2(.5,-.5)+.5;
+    float2 axis = normalize(f.light.xz*float2(1,-1));
+    float stretch = 1./f.light.y;
+    // tan(0.53 degrees / 2), per metre of vertical separation.
+    float scale = .004625*stretch/(2.*f.lightRight.w);
+    float contact = 0., middle = 0., canopy = 0.;
+    // A foot or antenna is only millimetres above its shadow. Keep the
+    // four bilinear footprints contiguous even at maximum magnification.
+    float closest = .36/float(width);
+    [unroll] for (int i=0;i<4;i++) {
+        float2 off = float2((i&1)-.5,(i>>1)-.5)*closest*2.;
+        contact += discTap(uv+off,width,q.z,0);
+    }
+    [unroll] for (int j=0;j<8;j++)
+        middle += discTap(uv+.60*scale*discOffset(j,8,axis,stretch),width,q.z,1);
+    [unroll] for (int k=0;k<24;k++)
+        canopy += discTap(uv+3.2*scale*discOffset(k,24,axis,stretch),width,q.z,2);
+    float local = (contact*.25 + middle*.125)*(1.-smoothstep(.90,.996,edge));
+    float distant = (canopy/24.)*(1.-smoothstep(.58,.996,edge));
+    return saturate(local + distant);
+}
+
 float4 lightRoad(float3 c,Surface v){
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     c=trackedSand(c,v,pixel,f.light.xyz,printMap);
     float3 n=normalize(v.normal);
-    float amount=shade(v.world,n,false,shadow,f);
+    float amount=roadShade(v.world,n);
     float3 bounce=0.;
 #ifdef BANK_LIGHT
     bounce=c*groundGain(v.world.xz,bank)*lerp(.34,.48,amount);
