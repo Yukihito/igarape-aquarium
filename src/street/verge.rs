@@ -84,6 +84,7 @@ fn foot(s: f32, d: f32, z: f32) -> V {
 
 // Start all branchlets on real twigs, then draw the alpha-tested leaves in
 // one contiguous range so only these faces have to sample alpha in the sun pass.
+#[derive(Clone, Copy)]
 struct Spray {
     base: V,
     stem: V,
@@ -523,7 +524,7 @@ fn understorey(m: &mut Mesh) {
 }
 
 // Break up the exposed edge of the soil where the view opens sideways.
-fn scrub(m: &mut Mesh) {
+fn scrub(m: &mut Mesh, canopy: &mut skylight::Canopy) {
     let mut rng = Rng::new(7315);
     for side in [-1., 1.] {
         for i in -42..42 {
@@ -537,7 +538,9 @@ fn scrub(m: &mut Mesh) {
                 tile: BROADLEAF,
                 tint: V(0.76, 0.84, 0.87) * rng.range(0.72, 1.03),
             };
+            let first = m.vertices.len();
             leaves(m, &mut rng, spray);
+            canopy.branch(&spray, first..m.vertices.len());
         }
     }
 }
@@ -603,10 +606,13 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     // Build solid leaves before the cutout pass. Keep the spent sprays in
     // sequence so the random rotations of the rest of the verge don't move.
     let mut shoots = Rng::new(0x54ce_3301);
+    let mut thicket = skylight::Canopy::default();
     for spray in &mut sprays {
         if spray.width > 0. {
             pruning.fit(spray);
             if spray.width > 0. && crown::near_path(spray) {
+                // An overhanging shoot can shade the shrubs below.
+                thicket.branch(spray, 0..0);
                 crown::shoot(m, &mut shoots, spray);
                 spray.width = 0.;
             }
@@ -670,6 +676,7 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     // Place whole saplings in the frame of the road at their roots.
     let mut branches = Rng::new(0x311f_4c79);
     let mut fans = Vec::new();
+    let wood_start = m.vertices.len();
     for spray in &mut sprays[patch_start..] {
         if spray.tile == BROADLEAF && spray.base.2.abs() < 42. {
             sapling::grow(m, &mut fans, &mut branches, spray);
@@ -677,18 +684,24 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
             spray.width = 0.;
         }
     }
+    let wood = wood_start..m.vertices.len();
     let distant = courtyard(m);
     understorey(m);
     let foliage_start = m.indices.len();
     let leaves_start = m.vertices.len();
     for spray in sprays {
+        let first = m.vertices.len();
         leaves(m, &mut rng, spray);
+        if spray.tile == BROADLEAF {
+            thicket.branch(&spray, first..m.vertices.len());
+        }
     }
-    scrub(m);
+    scrub(m, &mut thicket);
     route::follow(m, leaves_start);
     for fan in fans {
-        fan.draw(m);
+        fan.draw(m, &mut thicket);
     }
+    thicket.bake_verge(m, wood);
     let mut canopy = skylight::Canopy::default();
     for spray in distant {
         canopy.add(m, &mut rng, spray);

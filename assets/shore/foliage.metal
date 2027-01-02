@@ -53,6 +53,16 @@ float3 morningHaze(float3 color,float3 p,constant AquaFrame& f,bool mirror){
 float3 foliageTint(float3 c){
     return mix(c,float3(surfaceLuma(c)),.21);
 }
+// The shadow maps already resolve moving sun flecks. Fill only missing
+// shade with the porous branch estimate, including beyond the fixed map.
+float branchShade(float shadowed,float blocked){
+    return max(shadowed,blocked*.82);
+}
+// Occluded sky leaves some green bounce. Protect sunlit openings where
+// the direct beam makes up most of the incident light.
+float3 branchFill(float skyBlocked,float shadowed){
+    return 1.-float3(.44,.38,.45)*skyBlocked*(.55+.45*shadowed);
+}
 float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,bool mirror,depth2d<float> shadow STREET_SUN){
     float3 p=v.world;
     if(v.uv.y>.5){
@@ -81,6 +91,11 @@ float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,bool mirror,depth2d<f
     float3 c=foliageTint(leaf.rgb*v.tint);
     c*=float3(.93,.92,1.03)*(.62+.22*direct+.27*rise);
     c+=float3(.045,.059,.083);
+    if(rows==8.){
+        float2 blocked=saturate(float2(v.trunkAxis.xy));
+        occlusion=branchShade(occlusion,blocked.x);
+        c*=branchFill(blocked.y,occlusion);
+    }
     c*=mix(float3(1.),float3(.53,.61,.74),occlusion*.83);
     return morningHaze(c,p,f,mirror);
 }

@@ -15,7 +15,7 @@ pub(super) struct Fan {
 }
 
 impl Fan {
-    pub(super) fn draw(self, m: &mut Mesh) {
+    pub(super) fn draw(self, m: &mut Mesh, canopy: &mut super::skylight::Canopy) {
         let start = m.vertices.len();
         let skin = Mat::Sprig.skin(self.tint);
         let anchor = wind_anchor(self.base);
@@ -34,7 +34,14 @@ impl Fan {
             a.jaw_gill = anchor;
             a
         });
-        super::route::Section::at(self.base.2).place(m, start);
+        let road = super::route::Section::at(self.base.2);
+        road.place(m, start);
+        canopy.fan(
+            road.point(self.root + self.shoot * 0.56 + self.curl * 0.25),
+            self.across.len(),
+            self.shoot.len(),
+            start..m.vertices.len(),
+        );
     }
 }
 
@@ -216,9 +223,11 @@ mod tests {
                     assert!(tips.clone().any(|x| x > 0.12));
                     assert!(tips.clone().any(|x| x < -0.12));
                 }
+                let mut canopy = super::super::skylight::Canopy::default();
+                let wood = 0..m.vertices.len();
                 for fan in fans {
                     let start = m.vertices.len();
-                    fan.draw(&mut m);
+                    fan.draw(&mut m, &mut canopy);
                     let sample = |i: usize| {
                         let [u, v] = m.vertices[i].uv;
                         assert!(u < 0.5 && v > 0.25 && v < 0.5);
@@ -228,6 +237,9 @@ mod tests {
                         assert_eq!(sample(i), sample(start));
                     }
                 }
+                canopy.bake_verge(&mut m, wood.clone());
+                assert!(m.vertices[wood.clone()].iter().any(|v| v.animal < -1.));
+                assert!(m.vertices[wood.end..].iter().any(|v| v.animal < -1.));
                 let base = route::Section::at(z).point(s.base);
                 for v in &m.vertices {
                     assert_eq!(v.jaw_gill, wind_anchor(s.base));

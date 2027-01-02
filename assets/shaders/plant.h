@@ -40,6 +40,12 @@ Surface bendPlant(Surface v,AquaVertex a,float4 bend,float t){
     float k=a.material;
     float2 anchor=a.jawGill;
     float3 p=v.world;
+    // scene::branch_light packs blocked sunlight and skylight. Unpack at
+    // the vertices so raster and ray hits interpolate the same quantities.
+    if(k==ShoreSprig || k==ShoreCrownLeaf || k==ShoreTwig){
+        uint mask=uint(-1.-a.animal);
+        v.trunkAxis.xy=half2(float2(float(mask&127u),float(mask>>7))/127.);
+    }
     if(k==ShoreSprig){
         // The distant atlas page is outside the wind field. Its two
         // anchor lanes carry direct and diffuse transmission instead.

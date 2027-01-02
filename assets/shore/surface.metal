@@ -64,12 +64,17 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float3 c=v.tint;
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
     float shadeAmount=shade(p,n,v.kind==ShoreBark || v.kind==ShorePole,shadow,f SUN_ARG);
+    if(v.kind==ShoreCrownLeaf || v.kind==ShoreTwig){
+        shadeAmount=branchShade(shadeAmount,saturate(float(v.trunkAxis.x)));
+    }
     if(v.kind==ShoreCrownLeaf){
         c=crownLeaf(v,n,view,light,shadeAmount);
+        c*=branchFill(saturate(float(v.trunkAxis.y)),shadeAmount);
         return float4(morningHaze(c,p,f,bool(reflection)),alpha);
     }else if(v.kind==ShoreTwig){
         float fibre=noise(v.local.xz*145.+v.local.y*87.)-.5;
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
+        c*=branchFill(saturate(float(v.trunkAxis.y)),shadeAmount);
     }else if(v.kind==ShoreManhole){
         c=ironCover(v,n,view,light,pixel,zinc);
     }else if(v.kind==ShoreCurb){

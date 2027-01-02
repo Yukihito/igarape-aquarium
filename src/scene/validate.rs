@@ -124,7 +124,9 @@ fn check_vertex(v: &Vertex, exhibit: bool) -> Result<(), &'static str> {
             }
         }
         _ => {
-            if id != -1. {
+            let woody = matches!(mat, CrownLeaf | Twig)
+                || (mat == Sprig && u < 0.5 && w > 0.25 && !mat.static_canopy(v));
+            if id != -1. && !(woody && index(-1. - id, 16384)) {
                 return Err("scenery references an animal");
             }
             if mat.static_canopy(v) {
@@ -198,7 +200,7 @@ impl Geometry {
                 for &id in &tri[1..] {
                     let b = get(id)?;
                     if a.material != b.material
-                        || a.animal != b.animal
+                        || a.shore_pose_slot() != b.shore_pose_slot()
                         || mat.static_canopy(a) != mat.static_canopy(b)
                         || (mat == Material::Pikaia
                             && (a.motion != b.motion || !mat.belongs_to(b, section, exhibit)))
@@ -227,6 +229,33 @@ mod tests {
 
     fn vertex(material: Material) -> Vertex {
         material.skin(V::UP).v(V::default(), V::UP, 0., 0., 0.)
+    }
+
+    #[test]
+    fn packed_light_is_static_and_only_valid_on_woody_foliage() {
+        let mut g = fixture();
+        for (v, (sun, sky)) in g.mesh.vertices[3..6]
+            .iter_mut()
+            .zip([(0., 1.), (1., 0.), (0., 0.)])
+        {
+            v.uv = [0.1, 0.31];
+            v.animal = crate::scene::branch_light(sun, sky);
+            assert_eq!(v.shore_pose_slot(), -1.);
+            let bits = (-1. - v.animal) as u32;
+            assert_eq!(bits & 127, ((1. - sun) * 127.) as u32);
+            assert_eq!(bits >> 7, ((1. - sky) * 127.) as u32);
+        }
+        g.validate(false).unwrap();
+        let v = &mut g.mesh.vertices[3];
+        for invalid in [-16385., -2.5, 0.] {
+            v.animal = invalid;
+            assert!(check_vertex(v, false).is_err());
+        }
+        v.animal = -2.;
+        for uv in [[0.1, 0.15], [0.1, 0.55], [0.7, 0.31]] {
+            v.uv = uv;
+            assert!(check_vertex(v, false).is_err());
+        }
     }
 
     // A tiny mesh lets each failure be isolated without rebuilding the street.

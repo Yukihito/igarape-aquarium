@@ -30,14 +30,14 @@ enum Location {
 
 impl Location {
     fn from_mesh(mesh: &Mesh, indices: &[u32]) -> Self {
-        let first = mesh.vertices[indices[0] as usize].animal;
+        let first = mesh.vertices[indices[0] as usize].shore_pose_slot();
         let mut lo = V(f32::MAX, f32::MAX, f32::MAX);
         let mut hi = -lo;
         for &i in indices {
             let v = &mesh.vertices[i as usize];
             // Mixed blocks and the separately packed swimming prey are rare.
             let material = Material::decode(v.material).expect("validated shore mesh");
-            if v.animal != first || material == Material::Pikaia {
+            if v.shore_pose_slot() != first || material == Material::Pikaia {
                 return Self::Always;
             }
             if first >= 0. {

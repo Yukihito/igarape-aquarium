@@ -11,6 +11,22 @@ pub struct Geometry {
     pub ranges: ShoreRanges,
 }
 
+// Moving branches already use the two anchor lanes for wind. In their
+// unused (negative) pose slot, store two 7-bit occlusions. -1 still means
+// fully exposed. Decode before interpolation in shaders/plant.h.
+pub(crate) fn branch_light(sun: f32, sky: f32) -> f32 {
+    let blocked = |x: f32| ((1. - x.clamp(0., 1.)) * 127.).round();
+    -1. - blocked(sun) - 128. * blocked(sky)
+}
+
+impl Vertex {
+    /// The shore renderer groups all static vertices together, including
+    /// those carrying per-vertex branch light in the negative range.
+    pub fn shore_pose_slot(&self) -> f32 {
+        self.animal.max(-1.)
+    }
+}
+
 pub fn shore() -> Result<(Geometry, street::Stones), String> {
     let mut mesh = Mesh::default();
     let foliage_start = street::greenway(&mut mesh);
