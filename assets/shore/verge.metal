@@ -69,3 +69,86 @@ float3 crownLeaf(Surface v,float3 n,float3 view,float3 light,float shadeAmount){
 float railIntegral(float x){
     return .25*floor(x)+clamp(fract(x)-.375,0.,.25);
 }
+
+// Each 5.4 x 2.72 m bay in asase_danchi includes both windows and
+// plaster. The coordinate across the plan reverses in alternate homes.
+float2 bayOpening(float2 uv){
+    return (uv-float2(.026,.962))*float2(5.4/.948,-2.72/.91);
+}
+float bayClearance(float2 q){
+    return min(min(q.x,5.4-q.x)-.065,2.72-q.y);
+}
+
+// Signed distance to the sliding doors and the smaller window, measured
+// on the unmirrored atlas tile. Keep the central mullions out of the glass.
+float paneInset(float2 uv,float2 centre,float2 halfSize){
+    float2 d=abs(uv-centre);
+    return min(min(halfSize.x-d.x,halfSize.y-d.y),d.x-.006);
+}
+float3 balconyWall(Surface v,float3 n,float3 eye,constant AquaFrame& f,
+                   texture2d<float> flats,texture2d<half> dawn,texture2d<half> nextSky){
+    // The opaque railing proxy carries a signed tile number. Trace
+    // its gaps back to the same wall, without an alpha-test pass.
+    bool rail=v.kind==ShoreRailing;
+    float3 along=float3(n.z,0.,-n.x)*sign(v.local.z);
+    float3 incident=normalize(v.world-eye);
+    float facing=saturate(-dot(incident,n));
+    float depth=1.085/max(.06,facing);
+    float3 p=rail?v.world+incident*depth:v.world;
+    float2 coord=v.uv;
+    float clearance=1.;
+    if(rail){
+        float id=round(abs(v.local.z))-1.;
+        if(id<0.)return float3(.23,.251,.28)+.1*v.uv.y;
+        float2 cell=float2(fract(id*.25)*4.,floor(id*.25));
+        float2 back=float2(v.uv.x*2.96,.12+.98*v.uv.y);
+        back+=float2(dot(incident,along),incident.y)*depth;
+        clearance=min(back.y-.18,bayClearance(back));
+        coord=(cell+float2(.026,.962)+saturate(back/float2(5.4,2.72))*float2(.948,-.91))*.25;
+    }
+    constexpr sampler panes(filter::linear,mip_filter::linear,address::clamp_to_edge);
+    float3 base=flats.sample(panes,coord).rgb*(rail?float3(.97,.96,.94):v.tint);
+    float2 uv=fract(4.*coord),q=bayOpening(uv);
+    float3 light=f.light.xyz;
+    float sun=dot(n,light);
+    // Project the lip of the slab and the party walls onto the rear
+    // wall. The atlas already supplies the narrow contact shadows.
+    float2 atSun=q+float2(dot(light,along),light.y)*1.21/max(.04,sun);
+    float direct=saturate(sun)*smoothstep(-.085,.085,bayClearance(atSun));
+    float openness=smoothstep(-.24,1.05,bayClearance(q));
+    float3 paint=base*(float3(.432,.493,.572)+.235*openness+direct*float3(.51,.405,.29));
+
+    float pane=max(paneInset(uv,float2(.294,.61),float2(.203,.35)),
+                   paneInset(uv,float2(.776,.488),float2(.136,.143)));
+    float aa=max(.005,max(fwidth(uv.x),fwidth(uv.y))*.62);
+    float glass=smoothstep(-aa,aa,pane);
+    float3 ray=reflect(incident,n);
+    float2 atView=q+float2(dot(ray,along),ray.y)*1.21/max(.06,facing);
+    float outside=smoothstep(-.08,.12,bayClearance(atView));
+
+    // A shared, world-space silhouette stands in for the intervening
+    // tree line. Only the sky above it samples the moving cloud dome.
+    float3 hit=p+ray*27.;
+    float crown=9.+7.*noise(hit.xz*.098)+2.7*noise(hit.xz*.41);
+    float sky=smoothstep(-.7,1.,hit.y-crown);
+    float3 air=min(float3(1.24),skyLight(ray,f,dawn,nextSky,false));
+    float3 scene=mix(float3(.083,.128,.115),air*float3(.76,.926,1.06),sky);
+    scene=mix(float3(.24,.259,.28),scene,outside);
+    // The same lace can be drawn against a dark room or lit from
+    // behind. Keep the variation anchored to the room, even in water.
+    float2 corner=p.xz-along.xz*q.x;
+    float3 room=noise3(corner*.83+(p.y-q.y)*1.32);
+    float curtain=smoothstep(.215,.396,base.g);
+    float3 inside=base*(.29+.26*room.x+curtain*(.21+.79*room.y)+.1*openness);
+    float fresnel=pow(1.-facing,4.);
+    float shine=.084+.119*room.z+.29*fresnel;
+    float3 glazing=mix(inside,scene,shine);
+    float trim=1.-smoothstep(.001,.009+aa,abs(pane));
+    paint+=float3(.146,.158,.17)*trim*(.45+sky)*outside;
+    float3 wall=mix(paint,glazing,glass);
+    if(!rail)return wall;
+    // Indirect light from the floor fades under the rail. At oblique
+    // angles a side wall closes the view before the next room.
+    float3 gap=mix(float3(.245,.262,.278),wall,smoothstep(.0,.18,clearance));
+    return gap*(.64+.24*smoothstep(.04,.86,v.uv.y));
+}

@@ -49,12 +49,12 @@ fn window(m: &mut Mesh, base: V, tile: u32, flip: bool, tone: f32) {
             FRONT,
             ((tile % 4) as f32 + 0.026 + 0.948 * x) * 0.25,
             ((tile / 4) as f32 + 0.962 - 0.91 * v) * 0.25,
-            0.,
+            if flip { -1. } else { 1. }, // physical direction of increasing atlas U
         )
     });
 }
 
-fn balcony(m: &mut Mesh, base: V, flip: bool, linen: bool, paint: Skin) {
+fn balcony(m: &mut Mesh, base: V, tile: u32, flip: bool, linen: bool, paint: Skin) {
     let side = if flip { -1. } else { 1. };
     // Solid apron under the small window, open railing at the sliding doors.
     block(
@@ -70,7 +70,9 @@ fn balcony(m: &mut Mesh, base: V, flip: bool, linen: bool, paint: Skin) {
             FRONT,
             u,
             v,
-            0.,
+            // Project the gaps onto this room. Zero is reserved for
+            // the much smaller, flat rail panels in the skyline.
+            side * (tile + 1) as f32,
         )
     });
     block(
@@ -114,6 +116,7 @@ fn wing(m: &mut Mesh, site: &Wing) {
     let trim = Mat::Building.skin(V(0.66, 0.655, 0.625));
     let end = Mat::Building.skin(V(0.70, 0.69, 0.67));
     block(m, V(0., top * 0.5, -4.32), V(half, top * 0.5, 4.28), end);
+    let balconies = m.vertices.len();
     for floor in 0..FLOORS {
         let y = floor as f32 * STOREY;
         block(m, V(0., y + 0.09, 0.56), V(half, 0.09, 0.65), white);
@@ -123,7 +126,7 @@ fn wing(m: &mut Mesh, site: &Wing) {
             let tile = (rng.f() * 16.) as u32;
             let flip = col % 2 != 0;
             window(m, base, tile, flip, rng.range(0.91, 1.04));
-            balcony(m, base, flip, rng.f() < 0.085 && floor > 0, white);
+            balcony(m, base, tile, flip, rng.f() < 0.085 && floor > 0, white);
         }
     }
     for col in 0..=site.bays {
@@ -158,6 +161,14 @@ fn wing(m: &mut Mesh, site: &Wing) {
         end,
     );
 
+    // Distance behind the slab lip on the soffits and dividing walls.
+    // Preserve the signed distance until after interpolation, including
+    // on the continuous underside of the roof.
+    for v in &mut m.vertices[balconies..] {
+        if v.material == Mat::Building.raw() && v.n.2 == 0. && v.n.1 <= 0. {
+            v.motion = 1.21 - v.p.2;
+        }
+    }
     place(m, start, site);
 }
 
@@ -212,10 +223,24 @@ mod tests {
                 .filter(|v| v.material == Mat::Window.raw())
                 .collect();
             assert_eq!(panes.len(), 4 * site.bays * FLOORS);
-            for panel in panes.chunks_exact(4) {
+            let rails: Vec<_> = m
+                .vertices
+                .iter()
+                .filter(|v| v.material == Mat::Railing.raw())
+                .collect();
+            assert_eq!(panes.len(), rails.len());
+            for (panel, rail) in panes.chunks_exact(4).zip(rails.chunks_exact(4)) {
                 let tile = |uv: [f32; 2]| uv.map(|x| (x * 4.).floor());
                 let cell = tile(panel[0].uv);
-                for v in panel {
+                let side = panel[0].motion;
+                let tangent = V(panel[0].n.2, 0., -panel[0].n.0);
+                for (&v, &r) in panel.iter().zip(rail) {
+                    assert_eq!(v.motion, side);
+                    assert_eq!(r.motion, side * (1. + cell[0] + 4. * cell[1]));
+                    let u = (v.uv[0] * 4. - cell[0] - 0.026) / 0.948;
+                    let delta = r.p - v.p;
+                    assert!((delta.dot(v.n) - 1.085).abs() < 0.0001);
+                    assert!((delta.dot(tangent) * side + u * BAY - r.uv[0] * 2.96).abs() < 0.0001);
                     assert!(v.uv.iter().all(|t| (0.0..1.0).contains(t)));
                     assert_eq!(tile(v.uv), cell);
                     assert!((v.p - site.centre).dot(v.n).abs() < 0.0001);

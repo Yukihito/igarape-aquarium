@@ -32,23 +32,26 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         return float4(mix(grass,float3(.81,.88,.955),morningHaze(p,f)),alpha);
     }
     if(v.kind==ShoreBuilding || v.kind==ShoreWindow || v.kind==ShoreRailing || v.kind==ShoreLaundry){
-        // These blocks stand beyond the street shadow map. The atlas
-        // carries recess shading, while the parapets catch direct sun.
+        // These blocks stand beyond the street shadow map.
+        float3 eye=f.eyeTime.xyz;
+        if(reflection)eye.y=-eye.y;
         float sun=saturate(dot(n,light));
         float3 wall=v.tint*(float3(.705,.762,.825)+sun*float3(.48,.40,.32));
-        if(v.kind==ShoreWindow){
-            constexpr sampler panes(filter::linear,mip_filter::linear,address::clamp_to_edge);
-            wall=v.tint*flats.sample(panes,v.uv).rgb*float3(.83,.86,.90);
-        }else if(v.kind==ShoreRailing){
-            // Integrate coverage over the pixel, including the coarser
-            // reflection, instead of sampling each picket at its centre.
-            float x=v.uv.x*24.;
-            float w=max(.02,fwidth(x));
-            float bars=(railIntegral(x+.5*w)-railIntegral(x-.5*w))/w;
-            bars=mix(bars,.25,smoothstep(.35,.92,w));
-            wall=mix(float3(.34,.35,.36)+.09*saturate(v.uv.y),wall,bars);
+        if(v.kind==ShoreWindow || v.kind==ShoreRailing){
+            float3 rear=balconyWall(v,n,eye,f,flats,dawn,nextSky);
+            if(v.kind==ShoreRailing){
+                // Integrate coverage over the pixel, including the coarser
+                // reflection, instead of sampling each picket at its centre.
+                float x=v.uv.x*24.;
+                float w=max(.02,fwidth(x));
+                float bars=(railIntegral(x+.5*w)-railIntegral(x-.5*w))/w;
+                bars=mix(bars,.25,smoothstep(.35,.92,w));
+                float top=smoothstep(.81,1.,v.uv.y);
+                wall*=.92-.21*top+.065*sun;
+                wall=mix(rear,wall,bars);
+            }else wall=rear;
         }else if(v.kind==ShoreBuilding){
-            wall*=agedPaint(p,n,v.uv);
+            wall*=agedPaint(p,n,v.uv)*(1.-.28*smoothstep(.0,1.35,v.local.z));
         }
 #ifdef BANK_LIGHT
         if(bank.get_width()==1024 && v.kind!=ShoreLaundry && v.local.x>0.)

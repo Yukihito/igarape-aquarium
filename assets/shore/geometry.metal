@@ -23,6 +23,7 @@ Surface streetPose(AquaVertex a,constant AquaPose *poses,constant AquaFrame& f,
        a.material==ShoreWindow || a.material==ShoreRailing)v.local.xy=a.jawGill;
     if(a.material==ShoreBark)v.trunkAxis.xy=half2(float2(a.jawGill));
 #endif
+    if(a.material==ShoreBuilding || a.material==ShoreWindow || a.material==ShoreRailing)v.local.z=a.motion;
     if(a.material==ShoreBark)v.local=float3(float2(a.uv),a.motion);
     if(a.material==ShoreEnamel || a.material==ShorePavement)v.local.x=a.motion;
     if(a.material==ShorePavement)v.local.yz=a.jawGill;

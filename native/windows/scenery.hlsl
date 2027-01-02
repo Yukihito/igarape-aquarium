@@ -69,6 +69,7 @@ Surface street(AquaVertex a){
     v.local=a.position;
     float k=v.kind;
     if(k==ShoreCurb || k==ShoreBuilding || k==ShoreWindow || k==ShoreRailing)v.local.xy=a.jawGill;
+    if(k==ShoreBuilding || k==ShoreWindow || k==ShoreRailing)v.local.z=a.motion;
     if(k==ShoreBark){
         v.trunkAxis.xy=a.jawGill;
         v.local=float3(a.uv,a.motion);
