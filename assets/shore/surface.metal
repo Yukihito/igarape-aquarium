@@ -29,7 +29,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     if(v.kind==ShoreUnderstorey){
         // Shaded ground through small gaps in the distant tree line.
         float3 grass=v.tint*(.76+.42*fbm(p.xz*.87)+.22*noise(p.xz*5.));
-        return float4(mix(grass,float3(.81,.88,.955),morningHaze(p,f)),alpha);
+        return float4(morningHaze(grass,p,f,bool(reflection)),alpha);
     }
     if(v.kind==ShoreBuilding || v.kind==ShoreWindow || v.kind==ShoreRailing || v.kind==ShoreLaundry){
         // These blocks stand beyond the street shadow map.
@@ -57,8 +57,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         if(bank.get_width()==1024 && v.kind!=ShoreLaundry && v.local.x>0.)
             wall+=wall*.19*bounceGain(bank,v.local.xy+float2(0,1664),.041,.16);
 #endif
-        float haze=morningHaze(p,f);
-        return float4(mix(wall,float3(.81,.88,.955),haze),alpha);
+        return float4(morningHaze(wall,p,f,bool(reflection)),alpha);
     }
     float3 halfway=normalize(light+view);
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,halfway));
@@ -67,7 +66,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float shadeAmount=shade(p,n,v.kind==ShoreBark || v.kind==ShorePole,shadow,f SUN_ARG);
     if(v.kind==ShoreCrownLeaf){
         c=crownLeaf(v,n,view,light,shadeAmount);
-        return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),alpha);
+        return float4(morningHaze(c,p,f,bool(reflection)),alpha);
     }else if(v.kind==ShoreTwig){
         float fibre=noise(v.local.xz*145.+v.local.y*87.)-.5;
         c=(c+.097*fibre)*(.695+.16*n.y+.38*diffuse);
@@ -192,6 +191,6 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
 #ifdef BANK_LIGHT
     c+=bounce;
 #endif
-    c=mix(c+indirect,float3(.81,.88,.955),morningHaze(p,f));
+    c=morningHaze(c+indirect,p,f,bool(reflection));
     return float4(c,alpha);
 }

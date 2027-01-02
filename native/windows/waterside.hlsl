@@ -33,7 +33,7 @@ ShoreHit shoreHit(float3 origin, float3 direction, float start, float end) {
 float4 shoreColor(ShoreHit h, float3 origin, float3 direction) {
     Surface v = bedSurface(h.indices,h.bary,origin+direction*h.distance,false);
     if (h.card)
-        return float4(foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,shadow),1.);
+        return float4(foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,true,shadow),1.);
     return streetColor(v,true);
 }
 

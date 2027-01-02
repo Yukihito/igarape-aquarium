@@ -21,7 +21,7 @@ float4 illuminateRoad(float3 c,Surface v,constant AquaFrame& f,float pixel,
     if(p.y<0.)c*=swimmerLighting(p,f,swimmers,film,true,shadeAmount);
     c*=mix(float3(1.),float3(.51,.575,.665),shadeAmount*.72);
     c+=bounce;
-    return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),p.y);
+    return float4(morningHaze(c,p,f,false),p.y);
 }
 
 fragment float4 liveRoad(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],

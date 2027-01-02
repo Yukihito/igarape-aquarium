@@ -113,13 +113,13 @@ float4 leafWorld(Surface v,out uint mask:SV_Coverage):SV_Target {
     clip(float(count)-.5);
     mask=(1u<<count)-1u;
 #endif
-    return float4(foliage(v,leaf,f,shadow),v.world.y);
+    return float4(foliage(v,leaf,f,false,shadow),v.world.y);
 }
 
 float4 leafMirror(Surface v):SV_Target {
     float4 leaf=leavesMap.Sample(edgeSampler,v.uv);
     clip(leaf.a-.49);
-    return float4(foliage(v,leaf,f,shadow),1.);
+    return float4(foliage(v,leaf,f,true,shadow),1.);
 }
 float4 streetColor(Surface v,bool reflection){
     float3 p=v.world;
@@ -139,7 +139,7 @@ float4 streetColor(Surface v,bool reflection){
             c*=swimmerLighting(p,f,membraneMap,true,shadeAmount);
     }
     c*=lerp(1.,float3(.51,.575,.665),shadeAmount*(v.kind==ShoreButterbur?.43:.65));
-    return float4(lerp(c+bounce,float3(.81,.88,.955),morningHaze(p,f)),alpha);
+    return float4(morningHaze(c+bounce,p,f,reflection),alpha);
 }
 
 float4 surface(Surface v):SV_Target {return streetColor(v,false);}
@@ -219,7 +219,7 @@ float4 lightRoad(float3 c,Surface v){
     c+=focusedLight(v.world,pixel);
     if(v.world.y<0.)c*=swimmerLighting(v.world,f,membraneMap,true,amount);
     c*=lerp(1.,float3(.51,.575,.665),amount*.72);
-    return float4(lerp(c+bounce,float3(.81,.88,.955),morningHaze(v.world,f)),v.world.y);
+    return float4(morningHaze(c+bounce,v.world,f,false),v.world.y);
 }
 float4 liveRoad(Surface v):SV_Target {
     return lightRoad(f16tof32(f32tof16(baseRoad(v))),v);

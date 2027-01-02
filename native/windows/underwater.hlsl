@@ -64,7 +64,7 @@ float4 refractWater(Screen screen) : SV_Target {
         if (animal) rgb = shell(v).rgb;
         else if (v.kind == ShorePavement) rgb = liveRoad(v).rgb;
         else if (q.CommittedInstanceIndex() == 2)
-            rgb = foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,shadow);
+            rgb = foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,false,shadow);
         else {
             rgb = streetColor(v,false).rgb;
             if (k == ShoreCurb) rgb = dampCurb(rgb,v,rise);

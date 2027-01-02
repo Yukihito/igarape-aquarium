@@ -88,5 +88,5 @@ float4 shell(Surface v):SV_Target {
     if(p.y<0. && (trilobitePart(v) || v.kind==ShorePikaia))
         c*=swimmerLighting(p,f,membraneMap,false,shadeAmount);
     c*=lerp(1.,float3(.51,.575,.665),shadeAmount*.65);
-    return float4(lerp(c+indirect,float3(.81,.88,.955),morningHaze(p,f)),alpha);
+    return float4(morningHaze(c+indirect,p,f,false),alpha);
 }

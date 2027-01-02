@@ -37,7 +37,7 @@ float4 streetRay(float3 origin,float3 outgoing) {
     v.tint=w.x*a.tint+w.y*b.tint+w.z*c.tint;
     if(q.CommittedInstanceIndex()==2){
         float4 leaf=leavesMap.SampleLevel(waterSampler,v.uv,0);
-        return float4(foliage(v,leaf,f,shadow),1.);
+        return float4(foliage(v,leaf,f,true,shadow),1.);
     }
     return streetColor(v,true);
 }

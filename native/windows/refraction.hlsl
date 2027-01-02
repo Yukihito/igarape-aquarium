@@ -42,7 +42,7 @@ float4 bedRay(float3 start,float3 direction,float4 fallback,float2 oldUV,out flo
     float3 rgb;
     if(animal)rgb=shell(v).rgb;
     else if(v.kind==ShorePavement)rgb=liveRoad(v).rgb;
-    else if(q.CommittedInstanceIndex()==2)rgb=foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,shadow);
+    else if(q.CommittedInstanceIndex()==2)rgb=foliage(v,leavesMap.SampleLevel(waterSampler,v.uv,0),f,false,shadow);
     else rgb=streetColor(v,false).rgb;
     if(tFilm<t) {
         Surface fin=bedSurface(filmTri,filmBary,start+tFilm*direction,true);

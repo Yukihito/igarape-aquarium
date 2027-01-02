@@ -71,7 +71,7 @@ def environment():
         relief[:relief.index("kernel void bakeRelief")],
         source("bark"),
         source("hardware"),
-        region(foliage, "float morningHaze(", "struct LeafSamples"),
+        region(foliage, "float3 morningHaze(", "struct LeafSamples"),
         source("undergrowth"),
         source("cuticle_relief"),
         source("verge"),
