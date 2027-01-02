@@ -99,6 +99,9 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         if(v.uv.x>=2.){
             float back=saturate(dot(-view,light));
             float fleck=noise(p.xz*106.+p.y*78.);
+            // Cool skylight fills the folds most where direct light falls away.
+            float skyFill=1.-abs(dot(n,light))*(1.-shadeAmount);
+            c=foliageTint(c)+float3(-.008,-.002,.036)*skyFill;
             c*=(.61+.34*abs(dot(n,light))+.19*v.uv.y+.13*back)*(.73+.27*smoothstep(.03,.61,v.uv.y));
             c+=.054*rib+.071*(fleck-.5)+.054*pow(spec,25.);
         }else{

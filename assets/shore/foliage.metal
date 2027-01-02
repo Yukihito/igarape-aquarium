@@ -20,13 +20,17 @@ float morningHaze(float3 p,constant AquaFrame& f){
     float street=mix(mist,air,smoothstep(.0,4.5,p.y));
     return mix(street,.74,smoothstep(115.,335.,d));
 }
+// Match the chroma of the roadside blades and the cutouts behind them
+// before adding the light specific to each representation.
+float3 foliageTint(float3 c){
+    return mix(c,float3(surfaceLuma(c)),.21);
+}
 float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow){
     float3 p=v.world;
     float direct=saturate(dot(normalize(v.normal),f.light.xyz));
     float occlusion=shade(p,float3(0,1,0),false,shadow,f);
     float rise=1.-fract(v.uv.y*2.);
-    float3 c=leaf.rgb*v.tint;
-    c=mix(c,float3(surfaceLuma(c)),.21);
+    float3 c=foliageTint(leaf.rgb*v.tint);
     c*=float3(.93,.92,1.03)*(.62+.22*direct+.27*rise);
     c+=float3(.045,.059,.083);
     c*=mix(float3(1.),float3(.53,.61,.74),occlusion*.83);
