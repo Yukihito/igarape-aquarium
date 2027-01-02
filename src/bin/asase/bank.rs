@@ -100,7 +100,7 @@ fn geometry(
         ],
         Area::Street => &[
             Pavement, Soil, Curb, Butterbur, Sprig, Stone, Litter, ShootLeaf, Bark, CrownLeaf,
-            CutWood, Pole, Manhole,
+            CutWood, Pole, Manhole, Twig,
         ],
         Area::Estate => &[Building, Window, Railing, Laundry],
     };
@@ -234,7 +234,7 @@ fn pixels(bytes: &[u8], key: u64, area: Area) -> Result<&[u8], String> {
 // every exported triangle against the arm64 macOS release bake input. The
 // material, receiver flag, tint and lightmap coordinates must match bitwise.
 // Keep exports and user-specified files on their own original keys.
-const WINDOWS_STREET: u64 = 0x9d4c9d116c3afe52;
+const WINDOWS_STREET: u64 = 0x54077bc7d5232890;
 
 fn bundled_key(area: Area, geometry: u64) -> u64 {
     match (area, geometry) {
@@ -243,7 +243,7 @@ fn bundled_key(area: Area, geometry: u64) -> u64 {
         // arm64 macOS debug
         (Area::Estate, 0x108ed13af71bae3d) => 0x4d33c55987365686,
         // arm64 macOS debug and x64 Windows release respectively
-        (Area::Street, 0xf0c5e943f4dd9b36 | WINDOWS_STREET) => 0x981bb0896cfc0dd3,
+        (Area::Street, 0xf05979ff6ad2e9e7 | WINDOWS_STREET) => 0x303f9cb895dca100,
         _ => geometry,
     }
 }

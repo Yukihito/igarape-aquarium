@@ -4,7 +4,7 @@ use super::{Mesh, Rng, Spray, TAU, V, rod};
 use crate::scene::Material as Mat;
 
 fn distance(p: V) -> f32 {
-    V((p.0 + 4.04).min(0.), p.1 - 1.27, (p.2 + 10.5).min(0.)).len()
+    V((p.0.abs() - 4.04).max(0.), p.1 - 1.27, (p.2 + 10.5).min(0.)).len()
 }
 
 pub(super) fn near_path(s: &Spray) -> bool {
@@ -22,7 +22,7 @@ fn lateral(axis: V) -> V {
 
 // The two halves curl away from a curved midrib. Store actual transverse
 // distance in leaf lengths so the side veins don't pinch at the end.
-fn blade(m: &mut Mesh, rng: &mut Rng, p: V, dir: V, length: f32, tint: V) {
+pub(super) fn blade(m: &mut Mesh, rng: &mut Rng, p: V, dir: V, length: f32, tint: V) {
     let side = lateral(dir);
     let up = side.cross(dir);
     let width = rng.range(0.208, 0.313);

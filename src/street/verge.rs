@@ -7,6 +7,7 @@ mod crown;
 mod herbs;
 mod kerb;
 mod pruning;
+mod sapling;
 mod skylight;
 mod washout;
 use pruning::Pruner;
@@ -353,6 +354,13 @@ const BOUGH: u8 = 5;
 const SHRUB: u8 = 6;
 const CROWN: u8 = 7;
 
+fn broadleaf_uv(variant: u8, x: f32, v: f32) -> (f32, f32) {
+    (
+        (f32::from(variant & 1) + 0.016 + 0.968 * x) * 0.25,
+        (2. + f32::from(variant >> 1) + 0.984 - 0.968 * v) * 0.125,
+    )
+}
+
 fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
     let Spray {
         base,
@@ -401,10 +409,7 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
             let n = (axis + across * (u - 0.5) + V::UP * 0.38).unit();
             let x = if flip { 1. - u } else { u };
             let (s, t) = if tile == BROADLEAF {
-                (
-                    (f32::from(variant & 1) + 0.016 + 0.968 * x) * 0.25,
-                    (2. + f32::from(variant >> 1) + 0.984 - 0.968 * v) * 0.125,
-                )
+                broadleaf_uv(variant, x, v)
             } else {
                 (
                     ((tile % 2) as f32 + 0.008 + 0.984 * x) * 0.5,
@@ -662,6 +667,16 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
         herbs::grow(m, spray, &mut blades);
     }
     route::follow(m, start);
+    // Place whole saplings in the frame of the road at their roots.
+    let mut branches = Rng::new(0x311f_4c79);
+    let mut fans = Vec::new();
+    for spray in &mut sprays[patch_start..] {
+        if spray.tile == BROADLEAF && spray.base.2.abs() < 42. {
+            sapling::grow(m, &mut fans, &mut branches, spray);
+            // Keep the former random draws in leaves, as for the tall trees.
+            spray.width = 0.;
+        }
+    }
     let distant = courtyard(m);
     understorey(m);
     let foliage_start = m.indices.len();
@@ -671,6 +686,9 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     }
     scrub(m);
     route::follow(m, leaves_start);
+    for fan in fans {
+        fan.draw(m);
+    }
     let mut canopy = skylight::Canopy::default();
     for spray in distant {
         canopy.add(m, &mut rng, spray);

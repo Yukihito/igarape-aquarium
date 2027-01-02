@@ -21,7 +21,10 @@ impl Section {
     pub fn at(z: f32) -> Self {
         let run = (-z - JOIN).max(0.);
         let angle = (run / RADIUS).min(TURN);
-        let (s, c) = angle.sin_cos();
+        // A tiny difference in yaw is multiplied by the bend radius and
+        // again by the offset to each roadside crown. Round the pair once.
+        let (s, c) = f64::from(angle).sin_cos();
+        let (s, c) = (s as f32, c as f32);
         let right = V(c, 0., s);
         let back = V(-s, 0., c);
         let mut centre = V(0., 0., z);
