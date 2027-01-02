@@ -45,6 +45,7 @@ DRAW = MODEL + (
     ("air", "t42", "Texture2D", "Sun shafts"),
     ("glow", "t43", "Texture2D", "Solar bloom"),
     ("lensImage", "t44", "Texture2D", "Image before depth blur"),
+    ("wideSun", "t48", "Texture2D<float>", "Fixed street sun depth"),
 )
 
 RESOLVE = (
@@ -167,4 +168,4 @@ HEAP = (names(DRAW + RESOLVE) + names(TILE) * TILE_LEVELS
         + ("packetOut", "gridOut", "gridOut", "curvatureOut")
         + MIP_PAIR * (MIRROR_LEVELS + SUN_LEVELS - 2))
 RTV = ("world", "display", "road", "mirror", "membranes", "tracks", "glow", "shafts", "film")
-DSV = ("shadow", "world", "mirror")
+DSV = ("shadow", "world", "mirror", "wideSun")

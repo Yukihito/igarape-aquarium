@@ -70,6 +70,7 @@ static const FrameAccess frameAccess[] = {
     {StepPlants,        "plant wind",         TimePrepare,  0, PlantField},
     {StepWaves,         "wave grid",          TimePrepare,  WindPackets, WaveField},
     {StepMembranes,     "membranes",          TimePrepare,  0, ImgMembranes},
+    // ImgShadow publishes both the local depth and the fixed street depth together.
     {StepShadow,        "shadow",             TimeShadow,   PlantField, ImgShadow},
     {StepMirror,        "reflection",         TimeMirror,   PlantField|ImgShadow|ImgSky, ImgMirror},
     {StepMirrorMips,    "reflection mipmaps", TimeMirror,   ImgMirror, MirrorChain},

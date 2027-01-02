@@ -34,7 +34,7 @@ def ripples():
             virtualRay=mix(waveRay,reflected,reach/(distance+reach))*float3(1,-1,1);
         }""")
     optics = optics.replace("in.uv", "v.uv").replace("f,a,b,", "f,dawn,nextSky,")
-    optics = optics.replace("sunMap);", "shadow);")
+    optics = optics.replace("sunMap SUN_ARG);", "shadow);")
     optics = optics.replace("world.sample(samp,bent)", "sceneColor.SampleLevel(waterSampler,bent,0)")
     optics = optics.replace("focusDetail(world,", "focusDetail(sceneColor,")
     # Emit complete blocks. Fail at build time if a source boundary drifts.

@@ -59,7 +59,7 @@ vertex SiltVertex siltVertex(uint corner [[vertex_id]],uint instance [[instance_
     sun.xy=sun.xy*float2(.5,-.5)+.5;
     return {clip,uv,sun,surface,half4(half3(color),half(saturate(alpha*fade))),pattern};
 }
-fragment half4 siltFragment(SiltVertex v [[stage_in]],depth2d<float> shadow [[texture(0)]],
+fragment half4 siltFragment(SiltVertex v [[stage_in]],depth2d<float> shadow [[texture(0)]],depth2d<float> wideSun [[texture(28)]],
                             constant AquaFrame& f [[buffer(1)]],constant AquaSwimmerShadow *swimmers [[buffer(2)]],
                             texture3d<half> field [[texture(20)]],texture2d<half> film [[texture(21)]]){
     half edge=half(saturate(1.-dot(v.uv,v.uv)));
@@ -71,6 +71,9 @@ fragment half4 siltFragment(SiltVertex v [[stage_in]],depth2d<float> shadow [[te
     }
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float amount=1.-shadow.sample_compare(s,v.sun.xy,v.sun.z-.00022);
+    float2 edgeUV=abs(v.sun.xy*2.-1.);
+    float blend=sunBlend(max(edgeUV.x,edgeUV.y));
+    if(blend>0.)amount=mix(amount,streetShade(v.world,f,wideSun,0.),blend);
     swimmerLighting(v.world,f,swimmers,film,false,amount);
     half3 c=v.color.rgb*mix(half3(1.),half3(.68h,.74h,.81h),half(amount));
     return half4(c,saturate(v.color.a*edge*edge));

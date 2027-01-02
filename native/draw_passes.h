@@ -34,7 +34,7 @@ static const DrawAttachment attachments[] = {
 };
 
 typedef enum {
-    PassSun, PassLeafSun, PassMirror, PassLeafMirror, PassSky, PassWorld, PassLeafWorld,
+    PassSun, PassLeafSun, PassWideSun, PassWideLeaf, PassMirror, PassLeafMirror, PassSky, PassWorld, PassLeafWorld,
     PassBakeRoad, PassLitRoad, PassLiveRoad, PassWings, PassSediment, PassMembranes,
     PassFootprints, PassShafts, PassWater, PassWaterLens, PassDevelop,
     PassBackdrop, PassSpecimenShadow, PassSolid, PassFilm,
@@ -57,6 +57,8 @@ typedef struct {
 static const DrawRule drawRules[] = {
     {PassSun,            TargetShadow,    DepthWrite, ReplaceColor, MeshVertices},
     {PassLeafSun,        TargetShadow,    DepthWrite, ReplaceColor, MeshVertices},
+    {PassWideSun,        TargetShadow,    DepthWrite, ReplaceColor, MeshVertices},
+    {PassWideLeaf,       TargetShadow,    DepthWrite, ReplaceColor, MeshVertices},
     {PassMirror,         TargetMirror,    DepthWrite, ReplaceColor, MeshVertices},
     {PassLeafMirror,     TargetMirror,    DepthWrite, ReplaceColor, MeshVertices},
     {PassSky,            TargetStreet,    DepthOff,   ReplaceColor, GeneratedVertices},

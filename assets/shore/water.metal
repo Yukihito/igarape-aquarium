@@ -3,7 +3,7 @@
 // the narrow angular neighbourhood of the sun.
 float sunGlints(float2 p,float3 dir,float2 slope,float3 reflected,float activity,
                 float openSky,constant AquaFrame& f,texture2d<half> a,
-                texture2d<half> b,depth2d<float> sunMap){
+                texture2d<half> b,depth2d<float> sunMap STREET_SUN){
     float3 sun=f.light.xyz;
     float3 delta=reflected-sun;
     float separation=dot(delta,delta);
@@ -14,7 +14,11 @@ float sunGlints(float2 p,float3 dir,float2 slope,float3 reflected,float activity
     float3 q=shadowPosition(float3(p.x,0.,p.y),f);
     constexpr sampler test(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float lit=sunMap.sample_compare(test,q.xy*float2(.5,-.5)+.5,q.z-.00022);
-    float edge=smoothstep(.9,.99,max(abs(q.x),abs(q.y)));
+    float2 limit=abs(widePosition(float3(p.x,0.,p.y),f).xy);
+    float edge=smoothstep(.9,.99,max(limit.x,limit.y));
+    float3 surfacePoint=float3(p.x,0.,p.y);
+    float blend=sunBlend(max(abs(q.x),abs(q.y)));
+    if(blend>0.)lit=mix(lit,1.-streetShade(surfacePoint,f,wideSun,0.),blend);
     float light=mix(lit,openSky,edge)*daylightDome(sun,f,a,b).a;
     if(light<=.001)return 0.;
 
@@ -57,7 +61,7 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
                       texture2d<half> air [[texture(4)]],depth2d<float> sceneZ [[texture(5)]],
                       texture2d<half> glow [[texture(6)]],texture2d<half> slope [[texture(7)]],
                       texture2d<float> line [[texture(8)]],
-                      depth2d<float> sunMap [[texture(9)]],
+                      depth2d<float> sunMap [[texture(9)]],depth2d<float> wideSun [[texture(28)]],
                       constant AquaSiltCloud& mud [[buffer(8)]],constant float4 *mudShape [[buffer(9)]],
                       constant AquaSwimmerShadow *swimmers [[buffer(10)]],
                       texture3d<half> cloudField [[texture(10)]],texture2d<half> film [[texture(11)]]) {
@@ -101,11 +105,11 @@ fragment float4 water(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
         float3 attenuated=bottom*exp(-float3(1.42,.53,.30)*depth);
         float3 submerged=mix(attenuated,float3(.49,.625,.65),saturate(-scene.a*.88));
         float height=below.a<0.?below.a:scene.a;
-        submerged=suspendedLight(submerged,p,dir,normal,-height,f,mud,mudShape,swimmers,film,sunMap,cloudField);
+        submerged=suspendedLight(submerged,p,dir,normal,-height,f,mud,mudShape,swimmers,film,sunMap,cloudField SUN_ARG);
         float3 color=mix(submerged,env,.086+.73*fresnel);
         color+=max(env-.94,0.)*(.105+.35*fresnel);
         float activity=saturate(wind.w+12.*length(wake.xy));
-        float glitter=sunGlints(p,dir,grad,reflected,activity,1.-detail.a,f,a,b,sunMap);
+        float glitter=sunGlints(p,dir,grad,reflected,activity,1.-detail.a,f,a,b,sunMap SUN_ARG);
         color+=float3(1.,.96,.89)*glitter;
         c=mix(c,color,coverage);
     }else{

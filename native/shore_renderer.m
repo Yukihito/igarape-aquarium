@@ -31,7 +31,7 @@ typedef struct {
     MetalDraws _draws;
     AquaShoreRanges _ranges;
     NSUInteger _aa,_mirrorAA;
-    id<MTLTexture> _shadow;
+    id<MTLTexture> _shadow, _wideSun;
     ShoreMaterials _materials;
     ShoreDaylight _daylight;
     ShoreWind _waves;
@@ -233,6 +233,9 @@ typedef struct {
     _vertices=[_device newBufferWithBytes:v length:n*sizeof(*v) options:MTLResourceStorageModeShared];
     _indices=[_device newBufferWithBytes:indices length:_ranges.end*sizeof(*indices) options:MTLResourceStorageModeShared];
     _shadow=[self texture:depth w:2048 h:2048 samples:1];
+    // 12.5 mm samples over the 16 x 40 m fixed projection.
+    _wideSun=[self texture:depth w:1280 h:3200 samples:1];
+    if(!_wideSun)return NO;
     // One small sun-space tile per swimmer, independent of camera zoom.
     _bed.membranes=[self texture:metalFormat(TargetMembranes) w:384*AquaSwimWakes h:384 samples:1];
     _accepted=emptyShoreHistory();
@@ -385,6 +388,7 @@ typedef struct {
     if(_materials.bankLight)[e setFragmentTexture:(_bankOff?_materials.black:_materials.bankLight) atIndex:25];
     [e setFragmentTexture:_waves.beams atIndex:14];
     [e setFragmentTexture:_shadow atIndex:0];
+    [e setFragmentTexture:_wideSun atIndex:28];
     [e setFragmentTexture:_bed.membranes atIndex:21];
     [e setFragmentTexture:_bed.prints atIndex:22];
     [e setFragmentBytes:next->patches length:sizeof(next->patches) atIndex:3];
@@ -410,6 +414,29 @@ typedef struct {
 
 // Metal shares one geometry path across shadow, mirror and street. Keep
 // the multisample resolves in the attachment store actions of these passes.
+// Render only scenery, using the same wind field and leaf coverage as
+// near the eye. Do not let the camera's visibility list trim this view.
+- (BOOL)wideSun:(id<MTLCommandBuffer>)cmd packet:(const AquaShoreDraw *)draw {
+    MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
+    p.depthAttachment.texture=_wideSun;
+    p.depthAttachment.loadAction=MTLLoadActionClear;
+    p.depthAttachment.clearDepth=drawClearDepth(TargetShadow);
+    p.depthAttachment.storeAction=MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e=FRAME_STAGE(_status,"street sun",[cmd renderCommandEncoderWithDescriptor:p]);
+    if(!e)return NO;
+    [e setVertexTexture:_waves.plants atIndex:0];
+    [e setVertexBuffer:_vertices offset:0 atIndex:0];
+    [e setVertexBytes:&draw->model.frame length:sizeof(AquaFrame) atIndex:1];
+    [e setVertexBytes:draw->model.poses length:sizeof(draw->model.poses) atIndex:2];
+    bindMetalDraw(&_draws,e,PassWideSun);
+    [self mesh:e from:0 to:_ranges.foliageStart];
+    bindMetalDraw(&_draws,e,PassWideLeaf);
+    [e setFragmentTexture:_materials.sprigs atIndex:1];
+    [self mesh:e from:_ranges.foliageStart to:_ranges.pavementStart];
+    [e endEncoding];
+    return YES;
+}
+
 - (BOOL)drawPass:(ShorePass)pass command:(id<MTLCommandBuffer>)cmd packet:(const AquaShoreDraw *)draw
          history:(const ShoreHistory *)next cached:(BOOL)cached {
     const AquaFrame *frame=&draw->model.frame;
@@ -495,7 +522,7 @@ typedef struct {
     noteStep(&_flow,StepAir);
     bindMetalDraw(&_draws,scatter,PassShafts);
     [scatter setFragmentBytes:frame length:sizeof(*frame) atIndex:1];
-    [scatter setFragmentTexture:_shadow atIndex:0];
+    [scatter setFragmentTexture:_wideSun atIndex:28];
     [scatter setFragmentTexture:_scene.depth atIndex:1];
     bindSky(&_daylight,scatter,epoch);
     [scatter drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -542,6 +569,7 @@ typedef struct {
     [e setFragmentTexture:_waves.slope atIndex:7];
     [e setFragmentTexture:_waves.coast atIndex:8];
     [e setFragmentTexture:_shadow atIndex:9];
+    [e setFragmentTexture:_wideSun atIndex:28];
     AquaSiltCloud mud={0};
     AquaFloat4 shape[AquaSiltLobes]={0};
     packSuspension(draw,&mud,shape);
@@ -625,6 +653,7 @@ typedef struct {
         cached=YES;
     }
     if(![self drawMembranes:cmd packet:&draw])return nil;
+    if(updateStreetSun(next,frame) && ![self wideSun:cmd packet:&draw])return nil;
     for(size_t i=0;i<sizeof(scenePasses)/sizeof(scenePasses[0]);i++){
         if(![self drawPass:scenePasses[i] command:cmd packet:&draw history:next cached:cached])return nil;
     }

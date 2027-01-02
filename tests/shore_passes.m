@@ -91,7 +91,7 @@ int main(void) {
             assert(validDrawRule(pass,drawRules[pass]));
             if(pass>PassFilm)continue;
             assert(metalPrograms[pass].vertex);
-            assert(metalPrograms[pass].fragment || pass==PassSun || pass==PassSpecimenShadow);
+            assert(metalPrograms[pass].fragment || pass==PassSun || pass==PassWideSun || pass==PassSpecimenShadow);
             descriptors(pass);
         }
     }

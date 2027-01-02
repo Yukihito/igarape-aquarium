@@ -8,6 +8,12 @@ vertex LeafDepth leafSunVertex(uint id [[vertex_id]],texture2d<half> wind [[text
     Surface v=streetPose(mesh[id],poses,f,wind);
     return {float4(shadowPosition(v.world,f),1.),v.uv};
 }
+vertex LeafDepth wideVertex(uint id [[vertex_id]],texture2d<half> wind [[texture(0)]],
+                            device const AquaVertex* mesh [[buffer(0)]],
+                            constant AquaFrame& f [[buffer(1)]],constant AquaPose *poses [[buffer(2)]]) {
+    Surface v=streetPose(mesh[id],poses,f,wind);
+    return {float4(widePosition(v.world,f),1.),v.uv};
+}
 fragment void leafShadow(LeafDepth v [[stage_in]],texture2d<float> atlas [[texture(1)]]) {
     if(atlas.sample(leafSampler,v.uv).a<.51)discard_fragment();
 }
@@ -25,10 +31,10 @@ float morningHaze(float3 p,constant AquaFrame& f){
 float3 foliageTint(float3 c){
     return mix(c,float3(surfaceLuma(c)),.21);
 }
-float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow){
+float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow STREET_SUN){
     float3 p=v.world;
     float direct=saturate(dot(normalize(v.normal),f.light.xyz));
-    float occlusion=shade(p,float3(0,1,0),false,shadow,f);
+    float occlusion=shade(p,float3(0,1,0),false,shadow,f SUN_ARG);
     float rise=1.-fract(v.uv.y*2.);
     float3 c=foliageTint(leaf.rgb*v.tint);
     c*=float3(.93,.92,1.03)*(.62+.22*direct+.27*rise);
@@ -38,14 +44,14 @@ float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow
 }
 struct LeafSamples { float4 color [[color(0)]]; uint mask [[sample_mask]]; };
 fragment LeafSamples leafWorld(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
-                   depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
+                   depth2d<float> wideSun [[texture(28)]],depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
     float4 leaf=atlas.sample(leafSampler,v.uv);
     if(leaf.a<.32)discard_fragment();
-    return {float4(foliage(v,leaf,f,shadow),v.world.y),leaf.a<.67?0x5u:0xfu};
+    return {float4(foliage(v,leaf,f,shadow SUN_ARG),v.world.y),leaf.a<.67?0x5u:0xfu};
 }
 fragment float4 leafMirror(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)]],
-                   depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
+                   depth2d<float> wideSun [[texture(28)]],depth2d<float> shadow [[texture(0)]],texture2d<float> atlas [[texture(1)]]){
     float4 leaf=atlas.sample(leafSampler,v.uv);
     if(leaf.a<.49)discard_fragment();
-    return float4(foliage(v,leaf,f,shadow),1.);
+    return float4(foliage(v,leaf,f,shadow SUN_ARG),1.);
 }

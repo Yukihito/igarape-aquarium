@@ -28,6 +28,10 @@ float3 shadowPosition(float3 p,SHORE_FRAME f) {
     float2 xz=p.xz-p.y*f.light.xz/f.light.y;
     return float3((xz-f.lightRight.xz)/f.lightRight.w,0.94-p.y*.091);
 }
+// Fixed in road space. The two views share the same height convention.
+float3 widePosition(float3 p,SHORE_FRAME f) {
+    return float3((p.xz-p.y*f.light.xz/f.light.y)/float2(8.,20.),.94-p.y*.091);
+}
 float4 tissueSun(float3 world,SHORE_FRAME f){
     float3 q=shadowPosition(world,f);
     return float4(q.xy*float2(.5,-.5)+.5,q.z,.091*f.light.y);

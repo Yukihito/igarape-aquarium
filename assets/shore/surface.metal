@@ -2,7 +2,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
                         BANK_ARGUMENT SHELL_INPUTS
                         constant AquaSwimmerShadow *swimmers [[buffer(2)]],texture2d<half> film [[texture(21)]],
                         constant uint& reflection [[buffer(4)]],
-                        depth2d<float> shadow [[texture(0)]],
+                        depth2d<float> wideSun [[texture(28)]],depth2d<float> shadow [[texture(0)]],
                         texture2d<float> flats [[texture(1)]],
                         texture2d<half> dawn [[texture(2)]],texture2d<half> nextSky [[texture(3)]],
                         texture2d<float> poleColor [[texture(4)]],
@@ -61,7 +61,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     float diffuse=saturate(dot(n,light)),spec=saturate(dot(n,halfway));
     float3 c=v.tint;
     float pixel=max(.00006,length(fwidth(p.xz))*.64);
-    float shadeAmount=shade(p,n,v.kind==ShoreBark || v.kind==ShorePole,shadow,f);
+    float shadeAmount=shade(p,n,v.kind==ShoreBark || v.kind==ShorePole,shadow,f SUN_ARG);
     if(v.kind==ShoreCrownLeaf){
         c=crownLeaf(v,n,view,light,shadeAmount);
         return float4(mix(c,float3(.81,.88,.955),morningHaze(p,f)),alpha);

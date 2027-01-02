@@ -56,6 +56,9 @@ struct Shore {
     IndirectSelection selection;
     Grid grid;
     Daylight daylight;
+    // The street footprint and its texture survive window and preset changes.
+    static constexpr UINT wideWidth = 1536, wideHeight = wideWidth * 5 / 2;
+    Ref<Resource> wideSun;
     Ripples wind;
     WaveQueue waves;
     RayScene rays;
@@ -144,6 +147,8 @@ struct Shore {
             {PassMembranes,      "membraneVertex",   "membraneDepth"},
             {PassSun,            "sun",              nullptr},
             {PassLeafSun,        "sun",              "cutout"},
+            {PassWideSun,        "wideSunVertex",    nullptr},
+            {PassWideLeaf,       "wideSunVertex",    "cutout"},
             {PassAnimalShadow,   "creatureSun",      nullptr},
             {PassDevelop,        "fullScreen",       "develop"},
             {PassWater,          "fullScreen",       "water"},
@@ -288,6 +293,19 @@ struct Shore {
     }
     void drawShadow(void *state, const AquaFrame &lightFrame) {
         renderer.recordStep(StepShadow);
+        if (updateStreetSun(&pending, &lightFrame)) {
+            if (accepted.sunReady) renderer.transition(wideSun.p, sample, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            renderer.viewport(wideWidth, wideHeight);
+            renderer.beginTarget(PassWideSun);
+            renderer.useDraw(PassWideSun);
+            // The local shadow list would cut away distant trees and cables.
+            renderer.cmd->DrawIndexedInstanced(UINT(ranges.foliageStart), 1, 0, 0, 0);
+            renderer.useDraw(PassWideLeaf);
+            renderer.cmd->DrawIndexedInstanced(UINT(ranges.pavementStart - ranges.foliageStart),
+                                               1, UINT(ranges.foliageStart), 0, 0);
+            renderer.endTarget();
+            renderer.transition(wideSun.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, sample);
+        }
         renderer.viewport(renderer.sunSize, renderer.sunSize);
         renderer.beginTarget(PassSun);
         renderer.useDraw(PassSun);
@@ -538,6 +556,7 @@ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, co
         putchar('\n');
     }
     app.renderer.geometry(v, n * sizeof(AquaVertex), ix, ranges->end);
+    app.renderer.sunImage(app.wideSun, Shore::wideWidth, Shore::wideHeight, gpu::dsv::wideSun, gpu::view::wideSun);
     if (rec && !app.rays.live) app.rays.start(app.renderer, rec, shader, v, UINT(n), ix, *ranges);
     if (app.selection.enabled) app.selection.upload(app.renderer, state, *ranges);
     printf("Asase: %zu vertices, %zu static triangles, culling %s\n", n, ranges->animalsStart / 3,

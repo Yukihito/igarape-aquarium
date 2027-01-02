@@ -286,18 +286,21 @@ struct Renderer {
             return;
         requireIdle();
         sunSize = side;
-        image(shadow, sunSize, sunSize, DXGI_FORMAT_R32_TYPELESS, 1,
+        sunImage(shadow, sunSize, sunSize, gpu::dsv::shadow, gpu::view::shadow);
+    }
+    void sunImage(Ref<Resource> &map, UINT width, UINT height, UINT attachment, UINT view) {
+        image(map, width, height, DXGI_FORMAT_R32_TYPELESS, 1,
               D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
         dd.Format = depth;
         dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-        dev->CreateDepthStencilView(shadow.p, &dd, slot(dsv.p, gpu::dsv::shadow));
+        dev->CreateDepthStencilView(map.p, &dd, slot(dsv.p, attachment));
         D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
         sd.Format = DXGI_FORMAT_R32_FLOAT;
         sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         sd.Texture2D.MipLevels = 1;
-        dev->CreateShaderResourceView(shadow.p, &sd, slot(srv.p, gpu::view::shadow));
+        dev->CreateShaderResourceView(map.p, &sd, slot(srv.p, view));
     }
     static_assert(UINT(gpu::draw::Model) == UINT(gpu::specimen::Model));
     Ref<PSO> graphics[PassCount], scene4[PassCount];
@@ -346,7 +349,8 @@ struct Renderer {
         if (a.color != NoColor)
             rt = slot(rtv.p, colorSlot(activeTarget));
         if (a.z != NoDepth) {
-            const UINT index = activeTarget == TargetShadow ? gpu::dsv::shadow :
+            const UINT index = first == PassWideSun ? gpu::dsv::wideSun :
+                               activeTarget == TargetShadow ? gpu::dsv::shadow :
                                activeTarget == TargetMirror ? gpu::dsv::mirror : gpu::dsv::world;
             zView = slot(dsv.p, index);
         }

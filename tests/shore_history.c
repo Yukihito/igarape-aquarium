@@ -97,7 +97,29 @@ static void clocks_and_resize(void) {
     assert(updateTracks(&h, 0.f) && h.printTick == 0);
 }
 
+static void fixed_sun(void) {
+    ShoreHistory h = emptyShoreHistory();
+    AquaFrame f = {};
+    f.light[1] = 1.f;
+    ShoreHistory cancelled = h;
+    assert(updateStreetSun(&cancelled, &f));
+    assert(updateStreetSun(&h, &f));
+    discardRoad(&h);
+    f.eyeTime[0] = 3.f;
+    f.lightRight[3] = 1.05f;
+    f.light[3] = .5f;
+    assert(!updateStreetSun(&h, &f));
+    f.eyeTime[3] = .017f;
+    assert(updateStreetSun(&h, &f));
+    assert(!updateStreetSun(&h, &f));
+    f.eyeTime[3] = 0.f;
+    assert(updateStreetSun(&h, &f));
+    f.light[0] = .15f;
+    assert(updateStreetSun(&h, &f));
+}
+
 int main(void) {
+    fixed_sun();
     sky_rotation();
     pavement();
     clocks_and_resize();

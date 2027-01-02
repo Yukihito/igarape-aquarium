@@ -8,7 +8,7 @@ float airLength(float z,float3 dir,constant AquaFrame& f) {
 // Single scattering in the damp air along the wooded bank. Intersect
 // the ray with a soft ellipsoid first so most pixels skip the march.
 fragment half2 shafts(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]],
-                      depth2d<float> shadow [[texture(0)]],depth2d<float> sceneZ [[texture(1)]],
+                      depth2d<float> wideSun [[texture(28)]],depth2d<float> sceneZ [[texture(1)]],
                       texture2d<half> a [[texture(2)]],texture2d<half> b [[texture(3)]]) {
     constexpr sampler nearest(filter::nearest,address::clamp_to_edge);
     float3 dir=ray(in.uv,f);
@@ -29,19 +29,19 @@ fragment half2 shafts(Screen in [[stage_in]],constant AquaFrame& f [[buffer(1)]]
     constexpr int count=64;
     float step=(hi-lo)/count;
     float3 start=f.eyeTime.xyz+dir*(lo+step*phase);
-    float3 q=shadowPosition(start,f);
-    float3 dq=shadowPosition(start+dir*step,f)-q;
+    float3 q=widePosition(start,f);
+    float3 dq=widePosition(start+dir*step,f)-q;
     // A nearby, higher blocker distinguishes a gap in foliage from
     // unobstructed daylight. Distribute this wider probe over the march.
-    float2 offset=float2(.22,0.)/f.lightRight.w;
+    float2 offset=float2(.22,0.);
     float sum=0.;
     for(int i=0;i<count;i++,q+=dq) {
         float3 p=origin+axis*(lo+step*(i+phase));
         float density=1.-smoothstep(.10,1.,dot(p,p));
-        float edge=1.-smoothstep(.68,.995,max(abs(q.x),abs(q.y)));
+        float edge=1.-smoothstep(.81,.995,max(abs(q.x),abs(q.y)));
         float2 uv=q.xy*float2(.5,-.5)+.5;
-        float lit=shadow.sample_compare(cmp,uv,q.z-.0002);
-        float cover=1.-shadow.sample_compare(cmp,uv+offset,q.z-.065);
+        float lit=wideSun.sample_compare(cmp,uv,q.z-.0002);
+        float cover=1.-wideSun.sample_compare(cmp,uv+offset/float2(8.,20.),q.z-.065);
         offset=float2(-.737369*offset.x-.67549*offset.y,.67549*offset.x-.737369*offset.y);
         sum+=lit*edge*density*(.18+1.18*cover);
     }

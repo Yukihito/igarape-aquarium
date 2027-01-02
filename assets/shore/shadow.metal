@@ -1,14 +1,49 @@
-float shade(float3 p,float3 n,bool rounded,depth2d<float> map,constant AquaFrame& f){
+// Metal passes the fixed view explicitly. D3D12 declares it in the
+// shared street descriptor table, including reflection and refraction.
+#ifdef __METAL_VERSION__
+#define STREET_SUN , depth2d<float> wideSun
+#define SUN_ARG , wideSun
+#else
+#define STREET_SUN
+#define SUN_ARG
+#endif
+
+float sunBlend(float edge){
+    return smoothstep(.66,.975,edge);
+}
+
+// Compare before filtering. The footprint is measured in metres, not
+// camera pixels, so the wire coverage stays put when the walker moves.
+float streetShade(float3 p,constant AquaFrame& f,depth2d<float> map,float bias){
+    float3 q=widePosition(p,f);
+    float edge=max(abs(q.x),abs(q.y));
+    if(edge>=.997)return 0.;
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float2 uv=q.xy*float2(.5,-.5)+.5;
+    float receiver=q.z-max(.00065,bias);
+    // Four rotated bilinear footprints cover a 3 cm penumbra. Spreading
+    // along both axes avoids rows of identical tests across a thin wire.
+    float2 a=float2(.015/16.,.005/40.);
+    float2 b=float2(-.006/16.,.012/40.);
+    float lit=map.sample_compare(s,uv+a,receiver)+map.sample_compare(s,uv-a,receiver)
+             +map.sample_compare(s,uv+b,receiver)+map.sample_compare(s,uv-b,receiver);
+    return (1.-lit*.25)*(1.-smoothstep(.76,.997,edge));
+}
+
+float shade(float3 p,float3 n,bool rounded,depth2d<float> map,constant AquaFrame& f STREET_SUN){
     float3 q=shadowPosition(p,f);
     float2 uv=q.xy*float2(.5,-.5)+.5;
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float texel=1./float(map.get_width());
     float bias=.00022;
     float incidence=dot(n,f.light.xyz);
-    // The fade at the edge of the map is complete here. The local
-    // self-shading of a rounded post still applies outside the map.
-    if(max(abs(q.x),abs(q.y))>=.996)
-        return rounded ? mix(.86,0.,smoothstep(-.04,.41,incidence)) : 0.;
+    float blend=sunBlend(max(abs(q.x),abs(q.y)));
+    float broad=0.;
+    if(blend>0.){
+        float slope=rounded ? length(n.xz)*f.light.y/max(.15,incidence) : 0.;
+        broad=streetShade(p,f,wideSun,.091*min(.048,.032*slope));
+        if(blend>=1.)return rounded ? mix(.86,broad,smoothstep(-.04,.41,incidence)) : broad;
+    }
     if(rounded){
         // In this sheared projection depth is height. Allow for the height
         // change across the filter on the sunlit side of a curved tube.
@@ -38,7 +73,7 @@ float shade(float3 p,float3 n,bool rounded,depth2d<float> map,constant AquaFrame
         }
         shadow=mix(shadow,.74*(1.-penumbra/7.),high);
     }
-    shadow*=1.-smoothstep(mix(.90,.58,high),.996,max(abs(q.x),abs(q.y)));
+    shadow=mix(shadow,broad,blend);
     // On the unlit side the pipe itself already blocks the sun. Use its
     // interpolated normal, even where the pipe is outside the sun map.
     return rounded ? mix(.86,shadow,smoothstep(-.04,.41,incidence)) : shadow;

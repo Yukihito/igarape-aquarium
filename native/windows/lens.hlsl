@@ -68,7 +68,9 @@ float fines(float3 p){
 float columnSun(float3 p){
     float3 q=shadowPosition(p,f);
     float visibility=shadow.SampleCmpLevelZero(pcf,q.xy*float2(.5,-.5)+.5,q.z-.00022);
-    float shadeAmount=(1.-visibility)*(1.-smoothstep(.90,.996,max(abs(q.x),abs(q.y))));
+    float shadeAmount=1.-visibility;
+    float blend=sunBlend(max(abs(q.x),abs(q.y)));
+    if(blend>0.)shadeAmount=lerp(shadeAmount,streetShade(p,f,wideSun,0.),blend);
     swimmerLighting(p,f,membraneMap,false,shadeAmount);
     return 1.-shadeAmount;
 }

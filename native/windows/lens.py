@@ -8,7 +8,7 @@ def lens():
     glare = source("glare")
     lengths = region(air, "float airLength(", "fragment half2 shafts")
     shafts = region(air, "    float3 dir=ray(in.uv,f);\n    float end=airLength", "\n}")
-    shafts = shafts.replace("shadow.sample_compare(cmp,", "shadow.SampleCmpLevelZero(pcf,")
+    shafts = shafts.replace("wideSun.sample_compare(cmp,", "wideSun.SampleCmpLevelZero(pcf,")
     shafts = shafts.replace("f,a,b)", "f,dawn,nextSky)").replace("sceneZ.sample(nearest,in.uv)", "sceneZ.SampleLevel(nearestLens,in.uv,0)")
     scatter = region(air, "float shaftLight(") + glare[:glare.index("kernel void extractSun")]
     scatter = scatter.replace("air.sample(s,(floor(p)+offset+.5)/size).rg", "air.SampleLevel(nearestLens,(floor(p)+offset+.5)/size,0).rg")

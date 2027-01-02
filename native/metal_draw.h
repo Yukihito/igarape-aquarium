@@ -14,6 +14,8 @@ typedef struct {
 static const MetalProgram metalPrograms[PassCount] = {
     [PassSun]            = {"sunVertex",      NULL},
     [PassLeafSun]        = {"leafSunVertex",  "leafShadow"},
+    [PassWideSun]        = {"wideVertex",     NULL},
+    [PassWideLeaf]       = {"wideVertex",     "leafShadow"},
     [PassMirror]         = {"mirrorVertex",   "surface"},
     [PassLeafMirror]     = {"mirrorVertex",   "leafMirror"},
     [PassSky]            = {"fullScreen",     "sky"},

@@ -238,10 +238,11 @@ class BindingLayout(unittest.TestCase):
     def test_draw_ranges_and_heap(self):
         # Snapshot of the port's independently verified root signature.
         self.assertEqual(layout.ranges(resources.TABLES["street"], self.registers),
-                         [["SRV", 0, 31, 0], ["SRV", 37, 4, 31], ["SRV", 42, 3, 35]])
+                         [["SRV", 0, 31, 0], ["SRV", 37, 4, 31], ["SRV", 42, 3, 35], ["SRV", 48, 1, 38]])
         self.assertEqual(layout.ranges(resources.TABLES["samples"], self.registers),
                          [["SRV", 35, 2, 0], ["UAV", 0, 2, 2]])
-        self.assertEqual(len(self.slots), 132)
+        self.assertEqual(len(self.slots), 133)
+        self.assertEqual(self.slots[38], "wideSun")
         self.assertEqual(self.slots[31:35], ["membraneMap", "printMap", "cloudField", "probes"])
         self.assertNotIn("marks", self.slots)
         self.assertNotIn("eye", self.slots)
@@ -280,7 +281,7 @@ class BindingLayout(unittest.TestCase):
         self.registers["probes"] = "t50"
         bindings = layout.ranges(resources.TABLES["street"], self.registers)
         self.assertIn(["SRV", 50, 1, 34], bindings)
-        self.assertEqual(bindings[-1], ["SRV", 42, 3, 35])
+        self.assertEqual(bindings[-2:], [["SRV", 42, 3, 35], ["SRV", 48, 1, 38]])
 
     def test_ray_bindings_follow_pose_and_trace(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,7 +2,7 @@
 // clear-water image. The visible grains and eddies keep their own depth test.
 #ifdef __METAL_VERSION__
 #define MUD_DATA , constant AquaSiltCloud& mud, constant float4 *mudShape
-#define MUD_LIGHT , constant AquaSwimmerShadow *swimmers, texture2d<half> membraneMap, depth2d<float> shadow, texture3d<half> cloudField
+#define MUD_LIGHT , constant AquaSwimmerShadow *swimmers, texture2d<half> membraneMap, depth2d<float> shadow, texture3d<half> cloudField STREET_SUN
 #else
 #define MUD_DATA
 #define MUD_LIGHT
@@ -68,7 +68,9 @@ float3 suspendedLight(float3 clearWater,float2 surface,float3 view,float3 normal
     float lit=shadow.SampleCmpLevelZero(pcf,q.xy*float2(.5,-.5)+.5,q.z-.00022);
     float2 swirl=cloudField.SampleLevel(volumeSampler,uv,0).rg;
 #endif
-    float shadeAmount=(1.-lit)*(1.-smoothstep(.90,.996,max(abs(q.x),abs(q.y))));
+    float blend=sunBlend(max(abs(q.x),abs(q.y)));
+    float shadeAmount=1.-lit;
+    if(blend>0.)shadeAmount=mix(shadeAmount,streetShade(p,f,wideSun,0.),blend);
 #ifdef __METAL_VERSION__
     swimmerLighting(p,f,swimmers,membraneMap,false,shadeAmount);
 #else

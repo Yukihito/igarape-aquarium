@@ -93,6 +93,11 @@ Surface sun(AquaVertex a){
     v.clip=float4(q,1.);
     return v;
 }
+Surface wideSunVertex(AquaVertex a){
+    Surface v=street(a);
+    v.clip=float4(widePosition(v.world,f),1.);
+    return v;
+}
 void cutout(Surface v){
     clip(leavesMap.Sample(edgeSampler,v.uv).a-.51);
 }
@@ -174,7 +179,10 @@ float roadShade(float3 p, float3 n) {
     if (!(detailMask & 128u)) return shade(p,n,false,shadow,f);
     float3 q = shadowPosition(p,f);
     float edge = max(abs(q.x),abs(q.y));
-    if (edge >= .996) return 0.;
+    float blend=sunBlend(edge);
+    float broad=0.;
+    if(blend>0.)broad=streetShade(p,f,wideSun,0.);
+    if(blend>=1.)return broad;
     uint width,height;
     shadow.GetDimensions(width,height);
     float2 uv = q.xy*float2(.5,-.5)+.5;
@@ -194,9 +202,7 @@ float roadShade(float3 p, float3 n) {
         middle += discTap(uv+.60*scale*discOffset(j,8,axis,stretch),width,q.z,1);
     [unroll] for (int k=0;k<24;k++)
         canopy += discTap(uv+3.2*scale*discOffset(k,24,axis,stretch),width,q.z,2);
-    float local = (contact*.25 + middle*.125)*(1.-smoothstep(.90,.996,edge));
-    float distant = (canopy/24.)*(1.-smoothstep(.58,.996,edge));
-    return saturate(local + distant);
+    return lerp(saturate(contact*.25 + middle*.125 + canopy/24.),broad,blend);
 }
 
 float4 lightRoad(float3 c,Surface v){

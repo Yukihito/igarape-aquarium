@@ -18,6 +18,9 @@ typedef struct {
     bool microOff;
     uint32_t stillFrames;
     bool metered;
+    bool sunReady;
+    float sunTime;
+    AquaFloat3 sunDirection;
 } ShoreHistory;
 
 static inline ShoreHistory emptyShoreHistory(void) {
@@ -50,6 +53,18 @@ static inline SkyUpdate planSky(ShoreHistory *next, AquaFrame *f) {
     next->rowsReady = end;
     SkyUpdate update = {fresh, reset, start, end};
     return update;
+}
+
+// The wide shadow covers the street in world space. A new camera,
+// resolution or quality preset needs only the local map. Reuse the
+// entire wide view on pause; while running, draw the actual wind pose.
+static inline bool updateStreetSun(ShoreHistory *next, const AquaFrame *f) {
+    if (next->sunReady && next->sunTime == f->eyeTime[3] &&
+        !memcmp(next->sunDirection, f->light, sizeof(next->sunDirection))) return false;
+    next->sunReady = true;
+    next->sunTime = f->eyeTime[3];
+    memcpy(next->sunDirection, f->light, sizeof(next->sunDirection));
+    return true;
 }
 
 // Resize only discards the screen-space material. Keep the view key so
