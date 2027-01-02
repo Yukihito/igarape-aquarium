@@ -12,6 +12,24 @@ float sunBlend(float edge){
     return smoothstep(.66,.975,edge);
 }
 
+float streetFade(float edge){
+    return smoothstep(.76,.997,edge);
+}
+
+// The fixed sun map already contains the poles. Supply only the missing
+// weight on the dry road, in the same light coordinates even on the hill.
+float distantPower(float3 p,constant AquaFrame& f,float pixel,texture2d<float> coverage){
+    float2 q=widePosition(p,f).xy;
+    float fade=streetFade(max(abs(q.x),abs(q.y)));
+    if(fade==0.)return 0.;
+    float2 local=abs(shadowPosition(p,f).xy);
+    float2 uv=(q*float2(8.,20.)+float2(8.,48.))/float2(56.,112.);
+    // Grazing views span many texels along a wire but few across it.
+    float lod=clamp(log2(pixel*8.),.38,2.6);
+    constexpr sampler tap(filter::linear,mip_filter::linear,address::clamp_to_edge);
+    return fade*sunBlend(max(local.x,local.y))*coverage.sample(tap,uv,level(lod)).r;
+}
+
 // Compare before filtering. The footprint is measured in metres, not
 // camera pixels, so the wire coverage stays put when the walker moves.
 float streetShade(float3 p,constant AquaFrame& f,depth2d<float> map,float bias){
@@ -27,7 +45,7 @@ float streetShade(float3 p,constant AquaFrame& f,depth2d<float> map,float bias){
     float2 b=float2(-.006/16.,.012/40.);
     float lit=map.sample_compare(s,uv+a,receiver)+map.sample_compare(s,uv-a,receiver)
              +map.sample_compare(s,uv+b,receiver)+map.sample_compare(s,uv-b,receiver);
-    return (1.-lit*.25)*(1.-smoothstep(.76,.997,edge));
+    return (1.-lit*.25)*(1.-streetFade(edge));
 }
 
 float shade(float3 p,float3 n,bool rounded,depth2d<float> map,constant AquaFrame& f STREET_SUN){

@@ -7,6 +7,7 @@ mod charts;
 mod effects;
 mod input;
 mod observation;
+mod power_shadow;
 #[cfg(windows)]
 mod packet_check;
 #[cfg(not(windows))]
@@ -53,6 +54,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     fallen: texture::png!("asase_fallen.png"),
     relief: raw_map(&[]),
     probes: raw_map(&[]),
+    power_shadow: raw_map(&[]),
 };
 
 #[derive(Clone, Copy)]
@@ -547,6 +549,12 @@ fn run() -> Result<(), String> {
     state.water = street::shoreline::build(&m, scene.ranges.animals_start);
     state.visibility = visibility::Visibility::build(&m);
     let mut images = IMAGES;
+    // Borrowed through shore_run, alongside the other startup images.
+    let coverage = power_shadow::bake(&m, scene.ranges.foliage_start, camera::sun());
+    images.power_shadow = abi::RawMap {
+        data: coverage.as_ptr(),
+        len: coverage.len(),
+    };
     let mut defines = String::new();
     if lightmap.is_some() {
         defines.push_str("#define BANK_LIGHT 1\n");

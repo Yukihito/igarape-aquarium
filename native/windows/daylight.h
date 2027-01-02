@@ -88,10 +88,11 @@ struct Daylight {
         for (UINT k = 0; k < 2; k++)
             r.dev->CreateShaderResourceView(pair[k]->p, nullptr, r.slot(r.srv.p, k ? detail : albedo));
     }
+    template<UINT channels = 4>
     void raw(Renderer &r, AquaRawMap map, UINT x, UINT y, UINT layers, UINT index) {
         if (!map.len)
             x = y = 1;
-        size_t size = size_t(x) * y * layers * 4;
+        size_t size = size_t(x) * y * layers * channels;
         if (map.len && (!map.data || map.len != size))
             fail("terrain map", E_INVALIDARG);
         auto data = (BYTE *)calloc(size, 1);
@@ -99,7 +100,7 @@ struct Daylight {
             fail("terrain map", E_OUTOFMEMORY);
         if (map.len)
             memcpy(data, map.data, size);
-        r.rgba(data, x, y, layers, maps[index], index, layers > 1);
+        r.uploadPixels<channels>(data, x, y, layers, maps[index], index, layers > 1 || channels == 1);
         free(data);
     }
     void landscape(Renderer &r, const AquaShoreImages &im, AquaRawMap bank) {
@@ -117,6 +118,7 @@ struct Daylight {
         r.texture(im.fallen, maps[fallen], fallen);
         bool study = bank.len == 768 * 640 * 4;
         raw(r, bank, study ? 768 : 1024, study ? 640 : 2688, 1, gpu::view::bank);
+        raw<1>(r, im.powerShadow, 1792, 3584, 1, powerShadow);
         raw(r, im.relief, 512, 512, 3, micro);
 
         constexpr auto flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;

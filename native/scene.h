@@ -42,7 +42,7 @@ typedef struct {
     AquaMeasurement frames[35];
 } AquaBenchmark;
 typedef struct { const uint8_t *data; size_t len; } AquaPng;
-typedef struct { AquaPng concrete, zinc, plates, asphalt, silt, humus, bark, sprigs, danchi, cuticle, fallen; AquaRawMap probes, relief; } AquaShoreImages;
+typedef struct { AquaPng concrete, zinc, plates, asphalt, silt, humus, bark, sprigs, danchi, cuticle, fallen; AquaRawMap probes, relief, powerShadow; } AquaShoreImages;
 
 // The host owns the fixed-size result. Upload its fields separately, never
 // the entire packet. Only plumes[0..plumeCount) are active.

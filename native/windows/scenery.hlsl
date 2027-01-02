@@ -209,7 +209,7 @@ float4 lightRoad(float3 c,Surface v){
     float pixel=max(.00006,length(fwidth(v.world.xz))*.64);
     c=trackedSand(c,v,pixel,f.light.xyz,printMap);
     float3 n=normalize(v.normal);
-    float amount=roadShade(v.world,n);
+    float amount=roadShade(v.world,n)+distantPower(v.world,f,pixel,powerShadow);
     float3 bounce=0.;
 #ifdef BANK_LIGHT
     bounce=c*groundGain(v.world.xz,bank)*lerp(.34,.48,amount);

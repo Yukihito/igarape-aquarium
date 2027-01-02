@@ -12,7 +12,7 @@ enum { Concrete, Asphalt, Silt, Humus, Bark, ReliefCount };
 
 typedef struct {
     id<MTLTexture> albedo[ReliefCount],detail[ReliefCount],zinc,plates,sprigs,danchi,cuticle,fallen;
-    id<MTLTexture> bankLight,black,micro,flatMicro,cracks;
+    id<MTLTexture> bankLight,black,micro,flatMicro,cracks,powerShadow;
 } ShoreMaterials;
 
 typedef struct {
@@ -91,6 +91,24 @@ typedef struct {
     [_bed.probes replaceRegion:MTLRegionMake3D(0,0,0,w,h,d) mipmapLevel:0 slice:0
                   withBytes:map.data bytesPerRow:w*4 bytesPerImage:w*h*4];
     return YES;
+}
+- (BOOL)uploadPowerShadow:(AquaRawMap)map {
+    const NSUInteger w=1792,h=3584;
+    if(!map.data || map.len!=w*h)return NO;
+    MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+        width:w height:h mipmapped:YES];
+    desc.storageMode=MTLStorageModeShared;
+    _materials.powerShadow=[_device newTextureWithDescriptor:desc];
+    if(!_materials.powerShadow)return NO;
+    [_materials.powerShadow replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:map.data bytesPerRow:w];
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
+    if(!blit)return NO;
+    [blit generateMipmapsForTexture:_materials.powerShadow];
+    [blit endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    return cmd.status==MTLCommandBufferStatusCompleted;
 }
 - (BOOL)uploadRelief:(AquaRawMap)map {
     MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
@@ -250,6 +268,7 @@ typedef struct {
     _materials.danchi=[self surfaceImage:images->danchi];
     _materials.cuticle=[self surfaceImage:images->cuticle];
     _materials.fallen=[self surfaceImage:images->fallen];
+    if(![self uploadPowerShadow:images->powerShadow])return NO;
     if(![self uploadProbes:images->probes] || ![self uploadRelief:images->relief])return NO;
     if(!_materials.zinc || !_materials.plates || !_materials.sprigs || !_materials.danchi || !_materials.cuticle || !_materials.fallen ||
        ![self bakeSurface:images->concrete index:Concrete pipeline:bake] ||
@@ -484,6 +503,7 @@ typedef struct {
     if(world){
         noteStep(&_flow,cached?StepCached:StepLive);
         bindMetalDraw(&_draws,e,cached?PassLitRoad:PassLiveRoad);
+        [e setFragmentTexture:_materials.powerShadow atIndex:29];
         if(cached)[e setFragmentTexture:_scene.road atIndex:19];
         else [e setFragmentTexture:_materials.cracks atIndex:24];
         if(![self draw:e from:_ranges.pavementStart to:_ranges.detailsStart view:pass.view frame:frame]){[e endEncoding];return NO;}

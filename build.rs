@@ -96,7 +96,8 @@ fn write_layout_checks(out: &std::path::Path) {
     check!(RawMap, data => data, len => len);
     check!(ShoreImages, concrete => concrete, zinc => zinc, plates => plates,
         asphalt => asphalt, silt => silt, humus => humus, bark => bark, sprigs => sprigs,
-        danchi => danchi, cuticle => cuticle, fallen => fallen, probes => probes, relief => relief);
+        danchi => danchi, cuticle => cuticle, fallen => fallen, probes => probes, relief => relief,
+        power_shadow => powerShadow);
     compare!(abi::SHORE_POSES, "AquaShorePoses");
     check!(ModelDraw, frame => frame, poses => poses, feet => feet, plates => plates);
     check!(ShoreDraw, model => model, waves => waves, wakes => wakes, shadows => shadows,

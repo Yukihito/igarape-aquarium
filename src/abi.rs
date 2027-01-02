@@ -9,7 +9,7 @@ pub struct Png {
     pub len: usize,
 }
 
-/// Headerless, uncompressed RGBA8 maps borrowed for the upload.
+/// Headerless, uncompressed maps borrowed for the upload.
 #[repr(C)]
 pub struct RawMap {
     pub data: *const u8,
@@ -31,6 +31,7 @@ pub struct ShoreImages {
     pub fallen: Png,
     pub probes: RawMap,
     pub relief: RawMap,
+    pub power_shadow: RawMap, // R8 coverage in projected metres
 }
 
 #[repr(C, align(16))]

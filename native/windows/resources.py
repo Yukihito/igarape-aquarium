@@ -46,6 +46,7 @@ DRAW = MODEL + (
     ("glow", "t43", "Texture2D", "Solar bloom"),
     ("lensImage", "t44", "Texture2D", "Image before depth blur"),
     ("wideSun", "t48", "Texture2D<float>", "Fixed street sun depth"),
+    ("powerShadow", "t49", "Texture2D", "Distant line coverage"),
 )
 
 RESOLVE = (

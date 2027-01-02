@@ -223,14 +223,17 @@ struct Renderer {
         UINT x, y;
         BYTE *pixels;
         images.load(png, x, y, pixels);
-        rgba(pixels, x, y, 1, dstImage, binding);
+        uploadPixels<4>(pixels, x, y, 1, dstImage, binding);
         free(pixels);
     }
     // Generate mips in the owned scratch copy, restarting for each array slice.
-    void rgba(BYTE *data, UINT width, UINT height, UINT layers, Ref<Resource> &dstImage, UINT binding,
+    template<UINT channels>
+    void uploadPixels(BYTE *data, UINT width, UINT height, UINT layers, Ref<Resource> &dstImage, UINT binding,
               bool mips = true) {
+        static_assert(channels == 1 || channels == 4);
+        constexpr auto format = channels == 1 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
         D3D12_RESOURCE_DESC d = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, width, height, UINT16(layers),
-                                 UINT16(mips ? 0 : 1), DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}};
+                                 UINT16(mips ? 0 : 1), format, {1, 0}};
         create(dstImage, d, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
         d = dstImage->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[48] = {};
@@ -242,12 +245,12 @@ struct Renderer {
         buffer(tmp, bytes, D3D12_HEAP_TYPE_UPLOAD);
         BYTE *base = map(tmp.p);
         for (UINT layer = 0; layer < layers; layer++) {
-            BYTE *pixels = data + size_t(layer) * width * height * 4;
+            BYTE *pixels = data + size_t(layer) * width * height * channels;
             UINT x = width, y = height;
             for (UINT i = 0; i < d.MipLevels; i++) {
                 UINT id = layer * d.MipLevels + i;
                 for (UINT j = 0; j < y; j++)
-                    memcpy(base + fp[id].Offset + j * fp[id].Footprint.RowPitch, pixels + j * x * 4, x * 4);
+                    memcpy(base + fp[id].Offset + j * fp[id].Footprint.RowPitch, pixels + j * x * channels, x * channels);
                 D3D12_TEXTURE_COPY_LOCATION src = {}, dst = {};
                 src.pResource = tmp.p;
                 src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
@@ -260,11 +263,11 @@ struct Renderer {
                 UINT nx = x > 1 ? x / 2 : 1, ny = y > 1 ? y / 2 : 1;
                 for (UINT v = 0; v < ny; v++)
                     for (UINT u = 0; u < nx; u++)
-                        for (UINT c = 0; c < 4; c++) {
-                            BYTE *a = pixels + 4 * (2 * v * x + 2 * u) + c;
-                            BYTE *b = y > 1 ? a + 4 * x : a;
-                            UINT step = x > 1 ? 4 : 0;
-                            pixels[4 * (v * nx + u) + c] = (a[0] + a[step] + b[0] + b[step] + 2) / 4;
+                        for (UINT c = 0; c < channels; c++) {
+                            BYTE *a = pixels + channels * (2 * v * x + 2 * u) + c;
+                            BYTE *b = y > 1 ? a + channels * x : a;
+                            UINT step = x > 1 ? channels : 0;
+                            pixels[channels * (v * nx + u) + c] = (a[0] + a[step] + b[0] + b[step] + 2) / 4;
                         }
                 x = nx;
                 y = ny;
