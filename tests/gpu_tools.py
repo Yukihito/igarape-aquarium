@@ -17,6 +17,20 @@ layout = shaders["layout"]
 resources = shaders["r"]
 
 
+class CausticFootprints(unittest.TestCase):
+    def test_metal_specialization_keeps_the_same_ray_weights_and_order(self):
+        # A changed HLSL function boundary alone can change the archived DXIL.
+        # Keep the two loop bodies equivalent without changing old observations.
+        source = (ROOT / "assets/shaders/caustics.h").read_text()
+        loops = source.split("for(int y=-extent;y<=extent;y++){")[1:]
+        self.assertEqual(len(loops), 2)
+        bodies = ["".join(loop.split("delta+=")[0].replace("#pragma unroll", "").split()) +
+                  loop.split("delta+=")[1].split(";")[0] for loop in loops]
+        self.assertEqual(*bodies)
+        for extent in (1, 2, 3):
+            self.assertIn(f"sumBeams<{extent}>", source)
+
+
 class BankRegression(unittest.TestCase):
     def test_reviewed_mirror_change_does_not_mask_other_settings(self):
         bank = runpy.run_path(str(ROOT / "tools/gpu/bank-regression.py"))

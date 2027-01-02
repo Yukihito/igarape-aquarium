@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>浅瀬 ｜ 光と水の総合比較 ｜ 浅瀬</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--gold:#ecd19d;--blue:#8ac9cb;--muted:#b7c8c9;--rule:#32454c}
+body{max-width:1250px;width:94%;margin:4vh auto 10vh;color:#eff3ee;background:#10191e;font:16px/1.75 system-ui;font-variant-numeric:tabular-nums}
+h1,h2{font:500 clamp(26px,4vw,42px)/1.4 serif;margin:.25em 0}
+h2{font-size:clamp(21px,3vw,28px);margin-top:1.7em}
+small{color:var(--gold);letter-spacing:.1em}
+p{color:var(--muted);max-width:58em;margin:.5em 0 1em}
+a{color:var(--blue)}
+strong{color:#f4e8d2}
+nav,header,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+button,select{font:inherit;cursor:pointer;border-radius:5px;background:#1b2a30;color:inherit;border:1px solid #48606a;padding:5px 14px}
+button[aria-pressed=true]{background:var(--gold);color:#142125}
+#view{width:100%;aspect-ratio:16/9;overflow:hidden;position:relative;cursor:ew-resize;touch-action:pan-y;background:#23333b;--cut:50%}
+#view img{position:absolute;max-width:none;user-select:none;pointer-events:none}
+#layer{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut))}
+#divider{position:absolute;left:var(--cut);height:100%;width:2px;background:#fff2c9;box-shadow:0 0 4px #17222c}
+#divider:after{content:'‹  ›';position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:38px;line-height:38px;background:#102027d0;text-align:center;color:var(--gold);font-size:22px}
+#balance{width:100%;accent-color:var(--gold);margin:14px 0 0}
+header{justify-content:space-between}header div{display:flex;align-items:center;gap:10px}
+#guide{min-height:2em}#cost{margin-left:auto;color:var(--gold)}
+.wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:15px;text-align:right;white-space:nowrap}
+td,th{border-bottom:1px solid var(--rule);padding:9px 12px}
+th{font-weight:500;color:var(--muted)}
+td:first-child,th:first-child{text-align:left}
+tr.active{background:#203039}
+video{display:block;width:100%;aspect-ratio:32/9;background:#23333b}
+#player{display:grid;grid-template-columns:1fr 1fr;text-align:center;background:#23333b;padding:.32em;color:var(--gold)}
+footer{border-top:1px solid var(--rule);margin-top:32px;padding-top:16px;font-size:14px;gap:18px}
+@media(max-width:740px){body{font-size:14px}button,select{padding:5px 8px}nav{gap:5px}td,th{padding:7px}}
+#view.delta{isolation:isolate}
+#view.delta #layer{mix-blend-mode:difference;clip-path:none}
+#view.delta #divider{display:none}
+#view.delta{filter:brightness(4)}
+</style>
+
+
+<style>
+body{background:#0d171b;max-width:1300px;margin-top:0}
+section{margin:2em 0 4em}
+h1{font-size:clamp(32px,4.1vw,58px);letter-spacing:.06em}h2{margin:.3em 0}
+a{text-underline-offset:.25em}button:hover{border-color:var(--gold)}
+#comparison,#screen{border-radius:9px;overflow:hidden;background:#1b2b30}
+#view img{display:block}
+#names{display:grid;grid-template-columns:1fr 1fr;text-align:center;color:var(--gold);font-size:.93em}
+#names a{padding:6px 0}#names a:first-child{border-right:1px solid var(--rule)}
+#status{margin-left:auto;color:var(--blue)}
+.hints{display:grid;gap:18px;grid-template-columns:repeat(3,1fr);margin:22px 0 34px}
+article{border-top:1px solid #6b8e87;padding-top:.85em}
+article p{font-size:.95em}
+#times td{background-image:linear-gradient(90deg,var(--fill) var(--w),transparent var(--w))}
+#times{min-width:690px}
+tr.active td:first-child{color:var(--gold)}
+#profile{margin-left:auto}
+#details{margin-bottom:.7em}
+#readout{font-variant-numeric:tabular-nums}
+select{max-width:100%}
+@media(max-width:730px){.hints{grid-template-columns:1fr;gap:8px}#status{margin-left:0}section{margin-bottom:2.5em}}
+</style>
+<header><small>浅瀬　　／　　GPU 実験の反映　　12 / 12</small><a href="#still">原画へ ↓</a><a href="#bench">計測へ ↓</a></header>
+<h1>水を叩いた、そのあとに。</h1>
+<p>左は実験の成果を取り入れる前、右は今回の最終版。逃げるアノマロカリスを追うと、砂の上に光の輪が残ります。次は視線を三葉虫に移してみてください。</p>
+<section>
+<nav id="videos" aria-label="動画を選ぶ"></nav>
+<div id="screen"><div id="player"><span id="from"></span><span id="to"></span></div>
+<video id="movie" loop muted autoplay playsinline controls aria-label="同時刻で撮影した左右の比較"></video></div>
+<nav><button data-rate="1" aria-pressed="true">等速</button><button data-rate=".5" aria-pressed="false">1/2 倍</button>
+<button data-rate=".25" aria-pressed="false">1/4 倍</button><button id="freeze">1.50 秒で止める</button>
+<a id="download" target="_blank">動画を開く ↗</a></nav>
+<p id="caption"></p>
+</section>
+<section id="still">
+<small>01　　同じ操作、同じ瞬間</small>
+<h2>六つの観察地点</h2>
+<nav id="views" aria-label="場所"></nav>
+<nav id="ticks" aria-label="観察時刻"></nav>
+<nav><select id="pair" aria-label="画質の組み合わせ"></select><span id="status"></span></nav>
+<p id="guide"></p>
+<div id="comparison"><div id="names"><a id="base" target="_blank"></a><a id="other" target="_blank"></a></div>
+<div id="view"><img id="normal" alt="左の原画"><div id="layer"><img id="variant" alt="右の原画"></div><div id="divider"></div></div></div>
+<input type="range" id="balance" min="0" max="100" value="50" aria-label="左の画像の表示割合">
+<nav><button data-mag="1">全景</button><button data-mag="3">3倍</button><button data-mag="6">6倍</button>
+<button id="delta" aria-pressed="false">差を4倍に強調</button><span>境界をドラッグして比較。全景をクリックすると、その場所を拡大します。</span></nav>
+<p>Windows は 3840 × 2160、Mac は 2304 × 1296 の原画です。水際と浮上では、高画質のまま DXR の屈折と水際反射だけを切り替えられます。水中の像のずれは光が進む経路の違いも含みます。</p>
+</section>
+<section id="bench">
+<small>02　　1 フレームを描く時間</small>
+<h2>どの場面に負荷がかかるか</h2>
+<nav><span>GPU 時間　／　ms　　短いほど軽い</span><select id="profile" aria-label="集計方法"><option value="median">中央値</option><option value="p95">95%点</option></select></nav>
+<div class="wrap"><table id="times"><thead><tr><th>場面</th><th>Mac 出発点</th><th>Mac 最終</th><th>Win 出発点</th><th>Win 通常</th><th>Win 高画質</th></tr></thead><tbody></tbody></table></div>
+<p id="readout"></p>
+<div class="hints">
+<article><strong>歩行では道路が重い</strong><p>Mac で歩いたときは、出発点から約 19.5 ms。移動中は道路の描画を使い回せません。今回の追加による増加は見られませんでした。</p></article>
+<article><strong>逃避では水と泥が重なる</strong><p>水底に届く光を Mac 向けに最適化しました。それでも刺激の前後を含む150枚中97枚で、GPU 時間だけで 16.67 ms を超えます。</p></article>
+<article><strong>水際では DXR の影響が大きい</strong><p>Windows で縁石に寄ったとき、高画質で DXR を切ると 4.17 ms、入れると 7.96 ms。通常画質の 3.19 ms も選べます。</p></article>
+</div>
+<p>MacBook Air M2 と RTX 4070 Ti SUPER。各場面を画面外で1回ずつ描画。最初の24枚と原画取得から各3枚を除き、各150〜330枚を集計しました。動画収録は別の回です。解像度が違うため、同じ機種内でご覧ください。表示待ち、操作の遅延、長時間の発熱は含みません。</p>
+</section>
+<section>
+<small>03　　残したもの、見送ったもの</small><h2>同じ水たまりを二つの機種で</h2>
+<div class="hints">
+<article><strong>両機の標準</strong><p>外皮を通る光、水底に集まる光、三葉虫の下で遮られる照り返し、砂煙による光の散乱。生き物の位置や反応の時刻を変えずに表現を追加しました。</p></article>
+<article><strong>Windows の高画質</strong><p>Q で反射75%、主画面4倍 MSAA、影4096²と影の軟らかさをまとめて変更。対応機は DXR で水中の屈折と岸辺の反射を加えます。</p></article>
+<article><strong>実験に残す</strong><p>16本の光線で影を求める方式は画の基準に。全面のスーパーサンプリングや物体 ID 照合は、日常の鑑賞での負荷に見合わず保留しました。</p></article>
+</div>
+<p>出発点 944f466。各機種内で1,404フレーム分の視点、姿勢、生物、効果、選択、接触が一致しました。機種間の生物の位置の差は最大 0.001 mm 未満。細かな姿勢や水の計算には丸めの差があります。</p>
+</section>
+<footer><a href="../../target/return-final12/timing.csv">計測値 CSV</a><a href="../../target/return-final12/motion.csv">機種間の位置差 CSV</a><a href="../../docs/gpu-integration.md">採用記録</a><a href="../../Gallery/index.html">ギャラリー</a></footer>
+<script>
+const root="../../target/return-final12/",el=id=>document.getElementById(id);
+const metrics={"mac-road-start":[19.52125,20.42687],"mac-road-end":[19.28523,20.25337],"road-start":[4.6561,4.85171],"road-normal":[4.82918,5.03091],"road-high":[8.76387,9.19142],"mac-bank-start":[8.86688,11.27862],"mac-bank-end":[10.25488,12.52063],"bank-raster":[4.16563,4.65715],"bank-high":[7.95853,8.93846],"bank-normal":[3.19181,3.44474],"bank-start":[2.62963,2.92141],"mac-rise-start":[10.67425,12.04483],"mac-rise-end":[12.92117,14.29288],"rise-start":[2.98291,3.0423],"rise-normal":[3.72838,3.85536],"rise-high":[7.75782,8.08038],"rise-raster":[5.15482,5.36166],"mac-escape-start":[11.6954,12.34604],"mac-escape-end":[17.62702,19.72879],"escape-high":[9.06443,9.42995],"escape-normal":[4.71398,5.06675],"escape-start":[3.21024,3.76218],"mac-legs-start":[9.45604,10.39346],"mac-legs-end":[10.7816,12.31188],"legs-start":[2.1207,2.5641],"legs-normal":[2.79806,3.05971],"legs-high":[5.94534,6.60787],"mac-canopy-start":[9.03006,10.09717],"mac-canopy-end":[9.66525,10.27946],"canopy-high":[7.70918,8.2135],"canopy-normal":[3.36384,3.90451],"canopy-start":[2.70173,3.124]};
+const scenes={
+road:["道を歩く",[20,120,225],225,1820,1290,"遠くの街並みを見ながら歩き、視線を足元の影と水面に戻します。全景の印象がどれほど保たれているかを比べてください。"],
+bank:["崩れた縁石",[22,54,98,145,173,203,239],173,2516,1042,"しゃがんで水面を叩いた直後です。縁石の角と草のあいだに映る空を追ってください。"],
+rise:["浮上",[20,95,145,231],145,1440,1080,"目と背中に注目して境界を動かします。水面の下にある頭と、水面に近い部分の位置関係が変わります。"],
+escape:["逃避と砂煙",[20,90,165],90,1760,1390,"刺激の前、直後、泳ぎ去る途中を比較できます。砂の上に光が集まる場所と、泥が広がる場所が少しずつずれます。"],
+legs:["三葉虫の歩行",[20,90,165],90,2110,1210,"殻の縁を拡大し、足元に回り込む光と前に伸びる触角の影を見比べてください。"],
+canopy:["木漏れ日",[20,90,165],20,1648,360,"白線を横切る葉の影は柔らかく、小石の影はくっきり残ります。6倍で見たあと全景に戻すと距離感が分かります。"]
+};
+const films={mac:["逃避の全景","Mac","全景を左右それぞれ半分の寸法に縮小し30 fpsで収録。0.75秒で水面を叩きます。"],escape:["三葉虫と砂煙","Windows","同じ刺激を4K原画の一部で追います。左下の三葉虫の節が泥に隠れます。"],rise:["アノマロカリスの浮上","Windows","目の位置と、付属肢の向こうを横切る反射に注目してください。"],canopy:["白線と木漏れ日","Windows","風が通るたびに、枝葉の影を縫って白線の上を光が移ります。"]};
+let key="escape", tick=90, mag=1, center=scenes.escape.slice(3,5), drag;
+function buttons(id,items,selected,choose) {
+  const bar=el(id);
+  bar.replaceChildren();
+  for(const [value,title] of items){
+    let b=document.createElement("button");
+    b.textContent=title;
+    b.setAttribute("aria-pressed",value===selected);
+    b.onclick=()=>choose(value);
+    bar.append(b);
+  }
+}
+
+
+const movie=el("movie");
+function playFilm(k){
+  buttons("videos",Object.keys(films).map(id=>[id,films[id][0]]),k,playFilm);
+  el("caption").textContent=films[k][2];
+  el("from").textContent=films[k][1]+"　出発点";
+  el("to").textContent=films[k][1]+(k==="mac"?"　最終版":"　最終版・高画質");
+  movie.src=el("download").href=root+k+".mp4";
+  movie.defaultPlaybackRate=movie.playbackRate=+document.querySelector('[data-rate][aria-pressed=true]').dataset.rate;
+}
+document.querySelectorAll("[data-rate]").forEach(b=>b.onclick=()=>{
+ movie.playbackRate=+b.dataset.rate;movie.play();
+ document.querySelectorAll("[data-rate]").forEach(a=>a.setAttribute("aria-pressed",a===b));
+});
+el("freeze").onclick=()=>{movie.pause();movie.currentTime=1.5};
+const pairs=[["start","high","Windows　出発点 ／ 高画質"],["start","normal","Windows　出発点 ／ 通常"],["normal","high","Windows　通常 ／ 高画質"],["mac-start","mac-end","Mac　出発点 ／ 最終版"],["raster","high","高画質　DXR 無効 ／ 有効"]];
+function choose(k){
+  key=k;tick=scenes[k][2];mag=({road:1,bank:3,rise:3,escape:1,legs:3,canopy:6})[k];center=scenes[k].slice(3,5);
+  const pair=el("pair"), old=pair.value;
+  pair.replaceChildren();
+  pairs.forEach((p,i)=>{if(i!==4||["rise","bank"].includes(k))pair.add(new Option(p[2],i))});
+  pair.value=old && +old<pair.length ? old : "0";
+  display();
+}
+const label={start:"出発点",normal:"通常",high:"高画質","mac-start":"出発点","mac-end":"最終版",raster:"高画質・DXR 無効"};
+function tag(s,m){return m.startsWith("mac-")?"mac-"+s+"-"+m.slice(4):s+"-"+m}
+function display(){
+  buttons("views",Object.keys(scenes).map(k=>[k,scenes[k][0]]),key,choose);
+  buttons("ticks",scenes[key][1].map(t=>[t,"F"+t]),tick,t=>{tick=t;display()});
+  const pair=pairs[+el("pair").value];
+  for(const i of [0,1]){
+    const m=pair[i], link=el(i?"other":"base");
+    el(i?"variant":"normal").src=link.href=root+(m.startsWith("mac-")?"":"Final-12/")+tag(key,m)+"/"+String(tick).padStart(4,"0")+".png";
+    link.textContent=label[m]+" ↗";
+  }
+  el("guide").textContent=scenes[key][5];
+  const ms=m=>metrics[tag(key,m)][0].toFixed(2);
+  el("status").textContent="GPU 中央値　"+ms(pair[0])+" → "+ms(pair[1])+" ms";
+  zoom();table();
+}
+function table(){
+  const body=el("times").tBodies[0];body.replaceChildren();
+  const n=el("profile").value==="median"?0:1;
+  for(const [s,info] of Object.entries(scenes)){
+    const row=body.insertRow();
+    if(s===key)row.className="active";
+    row.insertCell().textContent=info[0];
+    for(const m of ["mac-start","mac-end","start","normal","high"]){
+      const c=row.insertCell(),v=metrics[tag(s,m)][n];
+      c.style.setProperty("--w",v*4.5+"%");c.style.setProperty("--fill",m.includes("start")?"#324149":m==="high"?"#645235":"#245659");
+      c.textContent=v.toFixed(2);
+    }
+  }
+  el("readout").textContent="各セルの棒は同じ縮尺。色を付けた行は「"+scenes[key][0]+"」の値です。";
+}
+el("profile").onchange=table;
+function zoom() {
+  const offset=(i,size)=>Math.min(0,Math.max(1-mag,.5-center[i]*mag/size))*100+"%";
+  for(const img of [el("normal"),el("variant")])
+    Object.assign(img.style,{width:mag*100+"%",left:offset(0,3840),top:offset(1,2160)});
+  document.querySelectorAll("[data-mag]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.mag===mag));
+}
+document.querySelectorAll("[data-mag]").forEach(b=>b.onclick=()=>{mag=+b.dataset.mag; zoom()});
+el("pair").onchange=display;
+const range=el("balance"), view=el("view");
+el("delta").onclick=()=>{
+  range.disabled=view.classList.toggle("delta");
+  el("delta").setAttribute("aria-pressed",range.disabled);
+};
+range.oninput=()=>view.style.setProperty("--cut",range.value+"%");
+function move(e){
+  if(range.disabled)return;
+  const box=view.getBoundingClientRect();
+  range.value=100*(e.clientX-box.left)/box.width;
+  range.oninput();
+}
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag=e.clientX};
+view.onpointermove=e=>{if(drag!=null && Math.abs(e.clientX-drag)>3)move(e)};
+view.onpointerup=e=>{
+  if(drag!=null && Math.abs(e.clientX-drag)<=3 && mag===1){
+    const box=view.getBoundingClientRect();
+    center=[3840*(e.clientX-box.left)/box.width,2160*(e.clientY-box.top)/box.height];
+    mag=3;zoom();
+  } else move(e);
+  drag=null;
+};
+view.onpointercancel=()=>drag=null;
+playFilm("mac");choose("escape");
+</script>
+</html>

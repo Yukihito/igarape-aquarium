@@ -24,6 +24,25 @@ float2 beamWeight(float2 r){
 }
 
 #ifdef __METAL_VERSION__
+template<int extent>
+float sumBeams(AQUA_HALF_IMAGE field,float2 origin,float pitch,float step,float depth){
+    float delta=0.;
+    // Trace the bundle to this receiver's horizontal slice. Subtract the
+    // flat reference per ray so dry samples and flat water contribute zero.
+    #pragma unroll
+    for(int y=-extent;y<=extent;y++){
+        #pragma unroll
+        for(int x=-extent;x<=extent;x++){
+            float2 i=float2(x,y);
+            float3 beam=pixelTap(field,origin+i*(pitch/step)).xyz;
+            float2 hit=beamWeight(i+beam.xy*(depth/pitch));
+            float2 base=beamWeight(i);
+            delta+=beam.z*(hit.x*hit.y-base.x*base.y);
+        }
+    }
+    return delta;
+}
+
 // Include the bilinear footprint of the entire 7x7 bundle. Filtering
 // cannot exceed the largest absolute component in the contributing tiles.
 float beamBound(AQUA_HALF_IMAGE field,float2 origin,float span){
@@ -73,6 +92,11 @@ float refractedLight(float3 p,AQUA_FRAME f,float pixel,AQUA_HALF_IMAGE field){
     float travel=bound*depth/pitch;
     extent=travel<.49?1:(travel<1.49?2:radius);
 #endif
+#ifdef __METAL_VERSION__
+    float delta=extent==1 ? sumBeams<1>(field,origin,pitch,step,depth) :
+                extent==2 ? sumBeams<2>(field,origin,pitch,step,depth) :
+                            sumBeams<3>(field,origin,pitch,step,depth);
+#else
     float delta=0.;
     // Trace the bundle to this receiver's horizontal slice. Subtract the
     // flat reference per ray so dry samples and flat water contribute zero.
@@ -85,5 +109,6 @@ float refractedLight(float3 p,AQUA_FRAME f,float pixel,AQUA_HALF_IMAGE field){
             delta+=beam.z*(hit.x*hit.y-base.x*base.y);
         }
     }
+#endif
     return fade*clamp(.18*delta,-.067,.21);
 }
