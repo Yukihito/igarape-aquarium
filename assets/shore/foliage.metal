@@ -63,6 +63,58 @@ float branchShade(float shadowed,float blocked){
 float3 branchFill(float skyBlocked,float shadowed){
     return 1.-float3(.44,.38,.45)*skyBlocked*(.55+.45*shadowed);
 }
+float3 leafView(float3 p,constant AquaFrame& f,bool mirror){
+    float3 eye=f.eyeTime.xyz;
+    if(mirror)eye.y=-eye.y;
+    return normalize(eye-p);
+}
+// A broad waxy reflection on the illuminated face, softer when a
+// leaflet is barely resolved. Both sides can catch the sun.
+float leafLustre(float3 n,float3 eye,float3 light,float detail){
+    float l=dot(n,light),e=dot(n,eye);
+    float3 h=eye+light;
+    float alignment=saturate(abs(dot(n,h))*rsqrt(max(.001,dot(h,h))));
+    float lobe=alignment*alignment;
+    lobe*=lobe;
+    lobe*=lobe;
+    lobe*=lobe;
+    float glint=lobe*lobe;
+    float grazing=1.-abs(e);
+    return smoothstep(0.,.15,l*e)*(.68+.65*grazing*grazing)
+           *(.062*lobe+.34*detail*glint*glint);
+}
+// A softer reflection remains when the sun is hidden but the leaf
+// still reflects open sky. Weight the grazing angles more heavily.
+float3 leafSky(float3 n,float3 eye,float skyBlocked){
+    float up=reflect(-eye,n).y;
+    float grazing=1.-saturate(abs(dot(n,eye)));
+    return float3(.083,.111,.15)*smoothstep(.12,.94,up)
+           *(.35+grazing*grazing)*(1.-skyBlocked);
+}
+
+// A fan contains many leaves. The light yellow-green blades transmit
+// more than the dark twigs and the cooler, sky-facing patches. Vary
+// the normals at leaflet scale in atlas space so the light stays on
+// the same blade when the viewer moves or the shoot bends.
+float3 sprayLight(Surface v,float3 rgb,float3 eye,float3 light,float rise,float2 blocked){
+    float green=smoothstep(.015,.12,rgb.g-rgb.r);
+    float thin=green*smoothstep(.11,.39,rgb.g-rgb.b);
+    float pale=smoothstep(.31,.66,rgb.g);
+    float2 st=v.uv*float2(4.,8.);
+    float detail=1.-smoothstep(.022,.13,length(fwidth(st)));
+    float2 tilt=noise3(st*float2(5.,7.)+v.tint.rg*31.).xy-.5;
+    float3 slope=float3(v.normal.x,.64*v.normal.y,v.normal.z)
+                 +float3(tilt.x,0.,tilt.y)*(.47+.60*detail);
+    float3 n=slope*rsqrt(max(.001,dot(slope,slope)));
+    float back=saturate(-dot(eye,light));
+    float incidence=saturate(dot(n,light));
+    float through=thin*(.28+.72*pale)*(.18+.82*incidence)
+                  *(.48+.52*rise)*(.06+1.22*back*back);
+    float spec=leafLustre(n,eye,light,detail)*(.35+1.15*pale);
+    float3 sun=float3(.305,.31,.082)*through+float3(1.,.985,.89)*spec*green;
+    float wax=green*smoothstep(.22,.56,rgb.g)*(.52+.48*smoothstep(.12,.44,rgb.b));
+    return sun*(1.-blocked.x)+leafSky(n,eye,blocked.y)*wax;
+}
 float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,bool mirror,depth2d<float> shadow STREET_SUN){
     float3 p=v.world;
     if(v.uv.y>.5){
@@ -95,6 +147,7 @@ float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,bool mirror,depth2d<f
         float2 blocked=saturate(float2(v.trunkAxis.xy));
         occlusion=branchShade(occlusion,blocked.x);
         c*=branchFill(blocked.y,occlusion);
+        c+=sprayLight(v,leaf.rgb,leafView(p,f,mirror),f.light.xyz,rise,float2(occlusion,blocked.y));
     }
     c*=mix(float3(1.),float3(.53,.61,.74),occlusion*.83);
     return morningHaze(c,p,f,mirror);

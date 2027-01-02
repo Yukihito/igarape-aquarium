@@ -68,7 +68,7 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
         shadeAmount=branchShade(shadeAmount,saturate(float(v.trunkAxis.x)));
     }
     if(v.kind==ShoreCrownLeaf){
-        c=crownLeaf(v,n,view,light,shadeAmount);
+        c=crownLeaf(v,n,leafView(p,f,bool(reflection)),light,shadeAmount);
         c*=branchFill(saturate(float(v.trunkAxis.y)),shadeAmount);
         return float4(morningHaze(c,p,f,bool(reflection)),alpha);
     }else if(v.kind==ShoreTwig){

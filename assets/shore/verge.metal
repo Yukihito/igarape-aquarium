@@ -59,10 +59,14 @@ float3 crownLeaf(Surface v,float3 n,float3 view,float3 light,float shadeAmount){
     float sun=abs(dot(n,light));
     float back=saturate(-dot(view,light));
     float3 diffuse=base*(.58+.29*sun+.09*n.y)+float3(.058,.068,.097);
-    float3 through=base*float3(.45,.36,.12)*(.22+.78*sun)*(.48+.52*back);
-    float sheen=pow(abs(dot(n,normalize(view+light))),24.);
+    float rear=smoothstep(-.08,.12,-dot(n,view)*dot(n,light));
+    float lamina=1.-scale*(.52*rib+.23*ribs);
+    float3 through=base*float3(.62,.53,.17)*(.18+.82*sun)
+        *(.18+rear*(.50+.82*back))*lamina;
+    float sheen=leafLustre(n,view,light,scale);
     return diffuse*mix(float3(1.),float3(.61,.69,.83),shadeAmount)
-        +(through+.067*sheen)*(1.-shadeAmount);
+        +(through+float3(1.,.985,.89)*sheen)*(1.-shadeAmount)
+        +leafSky(n,view,saturate(float(v.trunkAxis.y)))*(.45+.31*scale);
 }
 
 // Integral of one bar per period, covering a quarter of the interval.

@@ -56,6 +56,7 @@ Surface bendPlant(Surface v,AquaVertex a,float4 bend,float t){
         bool woody=a.uv.x<.5 && a.uv.y>.25;
         float2 lean=woody?.030*bend.zw:.085*bend.xy;
         v.world.xz+=lean*a.motion;
+        if(woody)v.normal.xz+=.115*bend.zw*a.motion;
     }else if(k==ShoreShootLeaf && a.uv.x>=2.){
         // A shared lean keeps every node attached to its moving stem.
         float2 lean=.085*bend.xy;
