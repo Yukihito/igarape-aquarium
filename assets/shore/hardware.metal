@@ -33,6 +33,25 @@ float3 poleSurface(Surface v,float3 n,float3 view,float3 light,
     float runoff=step(d,0.)*exp(-abs(d)*mix(16.,4.,wash))*smoothstep(.34,.81,.56*wash+.44*grain);
     c*=1.-.25*exp(-max(0.,abs(d)-.013)*68.);
     c*=1.-float3(.12,.24,.33)*runoff*(1.35-.7*albedo.a);
+    // Alternating step bolts in poles::lower_hardware, 31 mm washer,
+    // 13 mm shank. Integrate the nearby obstruction of the bright sky
+    // even on the shaded side, where a direct sun shadow is invisible.
+    float row=clamp(floor((y-2.03)/.415+.5),0.,14.);
+    float dy=y-(2.03+.415*row);
+    float side=1.-2.*(row-2.*floor(row*.5));
+    float r=.188-y/150.;
+    float2 delta=float2(n.x*r,dy);
+    float gap=max(0.,length(delta)-.030);
+    float facing=smoothstep(.48,.84,n.z*side);
+    float soft=exp(-gap*37.);
+    float reach=length(delta*float2(1.,.72)+float2(-.009,.021));
+    // The shaft above the receiver cuts a longer, softer wedge from
+    // the upper hemisphere. Keep the washer contact tight against it.
+    float below=max(0.,-dy);
+    float width=.018+.48*below;
+    float shank=exp(-abs(delta.x)/width-11.*below)*smoothstep(.012,.045,-dy);
+    float skyLoss=.47*soft+.24*exp(-reach*18.)+.41*shank;
+    c*=1.-facing*skyLoss;
     // The plates sit a few centimetres off the shaft, blocking a
     // soft patch of skylight even on the side facing away from the sun.
     if(n.x>0. && y<2.55){

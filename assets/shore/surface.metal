@@ -71,19 +71,40 @@ fragment float4 surface(Surface v [[stage_in]],constant AquaFrame& f [[buffer(1)
     }else if(v.kind==ShoreManhole){
         c=ironCover(v,n,view,light,pixel,zinc);
     }else if(v.kind==ShoreCurb){
-        // The kerb has a finer cast surface than the road and stays damp at its foot.
-        float3 flecks=stoneFace(p/.82,n,poleColor)-float3(.683,.655,.62);
+        // Match the colour and slope projections on the cast skin. A
+        // broken face exposes the coarser aggregate trapped in the paste.
+        float raw=step(90.,v.uv.y);
+        float3 castUV=p/.82;
+        float3 flecks=stoneFace(castUV,n,poleColor)-float3(.683,.655,.62);
+        float3 face=stoneNormal(castUV,n,poleDetail);
+        if(raw>0.){
+            float3 q=p/.265;
+            flecks=.54*flecks+.98*(stoneFace(q,n,asphalt)-roadMean);
+            face=normalize(face+1.72*(stoneNormal(q,n,asphaltDetail)-n));
+            c=c*float3(.93,.917,.89)+.043*(noise((p.xz+p.y*float2(.37,.84))*134.)-.5);
+        }
+        float direct=saturate(dot(face,light));
+        float sky=.085*dot(face-n,float3(-.38,1.,-.23));
         float wet=1.-smoothstep(.006,.082,v.uv.x+.022*(noise(p.xz*32.)-.5));
         float joint=1.-smoothstep(0.,.014,abs(fract(v.uv.y)-.5));
-        c=(c+flecks*1.24)*(.67+.49*diffuse)*(1.-.18*joint);
+        c=(c+flecks*1.24)*(.665+sky+.49*direct)*(1.-.18*joint);
+        c+=(.014+.044*wet)*(1.-.7*raw)*pow(saturate(dot(face,halfway)),28.);
         c*=mix(float3(1.),float3(.59,.65,.56),wet);
         c=kerbMoss(c,p,n,joint,flecks.g,humus,light,micro);
     }else if(v.kind==ShoreBark){
         c=barkSurface(v,n,light,view,barkColor,barkDetail);
     }else if(v.kind==ShoreShootLeaf){
-        float rib=1.-smoothstep(.0,.055+fwidth(v.uv.x),abs(v.uv.x-.5));
-        c*=.71+.31*abs(dot(n,light))+.11*v.uv.y;
-        c+=.083*rib+.047*(noise(v.local.xz*173.)-.5)+.038*pow(spec,21.);
+        float x=v.uv.x-step(2.,v.uv.x)*2.;
+        float rib=(1.-smoothstep(.0,.055+fwidth(x),abs(x-.5)))*(1.-smoothstep(.14,.6,fwidth(x)));
+        if(v.uv.x>=2.){
+            float back=saturate(dot(-view,light));
+            float fleck=noise(p.xz*106.+p.y*78.);
+            c*=(.61+.34*abs(dot(n,light))+.19*v.uv.y+.13*back)*(.73+.27*smoothstep(.03,.61,v.uv.y));
+            c+=.054*rib+.071*(fleck-.5)+.054*pow(spec,25.);
+        }else{
+            c*=.71+.31*abs(dot(n,light))+.11*v.uv.y;
+            c+=.083*rib+.047*(noise(v.local.xz*173.)-.5)+.038*pow(spec,21.);
+        }
     }else if(v.kind==ShoreCutWood){
         // Weathered end grain, radial checks and a raised dark bark collar.
         float2 q=v.uv;

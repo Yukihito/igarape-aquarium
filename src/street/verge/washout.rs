@@ -84,38 +84,20 @@ fn leaf(m: &mut Mesh, skin: Skin, hub: V, dir: V, size: f32, tilt: f32) {
     });
 }
 
-// A worn top, chipped bevel and rough sides extending into the bed. Keep
-// the original concrete and wet line, without painting joints on loose chips.
+// Small spalls have a thin surviving skin and fractured sides.
 fn fragment(m: &mut Mesh, rng: &mut Rng, rim: &[V], depth: f32) {
     let center = rim.iter().fold(V::default(), |sum, &p| sum + p) / rim.len() as f32;
-    let scale = depth.min(0.17);
     let skin = Mat::Curb.skin(V(0.65, 0.635, 0.59) * rng.range(0.83, 0.97));
-    let at_joint = |p: V| p.2 > -3.51 || p.2 < -7.49;
-    let attached = rim.iter().copied().any(at_joint);
     let rings: Vec<_> = rim
         .iter()
         .map(|&p| {
-            // Preserve the square factory end against the surviving kerb.
-            if at_joint(p) {
-                let inset = V(p.0 + (center.0 - p.0) * 0.045, p.1, p.2);
-                return [inset, p - V::UP * 0.006, p - V::UP * depth];
-            }
-            let inset = p.lerp(center, rng.range(0.05, 0.17));
-            let edge = p - V::UP * (scale * rng.range(0.035, 0.16));
-            let bottom = p.lerp(center, rng.range(0., 0.16)) - V::UP * depth;
+            let inset = p.lerp(center, rng.range(0.14, 0.36));
+            let edge = p - V::UP * (depth * rng.range(0.055, 0.14));
+            let bottom = p.lerp(center, rng.range(0.06, 0.32)) - V::UP * depth;
             [inset, edge, bottom]
         })
         .collect();
-    let mut face = |a: V, b: V, c: V| {
-        let n = (b - a).cross(c - a).unit();
-        let start = m.vertices.len() as u32;
-        for p in [a, b, c] {
-            let joint = if attached { p.2 } else { 0. };
-            m.vertices
-                .push(skin.v(p + V(EDGE, 0., 0.), n, p.1, joint, 0.));
-        }
-        m.indices.extend([start, start + 1, start + 2]);
-    };
+    let mut face = |a, b, c| super::kerb::triangle(m, skin, [a, b, c], None, false);
     for (i, a) in rings.iter().enumerate() {
         let b = rings[(i + 1) % rings.len()];
         face(center, b[0], a[0]);
@@ -125,82 +107,35 @@ fn fragment(m: &mut Mesh, rng: &mut Rng, rim: &[V], depth: f32) {
         }
     }
 }
-
 pub(super) fn remnants(m: &mut Mesh) {
     let mut rng = Rng::new(654);
-    // The two fixed ends still match the 216 mm kerb. Their broken
-    // edges slope down towards the water at different angles.
-    fragment(
-        m,
-        &mut rng,
-        &[
-            V(-0.001, 0.068, -3.778),
-            V(0.024, 0.062, -3.821),
-            V(0.065, 0.057, -3.835),
-            V(0.103, 0.063, -3.824),
-            V(0.151, 0.049, -3.858),
-            V(0.198, 0.045, -3.868),
-            V(0.215, 0.051, -3.841),
-            V(0.215, 0.085, -3.502),
-            V(-0.001, 0.085, -3.502),
-        ],
-        0.19,
-    );
-    fragment(
-        m,
-        &mut rng,
-        &[
-            V(-0.001, 0.084, -7.498),
-            V(0.215, 0.084, -7.498),
-            V(0.215, 0.075, -7.272),
-            V(0.172, 0.069, -7.246),
-            V(0.115, 0.062, -7.251),
-            V(0.084, 0.046, -7.192),
-            V(0.024, 0.041, -7.163),
-            V(-0.001, 0.058, -7.21),
-        ],
-        0.19,
-    );
-    // A single slipped section with one corner below the water.
-    fragment(
-        m,
-        &mut rng,
-        &[
-            V(-0.038, 0.039, -6.114),
-            V(0.031, 0.054, -6.151),
-            V(0.136, 0.061, -6.105),
-            V(0.171, 0.058, -6.032),
-            V(0.129, 0.029, -5.807),
-            V(0.086, 0.016, -5.789),
-            V(0.04, 0.012, -5.79),
-            V(-0.044, -0.009, -5.742),
-            V(-0.105, -0.014, -5.751),
-        ],
-        0.16,
-    );
+    for i in 0..3 {
+        let skin = Mat::Curb.skin(V(0.65, 0.635, 0.59) * rng.range(0.87, 0.97));
+        super::kerb::broken(m, skin, i);
+    }
     // Spalls gather at the breaks, leaving the middle of the washout open.
     for (d, z, r) in [
-        (0.046, -3.915, 0.078),
-        (0.151, -3.898, 0.044),
+        (0.039, -3.943, 0.065),
+        (0.149, -3.944, 0.039),
         (-0.019, -3.986, 0.027),
-        (0.037, -3.994, 0.022),
+        (0.055, -4.026, 0.022),
         (-0.082, -3.855, 0.04),
         (0.115, -4.04, 0.037),
         (0.072, -5.638, 0.061),
-        (-0.079, -6.162, 0.053),
-        (0.147, -7.117, 0.083),
+        (-0.090, -6.224, 0.053),
+        (0.147, -7.085, 0.067),
         (0.04, -7.04, 0.05),
-        (-0.043, -7.148, 0.031),
+        (-0.047, -7.126, 0.031),
     ] {
         let y = if d < 0. {
             height(EDGE + d, z)
         } else {
             soil(1., d, z)
         };
-        let mut corners = [V::default(); 5];
+        let mut corners = [V::default(); 8];
         let phase = rng.range(0., TAU);
         for (i, p) in corners.iter_mut().enumerate() {
-            let (s, c) = (phase + i as f32 * TAU / 5. + rng.range(-0.4, 0.4)).sin_cos();
+            let (s, c) = (phase + i as f32 * TAU / 8. + rng.range(-0.19, 0.19)).sin_cos();
             *p = V(d, y, z) + V(c, rng.range(0.08, 0.67), s * 0.8) * (r * rng.range(0.68, 1.2));
         }
         fragment(m, &mut rng, &corners, r * 1.6);

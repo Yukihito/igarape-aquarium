@@ -46,6 +46,11 @@ Surface bendPlant(Surface v,AquaVertex a,float4 bend,float t){
         bool woody=a.uv.x<.5 && a.uv.y>.5;
         float2 lean=woody?.030*bend.zw:.085*bend.xy;
         v.world.xz+=lean*a.motion;
+    }else if(k==ShoreShootLeaf && a.uv.x>=2.){
+        // A shared lean keeps every node attached to its moving stem.
+        float2 lean=.085*bend.xy;
+        v.world.xz+=lean*a.motion;
+        v.normal.y-=dot(lean,v.normal.xz);
     }else if(k==ShoreButterbur){
         // Small-angle rotation around the butterbur root. Give each
         // leaf a slightly different load according to its reach.

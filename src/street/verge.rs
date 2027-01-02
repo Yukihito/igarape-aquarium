@@ -1,11 +1,11 @@
 // A short cut into the hill on the west, an eroded grass shoulder on the east.
 // Construct in road coordinates first so that the far fields follow the bend.
-use super::{
-    EDGE, Mesh, NZ, Rng, STEP, Skin, TAU, V, WHITE, block, ease, height, noise, rod, route,
-};
+use super::{EDGE, Mesh, NZ, Rng, STEP, Skin, TAU, V, WHITE, ease, height, noise, rod, route};
 use crate::scene::Material as Mat;
 
 mod crown;
+mod herbs;
+mod kerb;
 mod pruning;
 mod washout;
 use pruning::Pruner;
@@ -36,7 +36,9 @@ pub(super) fn soil(s: f32, d: f32, z: f32) -> f32 {
         let y = height(EDGE, z);
         return y + (land - y) * rise;
     }
-    land
+    // Bury the soil under the rolled nose, otherwise a sliver of earth
+    // protrudes above the concrete on the traffic side of the radius.
+    land - 0.032 * (1. - ease(d / 0.075))
 }
 
 pub(super) fn shoulder(m: &mut Mesh, s: f32) {
@@ -64,18 +66,9 @@ pub(super) fn shoulder(m: &mut Mesh, s: f32) {
         if s > 0. && (-7..=-4).contains(&k) {
             continue;
         }
-        let first = m.vertices.len();
         let kerb = Mat::Curb.skin(V(0.65, 0.635, 0.59) * rng.range(0.87, 1.02));
         let top = 0.086 + rng.range(-0.003, 0.003);
-        block(
-            m,
-            V(s * (EDGE + 0.107), top - 0.145, k as f32),
-            V(0.108, 0.145, 0.499),
-            kerb,
-        );
-        for v in &mut m.vertices[first..] {
-            v.uv = [v.p.1, v.p.2];
-        }
+        kerb::block(m, kerb, s, k as f32, top);
     }
     if s > 0. {
         washout::remnants(m);
@@ -591,6 +584,23 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     washout::plants(m);
     // Resume the original gravel and foliage sequence independently of leaf counts.
     let mut rng = Rng::new(0xa2b4_fe46_8dc9_c527);
+    let concrete: Vec<[V; 3]> = m
+        .indices
+        .chunks_exact(3)
+        .filter_map(|ids| {
+            let a = m.vertices[ids[0] as usize];
+            if a.material != Mat::Curb.raw() || a.p.0 < 0. || (a.p.2 + 5.5).abs() > 2. {
+                return None;
+            }
+            Some([
+                a.p,
+                m.vertices[ids[1] as usize].p,
+                m.vertices[ids[2] as usize].p,
+            ])
+        })
+        .collect();
+    let mut gravel = Rng::new(8157);
+    let mut placed: Vec<(V, f32)> = Vec::new();
     for _ in 0..840 {
         let d = rng.range(-0.46, 0.62);
         let z = rng.range(-7.42, -3.56);
@@ -600,22 +610,36 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
             foot(1., d, z)
         };
         let r = rng.range(0.003, 0.023);
-        let first = m.vertices.len();
-        m.ellipsoid(
-            p,
-            V(1.17, 0.72, 1.) * r,
-            Mat::Stone.skin(V(0.48, 0.41, 0.35) * rng.range(0.61, 1.29)),
-            6,
+        let skin = Mat::Stone.skin(V(0.48, 0.41, 0.35) * rng.range(0.61, 1.29));
+        if (d.abs() < 0.32 && concrete.iter().any(|&tri| kerb::overlaps(tri, p, r * 1.60)))
+            || placed
+                .iter()
+                .any(|&(q, size)| (p - q).len() < 1.20 * (r + size))
+        {
+            continue;
+        }
+        placed.push((p, r));
+        super::aggregate::build(
+            m,
+            p - V::UP * (0.08 * r),
+            r,
+            skin,
+            gravel.range(-0.25, 0.25),
+            gravel.range(0., TAU),
         );
-        super::aggregate::mark_waterline(&mut m.vertices[first..]);
+    }
+    let patch_start = sprays.len();
+    undergrowth(&mut sprays, -1.);
+    undergrowth(&mut sprays, 1.);
+    let mut blades = Rng::new(9481);
+    for spray in &mut sprays[patch_start..] {
+        herbs::grow(m, spray, &mut blades);
     }
     route::follow(m, start);
     let distant = courtyard(m);
     understorey(m);
     let foliage_start = m.indices.len();
     let leaves_start = m.vertices.len();
-    undergrowth(&mut sprays, -1.);
-    undergrowth(&mut sprays, 1.);
     for spray in sprays {
         leaves(m, &mut rng, spray);
     }

@@ -40,7 +40,7 @@ impl Area {
     }
 }
 
-const CELL: usize = 20;
+const CELL: usize = 16;
 const LEFT: usize = 320;
 const COLS: usize = (WIDTH - LEFT) / CELL;
 
@@ -52,7 +52,11 @@ fn chart(i: usize) -> Result<[[f32; 2]; 3], String> {
     }
     let x = (LEFT + i % COLS * CELL) as f32;
     let y = (i / COLS * CELL) as f32;
-    Ok([[x + 3., y + 3.], [x + 17., y + 3.], [x + 3., y + 17.]])
+    Ok([
+        [x + 3., y + 3.],
+        [x + CELL as f32 - 3., y + 3.],
+        [x + 3., y + CELL as f32 - 3.],
+    ])
 }
 
 fn ground(p: V) -> [f32; 2] {
@@ -222,11 +226,12 @@ fn pixels(bytes: &[u8], key: u64, area: Area) -> Result<&[u8], String> {
 // Keep exports and user-specified files on their own original keys.
 fn bundled_key(area: Area, geometry: u64) -> u64 {
     match (area, geometry) {
+        // arm64 macOS debug and x64 Windows release respectively
+        (Area::Bank, 0xf96e482de1b67f72 | 0x8d1b06534afcb759) => 0x058d1bef1246bedb,
         // arm64 macOS debug
-        (Area::Bank, 0x49116d06852e40ad) => 0xb04b29fc1991be8f,
         (Area::Estate, 0x108ed13af71bae3d) => 0x4d33c55987365686,
         // arm64 macOS debug and x64 Windows release respectively
-        (Area::Street, 0xc91d40ed27fd67be | 0xa0902a8a8d0e9f26) => 0xa92b315611df7dd0,
+        (Area::Street, 0xb30e0634d79dc9b6 | 0xb6f15eadc3a63006) => 0x0b74a95ee004304b,
         _ => geometry,
     }
 }
@@ -420,7 +425,7 @@ mod tests {
     }
     #[test]
     fn validated_geometry_is_specific_to_the_bake_and_region() {
-        let windows = 0xa0902a8a8d0e9f26;
+        let windows = 0xb6f15eadc3a63006;
         let key = bundled_key(Area::Street, windows);
         let (_, street) = MAPS[1];
         assert!(pixels(street, key, Area::Street).is_ok());
