@@ -52,6 +52,7 @@ const IMAGES: abi::ShoreImages = abi::ShoreImages {
     sprigs: texture::png!("asase_sprigs.png"),
     cuticle: texture::png!("asase_cuticle.png"),
     fallen: texture::png!("asase_fallen.png"),
+    canopy: texture::png!("asase_canopy.png"),
     relief: raw_map(&[]),
     probes: raw_map(&[]),
     power_shadow: raw_map(&[]),

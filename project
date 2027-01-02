@@ -20,7 +20,7 @@ check_assets() {
     # is still tracked by LFS but is not in either executable.
     set --
     if [ "$app" = asase ]; then
-        for map in concrete zinc plates asphalt silt bark humus danchi sprigs fallen; do
+        for map in concrete zinc plates asphalt silt bark humus danchi sprigs canopy fallen; do
             set -- "$@" "assets/asase_$map.png"
         done
         for area in bank street estate swimmers; do

@@ -103,10 +103,26 @@ struct Daylight {
         r.uploadPixels<channels>(data, x, y, layers, maps[index], index, layers > 1 || channels == 1);
         free(data);
     }
+    void leafAtlas(Renderer &r, const AquaShoreImages &im) {
+        UINT w, h, x, y;
+        BYTE *sprigs, *canopy;
+        r.images.load(im.sprigs, w, h, sprigs);
+        r.images.load(im.canopy, x, y, canopy);
+        if (w != x || h != y || h > 8192)
+            fail("foliage atlas dimensions", E_INVALIDARG);
+        const size_t bytes = size_t(w) * h * 4;
+        auto atlas = (BYTE *)realloc(sprigs, 2 * bytes);
+        if (!atlas)
+            fail("foliage atlas", E_OUTOFMEMORY);
+        memcpy(atlas + bytes, canopy, bytes);
+        free(canopy);
+        r.uploadPixels<4>(atlas, w, 2 * h, 1, maps[gpu::view::leavesMap], gpu::view::leavesMap);
+        free(atlas);
+    }
     void landscape(Renderer &r, const AquaShoreImages &im, AquaRawMap bank) {
         r.textures(im.cuticle);
         using namespace gpu::view;
-        r.texture(im.sprigs, maps[leavesMap], leavesMap);
+        leafAtlas(r, im);
         bakeTile(r, im.silt, silt, siltDetail);
         bakeTile(r, im.asphalt, asphalt, asphaltDetail);
         bakeTile(r, im.concrete, poleColor, poleDetail);

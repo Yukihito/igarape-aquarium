@@ -129,6 +129,16 @@ fn geometry(
         let Some(mat) = Mat::decode(vs[0].material).filter(|mat| kinds.contains(mat)) else {
             continue;
         };
+        // Cycles sees only the original roadside page. Keep the export in
+        // that page's coordinates and reject any future overlap with the canopy.
+        if mat == Sprig {
+            for v in &mut vs {
+                if v.uv[1] >= 0.5 {
+                    return Err("distant foliage inside the street bake".into());
+                }
+                v.uv[1] *= 2.;
+            }
+        }
         let cross = (vs[1].p - vs[0].p).cross(vs[2].p - vs[0].p);
         if cross.dot(cross) < 1e-20 {
             continue;

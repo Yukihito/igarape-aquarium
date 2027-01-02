@@ -41,9 +41,9 @@ Surface bendPlant(Surface v,AquaVertex a,float4 bend,float t){
     float2 anchor=a.jawGill;
     float3 p=v.world;
     if(k==ShoreSprig){
-        // Atlas tile 2 is a woody crown. Both crossed faces of a clump
+        // Tile 2 and the entire second page are woody. Both crossed faces of a clump
         // lean together, with no displacement along the bottom edge.
-        bool woody=a.uv.x<.5 && a.uv.y>.5;
+        bool woody=a.uv.y>.5 || (a.uv.x<.5 && a.uv.y>.25);
         float2 lean=woody?.030*bend.zw:.085*bend.xy;
         v.world.xz+=lean*a.motion;
     }else if(k==ShoreShootLeaf && a.uv.x>=2.){

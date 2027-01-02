@@ -344,6 +344,13 @@ fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
     }
 }
 
+// First two rows are the original roadside atlas shared with the light bake.
+// The other two rows depict successively larger masses of much finer foliage.
+const TWIG: u8 = 4;
+const BOUGH: u8 = 5;
+const SHRUB: u8 = 6;
+const CROWN: u8 = 7;
+
 fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
     let Spray {
         base,
@@ -353,15 +360,22 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
         tint,
     } = spray;
     let axis = stem.unit();
-    let right = axis
-        .cross(if axis.1.abs() > 0.92 {
+    let start = rng.range(0., TAU);
+    // At this distance a nearly edge-on tree compresses whole branches
+    // into vertical streaks. Splay the two faces about the street, fixed
+    // in world space so the reflection and the walking view agree.
+    let (right, start) = if tile >= TWIG {
+        let across = axis.cross(V(base.0, 0., base.2)).unit();
+        (across, std::f32::consts::FRAC_PI_4 + 0.14 * start.sin())
+    } else {
+        let up = if axis.1.abs() > 0.92 {
             V(0., 0., 1.)
         } else {
             V::UP
-        })
-        .unit();
+        };
+        (axis.cross(up).unit(), start)
+    };
     let front = axis.cross(right);
-    let start = rng.range(0., TAU);
     let near = base.2.abs() < 16. && base.0.abs() < 9.;
     let anchor = wind_anchor(base);
     for i in 0..2 {
@@ -383,7 +397,7 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
                 p,
                 n,
                 ((tile % 2) as f32 + 0.008 + 0.984 * x) * 0.5,
-                ((tile / 2) as f32 + 0.992 - 0.984 * v) * 0.5,
+                ((tile / 2) as f32 + 0.992 - 0.984 * v) * 0.25,
                 v * stem.len().min(1.),
             );
             vertex.jaw_gill = anchor;
@@ -451,8 +465,8 @@ fn courtyard(m: &mut Mesh) -> Vec<Spray> {
                             ) * w,
                         stem: (radial * 0.39 + V::UP * 0.86) * w,
                         width: w * 1.28,
-                        tile: 2,
-                        tint: V(0.91, 0.92, 0.95) * exposure * rng.range(0.67, 1.23),
+                        tile: if w * 1.28 < 1.18 { TWIG } else { BOUGH },
+                        tint: V(0.82, 0.83, 1.03) * exposure * rng.range(0.67, 1.23),
                     });
                 }
             }
@@ -465,8 +479,8 @@ fn courtyard(m: &mut Mesh) -> Vec<Spray> {
                 base: V(x as f32, 0., z + rng.range(-1., 1.)),
                 stem: V(0.24, w, 0.),
                 width: w * 1.45,
-                tile: 2,
-                tint: V(0.68, 0.78, 0.9) * rng.range(0.8, 1.14),
+                tile: SHRUB,
+                tint: V(0.65, 0.75, 0.94) * rng.range(0.8, 1.14),
             });
         }
     }
@@ -536,7 +550,7 @@ fn treeline(m: &mut Mesh) {
                         base,
                         stem: V(0.05, 1., -0.03) * k * h,
                         width: h * k * 1.47,
-                        tile: 2,
+                        tile: if h * k * 1.47 < 5.6 { SHRUB } else { CROWN },
                         tint: tint * (0.98 - 0.35 * r),
                     },
                 );
@@ -736,6 +750,32 @@ mod tests {
             assert_eq!(v.jaw_gill, [base.0, base.2]);
             assert_eq!(v.motion, (v.p - base).len().min(1.));
         }
+    }
+
+    #[test]
+    fn distant_foliage_stays_outside_the_baked_page_and_faces_the_road() {
+        let mut m = Mesh::default();
+        let mut rng = Rng::new(37);
+        let sprays = courtyard(&mut m);
+        let first = m.indices.len();
+        for spray in sprays {
+            leaves(&mut m, &mut rng, spray);
+        }
+        treeline(&mut m);
+        let mut seen = [false; 4];
+        for tri in m.indices[first..].chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|id| m.vertices[id as usize]);
+            let tile = |uv: [f32; 2]| (uv[1] * 4.) as u8 * 2 + (uv[0] * 2.) as u8;
+            let id = tile(a.uv);
+            assert!((TWIG..=CROWN).contains(&id));
+            assert_eq!(id, tile(b.uv));
+            assert_eq!(id, tile(c.uv));
+            seen[(id - TWIG) as usize] = true;
+            let normal = (b.p - a.p).cross(c.p - a.p).unit();
+            let toward = V(a.p.0, 0., a.p.2).unit();
+            assert!(normal.dot(toward).abs() > 0.4);
+        }
+        assert!(seen.into_iter().all(|used| used));
     }
 
     #[test]

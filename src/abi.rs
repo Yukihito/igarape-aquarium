@@ -29,6 +29,7 @@ pub struct ShoreImages {
     pub danchi: Png,
     pub cuticle: Png,
     pub fallen: Png,
+    pub canopy: Png,
     pub probes: RawMap,
     pub relief: RawMap,
     pub power_shadow: RawMap, // R8 coverage in projected metres

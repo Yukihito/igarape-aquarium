@@ -35,7 +35,7 @@ float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow
     float3 p=v.world;
     float direct=saturate(dot(normalize(v.normal),f.light.xyz));
     float occlusion=shade(p,float3(0,1,0),false,shadow,f SUN_ARG);
-    float rise=1.-fract(v.uv.y*2.);
+    float rise=1.-fract(v.uv.y*4.);
     float3 c=foliageTint(leaf.rgb*v.tint);
     c*=float3(.93,.92,1.03)*(.62+.22*direct+.27*rise);
     c+=float3(.045,.059,.083);

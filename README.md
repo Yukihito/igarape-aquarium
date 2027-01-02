@@ -427,7 +427,7 @@ Cargo の外部依存は0件です。ビルド時に Apple Clang と libtool を
 | 浅瀬・標本室 | `asase_cuticle.png` | 生物の外皮 |
 | 浅瀬 | `asase_concrete.png`、`asase_zinc.png`、`asase_plates.png` | 電柱のコンクリート、金具とマンホール、電柱の番号札 |
 | 浅瀬 | `asase_asphalt.png`、`asase_silt.png`、`asase_humus.png` | 舗装、砂泥、道沿いの土 |
-| 浅瀬 | `asase_bark.png`、`asase_sprigs.png`、`asase_fallen.png` | 樹皮、枝葉、落ち葉 |
+| 浅瀬 | `asase_bark.png`、`asase_sprigs.png`、`asase_canopy.png`、`asase_fallen.png` | 樹皮、道沿いの草木、団地の枝先・低木・遠景の樹冠、落ち葉 |
 | 浅瀬 | `asase_danchi.png` | 団地の外観 |
 | 浅瀬 | `light/bank.bounce`、`light/street.bounce`、`light/estate.bounce` | 水際、通学路、団地の静的な間接光 |
 | 浅瀬 | `light/swimmers.bounce`、`light/surface.relief` | 水中の方向別の光、接写用の凹凸 |

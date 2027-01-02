@@ -64,15 +64,44 @@ typedef struct {
     t.storageMode=format==screen?MTLStorageModeShared:MTLStorageModePrivate;
     return [_device newTextureWithDescriptor:t];
 }
-- (id<MTLTexture>)surfaceImage:(AquaPng)png {
+- (id<MTLTexture>)surfaceImage:(AquaPng)png mipmaps:(BOOL)mipmaps {
     NSData *data=[NSData dataWithBytesNoCopy:(void *)png.data length:png.len freeWhenDone:NO];
     NSError *error=nil;
     MTKTextureLoader *loader=[[MTKTextureLoader alloc] initWithDevice:_device];
     id<MTLTexture> src=[loader newTextureWithData:data options:@{
-        MTKTextureLoaderOptionSRGB:@NO, MTKTextureLoaderOptionGenerateMipmaps:@YES
+        MTKTextureLoaderOptionSRGB:@NO, MTKTextureLoaderOptionGenerateMipmaps:@(mipmaps)
     } error:&error];
     if(!src)NSLog(@"%@",error);
     return src;
+}
+- (id<MTLTexture>)surfaceImage:(AquaPng)png {
+    return [self surfaceImage:png mipmaps:YES];
+}
+// Stack the two 2x2 pages once. All passes sample one 2x4 atlas.
+- (id<MTLTexture>)leafAtlas:(const AquaShoreImages *)images {
+    id<MTLTexture> near=[self surfaceImage:images->sprigs mipmaps:NO];
+    id<MTLTexture> far=[self surfaceImage:images->canopy mipmaps:NO];
+    if(!near || !far || near.width!=far.width || near.height!=far.height ||
+       near.pixelFormat!=far.pixelFormat)return nil;
+    MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:near.pixelFormat
+        width:near.width height:near.height*2 mipmapped:YES];
+    desc.storageMode=MTLStorageModePrivate;
+    id<MTLTexture> atlas=[_device newTextureWithDescriptor:desc];
+    if(!atlas)return nil;
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
+    if(!blit)return nil;
+    for(NSUInteger i=0;i<2;i++){
+        [blit copyFromTexture:(i?far:near) sourceSlice:0 sourceLevel:0
+                 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(near.width,near.height,1)
+                    toTexture:atlas destinationSlice:0 destinationLevel:0
+            destinationOrigin:MTLOriginMake(0,i*near.height,0)];
+    }
+    [blit generateMipmapsForTexture:atlas];
+    [blit endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    return cmd.status==MTLCommandBufferStatusCompleted?atlas:nil;
 }
 // Keep each signed direction in four adjacent depth slices. Unlike the
 // material array below this volume needs filtering between slices.
@@ -264,7 +293,7 @@ typedef struct {
     if(![self buildPipelines:source relief:&bake cracks:&cracks audit:NO])return NO;
     _materials.zinc=[self surfaceImage:images->zinc];
     _materials.plates=[self surfaceImage:images->plates];
-    _materials.sprigs=[self surfaceImage:images->sprigs];
+    _materials.sprigs=[self leafAtlas:images];
     _materials.danchi=[self surfaceImage:images->danchi];
     _materials.cuticle=[self surfaceImage:images->cuticle];
     _materials.fallen=[self surfaceImage:images->fallen];

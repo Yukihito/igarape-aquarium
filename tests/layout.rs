@@ -62,6 +62,7 @@ fn native_compiler_rejects_layout_drift() {
         ("sprigs, danchi", "danchi, sprigs", "AquaShoreImages"),
         ("danchi, cuticle", "cuticle, danchi", "AquaShoreImages"),
         ("AquaRawMap ambient;", "AquaRawMap ambient[2];", "AquaScene"),
+        ("fallen, canopy", "canopy, fallen", "AquaShoreImages"),
         ("probes, relief", "relief, probes", "AquaShoreImages"),
         ("relief, powerShadow", "powerShadow, relief", "AquaShoreImages"),
         (
