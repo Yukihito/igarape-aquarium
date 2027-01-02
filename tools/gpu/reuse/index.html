@@ -1,0 +1,63 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>浅瀬 ｜ 水面の下の色はどこから来るか</title>
+<style>
+*{box-sizing:border-box}body{background:#10191f;color:#ecf3f5;font:15px/1.6 system-ui;margin:2vh auto;padding:0 3vw;max-width:1550px}
+header,nav,section,footer{display:flex;align-items:center;gap:.5em;flex-wrap:wrap;margin:10px 0}
+h1{font-size:clamp(19px,2.2vw,30px);margin:0 auto 0 0;letter-spacing:.06em}strong{color:#9fe4cf}
+button,select{cursor:pointer;font:inherit;padding:.3em .75em;color:inherit;background:#1c2b34;border:1px solid #35464f;border-radius:6px}
+button:disabled{opacity:.45;cursor:default}button:enabled:hover,button.on{background:#bdeadd;color:#112626}#view{display:block;overflow:auto;max-height:70vh;background:#000;scrollbar-color:#597777 #152125}
+img{display:block;width:100%;aspect-ratio:16/9;cursor:zoom-in}#view.zoom img{width:3840px;cursor:zoom-out}
+p,footer{color:#aabfc6;font-size:14px}b{font-variant-numeric:tabular-nums}i{display:inline-block;border-radius:50%;width:.85em;height:.85em;margin-right:.2em}
+#legend{min-height:24px}#legend span{margin-right:12px}small{color:#a9bfc4}a{color:#bdeadd}
+</style>
+<header><h1>浅瀬　水面の下の色はどこから来るか</h1><strong>4K　DXR　4× MSAA</strong><select aria-label="場面" id="scene"></select></header>
+<nav id="layers"></nav>
+<section id="legend"></section>
+<div id="view"><img id="shot" width="3840" alt="水際の比較"></div>
+<footer>クリックで等倍に拡大　左右キーで場面を移動　スペースを押している間は基準画　<a href="summary.json">場面ごとの集計</a>　<a href="metrics.json">全データ</a></footer>
+<section><nav id="tests"></nav><button id="jump">最大差の場所を等倍で見る</button></section>
+<p id="info"></p>
+<p>物体の単位は、静物では頂点を共有するひとまとまり、生物では個体。混在には滑らかな輪郭をつくるための自然な混色も含まれます。再利用候補は高さの差が2.5 mm以内で、色に寄与する全サンプルの物体と材質が一致したものです。差分は最終画のRGBの最大差を8倍にしたものです。</p>
+<script>
+const frames=/*DATA*/;
+const el=id=>document.getElementById(id), scene=el("scene"),shot=el("shot"),view=el("view");
+const labels={bank:"草むらと小石",hill:"坂道と縁石",litter:"水中の落ち葉"};
+const modes=["基準画","4-A　色の選び方","4-B　物体の一致","変更後","差分 ×8"];
+const tags=["miss","mix","safe"], tests=["対象なしを再計算","混在を再計算","候補の色を再利用"];
+const fmt=x=>x.toLocaleString("ja-JP");
+let layer=1,test=0,hold=false;
+for(const [i,f] of frames.entries())scene.add(new Option(labels[f.path.split("/")[0]]+"　"+f.path.slice(-8,-4),i));
+scene.selectedIndex=Math.max(0,frames.findIndex(f=>f.path==="bank/0145.png"));
+function buttons(id,values,fn){
+ values.forEach((label,i)=>{let b=document.createElement("button");b.textContent=label;b.onclick=()=>{fn(i);show()};el(id).append(b)});
+}
+buttons("layers",modes,i=>layer=i);
+buttons("tests",tests,i=>{test=i;if(layer<3)layer=4});
+function show(){
+ const f=frames[scene.selectedIndex],t=f.totals,k=tags[test],d=f.effects[k],s=f.path;
+ const n=hold?0:layer,wet=f.reasons.slice(1).reduce((a,b)=>a+b);
+ shot.src=[s,s+".reason.png",s+".owners.png",s.replace(".png","-"+k+".png"),s+"."+k+".delta.png"][n];
+ shot.alt=modes[n]+"　"+scene.selectedOptions[0].text;
+ for(let id of ["layers","tests"])Array.from(el(id).children).forEach((b,i)=>b.classList.toggle("on",i===(id==="layers"?n:test)));
+ let items=n===1?[["37d397","再利用",t.reuse],["4892f6","材質で再計算",t.bank],["ffca46","高さの差",t.height],["ff5c50","画面外・水上など",t.invalid],["c17dfb","命中なし",f.reasons[5]]]:
+ n===2?[["ff3793","対象なし",t.absent],["ffb53a","混在",t.mixed],["36d8e8","再利用候補",t.candidate]]:[];
+ el("legend").innerHTML=items.map(([c,l,v])=>'<span><i style="background:#'+c+'"></i>'+l+' <b>'+fmt(v)+'</b></span>').join("")||
+ (n===0?"屈折を調べた画素　"+fmt(wet):tests[test]+"　最終画の最大差 "+d.peak+" / 255");
+ el("jump").disabled=!d.peak;
+ el("info").textContent=tests[test]+"　判定を変えた画素 "+fmt([t.absent,t.mixed,t.candidate][test])+"　最終画で差が3以上 "+fmt(d.ge3)+" 画素、8以上 "+fmt(d.ge8)+" 画素。";
+}
+scene.onchange=show;
+el("jump").onclick=()=>{
+ const d=frames[scene.selectedIndex].effects[tags[test]];
+ layer=3;show();view.classList.add("zoom");
+ view.scrollLeft=d.x-view.clientWidth/2;view.scrollTop=d.y-view.clientHeight/2;
+};
+shot.onclick=e=>{const x=e.offsetX/shot.clientWidth,y=e.offsetY/shot.clientHeight;
+ if(view.classList.toggle("zoom")){view.scrollLeft=x*3840-view.clientWidth/2;view.scrollTop=y*2160-view.clientHeight/2}};
+window.onkeydown=e=>{if(e.target===scene)return;if(e.key===" "){e.preventDefault();if(!hold){hold=true;show()}}
+ else if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();scene.selectedIndex=(scene.selectedIndex+frames.length+(e.key==="ArrowLeft"?-1:1))%frames.length;show()}};
+window.onkeyup=e=>{if(e.key===" "){hold=false;show()}};
+window.onblur=()=>{if(hold){hold=false;show()}};
+show();
+</script></html>

@@ -1,0 +1,376 @@
+diff --git a/native/windows/asase.cpp b/native/windows/asase.cpp
+--- a/native/windows/asase.cpp
++++ b/native/windows/asase.cpp
+@@ -131,12 +131,12 @@
+             {PassSky,            "fullScreen",       "daylight"},
+             {PassMirror,         "reflectedStreet",  "surfaceMirror"},
+             {PassLeafMirror,     "reflectedStreet",  "leafMirror"},
+-            {PassWorld,          "streetView",       "streetSurface"},
+-            {PassLiveRoad,       "street",           "liveRoad"},
++            {PassWorld,          "streetView",       "audit_streetSurface"},
++            {PassLiveRoad,       "street",           "audit_liveRoad"},
+             {PassBakeRoad,       "street",           "bakeRoad"},
+-            {PassLitRoad,        "street",           "litRoad"},
+-            {PassLeafWorld,      "streetView",       "leafWorld"},
+-            {PassBody,           "creature",         "shell"},
++            {PassLitRoad,        "street",           "audit_litRoad"},
++            {PassLeafWorld,      "streetView",       "audit_leafWorld"},
++            {PassBody,           "creature",         "audit_shell"},
+             {PassWings,          "creature",         "shell"},
+             {PassSediment,       "siltVertex",       "siltFragment"},
+             {PassFootprints,     "printVertex",      "printRelief"},
+@@ -358,6 +358,53 @@
+         if (!shore_tick(state, dt, float(renderer.w) / renderer.h, &packet, sizeof(packet)) ||
+             packet.plumeCount > AquaSiltCapacity)
+             return false;
++        if(renderer.auditPNG){
++            auto &r=renderer;
++            if(!r.tracingWater || r.samples!=4 || r.w!=3840 || r.h!=2160)fail("requires high DXR",E_FAIL);
++            if(!r.auditBuffer.p)r.buffer(r.auditBuffer,UINT64(r.w)*r.h*8,D3D12_HEAP_TYPE_READBACK);
++            for(UINT mode=1;mode<=5;mode++){
++                r.auditMode=mode;
++                if(!survey(state,dt,dst,f,packet))return false;
++                char file[1024];
++                const char* tags[]={"","miss","mix","safe","map","repeat"};
++                int stem=int(strlen(r.auditPNG))-4;
++                if(stem<1 || strcmp(r.auditPNG+stem,".png"))return false;
++                int length=snprintf(file,sizeof(file),"%.*s-%s.png",stem,r.auditPNG,tags[mode]);
++                if(length<0 || length>=int(sizeof(file)))return false;
++                if(mode!=4){
++                    r.copy();
++                    r.submitAndWait();
++                    r.save(file);
++                    continue;
++                }
++                auto tex=rays.reflection.p;
++                r.transition(tex,sample,D3D12_RESOURCE_STATE_COPY_SOURCE);
++                D3D12_TEXTURE_COPY_LOCATION dstCopy={},src={};
++                dstCopy.pResource=r.auditBuffer.p;
++                dstCopy.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++                dstCopy.PlacedFootprint.Footprint={scene,r.w,r.h,1,r.w*8};
++                src.pResource=tex;
++                r.cmd->CopyTextureRegion(&dstCopy,0,0,0,&src,nullptr);
++                r.transition(tex,D3D12_RESOURCE_STATE_COPY_SOURCE,sample);
++                r.submitAndWait();
++                auto raw=(const unsigned short*)r.map(r.auditBuffer.p,true);
++                BYTE *pixels=(BYTE*)malloc(r.w*r.h*4);
++                if(!pixels)fail("map readback",E_OUTOFMEMORY);
++                for(UINT i=0;i<r.w*r.h*4;i++){
++                    UINT u=raw[i], exp=u>>10;
++                    if(u && (exp<15||exp>22))fail("bad map value",E_FAIL);
++                    UINT data=u ? (1024+(u&1023))>>(25-exp) : 0;
++                    pixels[i+((i&1)?0:((i&2)?-2:2))]=BYTE(data);
++                }
++                r.auditBuffer->Unmap(0,nullptr);
++                r.images.save(file,r.w,r.h,r.w*4,pixels);
++                free(pixels);
++            }
++            r.auditMode=0;
++        }
++        return survey(state,dt,dst,f,packet);
++    }
++    bool survey(void *state,float dt,Resource *dst,AquaFrame &f,AquaShoreDraw packet){
+         f = packet.model.frame;
+         // Match Metal's texel snapping. Keep the replay camera unsnapped.
+         auto &lightFrame = packet.model.frame;
+@@ -379,7 +426,7 @@
+             selection.prepare(renderer, lightFrame);
+             if (clockSelection) recordTime += now() - t;
+         }
+-        detailMask = shoreDetails(state);
++        detailMask = shoreDetails(state) | (renderer.auditMode << 8);
+         lens.setOptics(renderer, state, detailMask);
+         waves.update(renderer, wind, grid, packet);
+         renderer.cmd->SetGraphicsRootDescriptorTable(gpu::draw::street, renderer.srv->GetGPUDescriptorHandleForHeapStart());
+@@ -436,6 +483,7 @@
+
+ #include "endurance.h"
+ #include "flight.h"
++#include "audit.h"
+
+ int shore_run(void *state, const char *shader, const AquaVertex *v, size_t n, const uint32_t *ix,
+               const AquaShoreRanges *ranges, const AquaShoreImages *images, const uint8_t *line,
+@@ -448,6 +496,8 @@
+         ranges->foliageStart % 3 || ranges->pavementStart % 3 || ranges->detailsStart % 3 ||
+         ranges->animalsStart % 3)
+         return 1;
++    AuditGeometry labels;
++    v=labels.label(v,UINT(n),ix,ranges->animalsStart);
+     wchar_t duration[8] = {};
+     DWORD len = GetEnvironmentVariableW(L"IGARAPE_SOAK_SECONDS", duration, 8);
+     UINT seconds = 0;
+diff --git a/native/windows/asase.hlsl b/native/windows/asase.hlsl
+--- a/native/windows/asase.hlsl
++++ b/native/windows/asase.hlsl
+@@ -57,3 +57,22 @@
+     float d=1./(1.+metres);
+     return float4(d,d,d,1.);
+ }
++
++// A second, unfiltered target with one owner per covered MSAA sample.
++struct AuditPixel { float4 value:SV_Target0; uint owner:SV_Target1; };
++AuditPixel tagged(Surface v,float4 c) {
++    AuditPixel outPixel;
++    outPixel.value=c;
++    outPixel.owner=(v.auditID<<8)|uint(v.kind);
++    return outPixel;
++}
++AuditPixel audit_streetSurface(Surface v){return tagged(v,streetSurface(v));}
++AuditPixel audit_liveRoad(Surface v){return tagged(v,liveRoad(v));}
++AuditPixel audit_litRoad(Surface v,uint mask:SV_Coverage,uint face:SV_PrimitiveID){
++    return tagged(v,litRoad(v,mask,face));
++}
++AuditPixel audit_leafWorld(Surface v,out uint mask:SV_Coverage){
++    float4 c=leafWorld(v,mask);
++    return tagged(v,c);
++}
++AuditPixel audit_shell(Surface v){return tagged(v,shell(v));}
+diff --git a/native/windows/audit.h b/native/windows/audit.h
+new file mode 100644
+--- /dev/null
++++ b/native/windows/audit.h
+@@ -0,0 +1,27 @@
++// Use the otherwise unused animal slot on the static copy only. Index
++// connectivity distinguishes neighbours of the same material. Animals
++// retain their pose index across disconnected legs, carapace and eyes.
++struct AuditGeometry {
++    AquaVertex *copy=nullptr;
++    ~AuditGeometry(){free(copy);}
++    const AquaVertex *label(const AquaVertex *v, UINT n,const UINT *ix,UINT stop){
++        copy=(AquaVertex*)malloc(sizeof(*v)*n);
++        UINT *parent=(UINT*)malloc(sizeof(UINT)*n);
++        if(!copy||!parent||n>=0x7fffff)fail("audit mesh",E_FAIL);
++        memcpy(copy,v,sizeof(*v)*n);
++        for(UINT i=0;i<n;i++)parent[i]=i;
++        auto root=[&](UINT i){
++            if(i>=n)fail("audit vertex",E_FAIL);
++            while(i!=parent[i]){ parent[i]=parent[parent[i]]; i=parent[i]; }
++            return i;
++        };
++        for(UINT i=0;i<stop;i+=3){
++            UINT a=root(ix[i]);
++            parent[root(ix[i+1])]=a;
++            parent[root(ix[i+2])]=a;
++        }
++        for(UINT i=0;i<stop;i++)copy[ix[i]].animal=-float(1+root(ix[i]));
++        free(parent);
++        return copy;
++    }
++};
+diff --git a/native/windows/bed.hlsl b/native/windows/bed.hlsl
+--- a/native/windows/bed.hlsl
++++ b/native/windows/bed.hlsl
+@@ -67,6 +67,7 @@
+ #endif
+ Surface creature(AquaVertex a){
+     Surface v=deform(a);
++    v.auditID=0x800000u + uint(a.animal);
+     v.clip=submergedClip(v.world,f);
+     return v;
+ }
+diff --git a/native/windows/bindings.hlsl b/native/windows/bindings.hlsl
+--- a/native/windows/bindings.hlsl
++++ b/native/windows/bindings.hlsl
+@@ -19,6 +19,7 @@
+     float4 restNormalId : TEXCOORD5;
+     float compression : TEXCOORD6;
+     float3 trunkAxis : TEXCOORD7;
++    nointerpolation uint auditID : TEXCOORD8;
+ };
+ struct Screen { float4 clip : SV_Position; float2 uv : TEXCOORD0; };
+ float2 copysign(float2 x,float2 y) {
+diff --git a/native/windows/host.h b/native/windows/host.h
+--- a/native/windows/host.h
++++ b/native/windows/host.h
+@@ -212,6 +212,7 @@
+             return crop && fflush(crop->out) != 0 ? 1 : 0;
+         AquaFrame frame;
+         double t = now();
++        r.auditPNG = *png ? png : nullptr;
+         if (!app.encode(state, i ? 1.f / 60.f : 0.f, r.targets.result.p, frame))
+             return 1;
+         double cpu = (now() - t) * 1000.;
+diff --git a/native/windows/renderer.h b/native/windows/renderer.h
+--- a/native/windows/renderer.h
++++ b/native/windows/renderer.h
+@@ -32,6 +32,9 @@
+     UINT bankVersion = 0;
+     bool movingBank = false;
+     bool meniscus = false;
++    const char *auditPNG = nullptr;
++    UINT auditMode = 0;
++    Ref<Resource> owners, auditBuffer;
+     Ref<PSO> wetScreen, wetLens;
+     UINT samples;
+     UINT mirrorSamples = 0;
+@@ -96,7 +99,7 @@
+         done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+         if (!done)
+             fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
+-        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count + UINT(reflected) + UINT(bedMap));
++        heap(rtv, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, gpu::rtv::count + 3);
+         heap(dsv, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, gpu::dsv::count);
+         heap(srv, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
+     }
+@@ -312,6 +315,14 @@
+             if (graphics[id].p)
+                 fail("duplicate draw program", E_INVALIDARG);
+             auto d = graphicsDesc(id, samples, mirrorSamples);
++            if(drawRules[id].target==TargetStreet) {
++                d.NumRenderTargets=2;
++                d.RTVFormats[1]=DXGI_FORMAT_R32_UINT;
++                d.BlendState.IndependentBlendEnable=TRUE;
++                d.BlendState.RenderTarget[1]=d.BlendState.RenderTarget[0];
++                d.BlendState.RenderTarget[1].BlendEnable=FALSE;
++                if(drawRules[id].depth!=DepthWrite)d.BlendState.RenderTarget[1].RenderTargetWriteMask=0;
++            }
+             d.pRootSignature = root.p;
+             d.VS = shaderCode(vertices, source, program.vertex, "vs_5_0");
+             d.PS = shaderCode(pixels, source, program.pixel, "ps_5_0");
+@@ -349,7 +360,14 @@
+                                activeTarget == TargetMirror ? gpu::dsv::mirror : gpu::dsv::world;
+             zView = slot(dsv.p, index);
+         }
+-        cmd->OMSetRenderTargets(a.color != NoColor, a.color != NoColor ? &rt : nullptr, FALSE,
++        if(activeTarget==TargetStreet){
++            auto view=slot(rtv.p,gpu::rtv::count+2);
++            transition(owners.p,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
++            float zeros[4]={};
++            cmd->ClearRenderTargetView(view,zeros,0,nullptr);
++            D3D12_CPU_DESCRIPTOR_HANDLE pair[]={rt,view};
++            cmd->OMSetRenderTargets(2,pair,FALSE,&zView);
++        } else cmd->OMSetRenderTargets(a.color != NoColor, a.color != NoColor ? &rt : nullptr, FALSE,
+                                 a.z != NoDepth ? &zView : nullptr);
+         if (a.z != NoDepth)
+             cmd->ClearDepthStencilView(zView, D3D12_CLEAR_FLAG_DEPTH, drawClearDepth(activeTarget), 0, 0, nullptr);
+@@ -444,6 +462,13 @@
+         image(targets.color, w, h, sceneFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+               D3D12_RESOURCE_STATE_RENDER_TARGET);
+         dev->CreateRenderTargetView(targets.color.p, nullptr, slot(rtv.p, colorSlot(post ? TargetStreet : TargetSpecimen)));
++        if(post){
++            owners.reset();
++            image(owners,w,h,DXGI_FORMAT_R32_UINT,samples,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++                  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++            dev->CreateRenderTargetView(owners.p,nullptr,slot(rtv.p,gpu::rtv::count+2));
++            dev->CreateShaderResourceView(owners.p,nullptr,slot(srv.p,gpu::view::surfaceIDs));
++        }
+         image(targets.z, w, h, post ? DXGI_FORMAT_R32_TYPELESS : depth, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+               D3D12_RESOURCE_STATE_DEPTH_WRITE);
+         D3D12_DEPTH_STENCIL_VIEW_DESC dd = {};
+diff --git a/native/windows/resources.py b/native/windows/resources.py
+--- a/native/windows/resources.py
++++ b/native/windows/resources.py
+@@ -44,6 +44,7 @@
+     ("probes", "t40", "Texture3D", "Animal irradiance"),
+     ("air", "t42", "Texture2D", "Sun shafts"),
+     ("glow", "t43", "Texture2D", "Solar bloom"),
++    ("surfaceIDs", "t48", "Texture2DMS<uint,4>", "Experimental film owners"),
+     ("lensImage", "t44", "Texture2D", "Image before depth blur"),
+ )
+
+diff --git a/native/windows/scenery.hlsl b/native/windows/scenery.hlsl
+--- a/native/windows/scenery.hlsl
++++ b/native/windows/scenery.hlsl
+@@ -77,6 +77,7 @@
+     if(k==ShorePavement)v.local.yz=a.jawGill;
+     if(k==ShoreSoil || k==ShorePole || k==ShoreSteel || k==ShoreManhole)v.local.y=a.motion;
+     v=sway(v,a);
++    v.auditID=uint(-a.animal);
+     v.clip=submergedClip(v.world,f);
+     return v;
+ }
+diff --git a/native/windows/underwater.hlsl b/native/windows/underwater.hlsl
+--- a/native/windows/underwater.hlsl
++++ b/native/windows/underwater.hlsl
+@@ -15,7 +15,7 @@
+ float4 refractWater(Screen screen) : SV_Target {
+     float4 scene = sceneColor.Load(int3(screen.clip.xy,0));
+     float3 view = ray(screen.uv,f);
+-    if (scene.a >= 0. || view.y >= -.001) return scene;
++    if (scene.a >= 0. || view.y >= -.001) return (detailMask>>8)==4 ? 0. : scene;
+     float2 p = meanWaterPoint(view);
+     BankSurface waterHit = sampleBankSurface(p,view);
+     float rise = waterHit.rise;
+@@ -47,7 +47,7 @@
+         }
+         q.CommitNonOpaqueTriangleHit();
+     }
+-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return scene;
++    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return (detailMask>>8)==4 ? float4(5,0,0,0) : scene;
+     float t = q.CommittedRayT();
+     float3 hit = beam.Origin + t * beam.Direction;
+     // Reuse the resolved opaque image, including sediment and MSAA, only
+@@ -59,7 +59,49 @@
+     float4 projected = sceneColor.SampleLevel(waterSampler,uv,0);
+     float3 rgb = projected.rgb;
+     float k = mesh[tri.x].material;
+-    if (needsHitColor(k,uv,clip.w,projected.a,hit.y)) {
++    bool refresh = needsHitColor(k,uv,clip.w,projected.a,hit.y);
++    uint mode = detailMask >> 8;
++    if (mode != 0) {
++        bool invalid = any(uv != saturate(uv)) || clip.w <= 0. || projected.a >= 0.;
++        bool gated = needsHitColor(k,.5,1.,-1.,-1.);
++        bool level = abs(projected.a-hit.y) <= .0025;
++        uint owner = animal ? 0x800000u+uint(mesh[tri.x].animal) : uint(-mesh[tri.x].animal);
++        uint wanted = (owner<<8) | uint(k);
++        // Linear filtering of the resolved image: four neighbours each
++        // representing four MSAA samples. Do not interpolate owner IDs.
++        float2 texel = saturate(uv)*mapSize(sceneColor)-.5;
++        float2 fxy = frac(texel);
++        int2 base = int2(floor(texel)), last = int2(mapSize(sceneColor))-1;
++        bool seen=false, foreign=false, otherMaterial=false, exact=true;
++        float weight=0.;
++        [unroll] for(uint b=0;b<4;b++){
++            int2 offset=int2(b&1u,b>>1);
++            float2 w=lerp(1.-fxy,fxy,float2(offset));
++            if(w.x*w.y>0.) {
++                [unroll] for(uint j=0;j<4;j++){
++                    uint id=surfaceIDs.Load(clamp(base+offset,int2(0,0),last),j);
++                    bool same=(id>>8)==owner;
++                    seen |= same;
++                    foreign |= !same;
++                    otherMaterial |= (id&255u)!=uint(k);
++                    exact &= id==wanted;
++                    weight+=same ? .25*w.x*w.y : 0.;
++                }
++            }
++        }
++        // IDs indicate possible reuse, not equivalent shading or depth.
++        bool candidate=gated && !invalid && level && exact;
++        if(mode==4) {
++            uint reason=!refresh?1:(gated?2:(invalid?4:3));
++            uint cls=(!seen?1:(foreign?2:3)) + (otherMaterial?4:0) + (candidate?8:0);
++            return float4(reason,cls,k,round(255.*saturate(weight)));
++        }
++        if(mode==1 && !refresh && !seen) refresh=true;
++        if(mode==2 && !refresh && seen && foreign) refresh=true;
++        if(mode==3 && candidate) refresh=false;
++    }
++    if (refresh) {
++
+         Surface v = bedSurface(tri,q.CommittedTriangleBarycentrics(),hit,animal);
+         if (animal) rgb = shell(v).rgb;
+         else if (v.kind == ShorePavement) rgb = liveRoad(v).rgb;
+diff --git a/native/windows/water.h b/native/windows/water.h
+--- a/native/windows/water.h
++++ b/native/windows/water.h
+@@ -43,6 +43,7 @@
+     }
+     void resolveSamples(Renderer &r, const WaterTargets &images) {
+         r.recordStep(StepResolve);
++        r.transition(r.owners.p,D3D12_RESOURCE_STATE_RENDER_TARGET,sample);
+         r.endTarget();
+         r.transition(r.targets.color.p, D3D12_RESOURCE_STATE_RENDER_TARGET, read);
+         r.transition(r.targets.z.p, D3D12_RESOURCE_STATE_DEPTH_WRITE, read);
+diff --git a/assets/shaders/animal_pose.h b/assets/shaders/animal_pose.h
+--- a/assets/shaders/animal_pose.h
++++ b/assets/shaders/animal_pose.h
+@@ -328,7 +328,7 @@
+         p=pose.center.xyz+(offset+applyBasis(basis,p))*pose.center.w;
+         n=applyBasis(basis,n);
+     }
+-    Surface result={float4(0,0,0,0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis};
++    Surface result={float4(0,0,0,0),p,n,float3(a.tint),local,materialUV(a),a.material,half4(float4(float3(a.normal),a.animal)),half(compression),trunkAxis,0};
+     return result;
+ }
+ #undef POSE_PARAMS
