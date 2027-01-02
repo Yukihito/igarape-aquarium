@@ -4,6 +4,7 @@ use super::{EDGE, Mesh, NZ, Rng, STEP, Skin, TAU, V, WHITE, ease, height, noise,
 use crate::scene::Material as Mat;
 
 mod crown;
+mod grove;
 mod herbs;
 mod kerb;
 mod pruning;
@@ -290,6 +291,8 @@ fn tree(
 
 fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
     let mut rng = Rng::new(if s < 0. { 3217 } else { 9231 });
+    let mut sites = Rng::new(if s < 0. { 8173 } else { 6641 });
+    let mut roots: Vec<V> = Vec::new();
     for k in -60i32..60 {
         let close = k.abs() < 17;
         for _ in 0..if close { 92 } else { 18 } {
@@ -310,7 +313,9 @@ fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
             }
             let tile = if d < 1.1 && cut < 0.26 && rng.f() < 0.69 {
                 0
-            } else if rng.f() < 0.41 + 0.38 * cut {
+            } else if rng.f()
+                < 0.41 + 0.38 * cut + 0.7 * ease((d - 3.) / 1.4) * grove::bamboo(s, d, z)
+            {
                 3
             } else {
                 1
@@ -330,19 +335,10 @@ fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
                 tint,
             });
         }
-        // Irregular low scrub beyond the grasses. Leave gaps between copses
-        // through which the balconies remain visible.
+        // Keep the same seed budget for the grass and the distant trees.
+        // Each seed can settle in a neighbouring patch or fail to take root.
         for _ in 0..6 {
-            let z = k as f32 + rng.f();
-            let d = rng.range(3.8, 10.4);
-            let h = (0.98 + 0.78 * noise(z * 0.26, d * 0.32)) * rng.range(0.61, 1.32);
-            sprays.push(Spray {
-                base: foot(s, d, z) - V::UP * 0.12,
-                stem: V(rng.range(-0.37, 0.37), h, 0.),
-                width: h * 1.26,
-                tile: BROADLEAF,
-                tint: V(0.75, 0.85, 0.88) * rng.range(0.73, 1.07),
-            });
+            sprays.push(grove::shrub(s, k, &mut rng, &mut sites, &mut roots));
         }
     }
 }
@@ -525,12 +521,13 @@ fn understorey(m: &mut Mesh) {
 
 // Break up the exposed edge of the soil where the view opens sideways.
 fn scrub(m: &mut Mesh, canopy: &mut skylight::Canopy) {
+    grove::meadow(m);
     let mut rng = Rng::new(7315);
     for side in [-1., 1.] {
-        for i in -42..42 {
-            let z = i as f32 * 0.5 + rng.range(-0.23, 0.23);
+        for _ in 0..192 {
+            let z = rng.range(-21., 21.);
             let d = rng.range(10.5, 15.8);
-            let h = rng.range(0.65, 1.53) + 0.41 * noise(z * 0.35, side);
+            let h = rng.range(0.84, 1.48) + 0.32 * noise(z * 0.35, side * d * 0.32);
             let spray = Spray {
                 base: foot(side, d, z) - V::UP * 0.09,
                 stem: V(0.12, h, -0.06),
@@ -678,7 +675,7 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     let mut fans = Vec::new();
     let wood_start = m.vertices.len();
     for spray in &mut sprays[patch_start..] {
-        if spray.tile == BROADLEAF && spray.base.2.abs() < 42. {
+        if spray.tile == BROADLEAF && spray.width > 0. && spray.base.2.abs() < 42. {
             sapling::grow(m, &mut fans, &mut branches, spray);
             // Keep the former random draws in leaves, as for the tall trees.
             spray.width = 0.;
