@@ -33,6 +33,24 @@ float3 foliageTint(float3 c){
 }
 float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,depth2d<float> shadow STREET_SUN){
     float3 p=v.world;
+    if(v.uv.y>.5){
+        // Static crowns. Soft skylight survives where the direct ray is blocked.
+        float sun=v.local.x, sky=v.local.y;
+        float3 c=foliageTint(leaf.rgb*v.tint);
+        float rise=1.-fract(v.uv.y*4.);
+        float3 ambient=float3(.22,.28,.39)+float3(.24,.26,.28)*sky;
+        float3 diffuse=c*ambient+float3(.018,.028,.043)*(.55+.45*sky);
+        // The atlas resolves individual leaflets. Thin, lit tips carry
+        // yellow-green light through the spray, especially in backlight.
+        float back=saturate(dot(normalize(p-f.eyeTime.xyz),f.light.xyz));
+        float thin=smoothstep(.44,.84,leaf.g);
+        float3 scatter=float3(.35,.36,.12)*thin*thin*(.62+.38*rise)*(.72+.65*back);
+        float3 lit=c*float3(.64,.62,.48)*(.72+.28*rise)+scatter;
+        // Small pale facets of sky-facing leaves catch the sun. Let
+        // these highlights pass through the same defocus as the branches.
+        lit+=float3(.44,.43,.35)*smoothstep(.66,.91,leaf.g)*sun;
+        return mix(diffuse+lit*sun,float3(.81,.88,.955),morningHaze(p,f));
+    }
     float direct=saturate(dot(normalize(v.normal),f.light.xyz));
     float occlusion=shade(p,float3(0,1,0),false,shadow,f SUN_ARG);
     float rise=1.-fract(v.uv.y*4.);

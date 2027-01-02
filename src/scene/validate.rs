@@ -12,6 +12,12 @@ enum Section {
 }
 
 impl Material {
+    // Second foliage page: static vertices interpolate sun and sky
+    // transmission instead of sharing a single wind anchor per face.
+    fn static_canopy(self, v: &Vertex) -> bool {
+        self == Self::Sprig && v.uv[1] > 0.5
+    }
+
     fn belongs_to(self, v: &Vertex, section: Section, exhibit: bool) -> bool {
         use Material::*;
         match self {
@@ -121,7 +127,11 @@ fn check_vertex(v: &Vertex, exhibit: bool) -> Result<(), &'static str> {
             if id != -1. {
                 return Err("scenery references an animal");
             }
-            if mat.wind() {
+            if mat.static_canopy(v) {
+                if v.motion != 0. || !v.jaw_gill.iter().all(|x| (0.0..=1.).contains(x)) {
+                    return Err("invalid canopy transmission");
+                }
+            } else if mat.wind() {
                 if !mat.wind_padding(v).is_finite() || v.motion.abs() > 1. {
                     return Err("wind displacement");
                 }
@@ -189,6 +199,7 @@ impl Geometry {
                     let b = get(id)?;
                     if a.material != b.material
                         || a.animal != b.animal
+                        || mat.static_canopy(a) != mat.static_canopy(b)
                         || (mat == Material::Pikaia
                             && (a.motion != b.motion || !mat.belongs_to(b, section, exhibit)))
                     {
@@ -196,7 +207,7 @@ impl Geometry {
                             "{section:?} at index {offset}: mixed material, animal or layer, vertex {id}"
                         ));
                     }
-                    if mat.wind() && a.jaw_gill != b.jaw_gill {
+                    if mat.wind() && !mat.static_canopy(a) && a.jaw_gill != b.jaw_gill {
                         return Err(format!(
                             "{section:?} at index {offset}: {mat:?} wind anchors disagree"
                         ));
@@ -277,6 +288,25 @@ mod tests {
             "misplaced LobeBlade",
         );
         reject(|g| g.mesh.indices[..6].rotate_left(3), "misplaced Sprig");
+    }
+
+    #[test]
+    fn static_leaf_light_is_interpolated_but_never_mixed_with_wind() {
+        let mut g = fixture();
+        for v in &mut g.mesh.vertices[3..6] {
+            v.uv[1] = 0.72;
+        }
+        g.mesh.vertices[3].jaw_gill = [0.9, 0.6];
+        g.validate(false).unwrap();
+        g.mesh.vertices[3].jaw_gill[1] = 1.1;
+        assert!(
+            g.validate(false)
+                .unwrap_err()
+                .contains("canopy transmission")
+        );
+        g.mesh.vertices[3].jaw_gill = [0.; 2];
+        g.mesh.vertices[3].uv[1] = 0.24;
+        assert!(g.validate(false).unwrap_err().contains("mixed material"));
     }
 
     #[test]

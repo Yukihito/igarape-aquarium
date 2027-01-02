@@ -16,6 +16,11 @@ mod verge;
 pub use hollow::{HOLLOWS, Hollow};
 use route::Section;
 
+/// Fixed morning sun shared by scenery generation, the light bakes and both renderers.
+pub fn sun() -> V {
+    V(-0.74, 0.65, 0.06).unit()
+}
+
 const EDGE: f32 = 4.4;
 const NX: usize = 320;
 const NZ: usize = 800;

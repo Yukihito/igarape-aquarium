@@ -1,9 +1,7 @@
 //! Update the camera on wall time, then pack an immutable view for Metal.
 use super::{Camera, Frame, State, V, View, four, input::Motion, life, observation};
 
-pub(super) fn sun() -> V {
-    V(-0.74, 0.65, 0.06).unit()
-}
+pub(super) use igarape::street::sun;
 
 impl State {
     pub(super) fn update_camera(&mut self, controls: Motion, dt: f32, scene_dt: f32, aspect: f32) {

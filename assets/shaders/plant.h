@@ -41,9 +41,13 @@ Surface bendPlant(Surface v,AquaVertex a,float4 bend,float t){
     float2 anchor=a.jawGill;
     float3 p=v.world;
     if(k==ShoreSprig){
-        // Tile 2 and the entire second page are woody. Both crossed faces of a clump
-        // lean together, with no displacement along the bottom edge.
-        bool woody=a.uv.y>.5 || (a.uv.x<.5 && a.uv.y>.25);
+        // The distant atlas page is outside the wind field. Its two
+        // anchor lanes carry direct and diffuse transmission instead.
+        if(a.uv.y>.5){
+            v.local.xy=anchor;
+            return v;
+        }
+        bool woody=a.uv.x<.5 && a.uv.y>.25;
         float2 lean=woody?.030*bend.zw:.085*bend.xy;
         v.world.xz+=lean*a.motion;
     }else if(k==ShoreShootLeaf && a.uv.x>=2.){

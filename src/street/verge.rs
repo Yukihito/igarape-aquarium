@@ -7,6 +7,7 @@ mod crown;
 mod herbs;
 mod kerb;
 mod pruning;
+mod skylight;
 mod washout;
 use pruning::Pruner;
 
@@ -525,7 +526,7 @@ fn scrub(m: &mut Mesh) {
     }
 }
 
-fn treeline(m: &mut Mesh) {
+fn treeline(m: &mut Mesh, canopy: &mut skylight::Canopy) {
     let mut rng = Rng::new(11985);
     for (count, distance, scale) in [(156, 80., 0.725), (210, 116., 0.99), (270, 138., 1.23)] {
         for i in 0..count {
@@ -543,7 +544,7 @@ fn treeline(m: &mut Mesh) {
                 let r = if j == 0 { 0. } else { rng.range(0.15, 0.42) };
                 let k = if j == 0 { 1. } else { rng.range(0.56, 0.86) };
                 let base = foot + V(r * theta.sin(), 1. - r * 0.55 - k, r * theta.cos()) * h;
-                leaves(
+                canopy.add(
                     m,
                     &mut rng,
                     Spray {
@@ -659,10 +660,12 @@ pub(super) fn woodland(m: &mut Mesh) -> usize {
     }
     scrub(m);
     route::follow(m, leaves_start);
+    let mut canopy = skylight::Canopy::default();
     for spray in distant {
-        leaves(m, &mut rng, spray);
+        canopy.add(m, &mut rng, spray);
     }
-    treeline(m);
+    treeline(m, &mut canopy);
+    canopy.bake(m);
     foliage_start
 }
 
@@ -758,14 +761,17 @@ mod tests {
         let mut rng = Rng::new(37);
         let sprays = courtyard(&mut m);
         let first = m.indices.len();
+        let mut canopy = skylight::Canopy::default();
         for spray in sprays {
-            leaves(&mut m, &mut rng, spray);
+            canopy.add(&mut m, &mut rng, spray);
         }
-        treeline(&mut m);
+        treeline(&mut m, &mut canopy);
+        canopy.bake(&mut m);
         let mut seen = [false; 4];
         for tri in m.indices[first..].chunks_exact(3) {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|id| m.vertices[id as usize]);
             let tile = |uv: [f32; 2]| (uv[1] * 4.) as u8 * 2 + (uv[0] * 2.) as u8;
+            assert!(a.jaw_gill.iter().all(|l| (0.0..=1.0).contains(l)));
             let id = tile(a.uv);
             assert!((TWIG..=CROWN).contains(&id));
             assert_eq!(id, tile(b.uv));
