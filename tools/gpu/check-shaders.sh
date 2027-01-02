@@ -47,3 +47,21 @@ END
         fi
     done
 fi
+
+# Opt in per checkout. Never publish a shader-only trial or a failed runtime test.
+if [ "${1:-both}" != mac ] && [ "${2:-}" = --runtime ] &&
+    viewer=$(git config --local --get igarape.windowsViewerSid); then
+    case "$viewer" in ''|*[!S0-9-]*) echo 'Invalid viewer SID' >&2; exit 1 ;; esac
+    asase=$(shasum -a 256 "$out/asase.exe")
+    specimen=$(shasum -a 256 "$out/specimen.exe")
+    result=$(
+        {
+            printf '& {\n'
+            cat tools/gpu/windows-apps.ps1
+            printf "\n} '%s' '%s' '%s' '%s'\n\n" "$job" "$viewer" "${asase%% *}" "${specimen%% *}"
+        } | /usr/bin/ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -F "$cfg" igarape-gpu \
+            'powershell.exe -NoLogo -NoProfile -NonInteractive -Command -'
+    )
+    printf '%s\n' "$result" | tr -d '\r' | tee "$out/apps.log"
+    grep -qx 'Apps verified' "$out/apps.log"
+fi

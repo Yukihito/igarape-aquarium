@@ -59,7 +59,7 @@ rustup target add x86_64-pc-windows-gnu
 | `./project check mac` | 水槽を含む Cargo テスト、Metal 側のヘッダ単独コンパイル、[事前計算の照合](bakes.md) |
 | `./project check windows` | Python 検査、2本のクロスビルド、D3D12 側のヘッダ単独コンパイル。Mac 内で完結 |
 | `./project gpu mac` | 浅瀬と標本室の実シェーダーと[リサイズ試験](shore-observation.md#解像度変更をまたぐ-gpu-リソースを検査する) |
-| `./project gpu windows` | 同じ検査に加え、転送形式と非表示 Win32 ウィンドウの操作を実機で確認 |
+| `./project gpu windows` | 同じ検査に加え、転送形式と非表示 Win32 ウィンドウの操作を実機で確認。鑑賞用の自動配置を設定した環境では、両方の合格後に exe を更新 |
 | `./project build mac igarape` | `target/release/igarape`。アプリ名は `asase`、`specimen` にも変更可能 |
 | `./project build windows asase` | `target/x86_64-pc-windows-gnu/release/asase.exe`。標本室は `specimen` |
 | `./project package mac specimen` | 新しいフォルダにアドホック署名を検証した .app。公証は含まない |
@@ -68,6 +68,19 @@ rustup target add x86_64-pc-windows-gnu
 `./project` の中で **Windows に接続するのは `gpu windows` だけ**。[専用接続の準備](gpu-roadmap.md)と起動済みの sshd が必要。SSH 設定は `~/.ssh/igarape_config`、接続名は `igarape-gpu`。[専用の保存先](experiment-storage.md#段階5-windows-の実験領域)を準備し、`D:\Igarape\experiments` の実行別フォルダに exe を2本送信して残す。実画面での表示は含まない。両機種の GPU 検査ログは `target/windows-link/shaders-*/` に残る。[画像・挙動の比較](shore-observation.md)と[連続計測](windows-asase-results.md)は別途実行する。
 
 配布物は `target/packages/` 以下に毎回別のフォルダを作る。公開や転送は行わない。Windows 版の照合は ZIP のあるフォルダで `shasum -a 256 -c *.zip.sha256`。操作は [浅瀬](windows-asase-release.md)・[標本室](windows-specimen-release.md) を参照。
+
+## Windows で鑑賞する
+
+普段のアカウントでは次の2本を開く。ショートカットのリンク先も固定できる。
+
+- 浅瀬は `D:\Igarape-Apps\Asase.exe`
+- 標本室は `D:\Igarape-Apps\Specimen.exe`
+
+Windows で動作確認と鑑賞版の更新をまとめて行うときは、Mac で `./project gpu windows` を実行する。2本ともシェーダー、リソース寿命、非表示ウィンドウの検査を通過したときだけ、[自動配置処理](../tools/gpu/windows-apps.ps1)が実行される。アプリが使用中で更新できない場合は閉じてから再実行する。同じ内容の exe はそのまま残す。結果は検査ログと同じフォルダの `apps.log` で確認できる。ビルド、ZIP 化、個別の比較実験では更新されない。
+
+自動配置はこの作業コピーで有効にした。別の環境では初期状態で無効。再設定時は [実験領域](experiment-storage.md#段階5-windows-の実験領域)と同じ専用アカウントで、別の物理フォルダ `D:\Igarape-Apps` を用意する。親からの継承を止め、専用アカウントを所有者にし、専用アカウント・SYSTEM・Administrators にフルコントロール、普段のローカルアカウント1人に読み取りと実行を許可する。4件ともフォルダ・サブフォルダ・ファイルに適用する。Mac 側で `git config --local igarape.windowsViewerSid` に普段のアカウントの SID を設定する。SID は普段のアカウントで `whoami /user` から確認できる。無効にするには `git config --local --unset igarape.windowsViewerSid` を使う。
+
+実験用の `D:\Igarape` や専用ユーザーのプロファイルをエクスプローラーで開くときに「続行」を選ぶと、[アクセス許可が永続的に追加される](https://learn.microsoft.com/ja-jp/troubleshoot/windows-server/windows-security/dont-have-permission-access-folder)。鑑賞には上の2本を使う。検査・配置の過程で既存のアクセス許可を自動修復することはない。
 
 ## 既存の手順と機能フラグ
 
