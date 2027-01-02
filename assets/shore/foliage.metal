@@ -75,7 +75,9 @@ float3 foliage(Surface v,float4 leaf,constant AquaFrame& f,bool mirror,depth2d<f
     }
     float direct=saturate(dot(normalize(v.normal),f.light.xyz));
     float occlusion=shade(p,float3(0,1,0),false,shadow,f SUN_ARG);
-    float rise=1.-fract(v.uv.y*4.);
+    // The lower left roadside tile contains two rows of broadleaf variants.
+    float rows=v.uv.x<.5 && v.uv.y>.25?8.:4.;
+    float rise=1.-fract(v.uv.y*rows);
     float3 c=foliageTint(leaf.rgb*v.tint);
     c*=float3(.93,.92,1.03)*(.62+.22*direct+.27*rise);
     c+=float3(.045,.059,.083);

@@ -5,7 +5,7 @@ use crate::scene::Material as Mat;
 
 pub(super) fn grow(m: &mut Mesh, spray: &mut Spray, rng: &mut Rng) {
     let d = spray.base.0.abs() - EDGE;
-    if spray.tile == 2 || d > 1.08 || spray.base.2.abs() > 11. {
+    if spray.tile == super::BROADLEAF || d > 1.08 || spray.base.2.abs() > 11. {
         return;
     }
     let grass = spray.tile == 0;

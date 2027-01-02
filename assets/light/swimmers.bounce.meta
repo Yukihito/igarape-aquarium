@@ -3,8 +3,8 @@ product=swimmers
 source.optix_job.py=ec0f9613423ddedc
 source.bank.py=e1209597d2c761de
 source.probes.py=9784b545df37f562
-asase_sprigs.png=7e305a633a732f1b
-geometry=0b74a95ee004304b
+asase_sprigs.png=11235d1b288f7b1a
+geometry=981bb0896cfc0dd3
 sun=-0.7499273,0.65871984,0.06080491
 generator=Blender 5.2.6 LTS Cycles OptiX; diffuse indirect
 seed=507
@@ -20,4 +20,4 @@ format=ASCUBE01 LE 28B; sqrt RGB8, A=255
 dimensions=71x105x4x6
 coordinates=x,z,depth,face; origin (-4.375,0,-7)m; step (0.125,-0.1,0.125)m; floor +0.012m; +X,-X,+Y,-Y,+Z,-Z
 bytes=715708
-file.fnv1a64=edae5bb73c550446
+file.fnv1a64=df664bb4e564f014

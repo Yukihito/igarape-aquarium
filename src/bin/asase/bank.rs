@@ -234,14 +234,16 @@ fn pixels(bytes: &[u8], key: u64, area: Area) -> Result<&[u8], String> {
 // every exported triangle against the arm64 macOS release bake input. The
 // material, receiver flag, tint and lightmap coordinates must match bitwise.
 // Keep exports and user-specified files on their own original keys.
+const WINDOWS_STREET: u64 = 0x9d4c9d116c3afe52;
+
 fn bundled_key(area: Area, geometry: u64) -> u64 {
     match (area, geometry) {
         // arm64 macOS debug and x64 Windows release respectively
-        (Area::Bank, 0xf96e482de1b67f72 | 0x8d1b06534afcb759) => 0x058d1bef1246bedb,
+        (Area::Bank, 0x619703b4d33e1c03 | 0xb68d845ef57f8070) => 0xe89ad7cb3e46a0da,
         // arm64 macOS debug
         (Area::Estate, 0x108ed13af71bae3d) => 0x4d33c55987365686,
         // arm64 macOS debug and x64 Windows release respectively
-        (Area::Street, 0xb30e0634d79dc9b6 | 0xb6f15eadc3a63006) => 0x0b74a95ee004304b,
+        (Area::Street, 0xf0c5e943f4dd9b36 | WINDOWS_STREET) => 0x981bb0896cfc0dd3,
         _ => geometry,
     }
 }
@@ -435,7 +437,7 @@ mod tests {
     }
     #[test]
     fn validated_geometry_is_specific_to_the_bake_and_region() {
-        let windows = 0xb6f15eadc3a63006;
+        let windows = WINDOWS_STREET;
         let key = bundled_key(Area::Street, windows);
         let (_, street) = MAPS[1];
         assert!(pixels(street, key, Area::Street).is_ok());

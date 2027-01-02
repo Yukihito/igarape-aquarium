@@ -278,7 +278,7 @@ fn tree(
                     base,
                     stem,
                     width: rng.range(0.47, 0.94) * f32::from(keep),
-                    tile: 2,
+                    tile: BROADLEAF,
                     tint: V(0.87, 0.85, 0.95) * rng.range(0.64, 1.08),
                 });
             }
@@ -338,8 +338,8 @@ fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
                 base: foot(s, d, z) - V::UP * 0.12,
                 stem: V(rng.range(-0.37, 0.37), h, 0.),
                 width: h * 1.26,
-                tile: 2,
-                tint: V(0.68, 0.83, 1.05) * rng.range(0.73, 1.07),
+                tile: BROADLEAF,
+                tint: V(0.75, 0.85, 0.88) * rng.range(0.73, 1.07),
             });
         }
     }
@@ -347,6 +347,7 @@ fn undergrowth(sprays: &mut Vec<Spray>, s: f32) {
 
 // First two rows are the original roadside atlas shared with the light bake.
 // The other two rows depict successively larger masses of much finer foliage.
+const BROADLEAF: u8 = 2;
 const TWIG: u8 = 4;
 const BOUGH: u8 = 5;
 const SHRUB: u8 = 6;
@@ -385,7 +386,12 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
         let face = axis.cross(across);
         let skin = Mat::Sprig.skin(tint * rng.range(0.93, 1.05));
         let curve = rng.range(-0.23, 0.23);
-        let flip = rng.f() < 0.5;
+        // The roadside broadleaf tile holds four different sprays. Use
+        // the next two bits of the mirror draw so the rest of the verge
+        // keeps its exact layout, even for culled branches.
+        let orientation = rng.f();
+        let flip = orientation < 0.5;
+        let variant = (orientation * 8.) as u8 & 3;
         if width == 0. {
             continue;
         }
@@ -394,13 +400,18 @@ fn leaves(m: &mut Mesh, rng: &mut Rng, spray: Spray) {
             let p = base + stem * v + (across * (u - 0.5) + face * bend) * width;
             let n = (axis + across * (u - 0.5) + V::UP * 0.38).unit();
             let x = if flip { 1. - u } else { u };
-            let mut vertex = skin.v(
-                p,
-                n,
-                ((tile % 2) as f32 + 0.008 + 0.984 * x) * 0.5,
-                ((tile / 2) as f32 + 0.992 - 0.984 * v) * 0.25,
-                v * stem.len().min(1.),
-            );
+            let (s, t) = if tile == BROADLEAF {
+                (
+                    (f32::from(variant & 1) + 0.016 + 0.968 * x) * 0.25,
+                    (2. + f32::from(variant >> 1) + 0.984 - 0.968 * v) * 0.125,
+                )
+            } else {
+                (
+                    ((tile % 2) as f32 + 0.008 + 0.984 * x) * 0.5,
+                    ((tile / 2) as f32 + 0.992 - 0.984 * v) * 0.25,
+                )
+            };
+            let mut vertex = skin.v(p, n, s, t, v * stem.len().min(1.));
             vertex.jaw_gill = anchor;
             vertex
         });
@@ -518,8 +529,8 @@ fn scrub(m: &mut Mesh) {
                 base: foot(side, d, z) - V::UP * 0.09,
                 stem: V(0.12, h, -0.06),
                 width: h * 1.52,
-                tile: 2,
-                tint: V(0.7, 0.82, 0.98) * rng.range(0.72, 1.03),
+                tile: BROADLEAF,
+                tint: V(0.76, 0.84, 0.87) * rng.range(0.72, 1.03),
             };
             leaves(m, &mut rng, spray);
         }
@@ -735,7 +746,7 @@ mod tests {
                 base,
                 stem: V(0.5, 0.3, 0.1),
                 width: 0.6,
-                tile: 2,
+                tile: BROADLEAF,
                 tint: WHITE,
             },
         );
@@ -753,6 +764,41 @@ mod tests {
             assert_eq!(v.jaw_gill, [base.0, base.2]);
             assert_eq!(v.motion, (v.p - base).len().min(1.));
         }
+    }
+
+    #[test]
+    fn broadleaf_triangles_stay_in_one_of_four_baked_sprays() {
+        let mut m = Mesh::default();
+        let mut rng = Rng::new(37);
+        for _ in 0..32 {
+            leaves(
+                &mut m,
+                &mut rng,
+                Spray {
+                    base: V(8., 0., 1.),
+                    stem: V::UP,
+                    width: 1.,
+                    tile: BROADLEAF,
+                    tint: WHITE,
+                },
+            );
+        }
+        let mut seen = [false; 4];
+        for triangle in m.indices.chunks_exact(3) {
+            let cells = [triangle[0], triangle[1], triangle[2]].map(|i| {
+                let [u, v] = m.vertices[i as usize].uv;
+                let x = u * 4.;
+                let y = v * 8. - 2.;
+                for value in [x, y] {
+                    assert!((0.0..2.0).contains(&value));
+                    assert!((0.015..0.985).contains(&value.fract()));
+                }
+                y as usize * 2 + x as usize
+            });
+            assert_eq!(cells, [cells[0]; 3]);
+            seen[cells[0]] = true;
+        }
+        assert!(seen.into_iter().all(|used| used));
     }
 
     #[test]
